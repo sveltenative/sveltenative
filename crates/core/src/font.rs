@@ -83,6 +83,30 @@ pub const OBLIQUE: u8 = 2;
 
 const DISPLAYS: [&str; 5] = ["auto", "block", "swap", "fallback", "optional"];
 
+pub fn periods(display: u8) -> (f64, f64) {
+    match display {
+        2 => (0.0, f64::INFINITY),
+        3 => (100.0, 3000.0),
+        4 => (100.0, 0.0),
+        _ => (3000.0, f64::INFINITY),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Usable,
+    Blocked,
+    Swap,
+    Dropped,
+}
+
+pub fn unquoted(family: &str) -> String {
+    family
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_ascii_lowercase()
+}
+
 type Fail = ParseError<()>;
 
 fn whole<T>(value: &str, parse: impl FnOnce(&mut Parser) -> Result<T, Fail>) -> Option<T> {
@@ -170,19 +194,23 @@ fn weight(word: &str) -> Option<f32> {
     }
 }
 
-fn stretch(word: &str) -> Option<f32> {
-    Some(match word {
-        "ultra-condensed" => 50.0,
-        "extra-condensed" => 62.5,
-        "condensed" => 75.0,
-        "semi-condensed" => 87.5,
-        "normal" => 100.0,
-        "semi-expanded" => 112.5,
-        "expanded" => 125.0,
-        "extra-expanded" => 150.0,
-        "ultra-expanded" => 200.0,
-        _ => word.strip_suffix('%')?.parse::<f32>().ok()?,
-    })
+pub(crate) const STRETCHES: [(&str, f32); 9] = [
+    ("ultra-condensed", 50.0),
+    ("extra-condensed", 62.5),
+    ("condensed", 75.0),
+    ("semi-condensed", 87.5),
+    ("normal", 100.0),
+    ("semi-expanded", 112.5),
+    ("expanded", 125.0),
+    ("extra-expanded", 150.0),
+    ("ultra-expanded", 200.0),
+];
+
+pub(crate) fn stretch(word: &str) -> Option<f32> {
+    match STRETCHES.iter().find(|(name, _)| *name == word) {
+        Some((_, percent)) => Some(*percent),
+        None => word.strip_suffix('%')?.parse::<f32>().ok(),
+    }
 }
 
 fn range(value: &str, parse: fn(&str) -> Option<f32>) -> Option<[f32; 2]> {

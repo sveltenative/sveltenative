@@ -1,13 +1,16 @@
 use taffy::style::{AlignContent, AlignItems, AlignmentSafety, FlexDirection, FlexWrap, Overflow};
 
 use crate::style::{
-    ComputedStyle, OverflowWrap, TextAlign, TextTransform, WhiteSpace, WordBreak, numeric,
+    self, ComputedStyle, OverflowWrap, TextAlign, TextTransform, WhiteSpace, WordBreak, numeric,
 };
 use crate::values::{ColorValue, Len, serialize_number, split_top_level};
 
 pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
     if name.starts_with("--") {
-        return style.vars.get(name).cloned();
+        return Some(style.vars.get(name).cloned().unwrap_or_default());
+    }
+    if let Some(content) = style.content_size(name) {
+        return Some(content.keyword().to_owned());
     }
     let or = |len: Option<Len>, keyword: &str| len.map_or_else(|| keyword.to_owned(), Len::css);
     let keyword = |word: &str| Some(word.to_owned());
@@ -29,19 +32,56 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
         }),
         "flex-wrap" if style.flex_wrap == FlexWrap::NoWrap => keyword("nowrap"),
         "flex-wrap" => Some(kebab(&format!("{:?}", style.flex_wrap))),
-        "justify-content" => Some(content_alignment(style.justify_content)),
-        "align-content" => Some(content_alignment(style.align_content)),
-        "align-items" => Some(item_alignment(Some(style.align_items))),
-        "justify-items" => Some(item_alignment(Some(style.justify_items))),
-        "align-self" => Some(item_alignment(style.align_self)),
-        "justify-self" => Some(item_alignment(style.justify_self)),
+        "justify-content" => Some(spelled(
+            content_alignment(style.justify_content),
+            style.justify_content.safety,
+            style.spelling[style::JUSTIFY_CONTENT],
+        )),
+        "align-content" => Some(spelled(
+            content_alignment(style.align_content),
+            style.align_content.safety,
+            style.spelling[style::ALIGN_CONTENT],
+        )),
+        "align-items" => Some(spelled(
+            item_alignment(Some(style.align_items)),
+            style.align_items.safety,
+            style.spelling[style::ALIGN_ITEMS],
+        )),
+        "justify-items" => Some(spelled(
+            item_alignment(Some(style.justify_items)),
+            style.justify_items.safety,
+            style.spelling[style::JUSTIFY_ITEMS],
+        )),
+        "align-self" => Some(spelled(
+            item_alignment(style.align_self),
+            style
+                .align_self
+                .map_or(AlignmentSafety::Default, |a| a.safety),
+            style.spelling[style::ALIGN_SELF],
+        )),
+        "justify-self" => Some(spelled(
+            item_alignment(style.justify_self),
+            style
+                .justify_self
+                .map_or(AlignmentSafety::Default, |a| a.safety),
+            style.spelling[style::JUSTIFY_SELF],
+        )),
         "overflow-x" => Some(overflow(style, 0)),
         "overflow-y" => Some(overflow(style, 1)),
         "aspect-ratio" => Some(style.aspect_ratio.map_or_else(
             || "auto".to_owned(),
-            |[width, height]| format!("{} / {}", serialize_number(width), serialize_number(height)),
+            |[width, height]| {
+                let ratio = format!("{} / {}", serialize_number(width), serialize_number(height));
+                if style.aspect_auto {
+                    format!("auto {ratio}")
+                } else {
+                    ratio
+                }
+            },
         )),
-        "font-family" => Some(font_family(&style.font_family)),
+        "font-family" => Some(font_family(
+            style.declared_family.as_ref().unwrap_or(&style.font_family),
+        )),
         "text-align" => keyword(match style.text_align {
             TextAlign::Start => "start",
             TextAlign::End => "end",
@@ -56,11 +96,13 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             WhiteSpace::Pre => "pre",
             WhiteSpace::NoWrap => "nowrap",
             WhiteSpace::PreWrap => "pre-wrap",
+            WhiteSpace::BreakSpaces => "break-spaces",
             WhiteSpace::PreLine => "pre-line",
         }),
         "white-space-collapse" => keyword(match style.white_space {
             WhiteSpace::Normal | WhiteSpace::NoWrap => "collapse",
             WhiteSpace::Pre | WhiteSpace::PreWrap => "preserve",
+            WhiteSpace::BreakSpaces => "break-spaces",
             WhiteSpace::PreLine => "preserve-breaks",
         }),
         "text-wrap-mode" => keyword(match style.white_space {
@@ -109,6 +151,11 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             })
         }
         "font-feature-settings" => Some(font_features(&style.font_features)),
+        "font-variation-settings" => Some(font_variations(&style.font_variations)),
+        "font-stretch" => Some(format!("{}%", serialize_number(style.font_stretch))),
+        "font-optical-sizing" => {
+            Some(if style.optical_sizing { "auto" } else { "none" }.to_owned())
+        }
         _ => None,
     }
 }
@@ -138,6 +185,16 @@ fn alignment_keyword(keyword: impl std::fmt::Debug) -> String {
         "flex-start" => "flow-start".to_owned(),
         "flex-end" => "flow-end".to_owned(),
         _ => keyword,
+    }
+}
+
+fn spelled(plain: String, safety: AlignmentSafety, spelling: style::Spelling) -> String {
+    match spelling.keyword() {
+        Some(keyword) if matches!(spelling, style::Spelling::Left | style::Spelling::Right) => {
+            with_safety(keyword.to_owned(), safety)
+        }
+        Some(keyword) => keyword.to_owned(),
+        None => plain,
     }
 }
 
@@ -275,6 +332,24 @@ fn font_family(value: &str) -> String {
     }
 }
 
+fn font_variations(stored: &str) -> String {
+    let mut axes: Vec<(&str, &str)> = Vec::new();
+    for axis in stored.split(',').filter(|axis| !axis.is_empty()) {
+        if let Some((tag, value)) = axis.split_once('=') {
+            axes.retain(|(other, _)| *other != tag);
+            axes.push((tag, value));
+        }
+    }
+    if axes.is_empty() {
+        return "normal".to_owned();
+    }
+    axes.sort_by_key(|(tag, _)| *tag);
+    axes.iter()
+        .map(|(tag, value)| format!("\"{tag}\" {value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn font_features(stored: &str) -> String {
     let mut features: Vec<(&str, &str)> = Vec::new();
     for feature in stored.split(',').filter(|feature| !feature.is_empty()) {
@@ -393,8 +468,116 @@ pub fn is_shorthand(name: &str) -> bool {
     longhands(name).is_some()
         || matches!(
             name,
-            "text-decoration" | "font" | "container" | "transition" | "animation" | "background"
+            "text-decoration"
+                | "font"
+                | "container"
+                | "transition"
+                | "animation"
+                | "animation-range"
+                | "scroll-timeline"
+                | "view-timeline"
+                | "background"
+                | "grid"
+                | "grid-template"
+                | "grid-area"
+                | "grid-row"
+                | "grid-column"
+                | "list-style"
+                | "word-wrap"
+                | "-webkit-appearance"
         )
+}
+
+fn is_line_ident(value: &str) -> bool {
+    !value.contains(' ') && value != "auto" && value.parse::<i32>().is_err()
+}
+
+fn grid_lines(values: &[String]) -> String {
+    let half = values.len() / 2;
+    let mut count = values.len();
+    while count > 1 {
+        let index = count - 1;
+        let (value, partner) = (&values[index], &values[index.saturating_sub(half)]);
+        let omitted = if is_line_ident(partner) {
+            value == partner
+        } else {
+            value == "auto"
+        };
+        if !omitted {
+            break;
+        }
+        count -= 1;
+    }
+    values[..count].join(" / ")
+}
+
+fn track_tokens(list: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut depth = 0;
+    let mut quoted = false;
+    let mut current = String::new();
+    for ch in list.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            '[' | '(' if !quoted => depth += 1,
+            ']' | ')' if !quoted => depth -= 1,
+            ' ' if depth == 0 && !quoted => {
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn grid_template(style: &ComputedStyle, resolved_rows: &str, resolved_columns: &str) -> String {
+    let specified = |template: &crate::grid::Template, resolved: &str| {
+        if template.components.is_empty() {
+            resolved.to_owned()
+        } else {
+            crate::grid::merged_template_css(template)
+        }
+    };
+    let rows = specified(&style.grid.rows, resolved_rows);
+    let columns = specified(&style.grid.columns, resolved_columns);
+    let areas = crate::grid::css_value(&style.grid, "grid-template-areas").unwrap_or_default();
+    if areas == "none" {
+        return if rows == "none" && columns == "none" {
+            "none".to_owned()
+        } else {
+            format!("{rows} / {columns}")
+        };
+    }
+    let mut strings = track_tokens(&areas).into_iter();
+    let mut parts: Vec<String> = Vec::new();
+    let tokens = if rows == "none" {
+        Vec::new()
+    } else {
+        track_tokens(&rows)
+    };
+    for token in tokens {
+        if !token.starts_with('[') {
+            parts.extend(strings.next());
+            if token == "auto" {
+                continue;
+            }
+        }
+        parts.push(token);
+    }
+    parts.extend(strings);
+    let rows = parts.join(" ");
+    if columns == "none" {
+        rows
+    } else {
+        format!("{rows} / {columns}")
+    }
 }
 
 pub fn shorthand(
@@ -448,6 +631,36 @@ pub fn shorthand(
         });
     }
     match name {
+        "word-wrap" => get("overflow-wrap"),
+        "-webkit-appearance" => get("appearance"),
+        "grid-row" | "grid-column" => {
+            let names = [format!("{name}-start"), format!("{name}-end")];
+            Some(grid_lines(&read(&[&names[0], &names[1]])?))
+        }
+        "grid-area" => Some(grid_lines(&read(&[
+            "grid-row-start",
+            "grid-column-start",
+            "grid-row-end",
+            "grid-column-end",
+        ])?)),
+        "grid-template" => {
+            let values = read(&["grid-template-rows", "grid-template-columns"])?;
+            Some(grid_template(style, &values[0], &values[1]))
+        }
+        "grid" => Some(
+            read(&[
+                "grid-template-rows",
+                "grid-template-columns",
+                "grid-template-areas",
+                "grid-auto-flow",
+                "grid-auto-rows",
+                "grid-auto-columns",
+            ])?
+            .join(" / "),
+        ),
+        "list-style" => {
+            Some(read(&["list-style-position", "list-style-image", "list-style-type"])?.join(" "))
+        }
         "text-decoration" => {
             let values = read(&[
                 "text-decoration-line",
@@ -479,16 +692,33 @@ pub fn shorthand(
                 "line-height",
                 "font-family",
                 "font-feature-settings",
+                "font-variation-settings",
+                "font-optical-sizing",
+                "font-stretch",
             ])?;
-            if values[1] != "normal" || values[6] != "normal" {
+            if values[1] != "normal"
+                || values[6] != "normal"
+                || values[7] != "normal"
+                || values[8] != "auto"
+            {
                 return Some(String::new());
             }
+            let stretch = crate::font::stretch(&values[9]);
+            let Some(&(stretch, _)) = crate::font::STRETCHES
+                .iter()
+                .find(|(_, percent)| Some(*percent) == stretch)
+            else {
+                return Some(String::new());
+            };
             let mut parts = Vec::new();
             if values[0] != "normal" {
                 parts.push(values[0].clone());
             }
             if values[2] != "400" {
                 parts.push(values[2].clone());
+            }
+            if stretch != "normal" {
+                parts.push(stretch.to_owned());
             }
             parts.push(values[3].clone());
             if values[4] != "normal" {
@@ -540,7 +770,64 @@ pub fn shorthand(
                 },
             ))
         }
+        "animation-range" => {
+            let lists = layers(read(&["animation-range-start", "animation-range-end"])?);
+            Some(joined(&lists, |[start, end]| {
+                let implied = start
+                    .split_whitespace()
+                    .next()
+                    .filter(|word| {
+                        !word.ends_with('%') && !word.ends_with("px") && *word != "normal"
+                    })
+                    .unwrap_or("normal")
+                    .to_owned();
+                if end == implied {
+                    start
+                } else {
+                    format!("{start} {end}")
+                }
+            }))
+        }
+        "scroll-timeline" => {
+            let lists = layers(read(&["scroll-timeline-name", "scroll-timeline-axis"])?);
+            Some(joined(&lists, |[name, axis]| {
+                if axis == "block" {
+                    name
+                } else {
+                    format!("{name} {axis}")
+                }
+            }))
+        }
+        "view-timeline" => {
+            let lists = layers(read(&[
+                "view-timeline-name",
+                "view-timeline-axis",
+                "view-timeline-inset",
+            ])?);
+            Some(joined(&lists, |[name, axis, inset]| {
+                let mut parts = vec![name];
+                if axis != "block" {
+                    parts.push(axis);
+                }
+                if inset != "auto" {
+                    parts.push(inset);
+                }
+                parts.join(" ")
+            }))
+        }
         "animation" => {
+            let extra = read(&[
+                "animation-timeline",
+                "animation-range-start",
+                "animation-range-end",
+            ])?;
+            if extra[0].split(',').any(|item| item.trim() != "auto")
+                || extra[1..]
+                    .iter()
+                    .any(|list| list.split(',').any(|item| item.trim() != "normal"))
+            {
+                return Some(String::new());
+            }
             let lists = layers(read(&[
                 "animation-name",
                 "animation-duration",

@@ -8,9 +8,9 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 - a percentage `border-radius` resolves against the shorter side of the box for both axes, so `border-radius: 50%` on a box that isn't square draws a pill rather than an ellipse
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
-- logical properties like `margin-inline-start`, `padding-inline-end`, and `inset-inline-start` always map to the left or right side, whatever the `direction` (in right-to-left layouts, set the physical side under a `[dir="rtl"]` selector)
 - `container-type: size` and `inline-size` don't apply size containment, which means a container's size can still depend on its content (give the container a definite size)
 - 3D transforms are flattened to 2D, with `perspective()` dropped as well
+- a horizontal scroller with `direction: rtl` keeps its scroll origin on the left, so `scrollLeft` starts at 0 and never goes negative. Content that overflows to the left can't be scrolled into view
 - a relatively positioned inline element ignores a percentage `top` or `bottom`, and an absolutely positioned box inside a relatively positioned inline box uses the wrong containing block
 - a `<textarea>` with no width takes its width from `cols` times the average character width, while Chromium makes it 271px
 - tables ignore `visibility: collapse`, `empty-cells`, `position: relative` on cells and rows, and percentage heights inside cells
@@ -24,7 +24,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - the `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB
 - on Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines
 - on Android, a child with a negative `z-index` draws above the parent's background when the parent scrolls, and above the backgrounds of the parent's ancestors when the parent clips
-- the user-agent stylesheet doesn't give `img` Chromium's `overflow: clip`, `button` its `appearance: auto`, or radio inputs their `border-radius: 50%`
 
 ## Inline SVG
 
@@ -36,27 +35,12 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 ## Text and fonts
 
 - text decorations still reach into inline-blocks and out-of-flow descendants, where Chromium stops them
-- every `font-display` value behaves as `swap` (see [fonts](fonts))
-- `font-variation-settings` isn't supported, which means `wght` is the only axis of a variable font you can set
 - on Android, a web font's character coverage comes from its `cmap` only for format 4 and 12 tables, and for other fonts, every character in the `unicode-range` counts as covered
 - an element with no `font-family` draws `system-ui`, and buttons inherit `font-family` from their parent instead of getting Chromium's `Arial`
 
-## Computed styles
-
-`getComputedStyle` reports a few values differently from Chromium:
-
-- `min-content`, `max-content`, and `fit-content` sizes come back as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`, and the `unsafe` alignment keyword is dropped
-- `cursor`, `float`, `text-shadow`, and `text-decoration-thickness` come back as empty strings, as do the `grid` and `list-style` shorthands
-- `color-mix()` comes back as `rgb()`. A `url()` in `background-image` comes back as written, rather than resolved against the document
-- an image's `width` and `height` attributes don't show up as an `aspect-ratio`, although the core still uses them to size the image before it loads
-
 ## Animations
 
-- `@starting-style` is ignored, which means an element's first style never starts a transition (start an entrance with a Svelte transition or `element.animate()`, as the [animations](animations) guide shows)
-- custom properties animate discretely, even when `@property` registers a syntax
-- `composite: add`, `accumulate`, and `animation-composition` behave as `replace`
-- gradient stops in `background-image`, and background position and size lists of different lengths, animate discretely
-- scroll-driven animations (`animation-timeline` with scroll and view timelines) aren't supported
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces)
 
 ## DOM and web APIs

@@ -27,21 +27,23 @@ These properties are not supported:
 
 ## CSS Animations
 
-| Property                    | Values                                                                                                                                                                                                  | Not supported |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `animation`                 | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-direction`, `animation-iteration-count`, `animation-fill-mode`, `animation-play-state` |               |
-| `animation-delay`           | `<time>`                                                                                                                                                                                                |               |
-| `animation-direction`       | `normal`, `reverse`, `alternate`, `alternate-reverse`                                                                                                                                                   |               |
-| `animation-duration`        | `<time>`                                                                                                                                                                                                | `auto`        |
-| `animation-fill-mode`       | `none`, `forwards`, `backwards`, `both`                                                                                                                                                                 |               |
-| `animation-iteration-count` | `infinite`, `<number>`                                                                                                                                                                                  |               |
-| `animation-name`            | `none`, `<custom-ident>`, `<string>`                                                                                                                                                                    |               |
-| `animation-play-state`      | `running`, `paused`                                                                                                                                                                                     |               |
-| `animation-timing-function` | `<easing-function>`                                                                                                                                                                                     |               |
+| Property                    | Values                                                                                                                                                                                                                        | Not supported |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `animation`                 | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-direction`, `animation-iteration-count`, `animation-fill-mode`, `animation-play-state`, `animation-timeline` |               |
+| `animation-composition`     | `replace`, `add`, `accumulate`                                                                                                                                                                                                |               |
+| `animation-delay`           | `<time>`                                                                                                                                                                                                                      |               |
+| `animation-direction`       | `normal`, `reverse`, `alternate`, `alternate-reverse`                                                                                                                                                                         |               |
+| `animation-duration`        | `<time>`                                                                                                                                                                                                                      | `auto`        |
+| `animation-fill-mode`       | `none`, `forwards`, `backwards`, `both`                                                                                                                                                                                       |               |
+| `animation-iteration-count` | `infinite`, `<number>`                                                                                                                                                                                                        |               |
+| `animation-name`            | `none`, `<custom-ident>`, `<string>`                                                                                                                                                                                          |               |
+| `animation-play-state`      | `running`, `paused`                                                                                                                                                                                                           |               |
+| `animation-timeline`        | `auto`, `none`, `<dashed-ident>`                                                                                                                                                                                              |               |
+| `animation-timing-function` | `<easing-function>`                                                                                                                                                                                                           |               |
 
 These properties are not supported:
 
-`animation-composition`, `animation-timeline`, `animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
+`animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
 
 ## CSS Backgrounds and Borders
 
@@ -107,15 +109,15 @@ These properties are not supported:
 
 ## CSS Box Alignment
 
-| Property        | Values                                                                                                                | Not supported                                                                 |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                 |                                                                               |
-| `justify-items` | `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`         | `first`, `last`, `unsafe`, `safe`, `left`, `right`, `legacy`, `anchor-center` |
-| `justify-self`  | `auto`, `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end` | `first`, `last`, `unsafe`, `safe`, `left`, `right`, `anchor-center`           |
-| `place-content` | Shorthand for `align-content`, `justify-content`                                                                      |                                                                               |
-| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                          |                                                                               |
-| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                            |                                                                               |
-| `row-gap`       | `normal`, `<length-percentage>`                                                                                       |                                                                               |
+| Property        | Values                                                                                                                                                                      | Not supported   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                                                                       |                 |
+| `justify-items` | `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`, `left`, `right`, `legacy` | `anchor-center` |
+| `justify-self`  | `auto`, `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`, `left`, `right`   | `anchor-center` |
+| `place-content` | Shorthand for `align-content`, `justify-content`                                                                                                                            |                 |
+| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                                                                                |                 |
+| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                                                                                  |                 |
+| `row-gap`       | `normal`, `<length-percentage>`                                                                                                                                             |                 |
 
 ## CSS Box Model
 
@@ -197,19 +199,19 @@ These properties are not supported:
 
 ## CSS Flexible Box Layout
 
-| Property          | Values                                                                                                                                    | Not supported                                      |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `align-content`   | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `center`, `start`, `end`, `flex-start`, `flex-end`                  | `first`, `last`, `baseline`, `unsafe`, `safe`      |
-| `align-items`     | `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`                             | `first`, `last`, `unsafe`, `safe`, `anchor-center` |
-| `align-self`      | `auto`, `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`                     | `first`, `last`, `unsafe`, `safe`, `anchor-center` |
-| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                                                    |                                                    |
-| `flex-basis`      | `content`, `auto`, `<length-percentage>`                                                                                                  | `min-content`, `max-content`, `fit-content`        |
-| `flex-direction`  | `row`, `row-reverse`, `column`, `column-reverse`                                                                                          |                                                    |
-| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                                                               |                                                    |
-| `flex-grow`       | `<number>`                                                                                                                                |                                                    |
-| `flex-shrink`     | `<number>`                                                                                                                                |                                                    |
-| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                                                          | `balance`                                          |
-| `justify-content` | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `center`, `start`, `end`, `flex-start`, `flex-end`, `left`, `right` | `unsafe`, `safe`                                   |
+| Property          | Values                                                                                                                                                      | Not supported               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `align-content`   | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `unsafe`, `safe`, `center`, `start`, `end`, `flex-start`, `flex-end`                  | `first`, `last`, `baseline` |
+| `align-items`     | `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`            | `anchor-center`             |
+| `align-self`      | `auto`, `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`    | `anchor-center`             |
+| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                                                                      |                             |
+| `flex-basis`      | `content`, `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content`                                                                       |                             |
+| `flex-direction`  | `row`, `row-reverse`, `column`, `column-reverse`                                                                                                            |                             |
+| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                                                                                 |                             |
+| `flex-grow`       | `<number>`                                                                                                                                                  |                             |
+| `flex-shrink`     | `<number>`                                                                                                                                                  |                             |
+| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                                                                            | `balance`                   |
+| `justify-content` | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `unsafe`, `safe`, `center`, `start`, `end`, `flex-start`, `flex-end`, `left`, `right` |                             |
 
 These properties are not supported:
 
@@ -217,19 +219,22 @@ These properties are not supported:
 
 ## CSS Fonts
 
-| Property                | Values                                                                                                                            | Not supported                                        |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `font`                  | Shorthand for `font-style`, `font-weight`, `font-size`, `line-height`, `font-family`                                              |                                                      |
-| `font-family`           | `<family-name>`, `<generic-family>`                                                                                               |                                                      |
-| `font-feature-settings` | `normal`                                                                                                                          | `<string>`, `<integer>`, `on`, `off`                 |
-| `font-size`             | `xx-small`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large`, `larger`, `smaller`, `<length-percentage>` | `math`                                               |
-| `font-style`            | `normal`, `italic`, `oblique`                                                                                                     | `<angle>`                                            |
-| `font-variant-numeric`  | `normal`, `lining-nums`, `oldstyle-nums`, `proportional-nums`, `tabular-nums`, `slashed-zero`                                     | `diagonal-fractions`, `stacked-fractions`, `ordinal` |
-| `font-weight`           | `normal`, `bold`, `<number>`, `bolder`, `lighter`                                                                                 |                                                      |
+| Property                  | Values                                                                                                                                                         | Not supported                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `font`                    | Shorthand for `font-style`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family`                                                           |                                                      |
+| `font-family`             | `<family-name>`, `<generic-family>`                                                                                                                            |                                                      |
+| `font-feature-settings`   | `normal`                                                                                                                                                       | `<string>`, `<integer>`, `on`, `off`                 |
+| `font-optical-sizing`     | `auto`, `none`                                                                                                                                                 |                                                      |
+| `font-size`               | `xx-small`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large`, `larger`, `smaller`, `<length-percentage>`                              | `math`                                               |
+| `font-stretch`            | `normal`, `ultra-condensed`, `extra-condensed`, `condensed`, `semi-condensed`, `semi-expanded`, `expanded`, `extra-expanded`, `ultra-expanded`, `<percentage>` |                                                      |
+| `font-style`              | `normal`, `italic`, `oblique`                                                                                                                                  | `<angle>`                                            |
+| `font-variant-numeric`    | `normal`, `lining-nums`, `oldstyle-nums`, `proportional-nums`, `tabular-nums`, `slashed-zero`                                                                  | `diagonal-fractions`, `stacked-fractions`, `ordinal` |
+| `font-variation-settings` | `normal`                                                                                                                                                       | `<string>`, `<number>`                               |
+| `font-weight`             | `normal`, `bold`, `<number>`, `bolder`, `lighter`                                                                                                              |                                                      |
 
 These properties are not supported:
 
-`font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-smooth`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`
+`font-kerning`, `font-language-override`, `font-palette`, `font-size-adjust`, `font-smooth`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-width`
 
 ## CSS Fragmentation
 
@@ -246,23 +251,26 @@ These properties are not supported:
 
 ## CSS Grid Layout
 
-| Property                | Values                                                                                                                                                               | Not supported                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `grid`                  | Shorthand for `grid-template-rows`, `grid-template-columns`, `grid-template-areas`, `grid-auto-rows`, `grid-auto-columns`, `grid-auto-flow`, `column-gap`, `row-gap` |                                                     |
-| `grid-area`             | Shorthand for `grid-row-start`, `grid-column-start`, `grid-row-end`, `grid-column-end`                                                                               |                                                     |
-| `grid-auto-columns`     | `<track-size>`                                                                                                                                                       |                                                     |
-| `grid-auto-flow`        | `row`, `column`, `dense`                                                                                                                                             |                                                     |
-| `grid-auto-rows`        | `<track-size>`                                                                                                                                                       |                                                     |
-| `grid-column`           | Shorthand for `grid-column-start`, `grid-column-end`                                                                                                                 |                                                     |
-| `grid-column-end`       | `<grid-line>`                                                                                                                                                        |                                                     |
-| `grid-column-start`     | `<grid-line>`                                                                                                                                                        |                                                     |
-| `grid-row`              | Shorthand for `grid-row-start`, `grid-row-end`                                                                                                                       |                                                     |
-| `grid-row-end`          | `<grid-line>`                                                                                                                                                        |                                                     |
-| `grid-row-start`        | `<grid-line>`                                                                                                                                                        |                                                     |
-| `grid-template`         | Shorthand for `grid-template-columns`, `grid-template-rows`, `grid-template-areas`                                                                                   |                                                     |
-| `grid-template-areas`   | `none`, `<string>`                                                                                                                                                   |                                                     |
-| `grid-template-columns` | `none`, `<track-list>`, `<auto-track-list>`                                                                                                                          | `subgrid`, `<line-names>`, `<integer>`, `auto-fill` |
-| `grid-template-rows`    | `none`, `<track-list>`, `<auto-track-list>`                                                                                                                          | `subgrid`, `<line-names>`, `<integer>`, `auto-fill` |
+| Property                | Values                                                                                                                                                                                                  | Not supported                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `grid`                  | Shorthand for `grid-template-rows`, `grid-template-columns`, `grid-template-areas`, `grid-auto-rows`, `grid-auto-columns`, `grid-auto-flow`, `grid-column-gap`, `grid-row-gap`, `column-gap`, `row-gap` |                                                     |
+| `grid-area`             | Shorthand for `grid-row-start`, `grid-column-start`, `grid-row-end`, `grid-column-end`                                                                                                                  |                                                     |
+| `grid-auto-columns`     | `<track-size>`                                                                                                                                                                                          |                                                     |
+| `grid-auto-flow`        | `row`, `column`, `dense`                                                                                                                                                                                |                                                     |
+| `grid-auto-rows`        | `<track-size>`                                                                                                                                                                                          |                                                     |
+| `grid-column`           | Shorthand for `grid-column-start`, `grid-column-end`                                                                                                                                                    |                                                     |
+| `grid-column-end`       | `<grid-line>`                                                                                                                                                                                           |                                                     |
+| `grid-column-gap`       | `<length-percentage>`                                                                                                                                                                                   |                                                     |
+| `grid-column-start`     | `<grid-line>`                                                                                                                                                                                           |                                                     |
+| `grid-gap`              | Shorthand for `grid-row-gap`, `grid-column-gap`                                                                                                                                                         |                                                     |
+| `grid-row`              | Shorthand for `grid-row-start`, `grid-row-end`                                                                                                                                                          |                                                     |
+| `grid-row-end`          | `<grid-line>`                                                                                                                                                                                           |                                                     |
+| `grid-row-gap`          | `<length-percentage>`                                                                                                                                                                                   |                                                     |
+| `grid-row-start`        | `<grid-line>`                                                                                                                                                                                           |                                                     |
+| `grid-template`         | Shorthand for `grid-template-columns`, `grid-template-rows`, `grid-template-areas`                                                                                                                      |                                                     |
+| `grid-template-areas`   | `none`, `<string>`                                                                                                                                                                                      |                                                     |
+| `grid-template-columns` | `none`, `<track-list>`, `<auto-track-list>`                                                                                                                                                             | `subgrid`, `<line-names>`, `<integer>`, `auto-fill` |
+| `grid-template-rows`    | `none`, `<track-list>`, `<auto-track-list>`                                                                                                                                                             | `subgrid`, `<line-names>`, `<integer>`, `auto-fill` |
 
 These properties are not supported:
 
@@ -642,9 +650,22 @@ These properties are not supported:
 
 ## Scroll-driven Animations
 
+| Property                | Values                                                                                                  | Not supported |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
+| `animation-range`       | Shorthand for `animation-range-start`, `animation-range-end`                                            |               |
+| `animation-range-end`   | `normal`, `<length-percentage>`, `cover`, `contain`, `entry`, `exit`, `entry-crossing`, `exit-crossing` |               |
+| `animation-range-start` | `normal`, `<length-percentage>`, `cover`, `contain`, `entry`, `exit`, `entry-crossing`, `exit-crossing` |               |
+| `scroll-timeline`       | Shorthand for `scroll-timeline-name`, `scroll-timeline-axis`                                            |               |
+| `scroll-timeline-axis`  | `block`, `inline`, `x`, `y`                                                                             |               |
+| `scroll-timeline-name`  | `none`, `<dashed-ident>`                                                                                |               |
+| `view-timeline`         | Shorthand for `view-timeline-name`, `view-timeline-axis`                                                |               |
+| `view-timeline-axis`    | `block`, `inline`, `x`, `y`                                                                             |               |
+| `view-timeline-inset`   | `auto`, `<length-percentage>`                                                                           |               |
+| `view-timeline-name`    | `none`, `<dashed-ident>`                                                                                |               |
+
 These properties are not supported:
 
-`animation-range`, `animation-range-end`, `animation-range-start`, `scroll-timeline`, `scroll-timeline-axis`, `scroll-timeline-name`, `timeline-scope`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`
+`timeline-scope`
 
 ## WebKit Extensions
 

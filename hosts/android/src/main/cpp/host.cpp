@@ -323,6 +323,8 @@ std::string encodeFaces(const SnFontFace& face) {
     if (i > 0) out += '\x02';
     out += copy(source.url) + '\x03' + copy(source.format) + '\x03' + (source.local ? "1" : "0");
   }
+  number(face.stretch[0]);
+  number(face.stretch[1]);
   return out;
 }
 
@@ -1070,6 +1072,7 @@ struct Host {
     }
     sn_core_set_scroll(core, id, x, y);
     sync(false);
+    wake();
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {

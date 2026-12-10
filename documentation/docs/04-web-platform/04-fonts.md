@@ -29,9 +29,16 @@ A `src` can list `url()` and `local()` sources, which the host tries in order. I
 
 ## Loading and `font-display`
 
-A face downloads when some text first needs it or when you call `document.fonts.load()`. Until it arrives, the text draws in the next family in the stack. Once it does, the core lays the text out again in the new face.
+A face downloads when some text first needs it or when you call `document.fonts.load()`. What the text does in the meantime depends on `font-display`, which follows Chromium's timeouts:
 
-Every `font-display` value behaves as `swap`: there's no invisible block period and no `optional` cutoff.
+| Value           | Invisible for | Swaps in if it loads within |
+| --------------- | ------------- | --------------------------- |
+| `auto`, `block` | 3 s           | any time                    |
+| `swap`          | 0 s           | any time                    |
+| `fallback`      | 100 ms        | 3.1 s                       |
+| `optional`      | 100 ms        | 100 ms                      |
+
+While the text is invisible, it takes up the space of the next family in the stack. Once that period ends, it draws in that family. If the face arrives in time, the core lays the text out again in the new face. If it arrives later, the text keeps the fallback for as long as the app runs.
 
 If you need to wait for a face (before you measure text, for example), [`document.fonts`](web-apis#documentfonts) has the same statuses and events as in Chromium:
 
@@ -64,9 +71,19 @@ On Android, a face's coverage comes from its `cmap` table only when that table i
 
 ## Variable fonts
 
-For a variable font, declare its weight range in `font-weight` (`100 900` in the first example). The hosts set the font's `wght` axis from each element's `font-weight`, clamped to that range, so a single file covers every weight.
+For a variable font, declare its ranges in `font-weight` and `font-stretch` (`100 900` for the weight in the first example). The hosts set the font's `wght` axis from each element's `font-weight` and its `wdth` axis from `font-stretch`. They clamp each value to the face's range, so one file covers every weight and width. When a family has several faces, `font-stretch` picks between them the way Chromium does, before style and weight.
 
-`font-weight` is the only axis you can drive. Since `font-variation-settings` isn't supported, other axes (like `opsz` or a custom one) stay at their defaults. `font-feature-settings` and `font-variant-numeric` do work.
+`font-variation-settings` sets any other axis, and it wins over `font-weight` and `font-stretch` for the axes it names:
+
+```css
+h1 {
+  font-variation-settings:
+    "GRAD" 150,
+    "opsz" 48;
+}
+```
+
+With `font-optical-sizing: auto`, the `opsz` axis follows the font size, while `none` leaves it at the font's default. Because the settings and the stretch inherit and animate like any other property, a transition on `font-variation-settings` between two lists with the same axes moves each axis smoothly.
 
 ## System fonts
 

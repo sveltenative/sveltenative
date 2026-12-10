@@ -700,6 +700,66 @@ fn template_css(template: &Template) -> String {
     interleave(&template.names, items)
 }
 
+pub fn merged_template_css(template: &Template) -> String {
+    if template.components.is_empty() {
+        return "none".to_owned();
+    }
+    let mut lines: Vec<Names> = vec![Vec::new()];
+    let add = |lines: &mut Vec<Names>, line: usize, names: Option<&Names>| {
+        if lines.len() <= line {
+            lines.resize(line + 1, Vec::new());
+        }
+        lines[line].extend(names.into_iter().flatten().cloned());
+    };
+    let mut line = 0;
+    let mut starts = Vec::new();
+    add(&mut lines, 0, template.names.first());
+    for (index, component) in template.components.iter().enumerate() {
+        starts.push(line);
+        match component {
+            Component::Track(_) => line += 1,
+            Component::Repeat(count, names, tracks) => {
+                let times = match count {
+                    Count::Number(count) => usize::from(*count),
+                    Count::AutoFill | Count::AutoFit => 1,
+                };
+                for _ in 0..times {
+                    for slot in 0..tracks.len() {
+                        add(&mut lines, line, names.get(slot));
+                        line += 1;
+                    }
+                    add(&mut lines, line, names.get(tracks.len()));
+                }
+            }
+        }
+        add(&mut lines, line, template.names.get(index + 1));
+    }
+    let at = |line: usize| lines.get(line).and_then(|names| names_css(names));
+    let mut parts: Vec<String> = Vec::new();
+    for (component, start) in template.components.iter().zip(&starts) {
+        parts.extend(at(*start));
+        parts.push(match component {
+            Component::Track(track) => track_css(*track),
+            Component::Repeat(count, _, tracks) => {
+                let count = match count {
+                    Count::Number(count) => count.to_string(),
+                    Count::AutoFill => "auto-fill".to_owned(),
+                    Count::AutoFit => "auto-fit".to_owned(),
+                };
+                let mut inner: Vec<String> = Vec::new();
+                for (slot, track) in tracks.iter().enumerate() {
+                    inner.extend(at(start + slot));
+                    inner.push(track_css(*track));
+                }
+                inner.extend(at(start + tracks.len()));
+                format!("repeat({count}, {})", inner.join(" "))
+            }
+        });
+    }
+    parts.extend(at(line));
+    parts.join(" ")
+}
+
 fn placement_css(placement: &Placement) -> String {
     match placement {
         Placement::Auto => "auto".to_owned(),

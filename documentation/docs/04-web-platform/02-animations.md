@@ -30,6 +30,36 @@ Transitions and `@keyframes` animations behave as they do in Chromium, with the 
 
 As on the web, Svelte scopes the `@keyframes` name to the component. Each running animation shows up in `element.getAnimations()` and `document.getAnimations()` as a `CSSAnimation` or `CSSTransition`, which you can pause, seek, or cancel.
 
+An element's first style can also start a transition. Rules inside `@starting-style` set the style it transitions from, either when it first renders or when it leaves `display: none`. A custom property registered with `@property` animates smoothly if its syntax is `<length>`, `<color>`, `<number>`, or `<angle>`. Every property that reads it through `var()` follows:
+
+```svelte
+<div class="toast">Saved</div>
+
+<style>
+  @property --lift {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  .toast {
+    translate: 0 var(--lift);
+    transition:
+      opacity 200ms,
+      --lift 200ms ease-out;
+  }
+
+  @starting-style {
+    .toast {
+      opacity: 0;
+      --lift: 12px;
+    }
+  }
+</style>
+```
+
+An unregistered custom property flips halfway through, as it does in Chromium.
+
 ## Web Animations
 
 `element.animate()` returns an `Animation` with the usual controls (`play`, `pause`, `reverse`, `finish`, `cancel`, `currentTime`, `playbackRate`, and the `ready` and `finished` promises). An attachment is a good place to start one:
@@ -50,6 +80,31 @@ As on the web, Svelte scopes the `@keyframes` name to the component. Each runnin
 
 <section {@attach rise}>...</section>
 ```
+
+## Scroll-driven animations
+
+An animation with `animation-timeline` follows a scroll position instead of the clock. `scroll()` tracks how far the nearest scroll container has scrolled, and `view()` tracks the element as it crosses that container's scrollport. `animation-range` limits the animation to part of the timeline (such as `entry`, `exit`, or `cover 20% contain 80%`), and `scroll-timeline` and `view-timeline` name a timeline that descendants can use:
+
+```svelte
+<div class="card">...</div>
+
+<style>
+  .card {
+    animation: reveal linear both;
+    animation-timeline: view();
+    animation-range: entry;
+  }
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      translate: 0 40px;
+    }
+  }
+</style>
+```
+
+Whenever the host reports a scroll, the core samples these timelines, so they stay in step with the scroll view.
 
 ## Svelte transitions
 
@@ -94,10 +149,7 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 
 ## Limits
 
-- an element's first style never starts a transition, because `@starting-style` is ignored (use an `in:` transition instead)
-- custom properties always animate discretely, even when `@property` registers a syntax
-- keyframe `composite: add` and `accumulate`, and `animation-composition`, behave as `replace`
-- gradient stops in `background-image` animate discretely
-- scroll-driven animations (`animation-timeline` with scroll and view timelines) and view transitions aren't supported
+- view transitions aren't supported
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 
 The [CSS properties](css-properties#css-animations) reference lists exactly which animation and transition values the core accepts.

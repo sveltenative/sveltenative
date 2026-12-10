@@ -121,9 +121,10 @@ final class TextEngine {
   private func segment(_ family: String, _ style: TextStyle) -> Array<WebFace>? {
     guard let candidates = faces[family], !candidates.isEmpty else { return nil }
     let usable = candidates.filter { !$0.isFailed }
-    let ranked = usable.map { ($0, $0.rank(weight: CGFloat(style.weight), italic: style.italic)) }
+    let stretch = Self.axes(style).first { $0.tag == Self.wdth }?.value ?? 100
+    let ranked = usable.map { ($0, $0.rank(weight: CGFloat(style.weight), italic: style.italic, stretch: stretch)) }
     guard let best = ranked.min(by: { $0.1 < $1.1 })?.0 else { return [] }
-    return usable.filter { $0.weight == best.weight && $0.style == best.style }.reversed()
+    return usable.filter { $0.weight == best.weight && $0.stretch == best.stretch && $0.style == best.style }.reversed()
   }
 
   private func webFont(_ face: WebFace, _ style: TextStyle) -> CTFont? {
@@ -138,11 +139,15 @@ final class TextEngine {
     let weight = min(max(CGFloat(style.weight), face.weight.lowerBound), face.weight.upperBound)
     let wght: UInt32 = 0x7767_6874
     var varied = CTFontDescriptorCreateCopyWithVariation(descriptor, wght as CFNumber, weight)
+    for axis in Self.axes(style) {
+      let value = axis.tag == Self.wdth ? min(max(axis.value, face.stretch.lowerBound), face.stretch.upperBound) : axis.value
+      varied = CTFontDescriptorCreateCopyWithVariation(varied, axis.tag as CFNumber, value)
+    }
     let features = Self.features(style)
     if !features.isEmpty {
       varied = (varied as UIFontDescriptor).addingAttributes([.featureSettings: features]) as CTFontDescriptor
     }
-    let font = CTFontCreateWithFontDescriptor(varied, style.size, nil)
+    let font = CTFontCreateWithFontDescriptor(Self.optical(varied as UIFontDescriptor, style) as CTFontDescriptor, style.size, nil)
     webFonts[cacheKey] = font
     return font
   }
@@ -177,7 +182,7 @@ final class TextEngine {
         } else {
           let found =
             installed[name]
-            ?? self.system(name, style).map { UIFont(descriptor: $0, size: style.size) as CTFont }
+            ?? self.system(name, style).map { UIFont(descriptor: Self.varied($0, style), size: style.size) as CTFont }
           installed[name] = found
           if let found {
             chosen = found
@@ -229,7 +234,39 @@ final class TextEngine {
     if !features.isEmpty {
       resolved = resolved.addingAttributes([.featureSettings: features])
     }
-    return UIFont(descriptor: resolved, size: style.size) as CTFont
+    return UIFont(descriptor: Self.varied(resolved, style), size: style.size) as CTFont
+  }
+
+  private static let wdth: UInt32 = 0x7764_7468
+
+  private static func axes(_ style: TextStyle) -> Array<(tag: UInt32, value: CGFloat)> {
+    var axes: Array<(tag: UInt32, value: CGFloat)> = []
+    for setting in style.features.split(separator: ",") {
+      let parts = setting.split(separator: ":")
+      guard parts.count == 2, parts[0].utf8.count == 4, let value = Double(parts[1]) else { continue }
+      var tag: UInt32 = 0
+      for byte in parts[0].utf8 {
+        tag = tag << 8 | UInt32(byte)
+      }
+      axes.append((tag, CGFloat(value)))
+    }
+    return axes
+  }
+
+  private static func optical(_ descriptor: UIFontDescriptor, _ style: TextStyle) -> UIFontDescriptor {
+    guard style.features.split(separator: ",").contains("opsz:none") else { return descriptor }
+    return descriptor.addingAttributes([UIFontDescriptor.AttributeName(rawValue: kCTFontOpticalSizeAttribute as String): "none"])
+  }
+
+  private static func varied(_ descriptor: UIFontDescriptor, _ style: TextStyle) -> UIFontDescriptor {
+    let axes = axes(style)
+    guard !axes.isEmpty else { return optical(descriptor, style) }
+    var variation: Dictionary<NSNumber, CGFloat> = [:]
+    for axis in axes {
+      variation[NSNumber(value: axis.tag)] = axis.value
+    }
+    let attribute = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
+    return optical(descriptor.addingAttributes([attribute: variation]), style)
   }
 
   private static func features(_ style: TextStyle) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {

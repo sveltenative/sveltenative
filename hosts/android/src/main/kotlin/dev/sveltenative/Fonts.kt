@@ -19,6 +19,7 @@ import kotlin.math.roundToInt
 internal class WebFace(
   val family: String,
   val weight: ClosedFloatingPointRange<Float>,
+  val stretch: ClosedFloatingPointRange<Float>,
   val style: Int,
   val ranges: List<IntRange>,
   val sources: List<Source>,
@@ -44,9 +45,9 @@ internal class WebFace(
       is State.Loaded -> 2
       State.Failed -> 3
     }
-  private val typefaces = HashMap<Int, Typeface>()
+  private val typefaces = HashMap<String, Typeface>()
 
-  val identity = "$family|${sources.joinToString { it.url }}|$weight|$style|$ranges"
+  val identity = "$family|${sources.joinToString { it.url }}|$weight|$stretch|$style|$ranges"
 
   fun covers(point: Int): Boolean {
     if (ranges.none { point in it }) return false
@@ -65,10 +66,18 @@ internal class WebFace(
     return false
   }
 
-  fun rank(desired: Int, italic: Boolean): Pair<Int, Float> {
+  fun rank(desired: Int, italic: Boolean, width: Float): Triple<Float, Int, Float> {
+    val narrower = width - stretch.endInclusive
+    val wider = stretch.start - width
+    val stretchRank =
+      when {
+        width in stretch -> 0f
+        width <= 100 -> if (narrower > 0) narrower else 1000 + wider
+        else -> if (wider > 0) wider else 1000 + narrower
+      }
     val styleRank = if (italic) intArrayOf(2, 0, 1)[style.coerceIn(0, 2)] else intArrayOf(0, 2, 1)[style.coerceIn(0, 2)]
     val wanted = desired.toFloat()
-    if (wanted in weight) return styleRank to 0f
+    if (wanted in weight) return Triple(stretchRank, styleRank, 0f)
     val below = wanted - weight.endInclusive
     val above = weight.start - wanted
     val distance =
@@ -79,17 +88,21 @@ internal class WebFace(
         below > 0 -> 500 + below
         else -> 1000 + above
       }
-    return styleRank to distance
+    return Triple(stretchRank, styleRank, distance)
   }
 
-  fun typeface(desired: Int): Typeface? {
+  fun typeface(desired: Int, axes: List<Pair<String, Float>>): Typeface? {
     val loaded = state as? State.Loaded ?: return null
     loaded.local?.let { return it }
     val file = loaded.file ?: return null
     val clamped = desired.toFloat().coerceIn(weight.start, weight.endInclusive).roundToInt()
-    return typefaces.getOrPut(clamped) {
+    val settings = LinkedHashMap<String, Float>()
+    settings["wght"] = clamped.toFloat()
+    for ((tag, value) in axes) settings[tag] = if (tag == "wdth") value.coerceIn(stretch.start, stretch.endInclusive) else value
+    val key = settings.entries.joinToString { "'${it.key}' ${it.value}" }
+    return typefaces.getOrPut(key) {
       Typeface.Builder(file)
-        .setFontVariationSettings("'wght' $clamped")
+        .setFontVariationSettings(key)
         .setWeight(clamped.coerceIn(1, 1000))
         .setItalic(style != 0)
         .build()
@@ -110,7 +123,15 @@ internal class WebFace(
           Source(url, format.lowercase(), local == "1")
         }
       val low = parts[1].toFloat()
-      return WebFace(parts[0].lowercase(), low..max(low, parts[2].toFloat()), parts[3].toFloat().toInt(), ranges, sources)
+      val narrow = parts[6].toFloat()
+      return WebFace(
+        parts[0].lowercase(),
+        low..max(low, parts[2].toFloat()),
+        narrow..max(narrow, parts[7].toFloat()),
+        parts[3].toFloat().toInt(),
+        ranges,
+        sources,
+      )
     }
   }
 }

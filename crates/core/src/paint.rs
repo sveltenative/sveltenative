@@ -681,7 +681,13 @@ fn stops(args: &[&str], conic: bool, units: &Units, dark: bool) -> Option<Vec<St
                     values::length(part, units).filter(|len| len.px == 0.0 || part == "0")
                 })
             } else {
-                values::length(part, units)
+                values::length(part, units).map(|len| {
+                    if len == Len::ZERO && part.ends_with('%') {
+                        Len::ZERO_PERCENT
+                    } else {
+                        len
+                    }
+                })
             };
             match position {
                 Some(position) => positions.push(position),

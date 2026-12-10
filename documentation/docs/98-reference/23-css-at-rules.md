@@ -12,11 +12,11 @@ The core skips any at-rule it doesn't apply, along with everything inside it, so
 
 The core applies these at-rules:
 
-`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@keyframes`, `@-webkit-keyframes`
+`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@starting-style`, `@namespace`, `@keyframes`, `@-webkit-keyframes`
 
 The core skips these at-rules and every rule inside them:
 
-`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@namespace`, `@page`, `@position-try`, `@scope`, `@starting-style`, `@view-transition`
+`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
 
 ## Media queries
 

@@ -21,6 +21,36 @@ pub enum Value {
     Origin([Len; 2], f32),
     Visible(bool),
     Keyword(String),
+    Custom(String, Custom),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Custom {
+    Discrete,
+    Smooth,
+    Integer,
+}
+
+impl Custom {
+    pub fn of(syntax: Option<&str>) -> Self {
+        let Some(syntax) = syntax.map(str::trim) else {
+            return Self::Discrete;
+        };
+        if syntax.contains('|') {
+            return Self::Discrete;
+        }
+        match syntax.trim_end_matches(['+', '#']) {
+            "<integer>" => Self::Integer,
+            "<length>"
+            | "<number>"
+            | "<percentage>"
+            | "<length-percentage>"
+            | "<color>"
+            | "<angle>"
+            | "<time>" => Self::Smooth,
+            _ => Self::Discrete,
+        }
+    }
 }
 
 pub const ANIMATABLE: &[&str] = &[
@@ -175,6 +205,12 @@ fn optional(value: Option<Len>) -> Value {
 }
 
 pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
+    if name.starts_with("--") {
+        return style
+            .vars
+            .get(name)
+            .map(|text| Value::Custom(text.clone(), Custom::Discrete));
+    }
     let paint = &style.paint;
     let current = style.color;
     let color = |value: ColorValue| Value::Color(value.resolve(current));
@@ -285,6 +321,11 @@ pub fn write(
     match value {
         Value::Keyword(text) => {
             style.set(name, text, parent, units);
+        }
+        Value::Custom(text, _) => {
+            if style.vars.get(name) != Some(text) {
+                Rc::make_mut(&mut style.vars).insert(name.to_owned(), text.clone());
+            }
         }
         Value::Number(number) => {
             let number = clamp(name, *number);
@@ -616,6 +657,20 @@ fn mix_text(a: &str, b: &str, p: f64) -> Option<String> {
     Some(out)
 }
 
+fn repeated<'a, T>(x: &'a [T], y: &'a [T]) -> Option<impl Iterator<Item = (&'a T, &'a T)>> {
+    let gcd = |mut a: usize, mut b: usize| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    if x.is_empty() || y.is_empty() {
+        return None;
+    }
+    let count = x.len() / gcd(x.len(), y.len()) * y.len();
+    Some(x.iter().cycle().zip(y.iter().cycle()).take(count))
+}
+
 pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
     Some(match (a, b) {
         (Value::Number(x), Value::Number(y)) => Value::Number(mix(*x, *y, p)),
@@ -647,15 +702,13 @@ pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
         ),
         (Value::Shadows(x), Value::Shadows(y)) => Value::Shadows(mix_shadows(x, y, p)?),
         (Value::Filters(x), Value::Filters(y)) => Value::Filters(mix_filters(x, y, p)?),
-        (Value::Positions(x), Value::Positions(y)) if x.len() == y.len() => Value::Positions(
-            x.iter()
-                .zip(y)
+        (Value::Positions(x), Value::Positions(y)) => Value::Positions(
+            repeated(x, y)?
                 .map(|(m, n)| [lerp_len(m[0], n[0], p), lerp_len(m[1], n[1], p)])
                 .collect(),
         ),
-        (Value::Sizes(x), Value::Sizes(y)) if x.len() == y.len() => Value::Sizes(
-            x.iter()
-                .zip(y)
+        (Value::Sizes(x), Value::Sizes(y)) => Value::Sizes(
+            repeated(x, y)?
                 .map(|pair| match pair {
                     (Size::Explicit(Some(a), Some(b)), Size::Explicit(Some(c), Some(d))) => Some(
                         Size::Explicit(Some(lerp_len(*a, *c, p)), Some(lerp_len(*b, *d, p))),
@@ -671,7 +724,34 @@ pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
         } else {
             *x || *y
         }),
-        (Value::Keyword(x), Value::Keyword(y)) if name != "display" && x != y => {
+        (Value::Custom(x, a), Value::Custom(y, b)) => {
+            let kind = if *a == Custom::Discrete { *b } else { *a };
+            match kind {
+                Custom::Discrete => return None,
+                _ if x == y => Value::Custom(x.clone(), kind),
+                Custom::Smooth => Value::Custom(
+                    mix_text(x, y, p).or_else(|| {
+                        let units = Units::viewport([0.0; 2], 16.0);
+                        let mixed =
+                            lerp_len(values::length(x, &units)?, values::length(y, &units)?, p);
+                        style::registered_value(
+                            "<length-percentage>",
+                            &mixed.css(),
+                            &units,
+                            Rgba::TRANSPARENT,
+                        )
+                    })?,
+                    kind,
+                ),
+                Custom::Integer => {
+                    let (from, to): (f64, f64) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+                    Value::Custom(format!("{}", (from + (to - from) * p).round() as i64), kind)
+                }
+            }
+        }
+        (Value::Keyword(x), Value::Keyword(y))
+            if !matches!(name, "display" | "background-image") && x != y =>
+        {
             Value::Keyword(mix_text(x, y, p)?)
         }
         _ => return None,
@@ -694,6 +774,134 @@ pub fn discrete(name: &str, a: &Value, b: &Value, p: f64) -> Value {
         _ => p < 0.5,
     };
     if first { a.clone() } else { b.clone() }
+}
+
+fn add_color(a: &Rgba, b: &Rgba) -> Rgba {
+    Rgba {
+        r: a.r + b.r,
+        g: a.g + b.g,
+        b: a.b + b.b,
+        a: (a.a + b.a).min(1.0),
+        modern: None,
+    }
+}
+
+fn add_len(a: Len, b: Len) -> Len {
+    Len {
+        px: a.px + b.px,
+        pct: a.pct + b.pct,
+    }
+}
+
+fn accumulate_shadow(a: &Shadow, b: &Shadow) -> Option<Shadow> {
+    if a.inset != b.inset {
+        return None;
+    }
+    let color = match (a.color, b.color) {
+        (ColorValue::Rgba(x), ColorValue::Rgba(y)) => ColorValue::Rgba(add_color(&x, &y)),
+        _ => b.color,
+    };
+    Some(Shadow {
+        x: a.x + b.x,
+        y: a.y + b.y,
+        blur: a.blur + b.blur,
+        spread: a.spread + b.spread,
+        color,
+        inset: a.inset,
+    })
+}
+
+fn accumulate_transform(a: &Transform, b: &Transform) -> Option<Transform> {
+    Some(match (a, b) {
+        (Transform::Translate(x, y, z), Transform::Translate(u, v, w)) => {
+            Transform::Translate(add_len(*x, *u), add_len(*y, *v), z + w)
+        }
+        (Transform::Scale(x, y, z), Transform::Scale(u, v, w)) => {
+            Transform::Scale(x + u - 1.0, y + v - 1.0, z + w - 1.0)
+        }
+        (Transform::Rotate(axis, x), Transform::Rotate(other, y)) if axis == other => {
+            Transform::Rotate(*axis, x + y)
+        }
+        (Transform::Skew(x, y), Transform::Skew(u, v)) => Transform::Skew(x + u, y + v),
+        _ => return None,
+    })
+}
+
+pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
+    let joined = |a: &[Transform], b: &[Transform]| a.iter().chain(b).cloned().collect();
+    match (underlying, value) {
+        (Value::Number(x), Value::Number(y)) => Value::Number(x + y),
+        (Value::Length(x), Value::Length(y)) => Value::Length(add_len(*x, *y)),
+        (Value::Color(x), Value::Color(y)) => Value::Color(add_color(x, y)),
+        (Value::Transform(x), Value::Transform(y)) => Value::Transform(
+            accumulate
+                .then(|| {
+                    (x.len() == y.len())
+                        .then(|| {
+                            x.iter()
+                                .zip(y)
+                                .map(|(a, b)| accumulate_transform(a, b))
+                                .collect::<Option<Vec<Transform>>>()
+                        })
+                        .flatten()
+                })
+                .flatten()
+                .unwrap_or_else(|| joined(x, y)),
+        ),
+        (Value::Translate(x), Value::Translate(y)) => {
+            let zero = (Len::ZERO, Len::ZERO, 0.0);
+            let (a, b) = (x.unwrap_or(zero), y.unwrap_or(zero));
+            Value::Translate(Some((add_len(a.0, b.0), add_len(a.1, b.1), a.2 + b.2)))
+        }
+        (Value::Scale(x), Value::Scale(y)) => {
+            let (a, b) = (x.unwrap_or([1.0; 3]), y.unwrap_or([1.0; 3]));
+            Value::Scale(Some(std::array::from_fn(|i| a[i] * b[i])))
+        }
+        (Value::Rotate(Some((axis, x))), Value::Rotate(Some((other, y)))) if axis == other => {
+            Value::Rotate(Some((*axis, x + y)))
+        }
+        (Value::Rotate(None), Value::Rotate(_)) => value.clone(),
+        (Value::Shadows(x), Value::Shadows(y)) => Value::Shadows(
+            accumulate
+                .then(|| {
+                    (x.len() == y.len())
+                        .then(|| {
+                            x.iter()
+                                .zip(y)
+                                .map(|(a, b)| accumulate_shadow(a, b))
+                                .collect::<Option<Vec<Shadow>>>()
+                        })
+                        .flatten()
+                })
+                .flatten()
+                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+        ),
+        (Value::Filters(x), Value::Filters(y)) => Value::Filters(
+            accumulate
+                .then(|| {
+                    (x.len() == y.len())
+                        .then(|| {
+                            x.iter()
+                                .zip(y)
+                                .map(|(a, b)| {
+                                    (a.kind == b.kind).then(|| Filter {
+                                        kind: a.kind,
+                                        amount: a.amount + b.amount - neutral_filter(a).amount,
+                                        shadow: match (a.shadow, b.shadow) {
+                                            (Some(s), Some(t)) => accumulate_shadow(&s, &t),
+                                            _ => b.shadow,
+                                        },
+                                    })
+                                })
+                                .collect::<Option<Vec<Filter>>>()
+                        })
+                        .flatten()
+                })
+                .flatten()
+                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+        ),
+        _ => value.clone(),
+    }
 }
 
 pub fn blend(name: &str, a: &Value, b: &Value, p: f64) -> Value {
