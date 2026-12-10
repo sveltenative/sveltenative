@@ -83,6 +83,7 @@ pub struct SnMeasured {
     pub x_height: f32,
     pub avg_char_width: f32,
     pub max_char_width: f32,
+    pub vertical: f32,
 }
 
 pub type SnMeasure =
@@ -496,6 +497,7 @@ impl TextMeasurer for Callback {
             x_height: measured.x_height,
             avg_char_width: measured.avg_char_width,
             max_char_width: measured.max_char_width,
+            vertical: measured.vertical,
         }
     }
 }
@@ -2271,6 +2273,7 @@ fn export_svg(
                 out.font.weight = run.weight;
                 out.font.italic = run.italic;
                 out.font.letter_spacing = run.letter_spacing;
+                out.font.features = SnStr::of(&run.features);
                 if let Some(fill) = run.fill {
                     out.paint.kind = SN_SVG_PAINT_COLOR;
                     out.paint.color = fill.into();

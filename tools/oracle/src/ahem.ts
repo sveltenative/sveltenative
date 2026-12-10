@@ -11,6 +11,7 @@ const RANGES: Array<[number, number]> = [
   [0x26_05, 0x26_06],
   [0x5_d0, 0x5_ea],
   [0x6_21, 0x6_4a],
+  [0x4e_00, 0x4e_0f],
 ];
 
 function glyph(
