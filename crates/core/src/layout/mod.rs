@@ -120,9 +120,8 @@ impl Control {
             {
                 "checkbox" => Some(Self::Checkbox),
                 "radio" => Some(Self::Radio),
-                "hidden" | "button" | "submit" | "reset" | "image" | "file" | "color" | "range" => {
-                    None
-                }
+                "hidden" | "button" | "submit" | "reset" | "image" | "file" | "color" | "range"
+                | "date" | "datetime-local" | "month" | "week" | "time" => None,
                 _ => Some(Self::TextField),
             },
             _ => None,
@@ -144,9 +143,64 @@ struct Sizing {
     control: Control,
     columns: f32,
     rows: f32,
+    decoration: f32,
 }
 
 const OVERLAY_SCROLLBAR: f32 = 4.0;
+
+const SPIN_BUTTON: f32 = 11.0;
+
+fn number_digits(text: &str) -> Option<(usize, usize)> {
+    let first = text.chars().next()?;
+    if !(first == '-' || first == '.' || first.is_ascii_digit()) || text.ends_with('.') {
+        return None;
+    }
+    if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+        return None;
+    }
+    let (negative, body) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (mantissa, exponent) = match body.find(['e', 'E']) {
+        Some(at) => (&body[..at], body[at + 1..].parse::<i64>().ok()?),
+        None => (body, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if !(whole.chars().chain(fraction.chars())).all(|c| c.is_ascii_digit())
+        || whole.len() + fraction.len() == 0
+    {
+        return None;
+    }
+    let digits = format!("{whole}{fraction}");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some((1, 0));
+    }
+    let sign = usize::from(negative);
+    let exponent = exponent - fraction.len() as i64;
+    let count = digits.len() as i64;
+    Some(if exponent >= 0 {
+        (sign + digits.len(), 0)
+    } else if exponent + count > 0 {
+        (sign + (exponent + count) as usize, (-exponent) as usize)
+    } else {
+        (sign + 1, (-exponent) as usize)
+    })
+}
+
+fn number_columns(element: &crate::tree::Element) -> Option<f32> {
+    let step = element.attr("step").unwrap_or("");
+    if step.eq_ignore_ascii_case("any") {
+        return None;
+    }
+    let minimum = number_digits(element.attr("min")?)?;
+    let maximum = number_digits(element.attr("max")?)?;
+    let step = number_digits(step).unwrap_or((1, 0));
+    let before = minimum.0.max(maximum.0).max(step.0);
+    let after = minimum.1.max(maximum.1).max(step.1);
+    Some((before + after + usize::from(after > 0)) as f32)
+}
 
 const INVALID_AVERAGE_WIDTH: [&str; 34] = [
     "American Typewriter",
@@ -951,15 +1005,24 @@ impl<'a> Layout<'a> {
                 .filter(|value| *value > 0.0)
                 .unwrap_or(fallback)
         };
-        let (columns, rows) = match control {
-            Control::TextField => (number("size", 20.0), 1.0),
-            Control::TextArea => (number("cols", 20.0), number("rows", 2.0)),
-            Control::Checkbox | Control::Radio => (0.0, 0.0),
+        let is_number = control == Control::TextField
+            && element
+                .attr("type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("number"));
+        let (columns, rows, decoration) = match control {
+            Control::TextField if is_number => match number_columns(element) {
+                Some(columns) => (columns, 1.0, SPIN_BUTTON),
+                None => (20.0, 1.0, 0.0),
+            },
+            Control::TextField => (number("size", 20.0), 1.0, 0.0),
+            Control::TextArea => (number("cols", 20.0), number("rows", 2.0), 0.0),
+            Control::Checkbox | Control::Radio => (0.0, 0.0, 0.0),
         };
         Some(Sizing {
             control,
             columns,
             rows,
+            decoration,
         })
     }
 
@@ -984,6 +1047,9 @@ impl<'a> Layout<'a> {
         let mut node_style = taffy_style(style);
         if let Some(input) = element.and_then(crate::tree::Element::labeled_input) {
             self.size_labeled(id, input, style, &mut node_style);
+        }
+        if let Some(widget) = element.and_then(crate::parts::Widget::of) {
+            crate::parts::size(widget, style, &mut node_style);
         }
         if let Some(element) = element.filter(|element| element.tag == "select" && !element.svg) {
             self.size_select(id, element.is_menu_list(), style, &mut node_style);
@@ -1035,6 +1101,8 @@ impl<'a> Layout<'a> {
             Content::Control(sizing)
         } else if let Some(element) = element.filter(|element| {
             !element.svg && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
+                || element.natural.is_some()
+                    && crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
         }) {
             let image =
                 replaced_natural(element).filter(|&(width, height)| width > 0.0 && height > 0.0);
@@ -1924,6 +1992,14 @@ impl<'a> Layout<'a> {
         let inset = |style: &ComputedStyle, a: usize, b: usize| {
             style.padding[a].px + style.padding[b].px + style.border(a) + style.border(b)
         };
+        if matches!(
+            input,
+            crate::tree::LabeledInput::Calendar | crate::tree::LabeledInput::Clock
+        ) {
+            node.display = TaffyDisplay::Flex;
+            node.align_items = taffy::AlignItems::CENTER;
+            return;
+        }
         let is_border_box = style.box_sizing == taffy::BoxSizing::BorderBox;
         let font = self.state.fonts.id(style, self.measurer);
         if input != crate::tree::LabeledInput::File {
@@ -2032,6 +2108,7 @@ impl<'a> Layout<'a> {
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
                     width: (sizing.columns * average + extra - 1e-3).ceil()
+                        + sizing.decoration
                         + gutter(style.overflow_y, true),
                     height: sizing.rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),

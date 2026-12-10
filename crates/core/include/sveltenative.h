@@ -99,6 +99,7 @@ typedef struct {
   uint8_t text_align;
   uint8_t control;
   bool checked;
+  bool indeterminate;
   bool pressed;
   bool focused;
   bool readonly;

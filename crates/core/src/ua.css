@@ -541,6 +541,18 @@ input[type="search" i] {
   box-sizing: border-box;
 }
 
+input:is(
+  [type="date" i],
+  [type="datetime-local" i],
+  [type="month" i],
+  [type="time" i],
+  [type="week" i]
+) {
+  padding: 0;
+  padding-inline-start: 1px;
+  font-family: monospace;
+}
+
 input[type="hidden" i],
 input[type="image" i],
 input[type="file" i] {
@@ -578,6 +590,7 @@ input[type="file" i] {
 }
 
 input[type="file" i]::file-selector-button {
+  appearance: auto;
   display: inline-block;
   margin: 0;
   margin-inline-end: 4px;
@@ -603,6 +616,35 @@ input[type="radio" i] {
 
 input[type="hidden" i] {
   display: none;
+}
+
+input[type="range" i] {
+  margin: 2px;
+  padding: initial;
+  border: initial;
+  color: light-dark(#101010, #ffffff);
+  overflow: visible;
+}
+
+input[type="range" i]:disabled {
+  color: #c5c5c5;
+  background-color: initial;
+}
+
+input[type="color" i] {
+  box-sizing: border-box;
+  inline-size: 50px;
+  block-size: 27px;
+  padding: 1px 2px;
+  border: 1px solid buttonborder;
+  background-color: buttonface;
+  color: buttontext;
+}
+
+input[type="color" i]:disabled {
+  color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
+  background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
+  border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
 }
 
 input:disabled,

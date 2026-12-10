@@ -404,6 +404,7 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 struct ToggleLook: Equatable {
   var isRadio: Bool
   var isChecked: Bool
+  var isMixed: Bool
   var isDisabled: Bool
   var isDark: Bool
   var accent: CGColor
@@ -434,11 +435,19 @@ final class ToggleLayer: CALayer {
     let shape = { (rect: CGRect, corner: CGFloat) in
       look.isRadio ? UIBezierPath(ovalIn: rect) : UIBezierPath(roundedRect: rect, cornerRadius: corner)
     }
-    if look.isChecked {
+    if look.isChecked || look.isMixed {
       context.setFillColor(look.accent)
       shape(box, radius).fill()
       context.setFillColor(white)
-      if look.isRadio {
+      if look.isMixed {
+        let dash = UIBezierPath()
+        dash.move(to: CGPoint(x: box.minX + side * 0.26, y: box.midY))
+        dash.addLine(to: CGPoint(x: box.maxX - side * 0.26, y: box.midY))
+        dash.lineWidth = side * 0.13
+        dash.lineCapStyle = .round
+        context.setStrokeColor(white)
+        dash.stroke()
+      } else if look.isRadio {
         let dot = side * 0.3
         UIBezierPath(ovalIn: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot)).fill()
       } else {

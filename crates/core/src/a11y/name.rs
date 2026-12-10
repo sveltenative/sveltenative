@@ -424,7 +424,7 @@ impl<'a> Names<'a> {
         use accesskit::Role;
         let role = role?;
         if role::is_text_field(role) {
-            return Some(text_value(self.tree, id, element));
+            return Some(text_value(self.tree, id, element)).filter(|value| !value.is_empty());
         }
         match role {
             Role::ComboBox | Role::ListBox if element.tag == "select" => Some(
@@ -486,11 +486,14 @@ impl<'a> Names<'a> {
             }
             Some("image") => {
                 *source = NameSource::Attribute;
-                return element
-                    .attr("alt")
-                    .or_else(|| element.attr("value"))
-                    .map(str::to_owned)
-                    .or_else(|| Some("Submit".to_owned()));
+                if let Some(text) = element.attr("alt").or_else(|| element.attr("value")) {
+                    return Some(text.to_owned());
+                }
+                if let Some(title) = element.attr("title").filter(|title| has_text(Some(title))) {
+                    *source = NameSource::Title;
+                    return Some(title.to_owned());
+                }
+                return Some("Submit".to_owned());
             }
             _ => {}
         }
@@ -600,15 +603,7 @@ pub fn quick_role(element: &Element) -> Option<accesskit::Role> {
 pub fn text_value(tree: &Tree, id: NodeId, element: &Element) -> String {
     let value = match element.attr("value") {
         Some(value) => value.to_owned(),
-        None if element.tag == "textarea" => {
-            let mut out = String::new();
-            for child in tree.children(id) {
-                if let Kind::Text(text) = &tree.node(child).kind {
-                    out.push_str(text);
-                }
-            }
-            out
-        }
+        None if element.tag == "textarea" => tree.child_text(id),
         None => String::new(),
     };
     if element.tag == "input" && role::input_type(element) == "password" {
