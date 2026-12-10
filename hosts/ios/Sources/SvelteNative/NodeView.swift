@@ -209,6 +209,16 @@ final class Scroller: UIScrollView {
     true
   }
 
+  override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    guard recognizer === panGestureRecognizer,
+      let page = sequence(first: superview, next: { $0?.superview }).lazy.compactMap({ $0 as? SvelteNativeView }).first
+    else { return super.gestureRecognizerShouldBegin(recognizer) }
+    let translation = panGestureRecognizer.translation(in: page)
+    let location = panGestureRecognizer.location(in: page)
+    let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+    return page.allowsPan(at: start, along: translation) && super.gestureRecognizerShouldBegin(recognizer)
+  }
+
   private(set) var origin = CGPoint.zero
 
   var position: CGPoint {

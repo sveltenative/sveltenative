@@ -50,7 +50,7 @@ internal class Natives(private val owner: SvelteNativeView) {
   private fun load() {
     if (loaded != null) return
     val all = ArrayList<Loaded>()
-    for (factory in listOf<() -> Module>(::Frames) + registered) {
+    for (factory in listOf<() -> Module>(::Frames, ::Canvases, ::Media) + registered) {
       val instance = factory()
       instance.natives = this
       val definition = instance.definition()

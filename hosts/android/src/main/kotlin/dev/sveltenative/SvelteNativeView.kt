@@ -60,6 +60,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+
+  init {
+    CanvasBridge.typesetter = typesetter
+    CanvasBridge.install()
+  }
+
   internal val overlays = Overlays(this)
   internal val natives = Natives(this)
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
@@ -80,6 +86,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  internal var touchAction = TOUCH_AUTO
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -527,6 +534,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
         downX = event.x
         downY = event.y
         val hit = hitTest(surface, x, y)
+        touchAction = host.touchAction(hit)
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
         isTap = true
         lastX = x

@@ -1,0 +1,327 @@
+use tiny_skia::{IntSize, Pixmap, PremultipliedColorU8};
+
+use crate::paint::{self, Filter};
+
+pub fn premultiply(rgba: &[u8], width: u32, height: u32) -> Option<Pixmap> {
+    let mut data = Vec::with_capacity(rgba.len());
+    for pixel in rgba.as_chunks::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        let scale = |channel: u8| ((u16::from(channel) * alpha + 127) / 255) as u8;
+        data.extend_from_slice(&[scale(pixel[0]), scale(pixel[1]), scale(pixel[2]), pixel[3]]);
+    }
+    Pixmap::from_vec(data, IntSize::from_wh(width, height)?)
+}
+
+pub fn unpremultiply(pixel: PremultipliedColorU8) -> [u8; 4] {
+    let alpha = pixel.alpha();
+    if alpha == 0 {
+        return [0; 4];
+    }
+    let scale = |channel: u8| {
+        ((u32::from(channel) * 255 + u32::from(alpha) / 2) / u32::from(alpha)).min(255) as u8
+    };
+    [
+        scale(pixel.red()),
+        scale(pixel.green()),
+        scale(pixel.blue()),
+        alpha,
+    ]
+}
+
+fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+    let pixels = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    Pixmap::from_vec(
+        pixels,
+        IntSize::from_wh(u32::from(info.width), u32::from(info.height))?,
+    )
+}
+
+fn decode_webp(data: &[u8]) -> Option<Pixmap> {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data)).ok()?;
+    let (width, height) = decoder.dimensions();
+    let mut buffer = vec![0; decoder.output_buffer_size()?];
+    decoder.read_image(&mut buffer).ok()?;
+    if decoder.has_alpha() {
+        return premultiply(&buffer, width, height);
+    }
+    let mut rgba = Vec::with_capacity(buffer.len() / 3 * 4);
+    for pixel in buffer.as_chunks::<3>().0 {
+        rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+    }
+    Pixmap::from_vec(rgba, IntSize::from_wh(width, height)?)
+}
+
+fn decode_gif(data: &[u8]) -> Option<Pixmap> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    let mut decoder = options.read_info(data).ok()?;
+    let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
+    let frame = decoder.read_next_frame().ok()??;
+    let mut rgba = vec![0_u8; (width * height * 4) as usize];
+    let (left, top) = (u32::from(frame.left), u32::from(frame.top));
+    for row in 0..u32::from(frame.height) {
+        for column in 0..u32::from(frame.width) {
+            let (x, y) = (left + column, top + row);
+            if x >= width || y >= height {
+                continue;
+            }
+            let from = ((row * u32::from(frame.width) + column) * 4) as usize;
+            let to = ((y * width + x) * 4) as usize;
+            rgba[to..to + 4].copy_from_slice(frame.buffer.get(from..from + 4)?);
+        }
+    }
+    premultiply(&rgba, width, height)
+}
+
+fn decode_svg(data: &[u8]) -> Option<Pixmap> {
+    let tree =
+        usvg::Tree::from_data(data, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = Pixmap::new(size.width(), size.height())?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::identity(),
+        &mut pixmap.as_mut(),
+    );
+    Some(pixmap)
+}
+
+pub fn decode(data: &[u8]) -> Option<Pixmap> {
+    if data.starts_with(b"\x89PNG") {
+        Pixmap::decode_png(data).ok()
+    } else if data.starts_with(&[0xFF, 0xD8]) {
+        decode_jpeg(data)
+    } else if data.starts_with(b"GIF8") {
+        decode_gif(data)
+    } else if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        decode_webp(data)
+    } else if std::str::from_utf8(&data[..data.len().min(1024)])
+        .is_ok_and(|head| head.trim_start().starts_with('<') && head.contains("<svg"))
+        || data.windows(4).take(1024).any(|window| window == b"<svg")
+    {
+        decode_svg(data)
+    } else {
+        None
+    }
+}
+
+pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
+    if kind == 1 {
+        let mut rgb = Vec::with_capacity((pixmap.width() * pixmap.height() * 3) as usize);
+        for pixel in pixmap.pixels() {
+            rgb.extend_from_slice(&[pixel.red(), pixel.green(), pixel.blue()]);
+        }
+        let mut out = Vec::new();
+        let quality = if (0.0..=1.0).contains(&quality) {
+            quality
+        } else {
+            0.92
+        };
+        let encoder =
+            jpeg_encoder::Encoder::new(&mut out, (quality * 100.0).round().clamp(1.0, 100.0) as u8);
+        encoder
+            .encode(
+                &rgb,
+                u16::try_from(pixmap.width()).ok()?,
+                u16::try_from(pixmap.height()).ok()?,
+                jpeg_encoder::ColorType::Rgb,
+            )
+            .ok()?;
+        return Some(out);
+    }
+    pixmap.encode_png().ok()
+}
+
+fn box_sizes(sigma: f32) -> [usize; 3] {
+    let ideal = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
+    let mut lower = ideal.floor() as usize;
+    if lower.is_multiple_of(2) {
+        lower = lower.saturating_sub(1);
+    }
+    let upper = lower + 2;
+    let lower_f = lower as f32;
+    let count = ((12.0 * sigma * sigma - 3.0 * lower_f * lower_f - 12.0 * lower_f - 9.0)
+        / (-4.0 * lower_f - 4.0))
+        .round() as usize;
+    std::array::from_fn(|pass| if pass < count { lower } else { upper })
+}
+
+fn box_pass(
+    source: &[u8],
+    target: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    horizontal: bool,
+) {
+    let (lines, length) = if horizontal {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let index = |line: usize, position: usize| {
+        if horizontal {
+            (line * width + position) * 4
+        } else {
+            (position * width + line) * 4
+        }
+    };
+    let span = (radius * 2 + 1) as u32;
+    for line in 0..lines {
+        let mut sums = [0_u32; 4];
+        for position in 0..=radius.min(length.saturating_sub(1)) {
+            let at = index(line, position);
+            for channel in 0..4 {
+                sums[channel] += u32::from(source[at + channel]);
+            }
+        }
+        for position in 0..length {
+            let at = index(line, position);
+            for channel in 0..4 {
+                target[at + channel] = ((sums[channel] + span / 2) / span) as u8;
+            }
+            let entering = position + radius + 1;
+            if entering < length {
+                let from = index(line, entering);
+                for channel in 0..4 {
+                    sums[channel] += u32::from(source[from + channel]);
+                }
+            }
+            if position >= radius {
+                let from = index(line, position - radius);
+                for channel in 0..4 {
+                    sums[channel] -= u32::from(source[from + channel]);
+                }
+            }
+        }
+    }
+}
+
+pub fn blur(pixmap: &mut Pixmap, sigma: f32) {
+    if sigma.is_nan() || sigma <= 0.0 {
+        return;
+    }
+    let (width, height) = (pixmap.width() as usize, pixmap.height() as usize);
+    let mut scratch = vec![0_u8; width * height * 4];
+    for size in box_sizes(sigma) {
+        let radius = (size.saturating_sub(1)) / 2;
+        if radius == 0 {
+            continue;
+        }
+        box_pass(pixmap.data(), &mut scratch, width, height, radius, true);
+        box_pass(&scratch, pixmap.data_mut(), width, height, radius, false);
+    }
+}
+
+pub fn tint(pixmap: &Pixmap, color: [f32; 4]) -> Option<Pixmap> {
+    let mut out = Pixmap::new(pixmap.width(), pixmap.height())?;
+    for (target, source) in out.pixels_mut().iter_mut().zip(pixmap.pixels()) {
+        let alpha = f32::from(source.alpha()) / 255.0 * color[3];
+        let channel = |value: f32| (value * alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        *target = PremultipliedColorU8::from_rgba(
+            channel(color[0]).min(a),
+            channel(color[1]).min(a),
+            channel(color[2]).min(a),
+            a,
+        )
+        .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+    }
+    Some(out)
+}
+
+pub fn shift(pixmap: &Pixmap, dx: f32, dy: f32) -> Option<Pixmap> {
+    let mut out = Pixmap::new(pixmap.width(), pixmap.height())?;
+    out.draw_pixmap(
+        0,
+        0,
+        pixmap.as_ref(),
+        &tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        },
+        tiny_skia::Transform::from_translate(dx, dy),
+        None,
+    );
+    Some(out)
+}
+
+fn apply_matrix(pixmap: &mut Pixmap, matrix: &paint::ColorMatrix) {
+    for pixel in pixmap.pixels_mut() {
+        let [r, g, b, a] = unpremultiply(*pixel).map(|value| f32::from(value) / 255.0);
+        let row = |index: usize| {
+            (matrix[index * 5] * r
+                + matrix[index * 5 + 1] * g
+                + matrix[index * 5 + 2] * b
+                + matrix[index * 5 + 3] * a
+                + matrix[index * 5 + 4])
+                .clamp(0.0, 1.0)
+        };
+        let alpha = row(3);
+        let to = |value: f32| (value * alpha * 255.0).round() as u8;
+        let a8 = (alpha * 255.0).round() as u8;
+        *pixel = PremultipliedColorU8::from_rgba(
+            to(row(0)).min(a8),
+            to(row(1)).min(a8),
+            to(row(2)).min(a8),
+            a8,
+        )
+        .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+    }
+}
+
+pub fn parse_filters(value: &str) -> Option<Vec<Filter>> {
+    paint::parse_filters(value)
+}
+
+pub fn apply_filters(pixmap: &mut Pixmap, filters: &[Filter]) {
+    for filter in filters {
+        match paint::FILTERS[usize::from(filter.kind)] {
+            "blur" => blur(pixmap, filter.amount),
+            "opacity" => {
+                let amount = filter.amount.clamp(0.0, 1.0);
+                for pixel in pixmap.pixels_mut() {
+                    let scale = |value: u8| (f32::from(value) * amount).round() as u8;
+                    *pixel = PremultipliedColorU8::from_rgba(
+                        scale(pixel.red()),
+                        scale(pixel.green()),
+                        scale(pixel.blue()),
+                        scale(pixel.alpha()),
+                    )
+                    .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+                }
+            }
+            "drop-shadow" => {
+                let Some(shadow) = filter.shadow else {
+                    continue;
+                };
+                let color = shadow.color.resolve(crate::values::Rgba::rgb8(0, 0, 0));
+                let Some(mut tinted) = tint(pixmap, [color.r, color.g, color.b, color.a]) else {
+                    continue;
+                };
+                blur(&mut tinted, shadow.blur / 2.0);
+                let Some(mut moved) = shift(&tinted, shadow.x, shadow.y) else {
+                    continue;
+                };
+                moved.draw_pixmap(
+                    0,
+                    0,
+                    pixmap.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    tiny_skia::Transform::identity(),
+                    None,
+                );
+                *pixmap = moved;
+            }
+            _ => {
+                if let Some(matrix) = paint::filter_matrix(filter) {
+                    apply_matrix(pixmap, &matrix);
+                }
+            }
+        }
+    }
+}
