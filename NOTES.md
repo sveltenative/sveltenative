@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: SvelteKit offline data, version checks, plain form posts, and session history
+
+- Route data works offline only when the route opts in, by the rule SvelteKit's service-worker guide uses: the app stores a `__data.json` response with status 200 whose `cache-control` lacks `no-store`. Kit sends `private, no-store` by default, so a server `load` opts in with `setHeaders`. Requests go network first and fall back to the stored response when the network fails. At launch, a stored response that is inside its `stale-while-revalidate` window renders the first frame, and the app revalidates in the background and applies a changed response through `invalidateAll`, which keeps redirects, errors, `depends`, and `invalidate` on Kit's own paths. The store is a second host SQLite store (`host.cache`, scope 1 next to `localStorage`'s scope 0), keyed by URL, scoped to `version.name`, and capped at 50 responses.
+- Prior art checked: SvelteKit's service-worker guide (network first, cache only 200s without `no-store`, cache per version, and its warning that stale data can be worse than none), Workbox's NetworkFirst and StaleWhileRevalidate strategies, RFC 5861 (`stale-while-revalidate`), Capacitor and Ionic with SvelteKit (a static adapter, no data cache of their own), and Expo Router's loaders (server data fetched per navigation, no offline layer).
+- The native build has version checks on: `version.name` is shared with the web build, `version.pollInterval` and `_app/version.json` work as on the web, and `updated` follows the `x-sveltekit-version` header and the foreground check. Kit's reload on a failed navigation after an update (`if (await updated.check())`) is patched off in the native build, since reloading would only rerun the bundled old code, so the navigation renders `+error.svelte`. Prior art checked: SvelteKit's `updated` store, `version` config, and its version-skew reload in `client.js`.
+- A POST form without `use:enhance` goes through Kit's own action path: the renderer hands same-origin POSTs to a hook, which posts with `x-sveltekit-action: true`, deserializes the result, and calls Kit's `apply_action_navigation` (success and failure render the action's page with `form` and `page.form`, success reruns loads), `applyAction` for redirects, and `handle_error` for thrown errors. Each submission adds a history entry, as a browser's native form post does. Prior art checked: Kit's `enhance` and `apply_action_navigation`, and the browser's handling of a POST response.
+- Session history outlives a full-page navigation and a reload: `History` keeps its entries, index, per-entry `scrollRestoration`, and a document number in the per-session host store under the reserved origin `sveltenative:history`, which never shows through `sessionStorage`. A navigation that leaves the document fires `beforeunload` and `pagehide` before the reload, so Kit persists scroll positions and snapshots. Traversing to an entry from another document restarts the app at that entry. Prior art checked: the HTML session history model (entries grouped by document, cross-document traversal loads the document, `history.length` counting every entry in the session).
+
 ### 2026-12-09: web host channel and network APIs
 
 - Host-bridged web APIs share one generic channel instead of a host method each. JS calls `host.web(op, id, json, data?)`, which returns a JSON string synchronously, and the host answers with `webEvent(op, id, json, data?)`. Binary payloads travel as an optional byte buffer beside the JSON. `HeadlessWeb` implements the same channel over Node's `fetch` and `WebSocket` for both headless hosts.
@@ -298,12 +306,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
-- A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
-- In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
 - Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
-- A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.

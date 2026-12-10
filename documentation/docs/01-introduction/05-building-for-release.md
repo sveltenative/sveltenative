@@ -82,9 +82,9 @@ export default defineConfig({
 });
 ```
 
-SvelteKit's client router runs in the app the same way it does in a browser. A navigation fetches the route's `__data.json` from the origin, and form actions and API routes go there too. Prerendered routes load from the bundle instead. A full-page navigation reruns the bundled bytecode at the new URL.
+SvelteKit's client router runs in the app the same way it does in a browser. A navigation fetches the route's `__data.json` from the origin. Form actions and API routes go to the origin too, while prerendered routes load from the bundle instead. Routes that opt in to [offline data](loading-data#offline-data) load from the data the app stored last time when the network is down. A full-page navigation reruns the bundled bytecode at the new URL.
 
-An installed app keeps calling your server long after you deploy a new version of it. It never checks its version against the server. Keep the server compatible with the app versions people still have installed (see [SvelteKit on native](sveltekit-on-native#limits)).
+An installed app keeps calling your server long after you deploy a new version of it. It sets `updated.current` once it sees the new version, but it keeps running its own code until people install the update. Keep the server compatible with the app versions people still have installed (see [SvelteKit on native](sveltekit-on-native#updates)).
 
 ## iOS
 

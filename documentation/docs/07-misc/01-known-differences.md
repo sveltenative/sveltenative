@@ -76,14 +76,6 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - `XMLHttpRequest` doesn't support synchronous requests
 - there are no Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
 
-## SvelteKit
-
-The [SvelteKit on native](sveltekit-on-native) guide covers the release model, which has these limits:
-
-- the first frame of a route that isn't prerendered waits on the network, because the route's server data arrives over `__data.json` before anything renders (prerender the routes that should open offline)
-- an installed app never checks its version against the server, which means it keeps calling a server that may have moved on (keep your server routes and `__data.json` backward compatible)
-- a POST form submitted without `use:enhance` loses the action's result (use `use:enhance`, as the [form actions](form-actions) guide shows)
-
 ## Native components
 
 - at the largest text size, an open dialog lays out wider than the screen on both platforms
