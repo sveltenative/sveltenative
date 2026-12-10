@@ -14,7 +14,6 @@ import {
   TransformStream,
   WritableStream,
 } from "web-streams-polyfill";
-import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
@@ -25,6 +24,7 @@ import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
+import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {
   XMLHttpRequest,
