@@ -1960,6 +1960,34 @@ export const probes: Record<string, () => unknown> = {
     style.remove();
     return out;
   },
+  fontFaceWithoutSource() {
+    const style = document.createElement("style");
+    style.textContent =
+      "@font-face { font-family: Missing; } @font-face { font-family: Empty; src: ; font-weight: 300; } .uses { font-family: Missing, Empty; }";
+    document.head.append(style);
+    const target = document.createElement("p");
+    target.className = "uses";
+    target.textContent = "Text";
+    document.body.append(target);
+    const rules = Array.from(
+      style.sheet?.cssRules ?? [],
+      (rule) => rule.cssText,
+    );
+    const face = style.sheet?.cssRules[0] as CSSFontFaceRule;
+    face.style.setProperty("src", 'url("/missing.woff2")');
+    const afterSet = face.cssText;
+    face.style.removeProperty("src");
+    const out = [
+      rules,
+      afterSet,
+      face.cssText,
+      getComputedStyle(target).fontFamily,
+      target.getBoundingClientRect().height > 0,
+    ];
+    target.remove();
+    style.remove();
+    return out;
+  },
   cssomStyleRule() {
     const target = document.createElement("p");
     target.className = "rule-probe";
@@ -4565,6 +4593,24 @@ export const probes: Record<string, () => unknown> = {
       ["color", "color-mix(in srgb, red 50%, blue)"],
       ["color", "var(--x)"],
       ["color", "rgb(var(--x))"],
+      ["width", "min(10px, 5%)"],
+      ["width", "MAX(50px,40%)"],
+      ["width", "clamp(20px, 30%, 80px)"],
+      ["width", "clamp(1px, 2em, 3px)"],
+      ["width", "calc(1px * 20em / 1em)"],
+      ["width", "calc(1px*2em/1em)"],
+      ["width", "calc(10% * 2)"],
+      ["width", "calc(min(10px, 20%) * 3)"],
+      ["width", "calc(100% - min(30px, 10%))"],
+      ["width", "calc(2 * min(1px, 2em))"],
+      ["width", "clamp(10px, calc(50% - max(20px, 5%)), 200px)"],
+      ["width", "min(10px, 5)"],
+      ["width", "calc(1px * 2px)"],
+      ["padding", "max(4px, 2%) clamp(2px, 5%, 10px)"],
+      ["font-size", "clamp(12px, 50%, 20px)"],
+      ["translate", "min(10px, 50%) max(5px, 10%)"],
+      ["grid-template-columns", "min(100px, 30%) 1fr"],
+      ["line-height", "calc(1px * 2 / 1px)"],
       ["width", "0"],
       ["width", "1.50PX"],
       ["width", "10%"],

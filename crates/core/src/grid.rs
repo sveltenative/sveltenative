@@ -855,9 +855,10 @@ pub fn used_tracks(info: &DetailedGridTracksInfo) -> String {
 
 fn min_sizing(breadth: Breadth) -> MinTrackSizingFunction {
     match breadth {
-        Breadth::Length(len) if len.pct != 0.0 && len.px == 0.0 => {
-            MinTrackSizingFunction::percent(len.pct / 100.0)
+        Breadth::Length(len) if len.expr != 0 || (len.pct != 0.0 && len.px != 0.0) => {
+            MinTrackSizingFunction::calc(crate::layout::calc_handle(len))
         }
+        Breadth::Length(len) if len.pct != 0.0 => MinTrackSizingFunction::percent(len.pct / 100.0),
         Breadth::Length(len) => MinTrackSizingFunction::length(snap(len.px)),
         Breadth::MinContent => MinTrackSizingFunction::min_content(),
         Breadth::MaxContent => MinTrackSizingFunction::max_content(),
@@ -867,9 +868,10 @@ fn min_sizing(breadth: Breadth) -> MinTrackSizingFunction {
 
 fn max_sizing(breadth: Breadth) -> MaxTrackSizingFunction {
     match breadth {
-        Breadth::Length(len) if len.pct != 0.0 && len.px == 0.0 => {
-            MaxTrackSizingFunction::percent(len.pct / 100.0)
+        Breadth::Length(len) if len.expr != 0 || (len.pct != 0.0 && len.px != 0.0) => {
+            MaxTrackSizingFunction::calc(crate::layout::calc_handle(len))
         }
+        Breadth::Length(len) if len.pct != 0.0 => MaxTrackSizingFunction::percent(len.pct / 100.0),
         Breadth::Length(len) => MaxTrackSizingFunction::length(snap(len.px)),
         Breadth::MinContent => MaxTrackSizingFunction::min_content(),
         Breadth::MaxContent => MaxTrackSizingFunction::max_content(),

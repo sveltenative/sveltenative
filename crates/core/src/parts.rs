@@ -347,7 +347,11 @@ fn stops(colors: &[(u32, Option<f32>)]) -> Image {
             .iter()
             .map(|&(color, at)| Stop {
                 color: Some(ColorValue::Rgba(hex(color))),
-                position: at.map(|pct| Len { px: 0.0, pct }),
+                position: at.map(|pct| Len {
+                    px: 0.0,
+                    pct,
+                    expr: 0,
+                }),
             })
             .collect(),
     }))
@@ -379,6 +383,7 @@ fn layers(style: &mut ComputedStyle, list: Vec<Layer>) {
     let full = Len {
         px: 0.0,
         pct: 100.0,
+        expr: 0,
     };
     paint.images = list.iter().map(|layer| layer.image.clone()).collect();
     paint.sizes = list
@@ -415,13 +420,22 @@ fn pct(value: f64) -> Len {
     Len {
         px: 0.0,
         pct: (value * 100.0) as f32,
+        expr: 0,
     }
 }
 
 fn centered_bar(style: &mut ComputedStyle) {
     style.position = Position::Relative;
-    style.inset[0] = Some(Len { px: 0.0, pct: 25.0 });
-    style.height = Some(Len { px: 0.0, pct: 50.0 });
+    style.inset[0] = Some(Len {
+        px: 0.0,
+        pct: 25.0,
+        expr: 0,
+    });
+    style.height = Some(Len {
+        px: 0.0,
+        pct: 50.0,
+        expr: 0,
+    });
     style.box_sizing = taffy::BoxSizing::BorderBox;
 }
 
@@ -470,6 +484,7 @@ fn range_track(facts: &Facts<'_>) -> ComputedStyle {
         } else {
             start + reach - fraction * extra
         },
+        expr: 0,
     };
     outline(&mut track, 1.0, theme.border);
     round(&mut track, RADIUS);
@@ -504,6 +519,7 @@ fn range_thumb(facts: &Facts<'_>) -> ComputedStyle {
         Some(Len {
             pct: offset * 100.0,
             px: 0.5 - offset * THUMB,
+            expr: 0,
         }),
     ];
     round(&mut thumb, RADIUS);
@@ -668,16 +684,23 @@ fn progress_pill(facts: &Facts<'_>, frame: u32) -> ComputedStyle {
     pill.inset[0] = Some(Len {
         px: 0.0,
         pct: -25.0,
+        expr: 0,
     });
     pill.width = Some(Len {
         px: 0.0,
         pct: 100.0 / 5.0,
+        expr: 0,
     });
-    pill.height = Some(Len { px: 0.0, pct: 50.0 });
+    pill.height = Some(Len {
+        px: 0.0,
+        pct: 50.0,
+        expr: 0,
+    });
     let start = if host.rtl { 1 } else { 3 };
     pill.margin[start] = Some(Len {
         px: 0.0,
         pct: pill_offset(frame) * 80.0,
+        expr: 0,
     });
     pill.margin[4 - start] = Some(Len::ZERO);
     round(&mut pill, RADIUS);
