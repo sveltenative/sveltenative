@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,21 +22,12 @@ function byName(left: string, right: string): number {
 }
 
 function files(directory: string, pattern: RegExp): Array<string> {
-  const out: Array<string> = [];
-  const entries = readdirSync(path.join(root, directory), {
-    recursive: true,
-    withFileTypes: true,
-  });
-  for (const entry of entries) {
-    const file = path.relative(root, path.join(entry.parentPath, entry.name));
-    if (
-      entry.isFile() &&
-      pattern.test(entry.name) &&
-      !file.includes("node_modules")
-    )
-      out.push(file);
-  }
-  return out;
+  return execFileSync("git", ["ls-files", directory], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter((file) => pattern.test(file));
 }
 
 function placed(): Map<string, string> {
