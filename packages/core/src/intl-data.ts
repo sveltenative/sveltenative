@@ -11,6 +11,7 @@ type Lookup<T> = { entries: Array<T>; locales: Record<string, number> };
 
 export type Tables = {
   regional: Array<string>;
+  zones: Array<string>;
   plurals: () => Lookup<unknown>;
   dayPeriods: () => Lookup<Array<DayPeriodRule>>;
 };
@@ -89,7 +90,7 @@ export const SYNTHESIZED = new Set([
 
 const STYLES = ["full", "long", "medium", "short"] as const;
 
-export const SAMPLE_START = Date.UTC(2026, 2, 14, 8, 25, 47);
+const SAMPLE_START = Date.UTC(2026, 2, 14, 8, 25, 47);
 
 export const SAMPLE_ENDS: Record<string, number> = {
   y: Date.UTC(2031, 4, 27, 16, 46, 47),
@@ -157,7 +158,7 @@ function skeletonOf(pattern: string): string {
   return skeleton;
 }
 
-export function spaced(pattern: string): string {
+function spaced(pattern: string): string {
   return pattern.replaceAll(/[\u{202F}\u{2009}]/gu, " ");
 }
 

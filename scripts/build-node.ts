@@ -6,6 +6,7 @@ import { platform } from "#core/platform";
 
 const DARWIN = "libsveltenative_node.dylib";
 const LINUX = "libsveltenative_node.so";
+const WINDOWS = "sveltenative_node.dll";
 const TARGETS: Record<
   string,
   { triple: string; library: string; libc?: "gnu" | "musl" }
@@ -32,6 +33,8 @@ const TARGETS: Record<
     library: LINUX,
     libc: "musl",
   },
+  "win32-x64-msvc": { triple: "x86_64-pc-windows-msvc", library: WINDOWS },
+  "win32-arm64-msvc": { triple: "aarch64-pc-windows-msvc", library: WINDOWS },
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -70,14 +73,32 @@ function run(
 if (requested.length === 0) {
   const target = TARGETS[platform];
   if (target == null) throw new Error(`no binding target for ${platform}`);
+  const host = /^host: (\S+)/m.exec(
+    execFileSync("rustc", ["-vV"], { encoding: "utf8" }),
+  )?.[1];
+  const isCross = host !== target.triple;
+  if (isCross) run("rustup", ["target", "add", target.triple]);
+  const profile = isRelease ? "release" : "debug";
   run(
     "cargo",
-    ["build", "-p", "sveltenative-node", ...(isRelease ? ["--release"] : [])],
+    [
+      "build",
+      "-p",
+      "sveltenative-node",
+      ...(isRelease ? ["--release"] : []),
+      ...(isCross ? ["--target", target.triple] : []),
+    ],
     target.libc,
   );
   install(
     platform,
-    path.join(root, "target", isRelease ? "release" : "debug", target.library),
+    path.join(
+      root,
+      "target",
+      ...(isCross ? [target.triple] : []),
+      profile,
+      target.library,
+    ),
   );
 }
 

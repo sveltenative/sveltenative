@@ -331,14 +331,24 @@ normal break-word break-all keep-all auto-phrase|
 horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr
 `;
 
-export const KEYWORD_SETS = KEYWORDS.replaceAll("\n", "")
-  .split("|")
-  .map((set) => new Set(set.trim().split(" ")));
+export function once<T>(create: () => T): () => T {
+  let value: { current: T } | null = null;
+  return () => (value ??= { current: create() }).current;
+}
 
-const CATALOG = new Map(
-  PROPERTIES.trim()
-    .split(/\s+/)
-    .map((entry) => catalogEntry(entry)),
+export const keywordSets = once(() =>
+  KEYWORDS.replaceAll("\n", "")
+    .split("|")
+    .map((set) => new Set(set.trim().split(" "))),
+);
+
+const catalog = once(
+  () =>
+    new Map(
+      PROPERTIES.trim()
+        .split(/\s+/)
+        .map((entry) => catalogEntry(entry)),
+    ),
 );
 
 function catalogEntry(entry: string): [string, Property | string] {
@@ -350,7 +360,7 @@ function catalogEntry(entry: string): [string, Property | string] {
   const [, name = "", flags = "", index] =
     /^([^:=]+)(?::([^=]*))?(?:=(\w+))?$/.exec(entry) ?? [];
   const keywords =
-    index == null ? null : KEYWORD_SETS[Number.parseInt(index, 36)];
+    index == null ? null : keywordSets()[Number.parseInt(index, 36)];
   return [
     name,
     {
@@ -368,9 +378,14 @@ export function resolve(name: string): Property | null {
     return name.length > 2
       ? { name, custom: true, shorthand: false, flags: "", keywords: new Set() }
       : null;
-  let found = CATALOG.get(name.toLowerCase());
-  while (typeof found === "string") found = CATALOG.get(found);
-  return found ?? null;
+  const properties = catalog();
+  let key = name.toLowerCase();
+  let found = properties.get(key);
+  while (typeof found === "string" && found !== key) {
+    key = found;
+    found = properties.get(found);
+  }
+  return typeof found === "object" ? found : null;
 }
 
 function camelCase(name: string): string {
@@ -379,14 +394,19 @@ function camelCase(name: string): string {
     .replaceAll(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
-export const PROPERTY_NAMES: ReadonlyArray<string> = [...CATALOG.keys()]
-  .map((name) => camelCase(name))
-  .toSorted((left, right) => (left < right ? -1 : Number(left > right)));
+export const propertyNames = once((): ReadonlyArray<string> =>
+  [...catalog().keys()]
+    .map((name) => camelCase(name))
+    .toSorted((left, right) => (left < right ? -1 : Number(left > right))),
+);
 
-const NAMED = new Set(PROPERTY_NAMES);
+const named = once(() => new Set(propertyNames()));
 
 export function isPropertyName(name: string): boolean {
-  return CATALOG.has(name) || (NAMED.has(name) && CATALOG.has(dashed(name)));
+  const properties = catalog();
+  return (
+    properties.has(name) || (named().has(name) && properties.has(dashed(name)))
+  );
 }
 
 export function dashed(name: string): string {

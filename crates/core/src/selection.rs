@@ -378,6 +378,42 @@ impl Core {
         if !inside.is_empty() {
             return settle(nearest(&inside)?);
         }
+        let next_line = candidates
+            .iter()
+            .map(|c| c.frame[1])
+            .filter(|&top| top > y)
+            .fold(f32::INFINITY, f32::min);
+        let mut empty: Option<(f32, NodeId)> = None;
+        for index in 0..self.main_len.min(self.render.len()) {
+            let render = &self.render[index];
+            let node = render.node;
+            if render.hidden
+                || render.paint.class() != 0
+                || node == crate::tree::HTML
+                || node == crate::tree::BODY
+                || !self.is_inside(node, hit)
+                || self.style(node).is_none_or(|style| {
+                    style.display.is_inline_level()
+                        || style.display == crate::style::Display::Contents
+                })
+                || candidates
+                    .iter()
+                    .any(|c| self.is_inside(self.render[c.index].node, node))
+            {
+                continue;
+            }
+            let Some(matrix) = self.matrix(index, true) else {
+                continue;
+            };
+            let [_, top, _, height] =
+                paint::extent(&matrix, render.frame.width, render.frame.height);
+            if y < top + height && top <= next_line && empty.is_none_or(|(best, _)| top <= best) {
+                empty = Some((top, node));
+            }
+        }
+        if let Some((_, block)) = empty {
+            return Some((block, 0, 0));
+        }
         let below = candidates
             .iter()
             .filter(|c| c.frame[1] > y)

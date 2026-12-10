@@ -74,7 +74,7 @@ function host(): Host {
   return state.host;
 }
 
-export function envelope(
+function envelope(
   kind: number,
   value: unknown,
   prefix: string,
@@ -114,10 +114,6 @@ function receive(
 export function listen(port: number, receiver: Receiver): void {
   receivers.set(port, receiver);
   host().portStart?.(port);
-}
-
-export function stopListening(port: number): void {
-  receivers.delete(port);
 }
 
 function forget(port: MessagePort, id: number): void {
@@ -247,7 +243,7 @@ setPortHooks({
 
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
-export class MessageChannel {
+class MessageChannel {
   constructor() {
     const [first = 0, second = 0] = host().portChannel?.() ?? [];
     channels.slots.set(this, {
@@ -477,7 +473,7 @@ export function workerStorage(worker: Worker, message: Array<unknown>): void {
   if (port != null) post(port, STORAGE, message, "");
 }
 
-export function workerNetwork(worker: Worker, event: Array<unknown>): void {
+function workerNetwork(worker: Worker, event: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port == null) return;
   const transfer = event.filter((item) => item instanceof ArrayBuffer);

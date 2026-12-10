@@ -3,7 +3,8 @@ import { DOMMatrix } from "#web/geometry";
 import type { Property } from "./css-properties.ts";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
-import { KEYWORD_SETS, resolve } from "./css-properties.ts";
+import { keywordSets, once, resolve } from "./css-properties.ts";
+import { setTyped, sourceValue } from "./style.ts";
 import {
   baseOf,
   categoryOf,
@@ -56,12 +57,17 @@ const LETTERS: Record<string, string> = {
 
 const MATH_FUNCTIONS = new Set(["calc", "-webkit-calc", "min", "max", "clamp"]);
 
-const KNOWN_KEYWORDS = new Set([
-  ...WIDE,
-  ...KEYWORD_SETS.flatMap((set) => [...set]).filter((word) => word !== "*"),
-]);
+const known = once(
+  () =>
+    new Set([
+      ...WIDE,
+      ...keywordSets()
+        .flatMap((set) => [...set])
+        .filter((word) => word !== "*"),
+    ]),
+);
 
-knownKeywords.has = (keyword) => KNOWN_KEYWORDS.has(keyword);
+knownKeywords.has = (keyword) => known().has(keyword);
 
 function hasFlag(property: Property, flag: string): boolean {
   return property.flags.includes(flag);
@@ -630,7 +636,7 @@ function entriesOf(
   for (const name of style) {
     const property = resolve(name);
     if (property != null && !out.has(property.name))
-      out.set(property.name, reify(property, style.getPropertyValue(name)));
+      out.set(property.name, reify(property, sourceValue(style, name)));
   }
   return [...out];
 }
@@ -643,7 +649,7 @@ function current(
   style: CSSStyleDeclaration,
   property: Property,
 ): Array<CSSStyleValue> {
-  const text = style.getPropertyValue(property.name);
+  const text = sourceValue(style, property.name);
   return text === "" ? [] : reify(property, text);
 }
 
@@ -694,7 +700,7 @@ function iterator(items: Array<unknown>): object {
   return result;
 }
 
-export class StylePropertyMapReadOnly {
+class StylePropertyMapReadOnly {
   constructor(...args: Array<unknown>) {
     const [token, element, style] = args;
     if (token !== TOKEN || !(element instanceof Object))
@@ -776,7 +782,7 @@ function appendable(
     throw failure(context, "Cannot append to something that is not a list");
 }
 
-export class StylePropertyMap extends StylePropertyMapReadOnly {
+class StylePropertyMap extends StylePropertyMapReadOnly {
   set(...args: Array<unknown>): void {
     const style = styleOf(this);
     const context = writing("set");
@@ -784,7 +790,7 @@ export class StylePropertyMap extends StylePropertyMapReadOnly {
     const property = named(context, args[0]);
     const text = textFor(property, args.slice(1));
     if (text == null) throw failure(context, "Invalid type for property");
-    style.setProperty(property.name, text);
+    setTyped(style, property.name, text);
   }
 
   append(...args: Array<unknown>): void {
@@ -802,7 +808,7 @@ export class StylePropertyMap extends StylePropertyMapReadOnly {
         ? null
         : textsFor(property, [...existing, ...items]);
     if (text == null) throw failure(context, "Invalid type for property");
-    style.setProperty(property.name, text);
+    setTyped(style, property.name, text);
   }
 
   delete(...args: Array<unknown>): void {

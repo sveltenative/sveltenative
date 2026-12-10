@@ -1,7 +1,6 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { fixtures } from "#fixtures";
-import { startOracle } from "./harness.ts";
+import { isolatedFixture, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -146,8 +145,7 @@ async function chromium(offset: number): Promise<unknown> {
 }
 
 async function headless(offset: number): Promise<unknown> {
-  const component = fixtures.get(FIXTURE);
-  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const component = await isolatedFixture(FIXTURE);
   const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const elements = [...app.elements()];

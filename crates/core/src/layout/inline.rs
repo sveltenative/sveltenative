@@ -451,6 +451,7 @@ impl Layout<'_> {
                 Len {
                     px: style.padding[index].px + style.border(index),
                     pct: style.padding[index].pct,
+                    expr: 0,
                 },
             )
         };
@@ -463,6 +464,7 @@ impl Layout<'_> {
                 (None, Some(right)) => Len {
                     px: -right.px,
                     pct: -right.pct,
+                    expr: 0,
                 },
                 (None, None) => Len::ZERO,
             };
@@ -476,6 +478,7 @@ impl Layout<'_> {
                 Len {
                     px: parent.shift.px + shift.px,
                     pct: parent.shift.pct + shift.pct,
+                    expr: 0,
                 },
             ),
             None => (1.0, shift),

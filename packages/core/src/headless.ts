@@ -55,6 +55,7 @@ import renderer, {
   isTextControl,
   nativeHost,
   nodesOf,
+  nodeTree,
   shouldInsertKey,
   slots,
   SNElement,
@@ -443,7 +444,7 @@ class Headless {
     for (
       let current: SNElement | null = element;
       current != null;
-      current = current.parentElement
+      current = nodeTree.element(current)
     )
       for (const view of this.internal.natives.views.values())
         if (

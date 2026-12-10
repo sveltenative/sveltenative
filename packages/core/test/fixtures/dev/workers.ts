@@ -1,4 +1,4 @@
-export async function ask(message: string): Promise<unknown> {
+async function ask(message: string): Promise<unknown> {
   const worker = new Worker(new URL("worker.ts", import.meta.url), {
     type: "module",
   });

@@ -1,6 +1,7 @@
 import process from "node:process";
 
-function libc(): string {
+function abi(): string {
+  if (process.platform === "win32") return "-msvc";
   if (process.platform !== "linux") return "";
   Object.assign(process.report, { excludeNetwork: true });
   const { header } = process.report.getReport() as {
@@ -9,4 +10,4 @@ function libc(): string {
   return header.glibcVersionRuntime == null ? "-musl" : "-gnu";
 }
 
-export const platform = `${process.platform}-${process.arch}${libc()}`;
+export const platform = `${process.platform}-${process.arch}${abi()}`;

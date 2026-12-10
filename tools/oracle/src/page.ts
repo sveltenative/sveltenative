@@ -1,6 +1,6 @@
 import { mount } from "svelte";
 import type { Geometry, Measured } from "./properties.ts";
-import { fixtures } from "./fixtures.ts";
+import { loadFixture } from "./fixtures.ts";
 import { deepElementFromPoint, probes, shadowIncluding } from "./walk.ts";
 
 type Box = [number, number, number, number];
@@ -95,9 +95,9 @@ function measure(
 Object.assign(globalThis, { measure, ...probes });
 
 const name = new URLSearchParams(location.search).get("fixture") ?? "";
-const component = fixtures.get(name);
-if (component == null) throw new Error(`unknown fixture ${name}`);
+const component = await loadFixture(name);
 await document.fonts.load("16px Ahem");
+document.body.replaceChildren();
 mount(component, { target: document.body });
 await Promise.allSettled(
   [...document.images].map(async (image) => image.decode()),

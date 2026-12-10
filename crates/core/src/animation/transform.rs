@@ -25,10 +25,14 @@ fn lerp(a: f32, b: f32, p: f64) -> f32 {
 }
 
 pub fn lerp_len(a: Len, b: Len, p: f64) -> Len {
-    Len {
-        px: lerp(a.px, b.px, p),
-        pct: lerp(a.pct, b.pct, p),
+    if a.expr == 0 && b.expr == 0 {
+        return Len {
+            px: lerp(a.px, b.px, p),
+            pct: lerp(a.pct, b.pct, p),
+            expr: 0,
+        };
     }
+    a.mix((1.0 - p) as f32, b, p as f32)
 }
 
 fn normalized(axis: [f32; 3]) -> Option<[f64; 3]> {
@@ -456,7 +460,11 @@ mod tests {
         let padded = interpolate(
             &[],
             &[Transform::Translate(
-                Len { px: 0.0, pct: 50.0 },
+                Len {
+                    px: 0.0,
+                    pct: 50.0,
+                    expr: 0,
+                },
                 Len::px(10.0),
                 0.0,
             )],
@@ -465,7 +473,11 @@ mod tests {
         assert_eq!(
             padded,
             vec![Transform::Translate(
-                Len { px: 0.0, pct: 25.0 },
+                Len {
+                    px: 0.0,
+                    pct: 25.0,
+                    expr: 0
+                },
                 Len::px(5.0),
                 0.0
             )]

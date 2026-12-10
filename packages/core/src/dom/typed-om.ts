@@ -72,7 +72,7 @@ function finite(value: unknown, context: string): number {
   return number;
 }
 
-export function formatNumber(value: number): string {
+function formatNumber(value: number): string {
   if (value === 0) return "0";
   const [mantissa = "", power = "0"] = value.toExponential(5).split("e", 2);
   const exponent = Number(power);
@@ -81,7 +81,7 @@ export function formatNumber(value: number): string {
   return String(Number(value.toFixed(Math.max(0, 5 - exponent))));
 }
 
-export function unitText(value: number, unit: string): string {
+function unitText(value: number, unit: string): string {
   const suffix = unit === "number" ? "" : unit === "percent" ? "%" : unit;
   return `${formatNumber(value)}${suffix}`;
 }
@@ -333,7 +333,7 @@ type MathNode = { op: MathOp; items: Array<CSSNumericValue> };
 
 const mathNodes = new WeakMap<object, MathNode>();
 
-export function mathOf(value: unknown): MathNode | null {
+function mathOf(value: unknown): MathNode | null {
   return typeof value === "object" && value != null
     ? (mathNodes.get(value) ?? null)
     : null;
@@ -438,7 +438,7 @@ function math(
   return value;
 }
 
-export function makeMath(
+function makeMath(
   op: MathOp,
   items: Array<CSSNumericValue>,
 ): CSSMathValue | null {
@@ -916,7 +916,7 @@ export class CSSMathSum extends CSSMathValue {
   }
 }
 
-export class CSSMathProduct extends CSSMathValue {
+class CSSMathProduct extends CSSMathValue {
   constructor(...args: Array<unknown>) {
     super(TOKEN);
     construct(this, "CSSMathProduct", "product", args, 0);
@@ -927,7 +927,7 @@ export class CSSMathProduct extends CSSMathValue {
   }
 }
 
-export class CSSMathMin extends CSSMathValue {
+class CSSMathMin extends CSSMathValue {
   constructor(...args: Array<unknown>) {
     super(TOKEN);
     construct(this, "CSSMathMin", "min", args, 0);
@@ -938,7 +938,7 @@ export class CSSMathMin extends CSSMathValue {
   }
 }
 
-export class CSSMathMax extends CSSMathValue {
+class CSSMathMax extends CSSMathValue {
   constructor(...args: Array<unknown>) {
     super(TOKEN);
     construct(this, "CSSMathMax", "max", args, 0);
@@ -960,7 +960,7 @@ export class CSSMathNegate extends CSSMathValue {
   }
 }
 
-export class CSSMathInvert extends CSSMathValue {
+class CSSMathInvert extends CSSMathValue {
   constructor(...args: Array<unknown>) {
     super(TOKEN);
     construct(this, "CSSMathInvert", "invert", args, 1);
@@ -971,7 +971,7 @@ export class CSSMathInvert extends CSSMathValue {
   }
 }
 
-export class CSSMathClamp extends CSSMathValue {
+class CSSMathClamp extends CSSMathValue {
   constructor(...args: Array<unknown>) {
     super(TOKEN);
     construct(this, "CSSMathClamp", "clamp", args, 3);
@@ -1036,7 +1036,7 @@ function serializeMath(
   return isParenless ? body : `(${body})`;
 }
 
-export function escapeIdent(ident: string): string {
+function escapeIdent(ident: string): string {
   let out = "";
   for (const [index, char] of [...ident].entries()) {
     const code = char.codePointAt(0) ?? 0;
@@ -2382,7 +2382,7 @@ type Term =
   | { node: CSSNumericValue; isNegative: boolean };
 type Factor = { terms: Array<Term>; isInverted: boolean };
 
-export function canonicalLiteral(value: number, unit: string): Literal | null {
+function canonicalLiteral(value: number, unit: string): Literal | null {
   const category = categoryOf(unit);
   if (category == null) return null;
   const canonical = CANONICAL_UNIT[category];
@@ -2618,7 +2618,7 @@ export function parseMath(token: Token): CSSNumericValue | null {
   return terms == null ? null : typedTerms(terms);
 }
 
-export function parseNumeric(text: string): CSSNumericValue | null {
+function parseNumeric(text: string): CSSNumericValue | null {
   const tokens = tokenize(text);
   const [token, extra] = significant(tokens ?? []);
   if (token == null || extra != null) return null;

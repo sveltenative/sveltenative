@@ -32,6 +32,10 @@ internal class Storage private constructor(context: Context, scope: String) {
   private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "sveltenative-storage") }
   private var pending = ArrayList<Write>()
 
+  init {
+    writer.execute { helper.readableDatabase }
+  }
+
   fun load(): String =
     writer
       .submit<String> {

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "cross-spawn";
 import path from "node:path";
 import process from "node:process";
 
@@ -13,14 +13,18 @@ const steps: Array<{
   { name: "lint", command: ["pnpm", "run", "lint"] },
   { name: "knip", command: ["pnpm", "exec", "knip"] },
   { name: "size", command: ["pnpm", "run", "size"] },
+  { name: "build:node", command: ["pnpm", "run", "build:node"] },
   {
     name: `oracle at ${ORACLE_SCALE}x`,
     command: [
       "node",
       "scripts/heavy.ts",
-      "sh",
-      "-c",
-      "pnpm run build:node && pnpm exec vitest run tools/oracle",
+      "--mem=12000",
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tools/oracle",
     ],
     env: { SN_ORACLE_SCALE: ORACLE_SCALE },
   },

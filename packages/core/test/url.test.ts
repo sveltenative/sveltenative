@@ -1,0 +1,43 @@
+import { chromium } from "playwright-core";
+import { afterAll, describe, expect, it } from "vitest";
+import { URL, URLSearchParams } from "#web/url/url";
+import { urlCases } from "./fixtures/url-cases.ts";
+import { urlProbes } from "./fixtures/url-probes.ts";
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+
+afterAll(async () => {
+  await browser.close();
+});
+
+function parseAll(
+  Url: new (input: string, base?: string) => { href: string },
+  cases: Array<[string, string?]>,
+): Array<string> {
+  return cases.map(([input, base]) => {
+    try {
+      return new Url(input, base).href;
+    } catch {
+      return "FAIL";
+    }
+  });
+}
+
+describe("the URL classes match Chromium", () => {
+  it("parses", async () => {
+    const expected: unknown = await page.evaluate(
+      `(${parseAll.toString()})(URL, ${JSON.stringify(urlCases)})`,
+    );
+    expect(parseAll(URL, urlCases)).toEqual(expected);
+  });
+
+  for (const [name, probe] of Object.entries(urlProbes)) {
+    it(name, async () => {
+      const expected: unknown = await page.evaluate(
+        `({ ${probe.toString()} })[${JSON.stringify(name)}]({ URL, URLSearchParams })`,
+      );
+      expect(probe({ URL, URLSearchParams })).toEqual(expected);
+    });
+  }
+});

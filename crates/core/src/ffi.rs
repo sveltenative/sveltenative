@@ -2345,10 +2345,12 @@ pub unsafe extern "C" fn sn_layer_tile(
             crate::values::Len {
                 px: x_px,
                 pct: x_pct,
+                expr: 0,
             },
             crate::values::Len {
                 px: y_px,
                 pct: y_pct,
+                expr: 0,
             },
         ],
         layer.size.map(|value| (value >= 0.0).then_some(value)),
@@ -3073,6 +3075,31 @@ pub extern "C" fn sn_canvas_set_text(callback: SnTextPath, context: *mut c_void)
         context: context as usize,
         callback,
     }));
+}
+
+/// # Safety
+/// `codec`'s callbacks must be safe to call from any thread for the life of the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_set_codec(codec: crate::canvas::codec::SnImageCodec) {
+    crate::canvas::codec::install(codec);
+}
+
+/// # Safety
+/// `sink` must be the sink passed to an image codec callback, and `data` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_image_sink_fill(
+    sink: *mut crate::canvas::codec::SnImageSink,
+    width: u32,
+    height: u32,
+    data: *const u8,
+    len: usize,
+) {
+    let (Some(sink), false) = (unsafe { sink.as_mut() }, data.is_null()) else {
+        return;
+    };
+    crate::canvas::codec::fill(sink, width, height, unsafe {
+        std::slice::from_raw_parts(data, len)
+    });
 }
 
 /// # Safety

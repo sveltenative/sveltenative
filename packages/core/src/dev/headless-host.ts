@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
@@ -26,7 +27,7 @@ const native = binding as {
 const FRAME = 1000 / 60;
 const EVENTS = 2;
 
-function sqliteStorage(path: string): HostStorage {
+function sqliteStorage(path: string): HostStorage & { close: () => void } {
   const database = new DatabaseSync(path);
   database.exec(
     "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -49,6 +50,9 @@ function sqliteStorage(path: string): HostStorage {
     clear: () => {
       database.exec("DELETE FROM items");
     },
+    close: () => {
+      if (database.isOpen) database.close();
+    },
   };
 }
 
@@ -61,8 +65,8 @@ export class HeadlessHost {
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
-  private readonly storage: HostStorage;
-  private readonly cache: HostStorage;
+  private readonly storage: ReturnType<typeof sqliteStorage>;
+  private readonly cache: ReturnType<typeof sqliteStorage>;
   private readonly data: HeadlessData;
   private readonly session = new Map<string, Map<string, string>>();
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
@@ -130,8 +134,21 @@ export class HeadlessHost {
     return { source, socket };
   }
 
+  private stop(): void {
+    this.generation++;
+    if (this.ticker != null) clearInterval(this.ticker);
+    this.ticker = null;
+    this.socket?.close();
+    this.socket = null;
+    this.workers?.close();
+    this.workers = null;
+    if (this.onRejection != null)
+      process.off("unhandledRejection", this.onRejection);
+    this.onRejection = null;
+  }
+
   private async restart(): Promise<void> {
-    this.close();
+    this.stop();
     const generation = this.generation;
     try {
       await this.start();
@@ -336,6 +353,19 @@ export class HeadlessHost {
       share: (id) => {
         setTimeout(() => host.shared?.(id, true), 0);
       },
+      load: (url) => {
+        const { context } = this;
+        if (context == null || this.script == null) return false;
+        const file = path.join(
+          path.dirname(this.script),
+          path.normalize(new URL(url).pathname),
+        );
+        if (!existsSync(file)) return false;
+        vm.runInContext(readFileSync(file, "utf8"), context, {
+          filename: file,
+        });
+        return true;
+      },
       reload: (url) => {
         if (!isCurrent()) return;
         this.page = url ?? this.page;
@@ -390,15 +420,9 @@ export class HeadlessHost {
   }
 
   close(): void {
-    this.generation++;
-    if (this.ticker != null) clearInterval(this.ticker);
-    this.ticker = null;
-    this.socket?.close();
-    this.socket = null;
-    this.workers?.close();
-    this.workers = null;
-    if (this.onRejection != null)
-      process.off("unhandledRejection", this.onRejection);
-    this.onRejection = null;
+    this.stop();
+    this.storage.close();
+    this.cache.close();
+    this.data.close();
   }
 }
