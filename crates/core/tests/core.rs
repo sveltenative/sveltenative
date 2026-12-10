@@ -818,3 +818,29 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     assert_eq!(shape.transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
     assert!(core.svg_image(text, [48.0, 48.0]).is_none());
 }
+
+#[test]
+fn svg_clip_paths_and_geometry_apply_from_css() {
+    let mut b = Builder::new();
+    b.sheet(".clipped { clip-path: url(#half); clip-rule: evenodd; } .dot { r: 5px; cx: 10px; cy: 10px; }");
+    let svg = b.element(BODY, "svg", &[("width", "20"), ("height", "20")]);
+    let clip = b.element(svg, "clipPath", &[("id", "half")]);
+    b.element(clip, "rect", &[("width", "10"), ("height", "20")]);
+    let group = b.element(svg, "g", &[("class", "clipped")]);
+    let dot = b.element(group, "circle", &[("class", "dot"), ("r", "1")]);
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    assert!(matches!(
+        list.commands[0],
+        sveltenative_core::vector::Command::Push { clips: (_, 1), .. }
+    ));
+    let bounds = list.commands.iter().find_map(|command| match command {
+        sveltenative_core::vector::Command::Fill { node, shape, .. } if *node == dot => {
+            list.bounds(shape)
+        }
+        _ => None,
+    });
+    assert_eq!(bounds, Some([5.0, 5.0, 10.0, 10.0]));
+    assert_eq!(core.css_value(dot, "clip-rule").as_deref(), Some("evenodd"));
+}

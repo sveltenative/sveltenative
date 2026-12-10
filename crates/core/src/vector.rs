@@ -15,7 +15,7 @@ pub const QUAD: u8 = 2;
 pub const CUBIC: u8 = 3;
 pub const CLOSE: u8 = 4;
 
-const PASSTHROUGH: [&str; 45] = [
+const PASSTHROUGH: [&str; 42] = [
     "d",
     "x",
     "y",
@@ -41,10 +41,7 @@ const PASSTHROUGH: [&str; 45] = [
     "fr",
     "href",
     "xlink:href",
-    "clip-path",
-    "clip-rule",
     "clipPathUnits",
-    "mask",
     "maskUnits",
     "maskContentUnits",
     "patternUnits",
@@ -83,6 +80,7 @@ pub struct Markup {
     pub non_scaling: HashSet<NodeId>,
     pub wide: HashMap<(NodeId, bool), Rgba>,
     pub boxes: HashMap<NodeId, [f32; 4]>,
+    pub viewports: HashMap<NodeId, [f32; 2]>,
 }
 
 fn escape(out: &mut String, value: &str) {
@@ -180,12 +178,49 @@ impl Writer<'_> {
         }
         for (key, value) in &element.attrs {
             let is_root_size = size.is_some() && matches!(key.as_str(), "width" | "height");
-            if is_root_size || !PASSTHROUGH.contains(&key.as_str()) {
+            if is_root_size
+                || !PASSTHROUGH.contains(&key.as_str())
+                || crate::svg::maps(&element.tag, key)
+            {
                 continue;
             }
             attribute(out, key.strip_prefix("xlink:").unwrap_or(key), value);
         }
         let svg = &style.svg;
+        let tag = element.tag.as_str();
+        for (key, value) in [
+            ("cx", Some(svg.cx)),
+            ("cy", Some(svg.cy)),
+            ("r", Some(svg.r)),
+            ("rx", svg.rx),
+            ("ry", svg.ry),
+            ("x", Some(svg.x)),
+            ("y", Some(svg.y)),
+            ("width", style.width),
+            ("height", style.height),
+        ] {
+            if let Some(len) = value
+                && crate::svg::maps(tag, key)
+                && (size.is_none() || !matches!(key, "x" | "y"))
+            {
+                attribute(out, key, &length(len));
+            }
+        }
+        if tag == "path"
+            && let Some(data) = &svg.d
+        {
+            attribute(out, "d", data);
+        }
+        for (key, url) in [("clip-path", &svg.clip_path), ("mask", &svg.mask)] {
+            if let Some(url) = url {
+                attribute(out, key, &format!("url({url})"));
+            }
+        }
+        attribute(
+            out,
+            "clip-rule",
+            crate::svg::FILL_RULES[usize::from(svg.clip_rule)],
+        );
         let current = style.color;
         if style.display == Display::None {
             attribute(out, "display", "none");
@@ -246,6 +281,9 @@ impl Writer<'_> {
                 .and_then(|objects| objects.get(&name))
                 .map(|boxes| boxes[usize::from(kind % 2 == 0)]),
         };
+        if size.is_none() {
+            self.markup.viewports.insert(id, self.reference);
+        }
         if size.is_none()
             && let Some(reference) = reference
         {

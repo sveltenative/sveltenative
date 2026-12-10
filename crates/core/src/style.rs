@@ -2751,12 +2751,17 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     }
     let mut hints = css::parse_style_attribute(&css);
     for (name, value) in &element.attrs {
+        let value = value.trim();
         let value = if name == "transform" {
             svg::transform_attribute(value)
+        } else if !svg::maps(&element.tag, name) {
+            None
+        } else if name == "d" {
+            Some(format!("path(\"{value}\")"))
+        } else if matches!(name.as_str(), "width" | "height") && value.parse::<f32>().is_ok() {
+            Some(format!("{value}px"))
         } else {
-            svg::PRESENTATION
-                .contains(&name.as_str())
-                .then(|| value.trim().to_owned())
+            Some(value.to_owned())
         };
         let Some(value) = value.filter(|value| !value.contains([';', '{', '}', '!'])) else {
             continue;

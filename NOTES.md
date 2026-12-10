@@ -336,8 +336,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - Inline SVG does not draw masks, filters, patterns, `<text>`, or `<style>`.
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
-- The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
-- `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - The core ignores `@starting-style`, so an element's first style never starts a transition.
 - Custom properties always animate discretely, even when `@property` registers a syntax.
 - Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.

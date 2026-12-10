@@ -1507,6 +1507,25 @@ impl Core {
                 _ => paint::origin_css(&style.paint, size),
             });
         }
+        if let Some(vertical) = match name {
+            "width" | "inline-size" => Some(false),
+            "height" | "block-size" => Some(true),
+            _ => None,
+        } && let Some(tag) = self.tag(id)
+            && svg::maps(tag, "width")
+            && let Some(root) = self.tree.svg_root(id).filter(|&root| root != id)
+            && let Some(len) = if vertical { style.height } else { style.width }
+            && len.pct != 0.0
+            && let Some(viewport) = self
+                .drawings
+                .get(&root)
+                .and_then(|drawing| drawing.markup.viewports.get(&id))
+        {
+            return Some(format!(
+                "{}px",
+                values::serialize_number(len.resolve(viewport[usize::from(vertical)]))
+            ));
+        }
         if name == "transform-origin"
             && let Some(root) = self.tree.svg_root(id).filter(|&root| root != id)
             && let Some(&[_, _, width, height]) = self

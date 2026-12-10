@@ -55,6 +55,16 @@ export const PROPERTIES = [
   "scale",
   "rotate",
   "transform-box",
+  "cx",
+  "cy",
+  "r",
+  "rx",
+  "ry",
+  "x",
+  "y",
+  "d",
+  "clip-path",
+  "clip-rule",
   "transform-origin",
   "perspective",
   "perspective-origin",
@@ -193,7 +203,6 @@ export const PROPERTIES = [
 export const SKIPPED: Record<string, ReadonlyArray<string>> = {
   img: ["overflow-x", "overflow-y", "overflow", "aspect-ratio"],
   input: RADII,
-  rect: ["width", "height", "inline-size", "block-size"],
 };
 
 export const SHAPES = [
