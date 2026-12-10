@@ -1,5 +1,5 @@
 import "./setup.ts";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
+import type { HeadlessElement } from "@sveltenative/core/headless";
 import { render } from "@sveltenative/core/headless";
 import { nativeViews } from "@sveltenative/core/native";
 import { afterEach, expect, it } from "vitest";
@@ -18,7 +18,7 @@ function open(): App {
   return app;
 }
 
-function byClass(target: App, name: string): SNElement {
+function byClass(target: App, name: string): HeadlessElement {
   return target.find((element) =>
     (element.attributes.get("class") ?? "").split(" ").includes(name),
   );
@@ -98,6 +98,17 @@ it("closes on back as Escape and ignores outside taps on an alert dialog", () =>
   expect(state(target)[1]).toBe("true");
   expect(target.dismiss("escape")).toBe(true);
   expect(state(target)[1]).toBe("false");
+});
+
+it("tears down the page while an alert dialog holds it inert", async () => {
+  const target = render(Overlays);
+  target.click(byClass(target, "alert-trigger"));
+  const main = byClass(target, "main");
+  expect(main.attributes.has("inert")).toBe(true);
+  target.stats();
+  await target.destroy();
+  expect(main.attributes.has("inert")).toBe(false);
+  expect(target.stats().sent).toBeGreaterThan(0);
 });
 
 it("maps drawer snap points to detents and follows the selected detent", () => {

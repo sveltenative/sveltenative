@@ -16,6 +16,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Dev loop: an app with native code gets its own dev app (`dev.sveltenative.devapp.<name>`), whose stamp hashes the host sources together with every linked native file. Outside the repo, `sveltenative dev` rebuilds it when the stamp changes. In the repo, the CLI prints `pnpm dev-app:ios <app>`, and `compile-hosts` takes an app directory too.
 - Prior art checked: Expo Modules API (its DSL, `requireNativeView`, observe hooks, `registerWebModule`, and autolinking), React Native Fabric native components and TurboModules (codegen from TS specs, sync JSI calls), Capacitor plugins (`WebPlugin`, `notifyListeners`), Flutter platform views and method and event channels (Pigeon, `onListen`, and `onCancel`), and NativeScript (direct native API access and `platforms/` folders).
 
+### 2026-12-09: stale node IDs at the C ABI
+
+- The C ABI never aborts on a node ID that the core no longer knows. Stale IDs are normal: JS keeps references to destroyed elements, as the DOM allows, and the hosts hold IDs in views and overlays across asynchronous callbacks. When an op sets the text, an attribute, the element state, or the natural size of an unknown node, the core skips that op (and logs it to stderr in a debug build) and applies the rest of the batch. Every query that takes an ID returns its empty answer for an unknown node. `sn_core_changes` drops the changes recorded for nodes that were destroyed before the call. Destroying a node also clears its computed style. Ops that change the tree's structure still fail the batch, since the renderer never sends them for a destroyed node. The FFI functions don't use `catch_unwind`, since a panic still means a bug in the core.
+- Prior art checked: Taffy defines `TaffyError::InvalidInputNode`, but its getters index the slot map and panic on a stale key, which works there because the caller owns every ID. Both of our hosts look up IDs in maps and ignore a miss. In React Native's Fabric on Android, `SurfaceMountingManager` logs a missing view tag as a soft exception and skips the instruction. Recent releases moved the remaining throwing paths to that pattern after they crashed apps.
+
 ### 2026-12-09: public entry points
 
 - `@sveltenative/core` has four public entry points: `.` (`start`), `/vite` (`sveltenative()`, plus the `AppOptions`, `IntlOptions`, and `KitConfig` types of its options), `/headless`, and `/native`. The docs cover only these four.
@@ -221,8 +226,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
-- On iOS, saving a component while an `AlertDialog` from `@sveltenative/ui` is open crashes the dev app. `sn_core_changes` panics with "unknown node" in `Tree::node` (`crates/core/src/tree.rs`), which aborts the process because the FFI function can't unwind.
-- On iOS, a checkbox or radio button inside a line of text (for example `<label><input type="checkbox" /> Label</label>` in a block or grid) isn't drawn, but layout still reserves its 13-point box, which stays empty. It draws when it's a block or flex item.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
