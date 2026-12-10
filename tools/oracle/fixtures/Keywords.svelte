@@ -16,8 +16,34 @@
 <div class="limits"></div>
 <p class="channel">Channel</p>
 <div class="stops"></div>
+<div class="touch-none"><span>e</span></div>
+<div class="touch-pan">
+  <div class="touch-pair"></div>
+</div>
+<div class="touch-manipulation"></div>
+<div class="touch-full"></div>
 
 <style>
+  .touch-none {
+    touch-action: none;
+  }
+
+  .touch-pan {
+    touch-action: pan-x;
+  }
+
+  .touch-pair {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .touch-manipulation {
+    touch-action: manipulation;
+  }
+
+  .touch-full {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
   .row {
     display: flex;
     width: 200px;

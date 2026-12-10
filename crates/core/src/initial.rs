@@ -257,7 +257,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("timeline-trigger-active-range-start", "auto"),
     ("timeline-trigger-name", "none"),
     ("timeline-trigger-source", "auto"),
-    ("touch-action", "auto"),
     ("transform-box", "view-box"),
     ("transform-style", "flat"),
     ("trigger-scope", "none"),

@@ -1,0 +1,257 @@
+package dev.sveltenative
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathIterator
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Looper
+import android.text.TextPaint
+import android.view.Choreographer
+import android.view.View
+import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlin.math.min
+
+internal class Canvases : Module() {
+  override fun definition() =
+    ModuleDefinition {
+      Name("#canvases")
+
+      View("#canvas", ::CanvasView) {
+        Prop("canvas") { view: CanvasView, id: Double -> view.show(id.toInt()) }
+        Prop("live") { view: CanvasView, isLive: Boolean -> view.isLive = isLive }
+        Prop("fit") { view: CanvasView, fit: String -> view.fit = fit }
+        Prop("position") { view: CanvasView, position: List<Double> -> view.position = position }
+        Prop("rendering") { view: CanvasView, rendering: String -> view.rendering = rendering }
+        Function("draw") { view: CanvasView -> view.draw() }
+        OnDestroy { view: CanvasView -> view.stop() }
+      }
+    }
+}
+
+internal class CanvasView(context: ViewContext) : View(context.context), Choreographer.FrameCallback {
+  private var canvas = 0
+  private var version = 0L
+  private var bitmap: Bitmap? = null
+  private var buffer: ByteBuffer? = null
+  private val info = LongArray(3)
+  private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+  private val target = RectF()
+  private var isTicking = false
+
+  var isLive = false
+    set(value) {
+      field = value
+      updateTicks()
+    }
+
+  var fit = "fill"
+    set(value) {
+      field = value
+      invalidate()
+    }
+
+  var position = listOf(0.5, 0.5)
+    set(value) {
+      field = value
+      invalidate()
+    }
+
+  var rendering = "auto"
+    set(value) {
+      field = value
+      paint.isFilterBitmap = value != "pixelated" && value != "crisp-edges"
+      invalidate()
+    }
+
+  fun show(id: Int) {
+    canvas = id
+    version = 0
+    draw()
+  }
+
+  fun stop() {
+    if (isTicking) Choreographer.getInstance().removeFrameCallback(this)
+    isTicking = false
+    bitmap?.recycle()
+    bitmap = null
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    updateTicks()
+    draw()
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    if (isTicking) Choreographer.getInstance().removeFrameCallback(this)
+    isTicking = false
+  }
+
+  private fun updateTicks() {
+    val shouldTick = isLive && isAttachedToWindow
+    if (shouldTick == isTicking) return
+    isTicking = shouldTick
+    if (shouldTick) Choreographer.getInstance().postFrameCallback(this) else Choreographer.getInstance().removeFrameCallback(this)
+  }
+
+  override fun doFrame(frameTimeNanos: Long) {
+    if (!isTicking) return
+    draw()
+    Choreographer.getInstance().postFrameCallback(this)
+  }
+
+  fun draw() {
+    if (canvas == 0 || !CanvasBridge.info(canvas, info) || info[2] == version) return
+    val width = info[0].toInt()
+    val height = info[1].toInt()
+    if (width <= 0 || height <= 0) {
+      bitmap = null
+      version = info[2]
+      invalidate()
+      return
+    }
+    val length = width * height * 4
+    val pixels = buffer?.takeIf { it.capacity() == length } ?: ByteBuffer.allocateDirect(length).also { buffer = it }
+    val read = CanvasBridge.read(canvas, pixels)
+    if (read == 0L) return
+    version = read
+    val image = bitmap?.takeIf { it.width == width && it.height == height }
+      ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+        bitmap?.recycle()
+        bitmap = it
+      }
+    pixels.rewind()
+    image.copyPixelsFromBuffer(pixels)
+    invalidate()
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    val image = bitmap ?: return
+    fitted(image.width.toFloat(), image.height.toFloat())
+    canvas.save()
+    canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+    canvas.drawBitmap(image, null, target, paint)
+    canvas.restore()
+  }
+
+  private fun fitted(sourceWidth: Float, sourceHeight: Float) {
+    val boxWidth = width.toFloat()
+    val boxHeight = height.toFloat()
+    val contain = min(boxWidth / sourceWidth, boxHeight / sourceHeight)
+    val scale = when (fit) {
+      "contain" -> contain
+      "cover" -> max(boxWidth / sourceWidth, boxHeight / sourceHeight)
+      "none" -> resources.displayMetrics.density
+      "scale-down" -> min(contain, resources.displayMetrics.density)
+      else -> 0f
+    }
+    val drawnWidth = if (scale == 0f) boxWidth else sourceWidth * scale
+    val drawnHeight = if (scale == 0f) boxHeight else sourceHeight * scale
+    val left = (boxWidth - drawnWidth) * (position.getOrNull(0) ?: 0.5).toFloat()
+    val top = (boxHeight - drawnHeight) * (position.getOrNull(1) ?: 0.5).toFloat()
+    target.set(left, top, left + drawnWidth, top + drawnHeight)
+  }
+}
+
+internal object CanvasBridge {
+  private const val MOVE = 0f
+  private const val LINE = 1f
+  private const val QUAD = 2f
+  private const val CUBIC = 3f
+  private const val CLOSE = 4f
+
+  @Volatile var typesetter: Typesetter? = null
+  private val bounds = Rect()
+
+  @JvmStatic external fun info(id: Int, out: LongArray): Boolean
+
+  @JvmStatic external fun read(id: Int, target: ByteBuffer): Long
+
+  @JvmStatic external fun install()
+
+  @JvmStatic external fun putImage(id: Int, width: Int, height: Int, pixels: ByteBuffer): Int
+
+  @JvmStatic
+  fun path(
+    text: ByteArray,
+    family: ByteArray,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    features: ByteArray,
+    metrics: FloatArray,
+  ): FloatArray {
+    val content = String(text, Charsets.UTF_8)
+    val paint = paint(String(family, Charsets.UTF_8), size, weight, italic, letterSpacing, String(features, Charsets.UTF_8))
+    val font = paint.fontMetrics
+    paint.getTextBounds("x", 0, 1, bounds)
+    metrics[0] = if (content.isEmpty()) 0f else paint.measureText(content)
+    metrics[1] = -font.ascent
+    metrics[2] = font.descent
+    metrics[3] = font.descent - font.ascent
+    metrics[4] = -bounds.top.toFloat()
+    if (content.isEmpty()) return FloatArray(0)
+    val path = Path()
+    paint.getTextPath(content, 0, content.length, 0f, 0f, path)
+    return if (Build.VERSION.SDK_INT >= 34) iterate(path) else approximate(path)
+  }
+
+  private fun paint(family: String, size: Float, weight: Int, italic: Boolean, letterSpacing: Float, features: String): TextPaint {
+    val shared = typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
+    val base = shared?.paint(family, size, weight, italic, letterSpacing, 0, features)
+    return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+      if (base != null) set(base)
+      if (base == null) {
+        val name = family.split(',').firstOrNull()?.trim()?.trim('"', '\'').orEmpty()
+        typeface = Typeface.create(Typeface.create(name.ifEmpty { "sans-serif" }, Typeface.NORMAL), weight, italic)
+        this.letterSpacing = if (size > 0) letterSpacing / size else 0f
+      }
+      textSize = size
+    }
+  }
+
+  private fun iterate(path: Path): FloatArray {
+    val out = ArrayList<Float>()
+    val points = FloatArray(8)
+    val iterator = path.pathIterator
+    while (iterator.hasNext()) {
+      when (iterator.next(points, 0)) {
+        PathIterator.VERB_MOVE -> out.addAll(listOf(MOVE, points[0], points[1]))
+        PathIterator.VERB_LINE -> out.addAll(listOf(LINE, points[2], points[3]))
+        PathIterator.VERB_QUAD, PathIterator.VERB_CONIC -> out.addAll(listOf(QUAD, points[2], points[3], points[4], points[5]))
+        PathIterator.VERB_CUBIC -> out.addAll(listOf(CUBIC, points[2], points[3], points[4], points[5], points[6], points[7]))
+        PathIterator.VERB_CLOSE -> out.add(CLOSE)
+        else -> Unit
+      }
+    }
+    return out.toFloatArray()
+  }
+
+  private fun approximate(path: Path): FloatArray {
+    val samples = path.approximate(0.05f)
+    val out = ArrayList<Float>()
+    var previous = -1f
+    var index = 0
+    while (index + 2 < samples.size) {
+      val fraction = samples[index]
+      if (fraction == previous || index == 0) {
+        if (index > 0) out.add(CLOSE)
+        out.addAll(listOf(MOVE, samples[index + 1], samples[index + 2]))
+      } else {
+        out.addAll(listOf(LINE, samples[index + 1], samples[index + 2]))
+      }
+      previous = fraction
+      index += 3
+    }
+    if (out.isNotEmpty()) out.add(CLOSE)
+    return out.toFloatArray()
+  }
+}

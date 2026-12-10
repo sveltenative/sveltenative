@@ -61,6 +61,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+
+  init {
+    CanvasBridge.typesetter = typesetter
+    CanvasBridge.install()
+  }
+
   internal val overlays = Overlays(this)
   internal val natives = Natives(this)
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
@@ -81,6 +87,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  internal var touchAction = TOUCH_AUTO
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -346,6 +353,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal val isDark get() = views[0]?.isDark == true
+  internal val isCanvasDark get() = Color.luminance(canvasColor) <= 0.5f
 
   internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
 
@@ -455,6 +463,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
+        if (view.blend != 0) parentView?.refreshLayer()
       } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }
@@ -537,6 +546,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
         downX = event.x
         downY = event.y
         val hit = hitTest(surface, x, y)
+        touchAction = host.touchAction(hit)
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
         isTap = true
         lastX = x

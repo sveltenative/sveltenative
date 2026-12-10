@@ -47,10 +47,12 @@ import {
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
+import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { HTMLElement } from "./html-element.ts";
+import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
@@ -732,6 +734,8 @@ export function installWindow(): void {
   const host = nativeHost();
   history.load(initialURL());
   installFrames();
+  installCanvas();
+  installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {
     Object.defineProperty(globalThis, name, {
@@ -862,6 +866,8 @@ export function installWindow(): void {
     ErrorEvent,
     EventTarget,
     UserActivation,
+    ...canvasWindowGlobals,
+    ...mediaWindowGlobals,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),

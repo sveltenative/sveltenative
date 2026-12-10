@@ -760,21 +760,26 @@ internal class Accessibility(
       val item = items[id] ?: Item()
       val out = JSONObject().put("id", id).put("kind", KIND_NAMES.getOrElse(item.kind) { "none" })
       val frame = Rect()
-      if (field != null) {
-        val info = field.createAccessibilityNodeInfo()
-        info.getBoundsInScreen(frame)
+      val fieldInfo = field?.createAccessibilityNodeInfo()
+      if (field != null && fieldInfo == null) {
+        val at = IntArray(2)
+        field.getLocationOnScreen(at)
+        frame.set(at[0], at[1], at[0] + field.width, at[1] + field.height)
+        out.put("label", item.label)
+      } else if (fieldInfo != null) {
+        fieldInfo.getBoundsInScreen(frame)
         val label =
           if (item.kind == EMBEDDED) {
-            AccessibilityNodeInfoCompat.wrap(info).containerTitle?.toString() ?: (field as? FrameView)?.label
+            AccessibilityNodeInfoCompat.wrap(fieldInfo).containerTitle?.toString() ?: (field as? FrameView)?.label
           } else {
-            info.hintText?.toString()
+            fieldInfo.hintText?.toString()
           }
         out.put("label", label ?: "")
-        if (!info.isEnabled) out.put("disabled", true)
+        if (!fieldInfo.isEnabled) out.put("disabled", true)
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
-        val label = (if (item.kind == IMAGE) info.contentDescription else info.text)?.toString() ?: ""
+        val label = (if (item.kind == IMAGE || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
         out.put("label", label)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
         info.rangeInfo?.let { out.put("value", it.current.toString()) }

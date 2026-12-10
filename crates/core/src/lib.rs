@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+pub mod canvas;
 pub mod compositor;
 pub mod computed;
 pub mod container;
@@ -2528,6 +2529,26 @@ impl Core {
         self.hit_test_in(HTML, x, y).or(Some(HTML))
     }
 
+    pub fn touch_action(&mut self, id: NodeId) -> u8 {
+        self.update();
+        let mut action = style::TOUCH_AUTO;
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if let Some(style) = self.style(node) {
+                action &= style.touch_action;
+                if node != HTML
+                    && node != tree::BODY
+                    && (style.overflow_x == Overflow::Scroll
+                        || style.overflow_y == Overflow::Scroll)
+                {
+                    break;
+                }
+            }
+            current = self.tree.get(node).and_then(|node| node.parent);
+        }
+        action
+    }
+
     pub fn hit_test_surface(&mut self, surface: NodeId, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         self.hit_test_in(surface, x, y)
@@ -2595,7 +2616,7 @@ impl Core {
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| {
-                style.overflow_x != Overflow::Visible
+                (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
                     && !(lx >= style.border(3)
                         && ly >= style.border(0)
                         && lx < width - style.border(1)

@@ -466,6 +466,14 @@ object {
   overflow: clip;
 }
 
+video {
+  object-fit: contain;
+}
+
+audio:not([controls]) {
+  display: none !important;
+}
+
 ::placeholder {
   color: #757575;
 }

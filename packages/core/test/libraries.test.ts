@@ -32,7 +32,7 @@ describe("web component libraries", () => {
     await settle();
     const counter = byName(app, "lit-counter");
     const button = inside(counter, "button");
-    expect(app.text(button)).toBe("Count 0");
+    expect(app.text(button).trim()).toBe("Count 0");
     expect(app.rect(button)).toMatchObject({ width: 120, height: 30 });
     expect(app.style(counter, "padding-top")).toBe("4px");
     expect(
@@ -43,7 +43,7 @@ describe("web component libraries", () => {
     ).toBe("rgb(0, 128, 0)");
     app.tap(button);
     await settle();
-    expect(app.text(button)).toBe("Count 1");
+    expect(app.text(button).trim()).toBe("Count 1");
     expect(counter.getAttribute("count")).toBe("1");
     expect(
       app.text(app.find((element) => element.className === "counted")),

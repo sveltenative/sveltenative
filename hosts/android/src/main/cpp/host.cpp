@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 87;
+constexpr int STRIDE = 89;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -941,8 +941,8 @@ struct Host {
       out[39] = node.decoration_style;
       out[40] = argb(node.decoration_color);
       out[41] = static_cast<int32_t>(node.index);
-      out[42] = bits(node.scroll_origin[0]);
-      out[43] = bits(node.scroll_origin[1]);
+      out[87] = bits(node.scroll_origin[0]);
+      out[88] = bits(node.scroll_origin[1]);
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
@@ -2226,6 +2226,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEn
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
+  return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,

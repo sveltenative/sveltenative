@@ -53,7 +53,7 @@ final class Natives {
   private func load() {
     guard loaded == nil else { return }
     var all: Array<Loaded> = []
-    let types: Array<any Module.Type> = [Frames.self] + Self.registered
+    let types: Array<any Module.Type> = [Frames.self, Canvases.self, Media.self] + Self.registered
     for type in types {
       let instance = type.init()
       let definition = instance.definition()

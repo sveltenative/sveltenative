@@ -1477,6 +1477,10 @@ export class SNElement extends SNContainer {
     return this.attributes.get("for") ?? "";
   }
 
+  set htmlFor(value: string) {
+    writeAttribute(this, "for", value);
+  }
+
   get control(): SNElement | null {
     return this.tag === "label" ? labeledControl(this) : null;
   }
@@ -2802,6 +2806,18 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
+const attributeWatchers = new Map<
+  string,
+  (element: SNElement, name: string) => void
+>();
+
+export function watchAttributes(
+  tag: string,
+  listener: (element: SNElement, name: string) => void,
+): void {
+  attributeWatchers.set(tag, listener);
+}
+
 export function watchElements(tag: string): Set<SNElement> {
   const found = watched.get(tag) ?? new Set<SNElement>();
   watched.set(tag, found);
@@ -3909,6 +3925,7 @@ function attributeChanged(
   if (isSheetOwner(element) && SHEET_ATTRIBUTES.has(name))
     sheetOwners.changed(element);
   if (name === "value" && !element.isValueDirty) element.valueDefault = text;
+  attributeWatchers.get(element.tag)?.(element, name);
   if (
     VALIDATED_TAGS.has(element.tag) ||
     element.tag === "option" ||
@@ -4676,12 +4693,21 @@ export function hostInput(id: number, value: string): void {
   const selected = element.isSelectable
     ? { ...controlSelection(element) }
     : null;
-  element.value = value;
-  if (selected != null)
-    selectControl(element, selected.start, selected.end, selected.direction, {
+  const previous = element.value.length;
+  element.isValueDirty = true;
+  writeAttribute(
+    element,
+    "value",
+    value,
+    element.tag !== "input" && element.tag !== "textarea",
+  );
+  if (selected != null) {
+    const caret = selected.end + element.value.length - previous;
+    selectControl(element, caret, caret, "none", {
       isSelectFired: false,
       isPushed: false,
     });
+  }
   element.isUserEdited = true;
   markValidity();
   if (element === focus.element) focus.isEdited = true;

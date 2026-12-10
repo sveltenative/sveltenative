@@ -71,7 +71,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineColor = 0
   private var outlineOffset = 0f
   private val outlineShades = IntArray(2)
-  private var blend = 0
+  var blend = 0
+    private set
   private var groupAlpha = 1f
   private var backgroundJobs = emptyList<Disposable>()
   private var rendering = false
@@ -227,8 +228,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     scrollAxes = frame[at + 35]
     contentWidth = Float.fromBits(frame[at + 36])
     contentHeight = Float.fromBits(frame[at + 37])
-    scrollOriginX = Float.fromBits(frame[at + 42])
-    scrollOriginY = Float.fromBits(frame[at + 43])
+    scrollOriginX = Float.fromBits(frame[at + 87])
+    scrollOriginY = Float.fromBits(frame[at + 88])
     decoration = frame[at + 38]
     decorationStyle = frame[at + 39]
     decorationColor = frame[at + 40]
@@ -247,7 +248,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       transform[k] = value
     }
     transformed = !transform.contentEquals(IDENTITY)
-    if (moved || wasTransformed != transformed) (parent as? View)?.invalidate()
+    if (moved || wasTransformed != transformed) (this.parent as? View)?.invalidate()
     outlineWidth = Float.fromBits(frame[at + 61])
     outlineStyle = frame[at + 62]
     outlineColor = frame[at + 63]
@@ -963,7 +964,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private val hoisting: MutableSet<NodeView> = Collections.newSetFromMap(WeakHashMap())
 
     const val NONE = -1
-    const val STRIDE = 87
+    const val STRIDE = 89
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

@@ -251,7 +251,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     super.onSelectionChanged(selStart, selEnd)
     if (!isConstructed || isSelecting || applying) return
     requestedStart = -1
-    root.web.selectionChanged(nodeId, selStart, selEnd)
+    root.web.selectionChanged(nodeId, minOf(selStart, selEnd), maxOf(selStart, selEnd))
   }
 
   override fun onBeginBatchEdit() {

@@ -406,6 +406,7 @@ pub struct ComputedStyle {
     pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: bool,
+    pub touch_action: u8,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
     pub inert: Rc<Vec<(&'static str, String)>>,
@@ -547,6 +548,7 @@ impl ComputedStyle {
             generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: true,
+            touch_action: TOUCH_AUTO,
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
         }
@@ -635,6 +637,49 @@ impl ComputedStyle {
             LineHeight::Number(number) => number * self.font_size,
             LineHeight::Px(px) => px,
         }
+    }
+}
+
+pub const TOUCH_PAN_X: u8 = 1;
+pub const TOUCH_PAN_Y: u8 = 2;
+const TOUCH_PINCH: u8 = 4;
+pub const TOUCH_MANIPULATION: u8 = TOUCH_PAN_X | TOUCH_PAN_Y | TOUCH_PINCH;
+pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 8;
+const TOUCH_KEYWORDS: [(&str, u8); 3] = [
+    ("pan-x", TOUCH_PAN_X),
+    ("pan-y", TOUCH_PAN_Y),
+    ("pinch-zoom", TOUCH_PINCH),
+];
+
+fn parse_touch_action(value: &str) -> Option<u8> {
+    match value {
+        "auto" => return Some(TOUCH_AUTO),
+        "none" => return Some(0),
+        "manipulation" => return Some(TOUCH_MANIPULATION),
+        _ => {}
+    }
+    let mut action = 0;
+    for word in value.split_ascii_whitespace() {
+        let (_, bit) = TOUCH_KEYWORDS.iter().find(|(name, _)| *name == word)?;
+        if action & bit != 0 {
+            return None;
+        }
+        action |= bit;
+    }
+    (action != 0).then_some(action)
+}
+
+fn touch_action_css(action: u8) -> String {
+    match action {
+        TOUCH_AUTO => "auto".to_owned(),
+        0 => "none".to_owned(),
+        TOUCH_MANIPULATION => "manipulation".to_owned(),
+        _ => TOUCH_KEYWORDS
+            .iter()
+            .filter(|(_, bit)| action & bit != 0)
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -1517,6 +1562,7 @@ impl ComputedStyle {
                 self.aspect_auto = from.aspect_auto;
             }
             "object-fit" => self.object_fit = from.object_fit,
+            "touch-action" => self.touch_action = from.touch_action,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
             "opacity" => self.opacity = from.opacity,
@@ -2101,6 +2147,13 @@ impl ComputedStyle {
                 };
                 true
             }
+            "touch-action" => {
+                let Some(action) = parse_touch_action(value) else {
+                    return false;
+                };
+                self.touch_action = action;
+                true
+            }
             "white-space" => {
                 self.white_space = match value {
                     "normal" => WhiteSpace::Normal,
@@ -2483,6 +2536,7 @@ impl ComputedStyle {
             }
             .to_owned(),
             "pointer-events" => if self.pointer_events { "auto" } else { "none" }.to_owned(),
+            "touch-action" => touch_action_css(self.touch_action),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()
                 .find(|(_, fit)| *fit == self.object_fit)

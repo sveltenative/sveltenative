@@ -6,6 +6,7 @@ import vm from "node:vm";
 import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
+import { canvasRun } from "#headless-canvas";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
@@ -194,6 +195,7 @@ export class HeadlessHost {
     };
     const host: Host = {
       platform: "headless",
+      canvas: canvasRun,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(this.page != null && { url: this.page }),
