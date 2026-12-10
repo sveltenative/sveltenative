@@ -46,6 +46,7 @@ pub fn part(tree: &Tree, id: NodeId) -> Option<Part> {
     match element.tag.as_str() {
         "button" => Some(Part::Button),
         "textarea" => Some(Part::Field),
+        "select" if element.is_menu_list() => Some(Part::Field),
         "input" => match element
             .attr("type")
             .unwrap_or("text")

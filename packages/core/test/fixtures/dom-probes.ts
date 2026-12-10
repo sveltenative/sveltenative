@@ -2762,6 +2762,135 @@ export const probes: Record<string, () => unknown> = {
     box.remove();
     return out;
   },
+
+  selectElement() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const out: Array<unknown> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const state = (select: HTMLSelectElement): string =>
+      `${select.selectedIndex}|${select.value}|${[...select.options].map((option) => `${option.index}${option.selected ? "*" : ""}${option.defaultSelected ? "d" : ""}`).join(",")}|${select.selectedOptions.length}|${select.length}`;
+    box.innerHTML =
+      '<form><select name="s"><option>  A  b </option><option value="v2" selected>Two</option><optgroup label="G"><option id="o3" label="L3">Three</option></optgroup><option disabled>Off</option></select><select name="m" multiple size="3"><option selected>X</option><option selected>Y</option></select><select name="e"></select></form>';
+    const pick = <T>(list: ArrayLike<T>, index: number): T => {
+      const item = list[index];
+      if (item == null) throw new Error(`missing ${index}`);
+      return item;
+    };
+    const holder = document.createElement("div");
+    holder.append(new Option("Deep"));
+    box.querySelector("optgroup")?.append(holder);
+    const selects = box.querySelectorAll("select");
+    const [one, multi, empty] = [
+      pick(selects, 0),
+      pick(selects, 1),
+      pick(selects, 2),
+    ];
+    out.push(state(one), state(multi), state(empty));
+    out.push(one.type, multi.type, empty.value, empty.selectedIndex);
+    const [first, second, third] = [
+      pick(one.options, 0),
+      pick(one.options, 1),
+      pick(one.options, 2),
+    ];
+    out.push(
+      first.value,
+      first.text,
+      first.label,
+      third.label,
+      third.text,
+      third.form === one.form,
+    );
+    out.push(
+      Object.prototype.toString.call(one.options),
+      Object.prototype.toString.call(one.selectedOptions),
+    );
+    const collection = one.options;
+    out.push(
+      collection === one.options,
+      one.item(2)?.id,
+      one.namedItem("o3")?.id,
+      one.options.namedItem("o3")?.id,
+    );
+    first.selected = true;
+    out.push(
+      state(one),
+      first.getAttribute("selected"),
+      second.getAttribute("selected"),
+    );
+    second.setAttribute("selected", "");
+    out.push(state(one));
+    third.setAttribute("selected", "");
+    out.push(state(one));
+    one.value = "v2";
+    out.push(state(one));
+    one.value = "missing";
+    out.push(state(one));
+    one.selectedIndex = 2;
+    out.push(state(one));
+    one.selectedIndex = 7;
+    out.push(state(one));
+    first.selected = false;
+    out.push(state(one));
+    one.form?.reset();
+    out.push(state(one));
+    pick(multi.options, 0).selected = false;
+    out.push(state(multi));
+    multi.removeAttribute("multiple");
+    out.push(state(multi), multi.type);
+    const added = document.createElement("option");
+    added.text = "New";
+    added.selected = true;
+    one.add(added, 1);
+    out.push(state(one), added.index);
+    const before = document.createElement("option");
+    before.textContent = "Before";
+    one.options.add(before, first);
+    out.push(state(one));
+    one.remove(0);
+    out.push(state(one));
+    one.options.remove(-1);
+    out.push(state(one));
+    (one.options as unknown as Record<number, unknown>)[1] = null;
+    out.push(state(one));
+    const swapped = new Option("Swap", "sw", true, false);
+    one.options[0] = swapped;
+    out.push(state(one), swapped.defaultSelected, swapped.selected);
+    one.options[8] = new Option("Far");
+    out.push(state(one));
+    one.length = 2;
+    out.push(state(one));
+    one.options.length = 4;
+    out.push(state(one), one.getHTML());
+    out.push(one.options.selectedIndex);
+    one.options.selectedIndex = 1;
+    out.push(state(one));
+    const group = document.createElement("optgroup");
+    out.push(
+      attempt(() => one.add(group)),
+      state(one),
+      attempt(() =>
+        one.add(document.createElement("div") as unknown as HTMLOptionElement),
+      ),
+      attempt(() => one.add(new Option("x"), group)),
+      attempt(() => {
+        (one.options as unknown as Record<number, unknown>)[0] = "text";
+      }),
+      attempt(() => one.add(one as unknown as HTMLOptionElement)),
+    );
+    const lone = new Option("Lone", "l", false, true);
+    out.push(lone.index, lone.selected, lone.form, lone.outerHTML);
+    box.remove();
+    return out;
+  },
+
   controlValues() {
     const types = [
       "text",

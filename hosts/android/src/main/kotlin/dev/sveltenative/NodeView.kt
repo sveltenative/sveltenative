@@ -781,10 +781,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
-      native && field != null -> drawField(canvas, w, h)
+      native && (field != null || control == MENU_LIST) -> drawField(canvas, w, h)
       else -> drawBox(canvas, area[2], area[3])
     }
     canvas.restoreToCount(decorated)
+    if (native && (control == MENU_LIST || control == MENU_LIST_BUTTON)) drawMenuArrow(canvas, w, h)
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
@@ -1019,6 +1020,30 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (clips) canvas.restore()
   }
 
+  private fun drawMenuArrow(canvas: Canvas, w: Float, h: Float) {
+    val zoom = root.density
+    val scaled = (MENU_ARROW_BOX * zoom).roundToInt()
+    val box = if (zoom < scaled / MENU_ARROW_BOX) scaled.toFloat() else MENU_ARROW_BOX * zoom
+    val size = (8f * box / MENU_ARROW_BOX).toInt()
+    val border = borders()
+    val left = if (flags and RTL != 0) (border[3].toInt() + (box - size) / 2f).toInt() else (w.toInt() - border[1].toInt() - (box + size) / 2f).toInt()
+    val height = size / 2
+    val top = h.toInt() / 2 - height / 2
+    val path = Path().apply {
+      moveTo(left.toFloat(), top.toFloat())
+      lineTo((left + size / 2).toFloat(), (top + height).toFloat())
+      lineTo((left + size).toFloat(), top.toFloat())
+    }
+    val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = 2f
+      strokeCap = Paint.Cap.BUTT
+      strokeJoin = Paint.Join.MITER
+      color = this@NodeView.color
+    }
+    canvas.drawPath(path, arrow)
+  }
+
   private fun borders(): FloatArray =
     FloatArray(4) { side ->
       val value = borderWidth[side] * root.density
@@ -1142,6 +1167,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val TEXT_AREA = 2
     const val CHECKBOX = 3
     const val RADIO = 4
+    const val MENU_LIST = 5
+    const val MENU_LIST_BUTTON = 6
+    const val MENU_ARROW_BOX = 15f
     const val HORIZONTAL = 1
     const val VERTICAL = 2
     private const val UNDERLINE = 1
