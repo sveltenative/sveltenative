@@ -13,7 +13,7 @@ public final class HostingView<Content: SwiftUI.View>: UIView {
   public init(_ content: Content) {
     controller = UIHostingController(rootView: content)
     super.init(frame: .zero)
-    controller.sizingOptions = []
+    controller.sizingOptions = [.intrinsicContentSize]
     controller.safeAreaRegions = []
     controller.view.backgroundColor = .clear
     addSubview(controller.view)
@@ -22,6 +22,10 @@ public final class HostingView<Content: SwiftUI.View>: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
+  }
+
+  override public var intrinsicContentSize: CGSize {
+    controller.view.intrinsicContentSize
   }
 
   override public func layoutSubviews() {

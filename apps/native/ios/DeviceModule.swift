@@ -51,6 +51,7 @@ final class DeviceModule: Module {
       Prop("max") { (view: SliderView, value: Double) in view.model.max = value }
       Prop("step") { (view: SliderView, value: Double) in view.model.step = value }
       Prop("label") { (view: SliderView, value: String) in view.model.label = value }
+      Function("reset") { (view: SliderView) in view.reset() }
     }
   }
 }

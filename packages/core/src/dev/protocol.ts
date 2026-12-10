@@ -35,6 +35,11 @@ export const OPERATIONS = {
     summary:
       "Taps the center of the matched element, or a point, through the host's own touch handling.",
   },
+  drag: {
+    args: "<x1> <y1> <x2> <y2> [ms]",
+    summary:
+      "Drags one finger in a straight line from one point to another over `ms` milliseconds (300 by default). The drag goes through the platform's own touch handling, so that native views receive it the way they would a real touch.",
+  },
   type: {
     args: "<selector> <text...>",
     summary:

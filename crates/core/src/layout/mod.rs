@@ -836,7 +836,10 @@ impl<'a> Layout<'a> {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
         } else if let Some(element) = element.filter(|element| element.tag == "img") {
-            natural = Some(element.natural.unwrap_or((0.0, 0.0)));
+            let image = element
+                .natural
+                .filter(|&(width, height)| width > 0.0 && height > 0.0);
+            natural = Some(image.unwrap_or((0.0, 0.0)));
             node_style.item_is_replaced = true;
             if style.aspect_ratio.is_none() && !has_definite_size(style) {
                 let attribute = |name: &str| {
@@ -845,12 +848,11 @@ impl<'a> Layout<'a> {
                         .and_then(|value| value.trim().parse::<f32>().ok())
                         .filter(|value| *value > 0.0)
                 };
-                node_style.aspect_ratio =
-                    match (element.natural, attribute("width"), attribute("height")) {
-                        (Some((width, height)), _, _) => Some(width / height),
-                        (None, Some(width), Some(height)) => Some(width / height),
-                        _ => None,
-                    };
+                node_style.aspect_ratio = match (image, attribute("width"), attribute("height")) {
+                    (Some((width, height)), _, _) => Some(width / height),
+                    (None, Some(width), Some(height)) => Some(width / height),
+                    _ => None,
+                };
             }
             Content::Image
         } else if let Some(element) = element.filter(|element| element.svg && element.tag == "svg")
@@ -872,6 +874,11 @@ impl<'a> Layout<'a> {
             if inline.is_some() {
                 Content::Inline
             } else {
+                if children.is_empty() {
+                    natural = element
+                        .filter(|element| element.attr(crate::NATIVE_VIEW).is_some())
+                        .and_then(|element| element.natural);
+                }
                 Content::Flow
             }
         };
@@ -1585,12 +1592,18 @@ impl<'a> Layout<'a> {
             Content::Image | Content::Vector(_) | Content::Control(_) => {
                 self.compute_replaced(b, inputs)
             }
-            Content::Flow if self.state.boxes[b].children.is_empty() => taffy::compute_leaf_layout(
-                inputs,
-                &self.state.boxes[b].style,
-                resolve_calc,
-                |_, _| Size::ZERO,
-            ),
+            Content::Flow if self.state.boxes[b].children.is_empty() => {
+                let natural = self.state.boxes[b].natural.unwrap_or((0.0, 0.0));
+                taffy::compute_leaf_layout(
+                    inputs,
+                    &self.state.boxes[b].style,
+                    resolve_calc,
+                    |known, _| Size {
+                        width: known.width.unwrap_or(natural.0),
+                        height: known.height.unwrap_or(natural.1),
+                    },
+                )
+            }
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
                 TaffyDisplay::Grid => taffy::compute_grid_layout(self, node, inputs),

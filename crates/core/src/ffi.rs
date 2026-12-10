@@ -617,7 +617,9 @@ fn node_of(
         } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
         _ => (None, 0.0, false, 0.0, 1.0),
     };
-    let natural = element.and_then(|element| element.natural);
+    let natural = element
+        .and_then(|element| element.natural)
+        .filter(|&(width, height)| width > 0.0 && height > 0.0);
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));

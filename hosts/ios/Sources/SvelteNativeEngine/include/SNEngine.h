@@ -12,6 +12,8 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineScreenshot;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
+- (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
+                surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
 - (NSString *)engineNative:(double)handle
                       name:(NSString *)name
                     method:(NSString *)method
