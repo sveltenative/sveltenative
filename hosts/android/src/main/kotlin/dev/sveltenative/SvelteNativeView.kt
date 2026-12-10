@@ -333,6 +333,7 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   internal val isDark get() = views[0]?.isDark == true
+  internal val isCanvasDark get() = Color.luminance(canvasColor) <= 0.5f
 
   internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
 

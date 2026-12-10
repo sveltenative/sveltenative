@@ -205,15 +205,14 @@ internal class Overlays(private val root: SvelteNativeView) {
   private fun send(handle: Int, type: String, detail: JSONObject? = null): String =
     root.nativeEvent(handle, type, detail?.toString() ?: "")
 
-  private fun theme(): Context {
-    val dark = root.isDark
+  private fun theme(dark: Boolean = root.isDark): Context {
     val slot = if (dark) 1 else 0
     return themes[slot]
       ?: ContextThemeWrapper(root.context, if (dark) Material.style.Theme_Material3_Dark_NoActionBar else Material.style.Theme_Material3_Light_NoActionBar)
         .also { themes[slot] = it }
   }
 
-  private fun color(attribute: Int): Int = MaterialColors.getColor(theme(), attribute, Color.WHITE)
+  private fun color(attribute: Int, dark: Boolean = root.isDark): Int = MaterialColors.getColor(theme(dark), attribute, Color.WHITE)
 
   private fun px(value: Float): Int = (value * root.density).roundToInt()
 
@@ -349,7 +348,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
 
     private val dialog =
-      object : BottomSheetDialog(root.context, if (root.isDark) R.style.SvelteNative_Sheet_Dark else R.style.SvelteNative_Sheet) {
+      object : BottomSheetDialog(root.context, if (root.isCanvasDark) R.style.SvelteNative_Sheet_Dark else R.style.SvelteNative_Sheet) {
         override fun cancel() {
           if (closing || ask("outside")) super.cancel() else behavior.state = state(current)
         }
@@ -361,7 +360,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     private val outside get() = dialog.findViewById<View>(Material.id.touch_outside)
     private var shade: ValueAnimator? = null
     private var grabber: BottomSheetDragHandleView? = null
-    private var isDark = root.isDark
+    private var isDark = root.isCanvasDark
 
     private fun grab() {
       val view = grabber
@@ -372,20 +371,21 @@ internal class Overlays(private val root: SvelteNativeView) {
         return
       }
       val made = BottomSheetDragHandleView(dialog.context)
-      made.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      made.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant, isDark))
       content.addView(made, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
       grabber = made
     }
 
     private fun retheme() {
-      if (root.isDark == isDark) return
-      isDark = root.isDark
-      grabber?.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      if (root.isCanvasDark == isDark) return
+      isDark = root.isCanvasDark
+      grabber?.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant, isDark))
       val window = dialog.window ?: return
       WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !isDark
         isAppearanceLightNavigationBars = !isDark
       }
+      ViewCompat.requestApplyInsets(window.decorView)
     }
 
     private fun shadeColor(): Int {
@@ -535,6 +535,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
 
     override fun show() {
+      retheme()
       val window = dialog.window
       window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
       shade(false)
