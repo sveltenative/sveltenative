@@ -9,7 +9,7 @@ const counter = fileURLToPath(
 );
 
 async function hasHello(hasDriver: boolean): Promise<boolean> {
-  const app = await bundleApp(counter, hasDriver);
+  const app = await bundleApp(counter, { hasDriver, hasBytecode: false });
   return /channel:\s*["'`]hello["'`]/.test(
     readFileSync(path.join(app.bundle, "main.js"), "utf8"),
   );
