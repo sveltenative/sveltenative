@@ -115,6 +115,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
 
+  fun scrollEnded(id: Int) { if (handle != 0L) nativeScrollEnded(handle, id) }
+
   fun snap(id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray? =
     if (handle == 0L) null else nativeSnap(handle, id, x, y, dx, dy)
 
@@ -319,6 +321,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeShot(handle: Long, png: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeScrollEnded(handle: Long, id: Int)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
   private external fun nativeLoaded(handle: Long, id: Int, width: Int, height: Int)

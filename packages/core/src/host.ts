@@ -68,6 +68,7 @@ export type Host = Backend & {
   tab?: (isBackward: boolean) => boolean;
   reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
+  scrollEnded?: (id: number) => void;
   loaded?: (id: number, width: number, height: number) => void;
   failed?: (id: number) => void;
   baseURL?: string;

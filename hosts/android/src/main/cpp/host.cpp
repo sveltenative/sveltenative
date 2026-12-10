@@ -1872,6 +1872,10 @@ struct Host {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
 
+  void scrollEnded(uint32_t id) {
+    enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
+  }
+
   void loaded(uint32_t id, int32_t width, int32_t height) {
     enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
   }
@@ -2169,6 +2173,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jo
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                        jfloat y) {
   from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
+  from(handle)->scrollEnded(static_cast<uint32_t>(id));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {

@@ -52,6 +52,7 @@ private let measure: SnMeasure = { context, text, font in
   private var isEvaluated = false
   private var isDrawn = false
   private var reported: Dictionary<UInt32, CGPoint> = [:]
+  private var settling: Set<UInt32> = []
   private var env: SnEnv?
   private var fontScale: Float?
   private var reducedMotion: Bool?
@@ -619,7 +620,29 @@ private let measure: SnMeasure = { context, text, font in
       return
     }
     targetContentOffset.pointee = scroller.contentOffset
+    guard target != scroller.contentOffset else { return }
+    settling.insert(scroller.nodeID)
     DispatchQueue.main.async { scroller.setContentOffset(target, animated: true) }
+  }
+
+  public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    settling.remove(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    guard let scroller = scrollView as? Scroller, !decelerate, !settling.contains(scroller.nodeID) else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller, settling.remove(scroller.nodeID) != nil else { return }
+    engine?.scrollEnded(scroller.nodeID)
   }
 
   private func reportable(_ scroller: Scroller) -> CGPoint {

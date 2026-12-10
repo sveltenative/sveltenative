@@ -91,6 +91,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val unordered = LinkedHashSet<NodeGroup>()
   private val touched = ArrayList<NodeView>()
   private val pendingScrolls = LinkedHashSet<ScrollBox>()
+  private val userScrolls = LinkedHashSet<ScrollBox>()
   private val viewport = createScroll(0)
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
@@ -777,6 +778,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
+    if (!programmatic) userScrolls.add(box)
     pendingScrolls.add(box)
     postFrame()
   }
@@ -806,6 +808,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val boxes = pendingScrolls.toList()
     pendingScrolls.clear()
     for (box in boxes) report(box)
+    for (box in userScrolls.toList()) {
+      if (box in boxes || !box.isSettled) continue
+      userScrolls.remove(box)
+      host.scrollEnded(box.nodeId)
+    }
+    if (userScrolls.isNotEmpty()) postFrame()
     if (frameWanted) {
       frameWanted = false
       host.frame(nanos)
