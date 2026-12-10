@@ -163,7 +163,10 @@ it("hot-swaps an edited component on every device", async () => {
   onTestFinished(() => {
     second.latency = 0;
   });
-  writeFileSync(app, source.replace("<h1>Counter</h1>", "<h1>Tally</h1>"));
+  const edited = source.replace("<h1>Counter</h1>", "<h1>Tally</h1>");
+  writeFileSync(app, edited);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  writeFileSync(app, `${edited}\n`);
   await until(async () => (await text("h1")) === "Tally");
   await until(async () => (await text("h1", "second")) === "Tally");
   expect(await text(".count")).toBe("0");

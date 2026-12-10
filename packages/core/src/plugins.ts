@@ -86,6 +86,10 @@ const NATIVE_CONDITIONS = [
   "default",
 ];
 
+function swapSheet(sheet: string, remove: string): string {
+  return `if (import.meta.hot) { const previous = import.meta.hot.data.sheet; if (previous != null && previous !== ${sheet}) ${remove}(previous); import.meta.hot.data.sheet = ${sheet}; import.meta.hot.prune(() => ${remove}(${sheet})); }`;
+}
+
 function lowerCss(code: string, filename: string): string {
   const result = transform({
     filename,
@@ -200,7 +204,7 @@ function inlineStyles(plugin: Plugin): void {
     const style = [
       `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,
       `const __sn_sheet = __sn_add(${JSON.stringify(css)});`,
-      "if (import.meta.hot) import.meta.hot.dispose(() => __sn_remove(__sn_sheet));",
+      swapSheet("__sn_sheet", "__sn_remove"),
     ].join(" ");
     return {
       ...result,
@@ -433,7 +437,8 @@ function nativeModules(): Plugin {
         `import css from ${JSON.stringify(`${file}?inline`)};`,
         `import { addStyle, removeStyle } from ${JSON.stringify(RENDERER)};`,
         "const sheet = addStyle(css);",
-        "if (import.meta.hot) { import.meta.hot.accept(); import.meta.hot.dispose(() => removeStyle(sheet)); }",
+        "if (import.meta.hot) import.meta.hot.accept();",
+        swapSheet("sheet", "removeStyle"),
       ].join("\n");
     },
   };
