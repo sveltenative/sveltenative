@@ -4758,8 +4758,12 @@ function detailsOf(summary: SNElement): SNElement | null {
 
 type FireInit = EventInit & {
   key?: string;
+  code?: string;
   shiftKey?: boolean;
+  repeat?: boolean;
   keyCode?: number;
+  charCode?: number;
+  detail?: number;
   data?: string | null;
   inputType?: string;
   relatedTarget?: SNElement | null;
@@ -4815,7 +4819,8 @@ function createEvent(type: string, fired: FireInit): Event {
     case "key": {
       return new KeyboardEvent(type, {
         ...init,
-        code: init.key === "Unidentified" ? "" : (init.key ?? ""),
+        code:
+          init.code ?? (init.key === "Unidentified" ? "" : (init.key ?? "")),
       });
     }
     case "input": {
@@ -5145,11 +5150,11 @@ function click(
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
   const event = new MouseEvent("click", {
-    ...at,
     bubbles: true,
     cancelable: true,
     composed: true,
     detail: 1,
+    ...at,
   });
   event.isTrusted = isTrusted;
   dispatch(target, event);
@@ -5329,7 +5334,7 @@ function implicitSubmit(input: SNElement): void {
   if (form == null) return;
   const [button] = submitButtons(form);
   if (button != null) {
-    click(button);
+    click(button, true, { detail: 0 });
     return;
   }
   const fields = [...descendants(html)].filter(
@@ -5379,16 +5384,23 @@ export function hostInput(id: number, value: string): void {
   fire(element, "keyup", key);
 }
 
+const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
+  Tab: { code: "Tab", keyCode: 9 },
+  Enter: { code: "Enter", keyCode: 13 },
+  " ": { code: "Space", keyCode: 32 },
+};
+
 export function shouldInsertKey(id: number, key: string): boolean {
   const element = bridge.element(id);
   if (element == null) return true;
-  const down = fire(element, "keydown", {
-    bubbles: true,
-    cancelable: true,
-    key,
-  });
+  const init = { bubbles: true, cancelable: true, key, ...HARDWARE_KEYS[key] };
+  const down = fire(element, "keydown", init);
   let isDefault = !down.defaultPrevented;
   if (isDefault && key === "Escape" && didRequestClose()) isDefault = false;
+  if (isDefault && key === "Enter") {
+    const press = fire(element, "keypress", { ...init, charCode: 13 });
+    isDefault = !press.defaultPrevented;
+  }
   if (isDefault && key === "Enter" && element.tag === "input") {
     isDefault = false;
     if (element.isTextControl) {
@@ -5396,7 +5408,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
       implicitSubmit(element);
     }
   }
-  fire(element, "keyup", { bubbles: true, cancelable: true, key });
+  fire(element, "keyup", init);
   return isDefault;
 }
 
@@ -5616,17 +5628,43 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     },
   };
 
-export function didTabFocus(isBackward: boolean): boolean {
-  const target = focus.element ?? body;
-  const init = {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-    shiftKey: isBackward,
-  };
-  const down = fire(target, "keydown", init);
-  fire(target, "keyup", init);
-  if (down.defaultPrevented) return true;
+const BUTTON_INPUTS = new Set([
+  "button",
+  "submit",
+  "reset",
+  "image",
+  "color",
+  "file",
+]);
+
+const keyboard: { spaced: SNElement | null } = { spaced: null };
+
+function keyRole(element: SNElement): string | null {
+  if (element.disabled) return null;
+  switch (element.tag) {
+    case "button": {
+      return "button";
+    }
+    case "summary": {
+      return detailsOf(element) == null ? null : "button";
+    }
+    case "a":
+    case "area": {
+      return element.attributes.has("href") ? "link" : null;
+    }
+    case "input": {
+      if (BUTTON_INPUTS.has(element.type)) return "button";
+      return element.type === "checkbox" || element.type === "radio"
+        ? element.type
+        : "input";
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
+function didMoveTabFocus(isBackward: boolean): boolean {
   const order: Array<SNElement> = [];
   const ids = nativeHost()?.focusOrder?.() ?? [];
   for (const id of ids) {
@@ -5645,6 +5683,88 @@ export function didTabFocus(isBackward: boolean): boolean {
   const rect = next.getBoundingClientRect();
   const height = nativeHost()?.viewport?.()[1] ?? 0;
   if (rect.top < 0 || rect.bottom > height) next.scrollIntoView();
+  return true;
+}
+
+function scrollByPage(from: SNElement, direction: number): void {
+  for (const [scroller, port] of scrollports(from)) {
+    const top = scroller.scrollTop;
+    const limit = scroller.scrollHeight - port.height;
+    if (direction > 0 ? top >= limit : top <= 0) continue;
+    scroller.scrollTo(
+      scroller.scrollLeft,
+      top +
+        direction *
+          Math.max(1, Math.floor(port.height * 0.875), port.height - 40),
+    );
+    return;
+  }
+}
+
+function releaseKey(
+  target: SNElement,
+  key: string,
+  init: FireInit,
+  role: string | null,
+): void {
+  const pressed = keyboard.spaced;
+  if (key === " ") keyboard.spaced = null;
+  const up = fire(target, "keyup", init);
+  if (pressed !== target || up.defaultPrevented) return;
+  if (role !== "radio" || !target.checked) click(target, true, { detail: 0 });
+}
+
+function pressKey(
+  target: SNElement,
+  key: string,
+  init: FireInit,
+  role: string | null,
+): void {
+  const isActivator = role != null && role !== "link" && role !== "input";
+  if (key === " " && isActivator) keyboard.spaced = target;
+  const press = fire(target, "keypress", {
+    ...init,
+    charCode: init.keyCode ?? 0,
+  });
+  if (press.defaultPrevented) return;
+  if (key === " ") {
+    if (!isActivator) scrollByPage(target, init.shiftKey === true ? -1 : 1);
+  } else if (role === "button") {
+    click(target, true, { detail: 0 });
+  } else if (role != null && role !== "link") {
+    implicitSubmit(target);
+  }
+}
+
+export function didHostKey(
+  key: string,
+  isDown: boolean,
+  isShift = false,
+  isRepeat = false,
+): boolean {
+  const codes = HARDWARE_KEYS[key];
+  if (codes == null) return false;
+  const target = focus.element ?? body;
+  if (key !== "Tab" && (target.isTextControl || target.tag === "select"))
+    return false;
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key,
+    ...codes,
+    shiftKey: isShift,
+    repeat: isRepeat,
+  };
+  const role = keyRole(target);
+  if (!isDown) {
+    releaseKey(target, key, init, role);
+    return true;
+  }
+  const down = fire(target, "keydown", init);
+  if (down.defaultPrevented) return true;
+  if (key === "Tab") return didMoveTabFocus(isShift);
+  if (key === "Enter" && role === "link") click(target, true, { detail: 0 });
+  else pressKey(target, key, init, role);
   return true;
 }
 

@@ -65,7 +65,12 @@ export type Host = Backend & {
   a11y?: () => ArrayBuffer;
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
-  tab?: (isBackward: boolean) => boolean;
+  hardwareKey?: (
+    key: string,
+    isDown: boolean,
+    isShift: boolean,
+    isRepeat: boolean,
+  ) => boolean;
   reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
   loaded?: (id: number, width: number, height: number) => void;
@@ -126,6 +131,7 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
+  press?: (key: string, isShift: boolean) => void;
   drag?: (
     x: number,
     y: number,

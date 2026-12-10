@@ -663,3 +663,93 @@ private const val GROOVE = 6
 private const val RIDGE = 7
 private const val INSET = 8
 private const val OUTSET = 9
+
+internal object SoftBlend {
+  val MODES = 6..15
+
+  fun apply(mode: Int, source: IntArray, backdrop: IntArray) {
+    val cs = FloatArray(3)
+    val cb = FloatArray(3)
+    val out = FloatArray(3)
+    for (index in source.indices) {
+      val s = source[index]
+      val alpha = s ushr 24
+      val b = backdrop[index]
+      val under = (b ushr 24) / 255f
+      if (alpha == 0 || under == 0f) continue
+      unpack(s, cs)
+      unpack(b, cb)
+      blend(mode, cs, cb, out)
+      var packed = alpha shl 24
+      for (channel in 0..2) {
+        val value = (1 - under) * cs[channel] + under * out[channel]
+        packed = packed or ((value.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl (16 - channel * 8))
+      }
+      source[index] = packed
+    }
+  }
+
+  private fun unpack(color: Int, into: FloatArray) {
+    into[0] = (color shr 16 and 0xff) / 255f
+    into[1] = (color shr 8 and 0xff) / 255f
+    into[2] = (color and 0xff) / 255f
+  }
+
+  private fun blend(mode: Int, cs: FloatArray, cb: FloatArray, out: FloatArray) {
+    when (mode) {
+      12 -> setLum(setSat(cs, sat(cb), out), lum(cb))
+      13 -> setLum(setSat(cb, sat(cs), out), lum(cb))
+      14 -> setLum(cs.copyInto(out), lum(cb))
+      15 -> setLum(cb.copyInto(out), lum(cs))
+      else -> for (channel in 0..2) out[channel] = separable(mode, cs[channel], cb[channel])
+    }
+  }
+
+  private fun separable(mode: Int, s: Float, b: Float): Float =
+    when (mode) {
+      6 -> if (b == 0f) 0f else if (s >= 1f) 1f else min(1f, b / (1 - s))
+      7 -> if (b >= 1f) 1f else if (s == 0f) 0f else 1 - min(1f, (1 - b) / s)
+      8 -> if (s <= 0.5f) b * 2 * s else screen(b, 2 * s - 1)
+      9 ->
+        if (s <= 0.5f) {
+          b - (1 - 2 * s) * b * (1 - b)
+        } else {
+          val d = if (b <= 0.25f) ((16 * b - 12) * b + 4) * b else sqrt(b)
+          b + (2 * s - 1) * (d - b)
+        }
+      10 -> abs(b - s)
+      else -> b + s - 2 * b * s
+    }
+
+  private fun screen(b: Float, s: Float): Float = b + s - b * s
+
+  private fun lum(c: FloatArray): Float = 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]
+
+  private fun sat(c: FloatArray): Float = max(c[0], max(c[1], c[2])) - min(c[0], min(c[1], c[2]))
+
+  private fun setLum(c: FloatArray, l: Float) {
+    val d = l - lum(c)
+    for (channel in 0..2) c[channel] += d
+    val lightness = lum(c)
+    val low = min(c[0], min(c[1], c[2]))
+    val high = max(c[0], max(c[1], c[2]))
+    for (channel in 0..2) {
+      if (low < 0f) c[channel] = lightness + (c[channel] - lightness) * lightness / (lightness - low)
+      if (high > 1f) c[channel] = lightness + (c[channel] - lightness) * (1 - lightness) / (high - lightness)
+    }
+  }
+
+  private fun setSat(c: FloatArray, s: Float, into: FloatArray): FloatArray {
+    val order = (0..2).sortedBy { c[it] }
+    val (low, mid, high) = order
+    if (c[high] > c[low]) {
+      into[mid] = (c[mid] - c[low]) * s / (c[high] - c[low])
+      into[high] = s
+    } else {
+      into[mid] = 0f
+      into[high] = 0f
+    }
+    into[low] = 0f
+    return into
+  }
+}
