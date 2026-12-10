@@ -4980,6 +4980,104 @@ export const probes: Record<string, () => unknown> = {
     });
     return out;
   },
+  focusRefusal() {
+    const scenarios: Array<[string, string, (box: HTMLElement) => void]> = [
+      ["plain", '<button id="t">a</button>', () => {}],
+      ["display", '<button id="t" style="display: none">a</button>', () => {}],
+      [
+        "ancestor",
+        '<div style="display: none"><button id="t">a</button></div>',
+        () => {},
+      ],
+      [
+        "visibility",
+        '<button id="t" style="visibility: hidden">a</button>',
+        () => {},
+      ],
+      [
+        "collapse",
+        '<button id="t" style="visibility: collapse">a</button>',
+        () => {},
+      ],
+      [
+        "revisible",
+        '<div style="visibility: hidden"><button id="t" style="visibility: visible">a</button></div>',
+        () => {},
+      ],
+      ["opacity", '<button id="t" style="opacity: 0">a</button>', () => {}],
+      [
+        "empty",
+        '<div id="t" tabindex="0" style="width: 0; height: 0"></div>',
+        () => {},
+      ],
+      [
+        "contents",
+        '<div id="t" tabindex="0" style="display: contents">a</div>',
+        () => {},
+      ],
+      [
+        "details",
+        '<details><summary>s</summary><button id="t">a</button></details>',
+        () => {},
+      ],
+      [
+        "openDetails",
+        '<details open><summary>s</summary><button id="t">a</button></details>',
+        () => {},
+      ],
+      [
+        "template",
+        '<button id="t">a</button>',
+        (box) => {
+          box.querySelector<HTMLElement>("#t")?.setAttribute("hidden", "");
+        },
+      ],
+      [
+        "styleThenFocus",
+        '<button id="t">a</button>',
+        (box) => {
+          const target = box.querySelector<HTMLElement>("#t");
+          if (target != null) target.style.display = "none";
+        },
+      ],
+      [
+        "classThenFocus",
+        '<style>.gone { display: none }</style><button id="t">a</button>',
+        (box) => {
+          box.querySelector<HTMLElement>("#t")?.classList.add("gone");
+        },
+      ],
+      [
+        "shownThenFocus",
+        '<button id="t" style="display: none">a</button>',
+        (box) => {
+          const target = box.querySelector<HTMLElement>("#t");
+          if (target != null) target.style.display = "";
+        },
+      ],
+      [
+        "parentShown",
+        '<div id="p" style="display: none"><button id="t">a</button></div>',
+        (box) => {
+          const parent = box.querySelector<HTMLElement>("#p");
+          if (parent != null) parent.style.display = "block";
+        },
+      ],
+    ];
+    const out: Record<string, boolean> = {};
+    for (const [name, markup, prepare] of scenarios) {
+      const box = document.createElement("div");
+      box.innerHTML = markup;
+      document.body.append(box);
+      prepare(box);
+      const target = box.querySelector<HTMLElement>("#t");
+      target?.focus();
+      out[name] = document.activeElement === target;
+      target?.blur();
+      box.remove();
+    }
+    return out;
+  },
   formCollections() {
     const form = document.createElement("form");
     form.innerHTML =
