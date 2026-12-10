@@ -1487,7 +1487,7 @@ impl Layout<'_> {
             top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
         };
         match self.state.boxes[child].content {
-            Content::Image | Content::Vector(_) => bottom,
+            Content::Image(_) | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
                 Control::TextArea => bottom,
@@ -1512,6 +1512,15 @@ impl Layout<'_> {
                 .is_some_and(crate::tree::Element::is_menu_list) =>
             {
                 centered()
+            }
+            _ if self.tree.element(element).is_some_and(|element| {
+                matches!(
+                    crate::parts::fallback(element, style),
+                    Some(crate::parts::Fallback::Replaced { .. })
+                )
+            }) =>
+            {
+                top + size.height - style.border(2) - snap(style.padding[2].resolve(basis))
             }
             _ => {
                 let flex_like = matches!(

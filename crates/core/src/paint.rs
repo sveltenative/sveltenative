@@ -141,6 +141,7 @@ pub const OUTLINE_STYLES: [&str; 10] = [
     "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
 ];
 const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
+const RESIZE: [&str; 6] = ["none", "both", "horizontal", "vertical", "block", "inline"];
 pub const BLEND_MODES: [&str; 18] = [
     "normal",
     "multiply",
@@ -187,6 +188,7 @@ pub struct Paint {
     pub blend: u8,
     pub will_change: Rc<str>,
     pub overscroll: [u8; 2],
+    pub resize: u8,
     pub isolate: bool,
     pub animated: bool,
     pub preserve_3d: bool,
@@ -220,6 +222,7 @@ impl Default for Paint {
             blend: 0,
             will_change: Rc::from("auto"),
             overscroll: [0, 0],
+            resize: 0,
             isolate: false,
             animated: false,
             preserve_3d: false,
@@ -385,22 +388,14 @@ pub fn tile(
     size: [Option<f32>; 2],
     fit: Option<bool>,
     repeat: [u8; 2],
-    natural: Option<[f32; 2]>,
+    intrinsic: Option<crate::svg_image::Intrinsic>,
 ) -> ([f32; 4], [f32; 2]) {
     let area = [origin[2], origin[3]];
-    let natural = natural.filter(|[w, h]| *w > 0.0 && *h > 0.0);
-    let mut extent = match (fit, size, natural) {
-        (Some(cover), _, Some([w, h])) => {
-            let (x, y) = (area[0] / w, area[1] / h);
-            let scale = if cover { x.max(y) } else { x.min(y) };
-            [w * scale, h * scale]
-        }
-        (Some(_), _, None) => area,
-        (None, [Some(x), Some(y)], _) => [x, y],
-        (None, [Some(x), None], Some([w, h])) => [x, x * h / w],
-        (None, [None, Some(y)], Some([w, h])) => [y * w / h, y],
-        (None, [None, None], Some(natural)) => natural,
-        (None, [x, y], None) => [x.unwrap_or(area[0]), y.unwrap_or(area[1])],
+    let mut extent = match (fit, intrinsic) {
+        (Some(cover), Some(intrinsic)) => intrinsic.fit(area, cover),
+        (Some(_), None) => area,
+        (None, Some(intrinsic)) => intrinsic.concrete(size, area),
+        (None, None) => [size[0].unwrap_or(area[0]), size[1].unwrap_or(area[1])],
     };
     let auto = [
         fit.is_none() && size[0].is_none(),
@@ -971,6 +966,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "will-change"
             | "overscroll-behavior-x"
             | "overscroll-behavior-y"
+            | "resize"
             | "isolation"
             | "transform-style"
             | "backface-visibility"
@@ -1159,6 +1155,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "overscroll-behavior-x" | "overscroll-behavior-y" => keyword(&OVERSCROLL, value)
             .map(|behavior| paint.overscroll[usize::from(name.ends_with('y'))] = behavior)
             .is_some(),
+        "resize" => keyword(&RESIZE, if value == "auto" { "both" } else { value })
+            .map(|resize| paint.resize = resize)
+            .is_some(),
         "isolation" => {
             paint.isolate = match value {
                 "auto" => false,
@@ -1213,6 +1212,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "will-change" => paint.will_change = from.will_change.clone(),
         "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
         "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
+        "resize" => paint.resize = from.resize,
         "isolation" => paint.isolate = from.isolate,
         "transform-style" => paint.preserve_3d = from.preserve_3d,
         "backface-visibility" => paint.backface_hidden = from.backface_hidden,
@@ -1683,6 +1683,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "will-change" => paint.will_change.to_string(),
         "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
         "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
+        "resize" => RESIZE[usize::from(paint.resize)].to_owned(),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
         "transform-style" => if paint.preserve_3d {
             "preserve-3d"

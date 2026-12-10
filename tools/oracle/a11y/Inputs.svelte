@@ -7,6 +7,10 @@
   <input type="image" alt="Send it" />
   <input type="image" />
   <input type="image" title="Titled" />
+  <input type="image" alt="" />
+  <input type="image" alt="Go" title="Goes there" />
+  <input type="image" value="Valued" />
+  <label>No color <input type="color" /></label>
   <input type="submit" value="Save" />
   <input type="reset" />
   <input type="button" />

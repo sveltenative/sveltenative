@@ -293,7 +293,7 @@ fn relevant(element: &Element) -> u8 {
 
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
-    if !is_form_control(tag) || tag == "fieldset" {
+    if !is_form_control(tag) || matches!(tag, "fieldset" | "optgroup") {
         return false;
     }
     if element.attr("disabled").is_some() || ctx.fieldset_disabled && tag != "option" {
@@ -1546,8 +1546,19 @@ impl Accessibility {
         let disabled = natively_disabled(tree, id, element, ctx);
         let visible = option_like || shown(style);
         let option = element.tag == "option" && ctx.in_select.is_some();
-        let focusable =
-            !blocked && (option || !disabled) && visible && self.focusable(names, id, element, ctx);
+        let enabled = if option {
+            element.attr("disabled").is_none()
+                && tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| tree.element(parent))
+                    .is_none_or(|parent| {
+                        parent.tag != "optgroup" || parent.attr("disabled").is_none()
+                    })
+        } else {
+            !disabled
+        };
+        let focusable = !blocked && enabled && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
@@ -1912,7 +1923,7 @@ impl Accessibility {
         if role::is_text_field(role) {
             node.set_value(name::text_value(tree, id, element));
         } else if role == Role::ComboBox && tag == "select" {
-            let selected = name::selected_options(tree, id);
+            let selected = tree.selected_options(id);
             node.set_value(
                 selected
                     .first()
@@ -1921,9 +1932,19 @@ impl Accessibility {
             );
         } else if input.as_deref() == Some("file") {
             node.set_value(element.file_status());
+        } else if input.as_deref() == Some("color") {
+            let value = element.attr("value").unwrap_or_default();
+            let is_color = value.len() == 7
+                && value.starts_with('#')
+                && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+            node.set_value(if is_color {
+                value.to_ascii_lowercase()
+            } else {
+                "#000000".to_owned()
+            });
         } else if matches!(
             input.as_deref(),
-            Some("color" | "date" | "datetime-local" | "month" | "week" | "time")
+            Some("date" | "datetime-local" | "month" | "week" | "time")
         ) {
             node.set_value(element.attr("value").unwrap_or_default());
         } else if is_editable_root(tree, id) {
@@ -1980,17 +2001,8 @@ impl Accessibility {
             node.set_toggled(state);
         }
         if tag == "option" && ctx.in_select.is_some() {
-            let select = tree.node(id).parent.and_then(|parent| {
-                if tree.element(parent).is_some_and(|e| e.tag == "optgroup") {
-                    tree.node(parent).parent
-                } else {
-                    Some(parent)
-                }
-            });
             if !disabled {
-                let selected =
-                    select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
-                node.set_selected(selected);
+                node.set_selected(tree.is_selected(id));
             }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
@@ -2008,7 +2020,7 @@ impl Accessibility {
                 _ => {}
             }
         } else if role == Role::ComboBox && tag == "select" {
-            node.set_expanded(false);
+            node.set_expanded(element.state.has(crate::tree::State::EXPANDED));
         } else if role == Role::DisclosureTriangle && tag == "summary" {
             let open = tree
                 .node(id)
@@ -2029,8 +2041,7 @@ impl Accessibility {
         {
             node.set_read_only();
         }
-        if (text_like || role == Role::SpinButton || tag == "select")
-            && element.attr("required").is_some()
+        if (text_like || role == Role::SpinButton) && element.attr("required").is_some()
             || is_true(element, "aria-required")
         {
             node.set_required();
@@ -2113,7 +2124,9 @@ impl Accessibility {
                 _ => None,
             },
             None if role == Role::ComboBox && tag == "select" => Some(HasPopup::Menu),
-            None if role == Role::ComboBox && tag != "select" => Some(HasPopup::Listbox),
+            None if matches!(role, Role::ComboBox | Role::EditableComboBox) && tag != "select" => {
+                Some(HasPopup::Listbox)
+            }
             None => None,
         };
         if let Some(popup) = popup {

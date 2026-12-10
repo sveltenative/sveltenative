@@ -53,6 +53,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
 
   val pictures = HashMap<String, Bitmap>()
 
+  val broken = HashSet<String>()
+
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
 
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -155,7 +157,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
         }
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
         is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
-        is Href -> pictures[command.href]?.let { drawHref(canvas, command, it) }
+        is Href -> if (command.align != 0 || command.href !in broken) pictures[command.href]?.let { drawHref(canvas, command, it) }
         is Text -> if (typesetter != null) drawText(canvas, command, typesetter, density)
       }
     }

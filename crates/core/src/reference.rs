@@ -9,8 +9,8 @@ use crate::Core;
 use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
 use crate::ffi::{
     self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_RADIAL,
-    SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnFont, SnNode, SnSvgCommand,
-    SnSvgPaint, SnSvgPath,
+    SN_SVG_PICTURE, SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnFont, SnNode,
+    SnSvgCommand, SnSvgPaint, SnSvgPath,
 };
 use crate::paint;
 use crate::tree::NodeId;
@@ -425,6 +425,7 @@ impl Painter<'_> {
                 }
                 SN_SVG_POP => self.pop(),
                 SN_SVG_IMAGE => self.image(command, matrix),
+                SN_SVG_PICTURE => self.picture(command, matrix),
                 SN_SVG_TEXT => self.text(command, matrix),
                 _ => {}
             }
@@ -464,12 +465,59 @@ impl Painter<'_> {
     fn image(&mut self, command: &SnSvgCommand, matrix: Transform) {
         let (width, height) = (command.pixel_width, command.pixel_height);
         let pixels = unsafe { slice(command.pixels, width as usize * height as usize * 4) };
+        if let Some(bitmap) =
+            IntSize::from_wh(width, height).and_then(|size| Pixmap::from_vec(pixels.to_vec(), size))
+        {
+            self.bitmap(&bitmap, command.rect, matrix);
+        }
+    }
+
+    fn picture(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let href = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
+        let decoded = crate::canvas::image::data_url(&href)
+            .and_then(|data| crate::canvas::image::decode(&data));
+        let Some(bitmap) = decoded.or_else(|| {
+            (command.align != 0)
+                .then(|| crate::canvas::image::data_url(crate::parts::BROKEN_IMAGE))
+                .flatten()
+                .and_then(|data| crate::canvas::image::decode(&data))
+        }) else {
+            return;
+        };
+        let matrix = matrix.pre_concat(affine(command.path.transform));
         let [x, y, w, h] = command.rect;
-        let (Some(bitmap), Some(rect)) = (
-            IntSize::from_wh(width, height)
-                .and_then(|size| Pixmap::from_vec(pixels.to_vec(), size)),
-            Rect::from_xywh(x, y, w, h),
-        ) else {
+        if command.align == 0 {
+            self.bitmap(&bitmap, command.rect, matrix);
+            return;
+        }
+        let (width, height) = (bitmap.width() as f32, bitmap.height() as f32);
+        let scale = if command.slice {
+            (w / width).max(h / height)
+        } else {
+            (w / width).min(h / height)
+        };
+        let (column, row) = (
+            f32::from((command.align - 1) % 3),
+            f32::from((command.align - 1) / 3),
+        );
+        let target = [
+            x + (w - width * scale) * column / 2.0,
+            y + (h - height * scale) * row / 2.0,
+            width * scale,
+            height * scale,
+        ];
+        let clip = command
+            .slice
+            .then(|| self.mask(&rect(command.rect, matrix)))
+            .flatten();
+        self.push(1.0, clip);
+        self.bitmap(&bitmap, target, matrix);
+        self.pop();
+    }
+
+    fn bitmap(&mut self, bitmap: &Pixmap, [x, y, w, h]: [f32; 4], matrix: Transform) {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else {
             return;
         };
         let paint = Paint {

@@ -148,7 +148,7 @@ fn svg_command(
             out.kind = "text".to_owned();
             out.node = Some(*node);
             out.transform = floats(transform);
-            out.bounds = Some(floats(&run.bounds()));
+            out.bounds = Some(floats(&run.cells()));
             out.paint = run.fill.map(|fill| fill.to_css());
             return out;
         }
@@ -399,6 +399,19 @@ impl Core {
     #[napi]
     pub fn hit_test_surface(&mut self, surface: u32, x: f64, y: f64) -> Option<u32> {
         self.inner.hit_test_surface(surface, x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn resize_begin(&mut self, x: f64, y: f64, surface: Option<u32>) -> Option<u32> {
+        self.inner.resize_begin(surface, x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn resize_move(&mut self, x: f64, y: f64) -> Vec<f64> {
+        self.inner
+            .resize_move(x as f32, y as f32)
+            .map(|size| size.map_or(f64::NAN, f64::from))
+            .to_vec()
     }
 
     #[napi]
@@ -667,6 +680,23 @@ pub fn blobs_read(url: String) -> Option<StoredBlob> {
         kind: blob.kind,
         data: Buffer::from(blob.bytes.to_vec()),
     })
+}
+
+#[napi]
+pub fn svg_size(data: Buffer) -> Option<Vec<f64>> {
+    let intrinsic = sveltenative_core::svg_image::intrinsic(&data)?;
+    let [natural_width, natural_height] = intrinsic.natural();
+    Some(
+        [
+            natural_width,
+            natural_height,
+            intrinsic.width.unwrap_or(-1.0),
+            intrinsic.height.unwrap_or(-1.0),
+            intrinsic.ratio.unwrap_or(0.0),
+        ]
+        .map(f64::from)
+        .to_vec(),
+    )
 }
 
 #[napi]

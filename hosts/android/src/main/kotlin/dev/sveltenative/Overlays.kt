@@ -1,6 +1,7 @@
 package dev.sveltenative
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
@@ -31,7 +32,13 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
+import android.widget.ArrayAdapter
+import android.widget.CheckedTextView
 import android.widget.FrameLayout
+import android.widget.ListPopupWindow
+import android.widget.ListView
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import androidx.activity.ComponentDialog
@@ -90,7 +97,8 @@ internal class Pane(context: Context, private val surface: Int, private val root
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean = root.track(this, event, surface) { super.dispatchTouchEvent(it) }
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+    root.resized(event, surface) || root.track(this, event, surface) { super.dispatchTouchEvent(it) }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = root.accessibility.provider(surface, this)
 
@@ -135,7 +143,7 @@ internal class Overlays(private val root: SvelteNativeView) {
           "sheet" -> Sheet(handle, props)
           "dialog", "alert" -> Card(handle, props)
           "popover" -> Popover(handle, props)
-          "menu" -> Menu(handle, props)
+          "menu" -> if (text(props, "mode") == "picker") Picker(handle, props) else Menu(handle, props)
           else -> return ""
         }
       overlays[handle] = created
@@ -152,7 +160,7 @@ internal class Overlays(private val root: SvelteNativeView) {
         overlay.destroy()
       }
       "user-dismiss" -> return overlay.userDismiss(text(props, "reason") ?: "outside").toString()
-      "user-select" -> (overlay as? Menu)?.pick(props)
+      "user-select" -> (overlay as? Menu)?.pick(props) ?: (overlay as? Picker)?.pick(props)
       "user-open" -> (overlay as? Menu)?.open(null)
     }
     return ""
@@ -1027,7 +1035,162 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
   }
 
+  private class Row(val title: String, val id: String?, val enabled: Boolean, val group: Boolean, val checked: Boolean)
+
+  private inner class Picker(handle: Int, props: JSONObject) : Overlay(handle, props) {
+    private val anchor = props.optInt("anchor", NodeView.NONE)
+    private var dialog: AlertDialog? = null
+    private var dropdown: ListPopupWindow? = null
+    private var rows = emptyList<Row>()
+    private var isNotified = false
+    override val isShown get() = dialog != null || dropdown != null
+
+    override fun present(changes: JSONObject) {
+      if (isShown) return
+      val entries = changes.optJSONArray("items") ?: JSONArray()
+      rows = flatten(entries)
+      isNotified = false
+      val view = root.nodeView(anchor)
+      if (view == null) {
+        dismissed()
+        return
+      }
+      val accessibility = root.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+      val isTablet = root.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH
+      if (isTablet && accessibility?.isTouchExplorationEnabled != true) showDropdown(view) else showDialog()
+    }
+
+    private fun flatten(entries: JSONArray): List<Row> {
+      val out = ArrayList<Row>()
+      fun add(entry: JSONObject, prefix: String) {
+        out.add(Row(prefix + (text(entry, "title") ?: ""), text(entry, "id"), !entry.optBoolean("disabled"), false, entry.optBoolean("checked")))
+      }
+      for (entry in objects(entries)) {
+        if (entry.optString("kind") != "section") {
+          add(entry, "")
+          continue
+        }
+        out.add(Row(text(entry, "title") ?: "", null, true, true, false))
+        for (child in objects(entry.optJSONArray("children"))) add(child, GROUP_INDENT)
+      }
+      return out
+    }
+
+    private fun adapter(context: Context, layout: Int) =
+      object : ArrayAdapter<Row>(context, layout, rows) {
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+          val view = super.getView(position, convertView, parent) as TextView
+          val row = rows[position]
+          view.text = row.title
+          if (view is CheckedTextView) {
+            if (row.group && view.checkMarkDrawable != null) {
+              view.tag = view.checkMarkDrawable
+              view.checkMarkDrawable = null
+            } else if (!row.group && view.checkMarkDrawable == null) {
+              view.checkMarkDrawable = view.tag as? Drawable
+            }
+          }
+          view.isEnabled = row.group || row.enabled
+          return view
+        }
+
+        override fun areAllItemsEnabled() = rows.all { it.enabled && !it.group }
+
+        override fun isEnabled(position: Int) = rows.getOrNull(position)?.let { it.enabled && !it.group } ?: false
+      }
+
+    private fun showDialog() {
+      val builder = AlertDialog.Builder(root.context).setCancelable(true)
+      val context = builder.context
+      val list = ListView(context)
+      list.cacheColorHint = 0
+      list.isFocusableInTouchMode = true
+      list.adapter = adapter(context, android.R.layout.select_dialog_singlechoice)
+      list.choiceMode = ListView.CHOICE_MODE_SINGLE
+      list.setOnItemClickListener { _, _, position, _ ->
+        rows[position].id?.let(::choose)
+        dialog?.dismiss()
+      }
+      val checked = rows.indexOfFirst { it.checked }
+      if (checked >= 0) {
+        list.setSelection(checked)
+        list.setItemChecked(checked, true)
+      }
+      builder.setView(list)
+      val shown = builder.create()
+      shown.setOnDismissListener {
+        if (dialog !== shown) return@setOnDismissListener
+        dialog = null
+        closing = false
+        dismissed()
+      }
+      dialog = shown
+      shown.show()
+    }
+
+    private fun showDropdown(anchorView: View) {
+      val context = root.context
+      val popup = ListPopupWindow(context)
+      popup.anchorView = anchorView
+      popup.isModal = true
+      popup.setAdapter(adapter(context, android.R.layout.select_dialog_singlechoice))
+      popup.setOnItemClickListener { _, _, position, _ ->
+        rows[position].id?.let(::choose)
+        popup.dismiss()
+      }
+      popup.setOnDismissListener {
+        if (dropdown !== popup) return@setOnDismissListener
+        dropdown = null
+        closing = false
+        dismissed()
+      }
+      dropdown = popup
+      popup.show()
+      val index = rows.indexOfFirst { it.checked }
+      if (index >= 0) {
+        popup.listView?.choiceMode = ListView.CHOICE_MODE_SINGLE
+        popup.listView?.setItemChecked(index, true)
+        popup.setSelection(index)
+      }
+    }
+
+    private fun choose(id: String) {
+      if (isNotified) return
+      isNotified = true
+      send(handle, "select", JSONObject().put("id", id))
+    }
+
+    fun pick(choice: JSONObject) {
+      val id = text(choice, "id") ?: rows.firstOrNull { it.title.trim() == text(choice, "title") && !it.group }?.id ?: return
+      choose(id)
+      close()
+    }
+
+    override fun close() {
+      if (destroyed) return
+      closing = true
+      dialog?.dismiss()
+      dropdown?.dismiss()
+    }
+
+    override fun destroy() {
+      super.destroy()
+      dialog?.let {
+        dialog = null
+        it.setOnDismissListener(null)
+        it.dismiss()
+      }
+      dropdown?.let {
+        dropdown = null
+        it.setOnDismissListener(null)
+        it.dismiss()
+      }
+    }
+  }
+
   companion object {
+    const val TABLET_WIDTH = 600
+    const val GROUP_INDENT = "    "
     val KINDS = setOf("sheet", "dialog", "alert", "popover", "menu")
     const val NO_LIMIT = -1
     const val MAX_SHEET_WIDTH = 640f

@@ -356,6 +356,8 @@ export const PAINT_FIXTURES = [
   "IntersectingPlanes",
   "SvgForeignOrder",
   "SvgPointerEvents",
+  "SvgTextHits",
+  "SvgTextOrientation",
   "SvgForeignClip",
   "SvgForeignMask",
   "SvgForeignFilter",
@@ -364,9 +366,7 @@ export const PAINT_FIXTURES = [
   "MaskHtml",
   "FilterHtml",
 ];
-export const SVG_PIXEL_SKIPPED: Record<string, string> = {
-  SvgGeometry: "broken",
-};
+export const SVG_PIXEL_SKIPPED: Record<string, string> = {};
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];

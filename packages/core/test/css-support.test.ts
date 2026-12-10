@@ -7,7 +7,7 @@ function flagged(code: string): Array<string> {
   );
 }
 
-it("warns about vertical writing modes that can reach HTML elements", () => {
+it("warns about vertical writing modes that can reach HTML elements or SVG text spans", () => {
   expect(
     flagged(`
 <div style="writing-mode: vertical-rl"></div>
@@ -15,7 +15,8 @@ it("warns about vertical writing modes that can reach HTML elements", () => {
 <svg style="writing-mode: tb">
   <text style="writing-mode: vertical-lr; text-orientation: upright">A</text>
   <foreignObject style="writing-mode: vertical-rl"><p>B</p></foreignObject>
-  <text writing-mode="tb">C</text>
+  <text writing-mode="tb">C<tspan writing-mode="vertical-rl">D</tspan></text>
+  <text><textPath style="writing-mode: inherit; text-orientation: upright">E</textPath></text>
 </svg>
 <style>
   .label { writing-mode: sideways-rl; }
@@ -30,7 +31,10 @@ it("warns about vertical writing modes that can reach HTML elements", () => {
   ).toEqual([
     "writing-mode: sideways-rl",
     "text-orientation: upright",
+    "writing-mode: vertical-rl",
+    "-webkit-writing-mode: vertical-lr",
     "writing-mode: tb",
+    "writing-mode: vertical-rl",
     "writing-mode: vertical-rl",
     "writing-mode: vertical-rl",
   ]);

@@ -72,6 +72,7 @@ struct Node {
   var outlineShades: (dark: SnColor, light: SnColor)
   var outlineOffset: CGFloat
   var overscroll: (x: UInt8, y: UInt8)
+  var resizer: UInt8
   var effects: UInt8
   var effectsKey: UInt64
   var blend: UInt8
@@ -153,6 +154,7 @@ struct Node {
     outlineShades = (node.outline_shades.0, node.outline_shades.1)
     outlineOffset = CGFloat(node.outline_offset)
     overscroll = (node.overscroll.0, node.overscroll.1)
+    resizer = node.resizer
     effects = node.effects
     effectsKey = node.effects_key
     blend = node.blend
@@ -326,15 +328,18 @@ final class NodeView: UIView {
   private(set) static var filtered = 0
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
+  private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var menuArrow: CAShapeLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
   private var outlineLayer: OutlineLayer?
+  private var resizerLayer: ResizerLayer?
   private var clipText: ClipTextLayer?
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
@@ -593,6 +598,26 @@ final class NodeView: UIView {
       outlineLayer = nil
     }
 
+    if node.visible, node.resizer != 0 {
+      let grip = resizerLayer ?? ResizerLayer()
+      if resizerLayer == nil {
+        grip.zPosition = 1
+        layer.addSublayer(grip)
+        resizerLayer = grip
+      }
+      let isLeft = node.resizer & 4 != 0
+      let corner = ResizerLayer.side
+      grip.contentsScale = scale
+      grip.show(
+        isLeft: isLeft,
+        frame: CGRect(
+          x: isLeft ? widths[3] : size.width - widths[1] - corner, y: size.height - widths[2] - corner, width: corner,
+          height: corner))
+    } else {
+      resizerLayer?.removeFromSuperlayer()
+      resizerLayer = nil
+    }
+
     let borders = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
     let innerRadii = shrink(radii, by: borders)
     if node.wantsClipper, kind == .box {
@@ -720,6 +745,40 @@ final class NodeView: UIView {
     } else {
       toggle?.removeFromSuperlayer()
       toggle = nil
+    }
+
+    if node.visible, node.appearance, node.control == 5 || node.control == 6 {
+      let arrow = menuArrow ?? CAShapeLayer()
+      if menuArrow == nil {
+        arrow.fillColor = nil
+        arrow.lineCap = .butt
+        arrow.lineJoin = .miter
+        layer.addSublayer(arrow)
+        menuArrow = arrow
+      }
+      let box = Self.menuArrowBox
+      let scaled = (box * scale).rounded()
+      let width = scale < scaled / box ? scaled : box * scale
+      let arrowSize = Int(8 * width / box)
+      let device = { (points: CGFloat) in Int(points * scale) }
+      let left = node.rtl
+        ? Int(CGFloat(device(node.borderWidths[3])) + (width - CGFloat(arrowSize)) / 2)
+        : Int(CGFloat(device(size.width) - device(node.borderWidths[1])) - (width + CGFloat(arrowSize)) / 2)
+      let height = arrowSize / 2
+      let top = device(size.height) / 2 - height / 2
+      let point = { (x: Int, y: Int) in CGPoint(x: CGFloat(x) / scale, y: CGFloat(y) / scale) }
+      let path = CGMutablePath()
+      path.move(to: point(left, top))
+      path.addLine(to: point(left + arrowSize / 2, top + height))
+      path.addLine(to: point(left + arrowSize, top))
+      arrow.lineWidth = 2 / scale
+      arrow.contentsScale = scale
+      arrow.frame = CGRect(origin: .zero, size: size)
+      arrow.path = path
+      arrow.strokeColor = node.color.cgColor
+    } else {
+      menuArrow?.removeFromSuperlayer()
+      menuArrow = nil
     }
 
     blendMode = Self.blendModes[Int(min(node.blend, 17))]
@@ -1376,5 +1435,54 @@ private final class PieceClock: NSObject {
     guard !NodeView.tickSnapshots() else { return }
     link?.invalidate()
     link = nil
+  }
+}
+
+final class ResizerLayer: CALayer {
+  static let side: CGFloat = 15
+  private var isLeft = false
+
+  override init() {
+    super.init()
+    needsDisplayOnBoundsChange = true
+  }
+
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  func show(isLeft: Bool, frame: CGRect) {
+    if self.frame != frame { self.frame = frame }
+    guard isLeft != self.isLeft else { return }
+    self.isLeft = isLeft
+    setNeedsDisplay()
+  }
+
+  override func draw(in context: CGContext) {
+    let scale = contentsScale
+    let side = (Self.side * scale).rounded()
+    let spacing = max(1, min((2 * scale).rounded(), (side / 4).rounded(.down)))
+    let large = max(1, min((7 * scale).rounded(), side - spacing))
+    let small = max(1, (large / 2).rounded(.down))
+    let stroke = scale.rounded(.up)
+    let edge = side - spacing
+    let anchor = isLeft ? spacing : edge
+    let direction: CGFloat = isLeft ? 1 : -1
+    context.scaleBy(x: 1 / scale, y: 1 / scale)
+    context.setShouldAntialias(false)
+    context.setLineWidth(stroke)
+    for (shift, white) in [(CGFloat(0), CGFloat(0)), (stroke, CGFloat(1))] {
+      context.setStrokeColor(CGColor(gray: white, alpha: 0.6))
+      for length in [large, small] {
+        context.move(to: CGPoint(x: anchor, y: edge - length + shift))
+        context.addLine(to: CGPoint(x: anchor + direction * (length - shift), y: edge))
+      }
+      context.strokePath()
+    }
   }
 }

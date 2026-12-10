@@ -5,7 +5,8 @@ use crate::generated::{self, Content, Item, ListStyle, Marker};
 use crate::select::PseudoElement;
 use crate::style::{ComputedStyle, Display, WhiteSpace};
 use crate::tree::{
-    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_SEGMENT, Pseudo, is_pseudo,
+    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_RTL, PICKER_SEGMENT, Pseudo,
+    is_pseudo,
 };
 use crate::values::Len;
 use crate::{Core, container};
@@ -14,8 +15,6 @@ const NO_GENERATED: [&str; 12] = [
     "img", "input", "textarea", "select", "br", "iframe", "video", "audio", "canvas", "embed",
     "object", "wbr",
 ];
-
-pub const MENU_LIST_ARROW: f32 = 11.0;
 
 const MARKER_PROPERTIES: [&str; 14] = [
     "color",
@@ -83,19 +82,27 @@ fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
 fn picker_text(label: &str, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
     let mut text = String::new();
     let mut width = 0.0f32;
-    for segment in label.split(PICKER_SEGMENT) {
+    let mut visible = |text: &str| {
+        measure(&text.replace(
+            [
+                '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+            ],
+            "",
+        ))
+    };
+    for segment in label.trim_start_matches(PICKER_RTL).split(PICKER_SEGMENT) {
         match segment.strip_prefix(PICKER_FIELD) {
             Some(field) => {
                 text.push_str(field.split(PICKER_FIELD).next().unwrap_or_default());
                 let widest = field
                     .split(PICKER_FIELD)
-                    .map(&mut measure)
+                    .map(&mut visible)
                     .fold(0.0, f32::max);
                 width += widest + 2.0;
             }
             None => {
                 text.push_str(segment);
-                width += measure(segment);
+                width += visible(segment);
             }
         }
     }
@@ -269,7 +276,7 @@ impl Core {
                 inner.padding[0] = Len::px(1.0);
                 inner.padding[2] = Len::px(1.0);
                 inner.padding[start] = Len::px(4.0);
-                inner.padding[end] = Len::px(1.0 + MENU_LIST_ARROW);
+                inner.padding[end] = Len::px(1.0 + self.measurer.menu_list_arrow());
             }
             return Some(inner);
         }

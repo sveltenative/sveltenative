@@ -82,19 +82,26 @@ it("shows the validation bubble next to the first invalid field and hides it whe
   const name = field(app, "name");
   const email = field(app, "email");
   app.tap(byClass(app, "save"));
-  expect(internals(app).web.bubble).toEqual({
+  expect(internals(app).web.bubble).toMatchObject({
     id: own(name).nodeId,
     message: "Please fill out this field.",
   });
+  const { limit } = internals(app).web.bubble ?? { limit: 0 };
+  app.keyboard(300);
+  expect(internals(app).web.bubble).toMatchObject({
+    id: own(name).nodeId,
+    limit: limit - 300,
+  });
+  app.keyboard(0);
   app.type(name, "milk");
   expect(internals(app).web.bubble).toBeNull();
   expect(email.reportValidity()).toBe(false);
-  expect(internals(app).web.bubble).toEqual({
+  expect(internals(app).web.bubble).toMatchObject({
     id: own(email).nodeId,
     message: "Please fill out this field.",
   });
   app.blur();
   expect(internals(app).web.bubble).toBeNull();
-  expect(internals(app).web.bubbles).toHaveLength(2);
+  expect(internals(app).web.bubbles).toHaveLength(4);
   await app.destroy();
 });

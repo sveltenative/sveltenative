@@ -201,7 +201,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
             "week" => Role::WeekInput,
             "time" => Role::TimeInput,
             "hidden" => return None,
-            _ if element.attr("list").is_some() => Role::ComboBox,
+            _ if element.attr("list").is_some() => Role::EditableComboBox,
             "search" => Role::SearchInput,
             "email" => Role::EmailInput,
             "password" => Role::PasswordInput,

@@ -4176,6 +4176,9 @@ impl Styler {
             || !inline.is_empty()
             || self.dependencies.containers
             || parent.display == Display::Contents
+            || tree
+                .element(id)
+                .is_some_and(|element| element.picker_rtl().is_some())
         {
             return Some(self.resolve(
                 lookup,
@@ -4700,7 +4703,15 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
-        style.rtl = rtl;
+        style.rtl = (!is_pseudo)
+            .then(|| {
+                lookup
+                    .tree
+                    .element(id)
+                    .and_then(crate::tree::Element::picker_rtl)
+            })
+            .flatten()
+            .unwrap_or(rtl);
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

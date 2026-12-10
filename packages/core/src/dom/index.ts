@@ -70,8 +70,15 @@ native.scrollEnded = (id) => {
   hostScrollEnded(id);
   settle();
 };
-native.loaded = (id, width, height) => {
-  hostLoaded(id, width, height);
+native.loaded = (id, width, height, intrinsicWidth, intrinsicHeight, ratio) => {
+  hostLoaded(
+    id,
+    width,
+    height,
+    ratio == null
+      ? undefined
+      : [intrinsicWidth ?? -1, intrinsicHeight ?? -1, ratio],
+  );
   settle();
 };
 native.failed = (id) => {

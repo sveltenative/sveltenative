@@ -1204,10 +1204,18 @@ pub fn concat(a: &Affine, b: &Affine) -> Affine {
 
 impl crate::svg_text::Run {
     pub fn bounds(&self) -> [f32; 4] {
+        self.extent(0.0)
+    }
+
+    pub fn cells(&self) -> [f32; 4] {
+        self.extent((-self.frame.letter_spacing).max(0.0))
+    }
+
+    fn extent(&self, overhang: f32) -> [f32; 4] {
         let rect = [
             self.x,
             self.y - self.ascent,
-            self.width,
+            self.width + overhang,
             self.ascent + self.descent,
         ];
         let Some(local) = self.local else {

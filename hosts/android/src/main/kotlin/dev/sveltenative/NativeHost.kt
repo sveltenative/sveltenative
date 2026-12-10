@@ -68,7 +68,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun paint(id: Int): FloatArray = if (handle == 0L) FloatArray(4) else nativePaint(handle, id)
 
-  fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = nativeLayerTile(raw, width, height)
+  fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
+    nativeLayerTile(raw, width, height, ratio)
 
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
 
@@ -87,6 +88,11 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
   fun touchAction(id: Int): Int = if (handle == 0L || id == NodeView.NONE) TOUCH_AUTO else nativeTouchAction(handle, id)
+
+  fun resizeBegin(surface: Int, x: Float, y: Float): Int =
+    if (handle == 0L) NodeView.NONE else nativeResizeBegin(handle, surface, x, y)
+
+  fun resizeMove(x: Float, y: Float): FloatArray? = if (handle == 0L) null else nativeResizeMove(handle, x, y)
 
   fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
     if (handle == 0L) NodeView.NONE else nativeHitTestSurface(handle, surface, x, y)
@@ -117,12 +123,16 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun roleName(code: Int): String = nativeRoleName(code)
 
+  fun brokenImage(): String = nativeBrokenImage()
+
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
 
   fun hardwareKey(key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean =
     handle != 0L && nativeHardwareKey(handle, key, down, shift, repeat)
 
   fun reader(): String = view.accessibility.readerJSON()
+
+  fun dateFormats(): String = DateFormats.json(view.context)
 
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
@@ -141,7 +151,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
 
-  fun loaded(id: Int, width: Int, height: Int) { if (handle != 0L) nativeLoaded(handle, id, width, height) }
+  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC) {
+    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2])
+  }
 
   fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
 
@@ -347,7 +359,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray
 
-  private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float): FloatArray
+  private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
@@ -356,6 +368,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativeTouchAction(handle: Long, id: Int): Int
+  private external fun nativeResizeBegin(handle: Long, surface: Int, x: Float, y: Float): Int
+  private external fun nativeResizeMove(handle: Long, x: Float, y: Float): FloatArray?
   private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
@@ -369,6 +383,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
   private external fun nativeRoleName(code: Int): String
+
+  private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
@@ -384,7 +400,15 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeScrollEnded(handle: Long, id: Int)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
-  private external fun nativeLoaded(handle: Long, id: Int, width: Int, height: Int)
+  private external fun nativeLoaded(
+    handle: Long,
+    id: Int,
+    width: Int,
+    height: Int,
+    intrinsicWidth: Float,
+    intrinsicHeight: Float,
+    ratio: Float,
+  )
   private external fun nativeFailed(handle: Long, id: Int)
   private external fun nativeResponded(
     handle: Long,
@@ -399,6 +423,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeDestroy(handle: Long)
 
   companion object {
+    private val NO_INTRINSIC = floatArrayOf(-1f, -1f, -1f)
+
     init {
       if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())
       System.loadLibrary("hermesvm")
