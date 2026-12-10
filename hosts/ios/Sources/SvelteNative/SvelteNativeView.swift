@@ -694,6 +694,15 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
+    let space: UIView? = surface == noNode ? self : overlays.container(surface)
+    if SNTouches.isAvailable, renderer.view(hit(at: point, surface: surface))?.embedded != nil, let space,
+      let window = space.window
+    {
+      let at = space.convert(point, to: window)
+      SNTouches.send(.began, at: at, in: window)
+      SNTouches.send(.ended, at: at, in: window)
+      return
+    }
     let target = press(at: point, surface: surface)
     release(target, at: point, surface: surface)
     if let control = renderer.view(target)?.control, control.isUsable, !control.isFirstResponder {
@@ -840,6 +849,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineType(_ target: UInt32, text: String) {
+    if let frame = renderer.view(target)?.embedded as? FrameView {
+      frame.insert(text)
+      return
+    }
     guard let control = renderer.view(target)?.control, control.isUsable else { return }
     if !control.isFirstResponder { _ = control.becomeFirstResponder() }
     for (index, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {

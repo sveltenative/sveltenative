@@ -23,19 +23,21 @@ export class HeadlessFrame {
   readonly handle: number;
   readonly node: number;
   readonly url: string;
+  readonly isLocal: boolean;
   readonly attributes: Map<string, string>;
   readonly messages: Array<FrameMessage> = [];
   readonly navigations: Array<string> = [];
   loads = 0;
 
   constructor(handle: number, node: number, page: unknown, send: Send) {
-    const [url = "", html = ""] = Array.isArray(page)
+    const [url = "", html = "", local = ""] = Array.isArray(page)
       ? (page as Array<string>)
       : [];
     const config = configOf(html);
     this.handle = handle;
     this.node = node;
     this.url = url;
+    this.isLocal = local === "local";
     this.attributes = new Map(config.attributes);
     this.key = config.key;
     this.send = send;

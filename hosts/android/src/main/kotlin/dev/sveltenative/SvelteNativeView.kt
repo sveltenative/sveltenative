@@ -23,6 +23,7 @@ import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -53,7 +54,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  private val appFiles = AppFiles(context.assets, baseURL, files)
+  internal val appFiles = AppFiles(context.assets, baseURL, files)
   private val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
@@ -259,14 +260,29 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
+  private fun touch(target: View, down: Long, action: Int, x: Float, y: Float) {
+    val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }
+    val coords =
+      MotionEvent.PointerCoords().apply {
+        this.x = x * density
+        this.y = y * density
+        pressure = 1f
+        size = 1f
+      }
+    val event =
+      MotionEvent.obtain(
+        down, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_TOUCHSCREEN, 0,
+      )
+    target.dispatchTouchEvent(event)
+    event.recycle()
+  }
+
   internal fun tap(x: Float, y: Float, surface: Int) {
     val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
-    val time = SystemClock.uptimeMillis()
-    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-      val event = MotionEvent.obtain(time, time, action, x * density, y * density, 0)
-      target.dispatchTouchEvent(event)
-      event.recycle()
-    }
+    val down = SystemClock.uptimeMillis()
+    touch(target, down, MotionEvent.ACTION_DOWN, x, y)
+    touch(target, down, MotionEvent.ACTION_UP, x, y)
   }
 
   internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
@@ -275,13 +291,7 @@ class SvelteNativeView @JvmOverloads constructor(
     val down = SystemClock.uptimeMillis()
     fun send(action: Int, step: Int) {
       val progress = step.toFloat() / steps
-      val time = SystemClock.uptimeMillis()
-      val px = (x + (toX - x) * progress) * density
-      val py = (y + (toY - y) * progress) * density
-      val event = MotionEvent.obtain(down, time, action, px, py, 0)
-      event.source = InputDevice.SOURCE_TOUCHSCREEN
-      target.dispatchTouchEvent(event)
-      event.recycle()
+      touch(target, down, action, x + (toX - x) * progress, y + (toY - y) * progress)
     }
     send(MotionEvent.ACTION_DOWN, 0)
     for (step in 1..steps) {
@@ -616,6 +626,10 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   internal fun type(id: Int, text: String) {
+    (natives.view(id) as? FrameView)?.let {
+      it.insert(text)
+      return
+    }
     val field = views[id]?.field ?: return
     if (!field.isFocused) {
       field.requestFocus()

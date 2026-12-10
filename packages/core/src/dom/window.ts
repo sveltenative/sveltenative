@@ -38,6 +38,7 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  uncaughtEvent,
   userActivation,
   UserActivation,
   withEventHandlers,
@@ -386,6 +387,29 @@ class Location {
 }
 
 const location = new Location();
+
+const reporting = { isActive: false };
+
+function logUncaught(error: unknown): void {
+  const log: unknown = Reflect.get(console, "error");
+  if (typeof log === "function")
+    Reflect.apply(log, console, ["Uncaught", error]);
+}
+
+function reportError(error: unknown): void {
+  if (reporting.isActive) {
+    logUncaught(error);
+    return;
+  }
+  reporting.isActive = true;
+  try {
+    const event = uncaughtEvent(error, location.href);
+    fireOnWindow(event);
+    if (!event.defaultPrevented) logUncaught(error);
+  } finally {
+    reporting.isActive = false;
+  }
+}
 
 type MediaListener = (event: Event) => void;
 
@@ -794,6 +818,7 @@ export function installWindow(): void {
   define("scrollBy", (x: number, y: number) => {
     html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
   });
+  define("reportError", reportError);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
