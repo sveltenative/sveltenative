@@ -80,6 +80,7 @@ pub struct Markup {
     pub text: String,
     pub ids: HashMap<String, NodeId>,
     pub non_scaling: HashSet<NodeId>,
+    pub wide: HashMap<(NodeId, bool), Rgba>,
 }
 
 fn escape(out: &mut String, value: &str) {
@@ -190,6 +191,15 @@ impl Writer<'_> {
         }
         paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, current);
         paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, current);
+        for (paint, is_stroke) in [(&svg.fill, false), (&svg.stroke, true)] {
+            if let SvgPaint::Color(color) = paint
+                && color.resolve(current).modern.is_some()
+            {
+                self.markup
+                    .wide
+                    .insert((id, is_stroke), color.resolve(current));
+            }
+        }
         attribute(
             out,
             "fill-rule",
@@ -480,6 +490,16 @@ impl Flattener<'_> {
         })
     }
 
+    fn wide(&self, node: NodeId, is_stroke: bool, paint: Paint) -> Paint {
+        match (paint, self.markup.wide.get(&(node, is_stroke))) {
+            (Paint::Color(color), Some(wide)) => Paint::Color(Rgba {
+                a: color.a,
+                ..*wide
+            }),
+            (paint, _) => paint,
+        }
+    }
+
     fn path(&mut self, path: &usvg::Path, transform: usvg::Transform) {
         if !path.is_visible() {
             return;
@@ -502,6 +522,7 @@ impl Flattener<'_> {
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
             if let Some(paint) = this.paint(fill.paint(), fill.opacity().get(), paint_transform) {
+                let paint = this.wide(node, false, paint);
                 this.list
                     .commands
                     .push(Command::Fill { node, shape, paint });
@@ -513,6 +534,7 @@ impl Flattener<'_> {
             else {
                 return;
             };
+            let paint = this.wide(node, true, paint);
             let start = this.list.dashes.len();
             this.list
                 .dashes
@@ -704,5 +726,29 @@ mod tests {
             &list.dashes[span(stroke.dashes)],
             &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
         );
+    }
+
+    #[test]
+    fn wide_gamut_fills_keep_their_color() {
+        let mut markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect id="r" width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        );
+        let Some(crate::values::ColorValue::Rgba(wide)) =
+            crate::values::color("color(display-p3 1 0 0)", Rgba::BLACK, false)
+        else {
+            panic!("expected a color");
+        };
+        markup.ids.insert("r".to_owned(), 7);
+        markup.wide.insert((7, false), wide);
+        let list = build(&markup, [0.0, 0.0]);
+        let Command::Fill {
+            paint: Paint::Color(color),
+            ..
+        } = &list.commands[0]
+        else {
+            panic!("expected a fill");
+        };
+        assert_eq!(color.a, 0.5);
+        assert!(color.extended()[0] > 1.0);
     }
 }

@@ -55,12 +55,8 @@ pub struct SnColor {
 
 impl From<Rgba> for SnColor {
     fn from(rgba: Rgba) -> Self {
-        Self {
-            r: rgba.r,
-            g: rgba.g,
-            b: rgba.b,
-            a: rgba.a,
-        }
+        let [r, g, b] = rgba.extended();
+        Self { r, g, b, a: rgba.a }
     }
 }
 
