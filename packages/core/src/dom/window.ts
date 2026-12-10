@@ -74,6 +74,7 @@ import {
   UserActivation,
   withEventHandlers,
 } from "#web/events";
+import { FileList } from "#web/form-data";
 import { DOMRectReadOnly } from "#web/geometry";
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
@@ -84,17 +85,19 @@ import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
+import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
-import { Range, Selection } from "./selection.ts";
+import { CaretPosition, Range, Selection } from "./selection.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { installSvg } from "./svg-dom.ts";
+import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
@@ -756,6 +759,10 @@ function interfaceGlobals(): Record<string, unknown> {
     ...methodGlobals(),
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
+    CaretPosition,
+    DOMTokenList,
+    FileList,
+    PermissionsPolicy,
   };
 }
 

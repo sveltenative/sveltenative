@@ -282,4 +282,50 @@ export const reflectionProbes: Record<string, () => unknown> = {
       sizes,
     };
   },
+  cssNamedProperties() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const { style } = box;
+    style.color = "red";
+    const loose = style as unknown as Record<string, unknown>;
+    loose.fooBar = 1;
+    const names = Object.getOwnPropertyNames(style);
+    const result: Record<string, unknown> = {
+      computed: [...getComputedStyle(box)],
+      names: names.length,
+      head: names.slice(0, 3),
+      tail: names.slice(-3),
+      hidden: names.filter(
+        (name) => Object.getOwnPropertyDescriptor(style, name) == null,
+      ),
+      keys: Object.keys(style).length,
+      color: Object.getOwnPropertyDescriptor(style, "color"),
+      dashed: Object.getOwnPropertyDescriptor(style, "background-color"),
+      index: Object.getOwnPropertyDescriptor(style, "0"),
+      has: [
+        "color" in style,
+        "Color" in style,
+        "fooBaz" in style,
+        "-webkit-appearance" in style,
+        "float" in style,
+        "epubCaptionSide" in style,
+        "0" in style,
+        "1" in style,
+      ],
+      reads: [
+        loose.fooBaz,
+        loose["background-color"],
+        loose.fooBar,
+        loose.epubCaptionSide,
+      ],
+    };
+    try {
+      (getComputedStyle(box) as unknown as Record<string, unknown>).color =
+        "blue";
+    } catch (error) {
+      result.computedSet = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    box.remove();
+    return result;
+  },
 };

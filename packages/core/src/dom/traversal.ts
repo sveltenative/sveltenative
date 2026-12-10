@@ -21,7 +21,7 @@ const ACCEPT = 1;
 const REJECT = 2;
 const SKIP = 3;
 
-export const NodeFilter = Object.freeze({
+const FILTER_CONSTANTS = {
   FILTER_ACCEPT: ACCEPT,
   FILTER_REJECT: REJECT,
   FILTER_SKIP: SKIP,
@@ -38,7 +38,18 @@ export const NodeFilter = Object.freeze({
   SHOW_DOCUMENT_TYPE: 0x2_00,
   SHOW_DOCUMENT_FRAGMENT: 0x4_00,
   SHOW_NOTATION: 0x8_00,
-});
+};
+
+export const NodeFilter = Object.defineProperty(
+  (): never => {
+    throw new TypeError("Illegal constructor");
+  },
+  "name",
+  { value: "NodeFilter" },
+) as (() => never) & typeof FILTER_CONSTANTS;
+
+for (const [name, value] of Object.entries(FILTER_CONSTANTS))
+  Object.defineProperty(NodeFilter, name, { enumerable: true, value });
 
 function firstOf(node: TraversalNode): TraversalNode | null {
   return node.firstChild ?? null;
