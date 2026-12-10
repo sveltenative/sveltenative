@@ -397,7 +397,7 @@ extension NodeView {
     }
     let drawn = vector ?? SvgLayer()
     if vector == nil {
-      layer.addSublayer(drawn)
+      layer.insertSublayer(drawn, at: 0)
       vector = drawn
     }
     let content = CGRect(origin: .zero, size: bounds.size).inset(by: node.contentInset)

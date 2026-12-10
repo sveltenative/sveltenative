@@ -276,6 +276,18 @@
       <svg class="swatch" viewBox="0 0 100 60">
         <circle class="grow" cx="50" cy="30" fill="#0ea5e9" />
       </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <rect width="100" height="60" fill="#fef3c7" />
+        <foreignObject
+          x="10"
+          y="10"
+          width="80"
+          height="40"
+          transform="rotate(-8 50 30)"
+        >
+          <p class="foreign">HTML inside</p>
+        </foreignObject>
+      </svg>
     </div>
   {:else if page === "controls"}
     <div class="controls">
@@ -745,6 +757,15 @@
 
   .grow:active {
     r: 24px;
+  }
+
+  .foreign {
+    margin: 0;
+    padding: 4px;
+    border-radius: 6px;
+    background: #1e293b;
+    color: white;
+    font-size: 10px;
   }
 
   .controls {
