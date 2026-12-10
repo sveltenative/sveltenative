@@ -2702,7 +2702,9 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   return null;
 }
 
-function textQuery<Result>(request: Record<string, unknown>): Result | null {
+export function textQuery<Result>(
+  request: Record<string, unknown>,
+): Result | null {
   bridge.flush();
   const result = nativeHost()?.text?.(JSON.stringify(request));
   return result == null ? null : (JSON.parse(result) as Result | null);
@@ -3533,12 +3535,7 @@ class TextBuilder {
   private breaks = 0;
   private space = false;
   private isLineStart = true;
-  readonly isOriginal: boolean;
   text = "";
-
-  constructor(isOriginal = false) {
-    this.isOriginal = isOriginal;
-  }
 
   private flush(): void {
     if (this.text !== "" && this.breaks > 0) {
@@ -3604,9 +3601,7 @@ function collectTextNode(
   out: TextBuilder,
   parent: SNElement,
 ): void {
-  const data = out.isOriginal
-    ? raw
-    : transformed(raw, computedOf(parent, "text-transform"));
+  const data = transformed(raw, computedOf(parent, "text-transform"));
   if (computedOf(parent, "visibility") !== "visible") {
     out.invisible(data);
     return;
@@ -3684,12 +3679,12 @@ function isRendered(element: SNElement): boolean {
   return true;
 }
 
-export function rangeText(range: Range, isOriginal = false): string {
+function rangeText(range: Range): string {
   const root = snNode(range.commonAncestorContainer);
   const parent = root instanceof SNElement ? root : root.parent;
   if (!(parent instanceof SNElement) || !isRendered(parent))
     return range.toString();
-  const out = new TextBuilder(isOriginal);
+  const out = new TextBuilder();
   const start = snNode(range.startContainer);
   if (
     start instanceof SNText &&
@@ -3703,38 +3698,6 @@ export function rangeText(range: Range, isOriginal = false): string {
 }
 
 selectionHooks.text = (range) => rangeText(range);
-
-function isCollapsedAway(node: SNText): boolean {
-  if (node.data.trim() !== "") return false;
-  const found = textQuery<Array<Array<number>>>({
-    op: "rects",
-    parts: [[node.nodeId, 0, node.data.length]],
-  });
-  return (found?.[0]?.length ?? 0) === 0;
-}
-
-function rangeMarkup(node: SNNode, range: Range): string {
-  if (!range.intersectsNode(treeNode(node))) return "";
-  if (node instanceof SNText) {
-    const data = rangeSlice(node, range);
-    return data == null || isCollapsedAway(node) ? "" : escapeText(data);
-  }
-  if (!(node instanceof SNElement) || computedOf(node, "display") === "none")
-    return "";
-  const open = openTag(node);
-  if (VOID_TAGS.has(node.tag)) return open;
-  const inner = [...node.nodes()]
-    .map((child) => rangeMarkup(child, range))
-    .join("");
-  if (inner === "" && computedOf(node, "user-select") === "none") return "";
-  return `${open}${inner}</${node.tag}>`;
-}
-
-export function rangeHtml(range: Range): string {
-  const root = snNode(range.commonAncestorContainer);
-  if (!(root instanceof SNElement)) return rangeMarkup(root, range);
-  return [...root.nodes()].map((child) => rangeMarkup(child, range)).join("");
-}
 
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);

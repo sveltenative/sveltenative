@@ -9,8 +9,6 @@ import {
   letterPoint,
   nativeHost,
   onLayout,
-  rangeHtml,
-  rangeText,
   selection,
   SNElement,
   SNText,
@@ -21,6 +19,7 @@ import {
 import { callHost, onHostEvent } from "#web/channel";
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
+import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { Range, selectionHooks } from "./selection.ts";
 
 type Point = [TreeNode, number];
@@ -463,10 +462,10 @@ function didCopy(): boolean {
   target?.dispatchEvent(event);
   const text = event.defaultPrevented
     ? data.getData("text/plain")
-    : rangeText(range, true);
+    : clipboardText(range);
   const html = event.defaultPrevented
     ? data.getData("text/html")
-    : rangeHtml(range);
+    : clipboardHtml(range);
   if (text !== "" || html !== "")
     callHost("clipboard.write", 0, { text, html });
   return true;

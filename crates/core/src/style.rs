@@ -4244,6 +4244,23 @@ impl Styler {
         ])
     }
 
+    pub fn declared(&self, lookup: &Lookup, id: NodeId) -> Vec<(bool, &Declaration)> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, None, false, &mut matched);
+        matched.sort_by(|a, b| {
+            a.origin
+                .cmp(&b.origin)
+                .then_with(|| b.context.cmp(&a.context))
+                .then_with(|| a.rank.cmp(b.rank))
+                .then(a.specificity.cmp(&b.specificity))
+                .then(a.order.cmp(&b.order))
+        });
+        matched
+            .into_iter()
+            .map(|m| (m.origin == Origin::Agent, m.declaration))
+            .collect()
+    }
+
     pub fn compute_pseudo(
         &self,
         lookup: &Lookup,
