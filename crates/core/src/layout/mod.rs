@@ -858,6 +858,9 @@ impl<'a> Layout<'a> {
                 };
             }
             Content::Image
+        } else if element.is_some_and(|element| !element.svg && element.tag == "iframe") {
+            node_style.item_is_replaced = true;
+            Content::Vector(None)
         } else if let Some(element) = element.filter(|element| element.svg && element.tag == "svg")
         {
             let ratio = element

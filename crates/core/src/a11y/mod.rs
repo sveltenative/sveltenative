@@ -1684,6 +1684,9 @@ impl Accessibility {
     }
 
     fn focusable(&self, names: &Names, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
+        if element.tag == "iframe" {
+            return false;
+        }
         if tabindex(element).is_some() || natively_focusable(names.tree, id, element) {
             return true;
         }
