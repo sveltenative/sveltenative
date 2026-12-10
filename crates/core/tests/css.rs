@@ -974,3 +974,30 @@ fn form_controls_take_the_user_agent_font() {
         }
     }
 }
+
+#[test]
+fn controls_in_a_disabled_fieldset_are_disabled_outside_its_first_legend() {
+    let mut b = Builder::new();
+    b.sheet(
+        "button:active { color: rgb(255 0 0); }
+         :disabled { opacity: 0.5; }
+         :enabled { outline-offset: 9px; }",
+    );
+    let fieldset = b.element(BODY, "fieldset", &[("disabled", "")]);
+    let legend = b.element(fieldset, "legend", &[]);
+    let inside_legend = b.element(legend, "button", &[]);
+    let button = b.element(fieldset, "button", &[]);
+    let nested = b.element(fieldset, "fieldset", &[]);
+    let div = b.element(BODY, "div", &[]);
+    let mut core = b.core();
+    core.update();
+    assert!(core.is_disabled(button) && core.is_disabled(nested));
+    assert!(!core.is_disabled(inside_legend));
+    assert_eq!(value(&mut core, button, "opacity"), "0.5");
+    assert_eq!(value(&mut core, inside_legend, "outline-offset"), "9px");
+    assert_eq!(value(&mut core, div, "outline-offset"), "0px");
+    core.press(Some(button));
+    assert_eq!(value(&mut core, button, "color"), "rgba(16, 16, 16, 0.3)");
+    core.press(Some(inside_legend));
+    assert_eq!(value(&mut core, inside_legend, "color"), "rgb(255, 0, 0)");
+}

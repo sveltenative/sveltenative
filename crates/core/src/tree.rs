@@ -367,6 +367,44 @@ impl Tree {
         self.get(id).and_then(Node::element)
     }
 
+    pub fn is_disabled(&self, id: NodeId) -> bool {
+        let Some(element) = self.element(id) else {
+            return false;
+        };
+        let parent = self.node(id).parent.and_then(|parent| self.element(parent));
+        element.attr("disabled").is_some()
+            && matches!(
+                &*element.tag,
+                "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
+            )
+            || match &*element.tag {
+                "option" => parent.is_some_and(|parent| {
+                    parent.tag == "optgroup" && parent.attr("disabled").is_some()
+                }),
+                "button" | "input" | "select" | "textarea" | "fieldset" => {
+                    self.in_disabled_fieldset(id)
+                }
+                _ => false,
+            }
+    }
+
+    fn in_disabled_fieldset(&self, id: NodeId) -> bool {
+        let mut child = id;
+        while let Some(parent) = self.node(child).parent {
+            if self.element(parent).is_some_and(|element| {
+                element.tag == "fieldset" && element.attr("disabled").is_some()
+            }) && self.element_children(parent).find(|&legend| {
+                self.element(legend)
+                    .is_some_and(|element| element.tag == "legend")
+            }) != Some(child)
+            {
+                return true;
+            }
+            child = parent;
+        }
+        false
+    }
+
     pub fn element_mut(&mut self, id: NodeId) -> Option<&mut Element> {
         match self.get_mut(id).map(|node| &mut node.kind) {
             Some(Kind::Element(element)) => Some(element),

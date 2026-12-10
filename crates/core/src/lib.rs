@@ -1519,12 +1519,7 @@ impl Core {
     }
 
     pub fn is_disabled(&self, id: NodeId) -> bool {
-        self.tree.element(id).is_some_and(|element| {
-            matches!(
-                &*element.tag,
-                "button" | "input" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
-            ) && element.attr("disabled").is_some()
-        })
+        self.tree.get(id).is_some() && self.tree.is_disabled(id)
     }
 
     pub fn press(&mut self, id: Option<NodeId>) {
