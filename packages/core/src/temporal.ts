@@ -139,6 +139,40 @@ function timeString(offset: number): string {
   return `${out}.${pad(milliseconds, 3).replace(/0+$/, "")}`;
 }
 
+function dateString(time: number): string {
+  const date = new Date(time);
+  return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+export function serializeTemporal(type: string, value: number): string {
+  if (type === "month") {
+    const year = 1970 + Math.floor(value / 12);
+    const month = ((value % 12) + 12) % 12;
+    const time = utc(year, month, 1);
+    return year < 1 || Number.isNaN(time) || time > MAX_TIME
+      ? ""
+      : `${pad(year, 4)}-${pad(month + 1)}`;
+  }
+  const offset = ((Math.floor(value) % DAY) + DAY) % DAY;
+  if (type === "time") return timeString(offset);
+  const day = Math.floor(value) - offset;
+  if (day < utc(1, 0, 1) || day > MAX_TIME) return "";
+  if (type === "date") return dateString(day);
+  if (type === "datetime-local")
+    return `${dateString(day)}T${timeString(offset)}`;
+  const monday = day - ((new Date(day).getUTCDay() + 6) % 7) * DAY;
+  const year = new Date(monday + 3 * DAY).getUTCFullYear();
+  const week = Math.round((monday - weekOne(year)) / WEEK) + 1;
+  return `${pad(year, 4)}-W${pad(week)}`;
+}
+
+export function dateTemporal(type: string, time: number): number | null {
+  if (Number.isNaN(time)) return null;
+  if (type !== "month") return time;
+  const date = new Date(time);
+  return (date.getUTCFullYear() - 1970) * 12 + date.getUTCMonth();
+}
+
 export function sanitizeTemporal(type: string, text: string): string {
   const value = parseTemporal(type, text);
   if (value == null) return "";
@@ -221,4 +255,121 @@ export function temporalRange(
     step: step == null ? null : step * stepping.scale,
     base: min ?? parseTemporal(type, defaultValue ?? "") ?? stepping.base,
   };
+}
+
+const FIELD = "\u{1E}";
+const SEGMENT = "\u{1F}";
+const MAX_YEAR = 275_760;
+const EMPTY_MONTH = "-".repeat(9);
+
+function field(shown: string, ...widths: Array<string>): string {
+  return FIELD + [shown, ...widths].join(FIELD);
+}
+
+function yearOf(type: string, value: number): number {
+  if (type === "month") return 1970 + Math.floor(value / 12);
+  return new Date(type === "week" ? value + 3 * DAY : value).getUTCFullYear();
+}
+
+function yearField(
+  year: number | null,
+  placeholder: string,
+  maxYear: number,
+): string {
+  return field(
+    year == null ? placeholder : pad(year, 4),
+    placeholder,
+    pad(maxYear, 4),
+  );
+}
+
+function dateFields(day: number | null, maxYear: number): Array<string> {
+  const date = day == null ? null : new Date(day);
+  return [
+    field(date == null ? "mm" : pad(date.getUTCMonth() + 1), "mm", "12"),
+    "/",
+    field(date == null ? "dd" : pad(date.getUTCDate()), "dd", "31"),
+    "/",
+    yearField(date?.getUTCFullYear() ?? null, "yyyy", maxYear),
+  ];
+}
+
+function clockFields(
+  offset: number | null,
+  range: TemporalRange,
+): Array<string> {
+  const minimum = range.min ?? 0;
+  const step = range.step ?? 60_000;
+  const isOff = (unit: number): boolean =>
+    (offset != null && offset % unit !== 0) ||
+    minimum % unit !== 0 ||
+    step % unit !== 0;
+  const hours = offset == null ? null : Math.floor(offset / 3_600_000);
+  const unit = (value: number, size: number, length = 2): string | null =>
+    offset == null ? null : pad(Math.floor(offset / size) % value, length);
+  const fields = [
+    field(
+      hours == null ? "--" : pad(hours % 12 === 0 ? 12 : hours % 12),
+      "--",
+      "12",
+    ),
+    ":",
+    field(unit(60, 60_000) ?? "--", "--", "59"),
+  ];
+  if (isOff(60_000))
+    fields.push(":", field(unit(60, 1000) ?? "--", "--", "59"));
+  if (isOff(1000))
+    fields.push(".", field(unit(1000, 1, 3) ?? "---", "---", "999"));
+  const meridiem = hours == null ? "--" : hours < 12 ? "AM" : "PM";
+  fields.push(" ", field(meridiem, "AM", "PM", "--"));
+  return fields;
+}
+
+export function pickerLabel(
+  type: string,
+  text: string,
+  attributes: Pick<ReadonlyMap<string, string>, "get">,
+): string {
+  const value = parseTemporal(type, text);
+  const range = temporalRange(type, attributes, null);
+  const maxYear = range.max == null ? MAX_YEAR : yearOf(type, range.max);
+  const offset = value == null ? null : ((value % DAY) + DAY) % DAY;
+  const year = value == null ? null : yearOf(type, value);
+  switch (type) {
+    case "date": {
+      return dateFields(value, maxYear).join(SEGMENT);
+    }
+    case "datetime-local": {
+      const day = value == null || offset == null ? null : value - offset;
+      return [
+        ...dateFields(day, maxYear),
+        ", ",
+        ...clockFields(offset, range),
+      ].join(SEGMENT);
+    }
+    case "month": {
+      const month =
+        value == null ? EMPTY_MONTH : MONTHS[((value % 12) + 12) % 12]!;
+      return [
+        field(month, ...MONTHS, EMPTY_MONTH),
+        " ",
+        yearField(year, "----", maxYear),
+      ].join(SEGMENT);
+    }
+    case "week": {
+      const week =
+        value == null || year == null
+          ? "--"
+          : pad(Math.round((value - weekOne(year)) / WEEK) + 1);
+      return [
+        "Week ",
+        field(week, "--", "53"),
+        ", ",
+        yearField(year, "----", maxYear),
+      ].join(SEGMENT);
+    }
+    default: {
+      return clockFields(value, range).join(SEGMENT);
+    }
+  }
 }

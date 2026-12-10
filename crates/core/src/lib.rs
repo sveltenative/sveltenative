@@ -9,6 +9,7 @@ pub mod css;
 pub mod ffi;
 pub mod font;
 pub mod generated;
+pub mod glyph;
 pub mod grid;
 mod initial;
 mod invalidation;
@@ -16,6 +17,7 @@ pub mod layout;
 mod markup;
 pub mod motion;
 pub mod paint;
+pub mod parts;
 pub mod ports;
 mod pseudo;
 pub mod select;
@@ -26,6 +28,7 @@ pub mod style;
 pub mod svg;
 pub mod svg_text;
 pub mod text;
+pub mod theme;
 pub mod timeline;
 pub mod tree;
 pub mod values;
@@ -185,6 +188,7 @@ pub struct Core {
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
+    spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
 }
 
 impl Core {
@@ -235,6 +239,7 @@ impl Core {
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
+            spinners: rustc_hash::FxHashMap::default(),
         }
     }
 
@@ -268,6 +273,7 @@ impl Core {
         self.update();
         let mut moved = std::mem::take(&mut self.timelines_moved);
         self.animation.observe(now);
+        moved |= self.spin();
         if self
             .font_due
             .is_some_and(|deadline| self.animation.time() >= deadline)
@@ -279,7 +285,7 @@ impl Core {
             if moved {
                 self.update();
             }
-            let active = if self.font_due.is_some() {
+            let active = if self.font_due.is_some() || !self.spinners.is_empty() {
                 ffi::SN_TICK_ACTIVE
             } else {
                 0
@@ -292,7 +298,7 @@ impl Core {
             self.animation_changed(id);
         }
         let mut flags = 0;
-        if outcome.active {
+        if outcome.active || !self.spinners.is_empty() {
             flags |= ffi::SN_TICK_ACTIVE;
         }
         if outcome.events {
@@ -306,6 +312,7 @@ impl Core {
 
     pub fn animating(&self) -> bool {
         self.font_due.is_some()
+            || !self.spinners.is_empty()
             || self.animation.animating()
             || self.animation.has_events()
             || (self.dirty && self.animation.has_timelines())
@@ -446,7 +453,9 @@ impl Core {
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
         let element = self.tree.element(id)?;
-        if !element.svg && matches!(element.tag.as_str(), "select" | "optgroup") {
+        if parts::Widget::of(element).is_some()
+            || (!element.svg && matches!(element.tag.as_str(), "select" | "optgroup"))
+        {
             return None;
         }
         let input = element.labeled_input();
@@ -581,6 +590,13 @@ impl Core {
     }
 
     fn content_changed(&mut self, parent: NodeId) {
+        if self
+            .tree
+            .element(parent)
+            .is_some_and(|element| element.tag == "textarea" && !element.svg)
+        {
+            self.changes.attributes.push(parent);
+        }
         let mut current = Some(parent);
         while let Some(id) = current {
             if auto_direction(&self.tree, id).is_some()
@@ -912,11 +928,17 @@ impl Core {
                         }
                     }
                     self.state_changed(args[0]);
+                    self.theme_changed(args[0]);
                 }
                 op::SET_NATURAL_SIZE => {
+                    let mut is_image = false;
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.natural =
                             (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
+                        is_image = parts::Widget::of(element) == Some(parts::Widget::Image);
+                    }
+                    if is_image {
+                        self.invalidate(args[0], RESTYLE_SELF);
                     }
                     self.changes.attributes.push(args[0]);
                     self.layout.invalidate(&self.tree, args[0]);
@@ -1170,6 +1192,10 @@ impl Core {
             }
         } else {
             self.attribute_restyle(id, name, before);
+        }
+        if parts::Widget::reads(name) && self.tree.element(id).and_then(parts::Widget::of).is_some()
+        {
+            self.invalidate(id, RESTYLE_SELF);
         }
         if matches!(name, "id" | "for") {
             self.a11y.relink();
@@ -1777,40 +1803,55 @@ impl Core {
     fn sync_drawings(&mut self) {
         let forced = std::mem::take(&mut self.redraw);
         let mut roots: Vec<NodeId> = forced.iter().copied().collect();
+        let is_svg = |tree: &tree::Tree, id: NodeId| {
+            tree.element(id)
+                .is_some_and(|element| element.svg && element.tag == "svg")
+        };
         if self.changes.layout {
-            self.drawings
-                .retain(|id, _| self.render_index.contains_key(id));
+            let stale: Vec<NodeId> = self
+                .drawings
+                .keys()
+                .copied()
+                .filter(|&id| {
+                    !self.render_index.contains_key(&id)
+                        || !(is_svg(&self.tree, id) || self.glyph(id).is_some())
+                })
+                .collect();
+            for id in stale {
+                self.drawings.remove(&id);
+                self.changes.styles.push(id);
+            }
             roots.extend(
                 self.render
                     .iter()
                     .filter(|node| node.id == node.style_of && node.paint == layout::Paint::Box)
                     .map(|node| node.id)
-                    .filter(|&id| {
-                        self.tree
-                            .element(id)
-                            .is_some_and(|element| element.svg && element.tag == "svg")
-                    }),
+                    .filter(|&id| is_svg(&self.tree, id) || self.glyph(id).is_some()),
             );
         } else {
-            roots.extend(self.changes.moved.iter().copied().filter(|&id| {
-                self.tree.get(id).is_some()
-                    && self
-                        .tree
-                        .element(id)
-                        .is_some_and(|element| element.svg && element.tag == "svg")
-            }));
+            roots.extend(
+                self.changes
+                    .moved
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.tree.get(id).is_some() && is_svg(&self.tree, id)),
+            );
+            roots.extend(
+                self.changes
+                    .styles
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.tree.get(id).is_some() && self.glyph(id).is_some()),
+            );
         }
         roots.sort_unstable();
         roots.dedup();
         for id in roots {
+            let glyph = self.glyph(id);
             let (Some(node), Some(style)) = (self.render_node(id), self.style(id)) else {
                 continue;
             };
-            if !self
-                .tree
-                .element(id)
-                .is_some_and(|element| element.svg && element.tag == "svg")
-            {
+            if glyph.is_none() && !is_svg(&self.tree, id) {
                 continue;
             }
             let left = style.border(3) + node.padding[3];
@@ -1821,12 +1862,19 @@ impl Core {
             ];
             let offset = [left, top];
             let previous = self.drawings.get(&id);
-            if !forced.contains(&id)
+            if glyph.is_none()
+                && !forced.contains(&id)
                 && previous.is_some_and(|drawing| drawing.size == size && drawing.offset == offset)
             {
                 continue;
             }
-            let markup = vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref());
+            let markup = match glyph {
+                Some((glyph, color)) => vector::Markup {
+                    text: glyph::markup(glyph, size, color),
+                    ..vector::Markup::default()
+                },
+                None => vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
+            };
             if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
             {
                 continue;
@@ -1863,6 +1911,60 @@ impl Core {
                 },
             );
             self.changes.styles.push(id);
+        }
+    }
+
+    fn glyph(&self, id: NodeId) -> Option<(glyph::Glyph, values::Rgba)> {
+        if !tree::is_pseudo(id) {
+            return None;
+        }
+        let style = self.style(id)?;
+        let element = self.tree.element(id)?;
+        let owner = self
+            .tree
+            .node(id)
+            .parent
+            .and_then(|parent| self.tree.element(parent))?;
+        match (element.tag.as_str(), owner.labeled_input()) {
+            (
+                "::after",
+                Some(input @ (tree::LabeledInput::Calendar | tree::LabeledInput::Clock)),
+            ) => {
+                let glyph = if input == tree::LabeledInput::Clock {
+                    glyph::Glyph::Clock
+                } else {
+                    glyph::Glyph::Calendar
+                };
+                let shade = if style.dark { 255 } else { 0 };
+                Some((glyph, values::Rgba::rgb8(shade, shade, shade)))
+            }
+            ("::marker", _) => {
+                let symbol = style
+                    .generated
+                    .symbol()
+                    .filter(|symbol| generated::is_disclosure(symbol))?;
+                let side = generated::symbol_size(symbol, style.font_size, 0.0);
+                let text = self
+                    .tree
+                    .children(id)
+                    .flat_map(|child| self.fragments(child))
+                    .find_map(|fragment| match fragment.paint {
+                        layout::Paint::Text { baseline, .. } => Some(fragment.frame.y + baseline),
+                        _ => None,
+                    });
+                let node = self.render_node(id)?;
+                let baseline = text.map_or(node.frame.height, |baseline| baseline - node.frame.y);
+                Some((
+                    glyph::Glyph::Disclosure {
+                        is_open: symbol == "disclosure-open",
+                        rtl: style.rtl,
+                        top: baseline - side - style.border(0) - node.padding[0],
+                        side,
+                    },
+                    style.color,
+                ))
+            }
+            _ => None,
         }
     }
 
@@ -2456,6 +2558,9 @@ impl Core {
                     .filter(|&node| self.control(node).is_some())
                     .collect();
                 self.changes.attributes.extend(controls);
+                for &node in nodes {
+                    self.theme_changed(node);
+                }
             }
         }
         self.active = chain;
@@ -3137,8 +3242,15 @@ impl Core {
         select::matches(&self.tree, id, selector)
     }
 
-    pub fn attribute(&self, id: NodeId, name: &str) -> Option<&str> {
-        self.tree.element(id)?.attr(name)
+    pub fn attribute(&self, id: NodeId, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        let element = self.tree.element(id)?;
+        match element.attr(name) {
+            Some(value) => Some(value.into()),
+            None if name == "value" && element.tag == "textarea" && !element.svg => {
+                Some(self.tree.child_text(id).into())
+            }
+            None => None,
+        }
     }
 
     pub fn local_transform(&self, node: &RenderNode) -> Option<paint::Matrix> {

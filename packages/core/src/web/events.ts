@@ -425,6 +425,10 @@ export class UserActivation {
 
 export const userActivation = new UserActivation();
 
+export function consumeActivation(): void {
+  activation().last = -Infinity;
+}
+
 export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
 }
@@ -824,6 +828,15 @@ export class SubmitEvent extends Event {
   ) {
     super(type, init);
     this.submitter = init.submitter ?? null;
+  }
+}
+
+export class FormDataEvent extends Event {
+  readonly formData: object;
+
+  constructor(type: string, init: EventInit & { formData: object }) {
+    super(type, init);
+    this.formData = init.formData;
   }
 }
 
