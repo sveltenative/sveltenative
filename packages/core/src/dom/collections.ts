@@ -8,6 +8,7 @@ import {
   SNDocument,
   SNElement,
 } from "#renderer";
+import { unsupportedIndex, unsupportedName } from "#web/idl";
 import {
   elementCollection,
   HTMLCollection,
@@ -193,11 +194,18 @@ function allCollection(): HTMLAllCollection {
       return Reflect.has(target, key) || isNamed(key);
     },
     set(target, key, value) {
-      if (isIndex(key))
-        throw new TypeError(
-          `Failed to set an indexed property [${key}] on 'HTMLAllCollection': Indexed property setter is not supported.`,
-        );
+      if (isIndex(key)) throw unsupportedIndex("HTMLAllCollection", key);
+      if (isNamed(key)) throw unsupportedName("HTMLAllCollection", key);
       return Reflect.set(target, key, value, proxy);
+    },
+    deleteProperty(target, key) {
+      if (isIndex(key)) {
+        if (Number(key) < everyElement().length)
+          throw unsupportedIndex("HTMLAllCollection", key, true);
+        return true;
+      }
+      if (isNamed(key)) throw unsupportedName("HTMLAllCollection", key, true);
+      return Reflect.deleteProperty(target, key);
     },
     ownKeys(target) {
       return [

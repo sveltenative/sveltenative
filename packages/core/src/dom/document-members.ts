@@ -6,11 +6,12 @@ import {
   descendants,
   document,
   documentNodes,
-  hitElement,
+  hitElements,
   insertIntoDocument,
   isTextControl,
   linked,
   nodeTree,
+  pointArguments,
   removeNode,
   replaceAll,
   retarget,
@@ -360,42 +361,15 @@ function isCommandActive(command: string): boolean {
   return command === "justifyleft" && editingHost() != null;
 }
 
-function hitChain(x: number, y: number): Array<SNElement> {
-  const top = hitElement(x, y);
-  if (top == null) return [];
-  const html = document.documentElement;
-  const found: Array<SNElement> = [];
-  for (const element of [html, ...descendants(html)].toReversed()) {
-    if (element === top) continue;
-    const rect = element.getBoundingClientRect();
-    const style = styleOf(element);
-    if (
-      rect.width > 0 &&
-      rect.height > 0 &&
-      x >= rect.left &&
-      x < rect.right &&
-      y >= rect.top &&
-      y < rect.bottom &&
-      style.pointerEvents !== "none" &&
-      style.visibility === "visible"
-    )
-      found.push(element);
-  }
-  const chain = [top, ...found.filter((element) => element !== html)];
-  return chain.includes(html) ? chain : [...chain, html];
-}
-
 function elementsFromPoint(
   scope: SNDocument | SNShadowRoot,
   args: Array<unknown>,
   owner: string,
 ): Array<SNElement> {
-  required(args.length, 2, "elementsFromPoint", owner);
+  const [x, y] = pointArguments(args, "elementsFromPoint", owner);
   if (isSecondary(scope)) return [];
-  const chain = hitChain(Number(args[0]), Number(args[1]));
-  if (scope instanceof SNDocument) return chain;
   const found: Array<SNElement> = [];
-  for (const element of chain) {
+  for (const element of hitElements(x, y)) {
     const target = retarget(element, scope);
     if (target instanceof SNElement && !found.includes(target))
       found.push(target);

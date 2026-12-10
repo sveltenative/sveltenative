@@ -44,3 +44,43 @@ export function idl(
     value: name,
   });
 }
+
+export function mixin(
+  type: { prototype: object },
+  ...sources: Array<{ prototype: object }>
+): void {
+  for (const source of sources)
+    for (const key of Reflect.ownKeys(source.prototype)) {
+      const descriptor = Object.getOwnPropertyDescriptor(source.prototype, key);
+      if (
+        key !== "constructor" &&
+        descriptor != null &&
+        !Object.hasOwn(type.prototype, key)
+      )
+        Object.defineProperty(type.prototype, key, descriptor);
+    }
+}
+
+export function unsupportedIndex(
+  name: string,
+  key: string,
+  isDelete = false,
+): TypeError {
+  return new TypeError(
+    isDelete
+      ? `Failed to delete an indexed property [${key}] from '${name}': Index property deleter is not supported.`
+      : `Failed to set an indexed property [${key}] on '${name}': Indexed property setter is not supported.`,
+  );
+}
+
+export function unsupportedName(
+  name: string,
+  key: string,
+  isDelete = false,
+): TypeError {
+  return new TypeError(
+    isDelete
+      ? `Failed to delete a named property '${key}' from '${name}': Named property deleter is not supported.`
+      : `Failed to set a named property '${key}' on '${name}': Named property setter is not supported.`,
+  );
+}

@@ -966,19 +966,6 @@ function reflectBoolean(name: string): {
   };
 }
 
-function reflectString(
-  name: string,
-  fallback = "",
-): {
-  get: (media: Media) => string;
-  set: (media: Media, value: unknown) => void;
-} {
-  return {
-    get: (media) => media.element.getAttribute(name) ?? fallback,
-    set: (media, value) => media.element.setAttribute(name, String(value)),
-  };
-}
-
 function finite(value: unknown, method: string): number {
   const number = Number(value);
   if (!Number.isFinite(number))
@@ -1016,14 +1003,6 @@ function defineProperties(): void {
     controls: reflectBoolean("controls"),
     defaultMuted: reflectBoolean("muted"),
     playsInline: reflectBoolean("playsinline"),
-    preload: reflectString("preload", "auto"),
-    crossOrigin: {
-      get: (media) => media.element.getAttribute("crossorigin"),
-      set: (media, value) => {
-        if (value == null) media.element.removeAttribute("crossorigin");
-        else media.element.setAttribute("crossorigin", String(value));
-      },
-    },
     poster: {
       get: (media) => {
         const poster = media.element.getAttribute("poster");

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: Point hits, read-only collections, and flattened interfaces
+
+- `elementsFromPoint` gets every element under the point from the core. The core's hit test walks the paint tree in the same order as the single-element hit test, but with a collecting mode that records each element whose own box takes the hit and keeps going. The result matches Chromium's list-based hit testing because the walk skips an SVG `<g>`, an `inert` subtree, content clipped by `overflow: hidden`, and ancestors whose boxes don't contain the point, and retargets shadow content for the document. Both point methods convert their arguments as WebIDL doubles and throw Chromium's non-finite error. A point is inside the viewport when its rounded coordinates are, as in Chromium at every device scale. The old one-device-pixel cutoff for negative fractions is gone (the oracle's hit tests still pass).
+- Writes to read-only collections (`HTMLCollection`, `NodeList`, `HTMLFormControlsCollection`, `HTMLAllCollection`, `StyleSheetList`, `CSSRuleList`, and the indexed and named properties of forms and selects) throw Chromium's strict-mode `TypeError` for indexed and named sets and deletes. A `Proxy` trap can't tell whether its caller is strict. Module code (all app code on the web) is strict, so we throw in every mode. Sloppy code (from `new Function` or a classic script) throws here where Chromium silently ignores the write.
+- `Path2D`, `CanvasRenderingContext2D`, and `OffscreenCanvasRenderingContext2D` no longer extend shared internal classes. Because their shared methods are copied onto each prototype with `mixin` in `web/idl.ts`, each chain ends at `Object`, as it does in Chromium. `CSSRuleList` is now its own interface instead of the library's `Array` subclass. The CSSOM library writes through a proxy, which passes the library's array methods to the real array, while scripts see only `item`, `length`, and the iterator. Every CSSOM class now has its `Symbol.toStringTag`. Separately, the `Storage` interface is now a global, as `localStorage` and `sessionStorage` already were.
+- Prior art checked: Blink's `HitTestRequest::kListBased` and `Document::ElementsFromPoint`, Blink's legacy platform object interceptors (they read the caller's strictness, which JavaScript can't), and WebIDL's legacy platform object `[[Set]]` and `[[Delete]]`.
+
 ### 2026-12-10: memory budgets in heavy.ts
 
 - `scripts/heavy.ts` admits jobs by memory budget instead of three fixed slots. A job declares its budget in megabytes with `--mem=<MB>` (3000 when it declares none). Each admitted job writes its budget to a file named after its pid in `~/.cache/sveltenative/heavy`, and heavy.ts deletes the file of any holder whose process has died.
@@ -605,7 +612,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The hosts load the bytecode without copying it. iOS maps `main.hbc` into memory, and Android stores it uncompressed and hands the asset's buffer to Hermes when it is 8-byte aligned. A release app opens no dev socket and loads no driver, unless it is built with `--driver`.
 - On iOS, the build makes an unsigned `.app` for the simulator or a device. With `--team`, it archives and exports an `.ipa`. On Android, it makes a release `.apk` and `.aab` for arm64-v8a and x86_64, shrunk with R8. The app is signed with the key named in the `sveltenativeKeystore` Gradle properties, or with the debug key by default (as in the React Native template).
 - `pnpm create sveltenative <dir>` scaffolds a plain Svelte app or a SvelteKit app (`--kit`), with Tailwind (`--tailwind`) and `@sveltenative/ui` (`--ui`) as options. TypeScript is always on. The app depends on the published versions of the Svelte Native packages.
-- `pnpm size` builds an app for both platforms (apps/feed by default) and reports the bundle, bytecode, and app sizes. For apps/feed, `main.js` is 1.96 MB (0.54 MB gzipped) and `main.hbc` is 2.23 MB. The iOS device app is 12.3 MB (4.5 MB zipped), and the APK is 19.7 MB (12.1 MB with arm64-v8a alone). The R8 keep rules for Hermes's Intl classes account for 1 MB of it.
+- `pnpm size` builds an app for both platforms (apps/feed by default) and reports the bundle, bytecode, and app sizes. For apps/feed, `main.js` is 1.67 MB (0.44 MB gzipped), `main.hbc` is 2.10 MB, and `intl.hbc` (which loads on first use) is 0.90 MB. The iOS device app is 15.9 MB (6.5 MB zipped). The APK is 26.6 MB with every ABI (16.5 MB with arm64-v8a alone). The App Bundle is 21.8 MB. The R8 keep rules for Hermes's Intl classes account for 1 MB of the APK.
 - Cold start to the first frame with content, as the median of 7 runs: 297 ms on the iOS simulator against 994 ms for the dev app, and 228 ms on the Android emulator against 2,409 ms for the dev app.
 - Prior art checked: Expo's continuous native generation, Tauri's generated XcodeGen project, Capacitor's `capacitor://localhost` and `https://localhost` origins, Workbox precaching, and React Native's template and its `hermesc` flags.
 
@@ -686,6 +693,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
+- When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
+- The native app bundle is built without `"use strict"` (rolldown's `strict: "auto"` with module sources), so on iOS and Android app code runs sloppy, while the same modules run strict on the web.
+- Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
 - `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.

@@ -2882,8 +2882,6 @@ reflect(SNElement.prototype, {
   formTarget: "string",
   rel: "string",
   download: "string",
-  autocomplete: "string",
-  inputMode: "string",
   min: "string",
   max: "string",
   step: "string",
@@ -3131,8 +3129,10 @@ export class SNShadowRoot extends SNFragment {
     return found instanceof SNElement && rootOf(found) === this ? found : null;
   }
 
-  elementFromPoint(x: number, y: number): SNElement | null {
-    const hit = hitElement(x, y);
+  elementFromPoint(...args: Array<unknown>): SNElement | null {
+    const hit = hitElement(
+      ...pointArguments(args, "elementFromPoint", "ShadowRoot"),
+    );
     if (hit == null) return null;
     const found = retarget(hit, this);
     return found instanceof SNElement && rootOf(found) === this ? found : null;
@@ -4410,8 +4410,10 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  elementFromPoint(x: number, y: number): SNElement | null {
-    const hit = hitElement(x, y);
+  elementFromPoint(...args: Array<unknown>): SNElement | null {
+    const hit = hitElement(
+      ...pointArguments(args, "elementFromPoint", "Document"),
+    );
     if (hit == null) return null;
     const found = retarget(hit, this);
     return found instanceof SNElement ? found : null;
@@ -4454,6 +4456,34 @@ export function hitElement(x: number, y: number): SNElement | null {
   bridge.flush();
   const id = nativeHost()?.hitTest?.(x, y);
   return id == null ? null : (bridge.element(id) ?? null);
+}
+
+export function pointArguments(
+  args: Array<unknown>,
+  name: string,
+  owner: string,
+): [number, number] {
+  if (args.length < 2)
+    throw new TypeError(
+      `Failed to execute '${name}' on '${owner}': 2 arguments required, but only ${args.length} present.`,
+    );
+  const [x, y] = args.slice(0, 2).map(Number);
+  if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y))
+    throw new TypeError(
+      `Failed to execute '${name}' on '${owner}': The provided double value is non-finite.`,
+    );
+  return [x, y];
+}
+
+export function hitElements(x: number, y: number): Array<SNElement> {
+  const ids = askCore({ op: "hits", x, y });
+  const found: Array<SNElement> = [];
+  if (Array.isArray(ids))
+    for (const id of ids) {
+      const element = bridge.element(Number(id));
+      if (element instanceof SNElement) found.push(element);
+    }
+  return found;
 }
 
 function baseURL(): string {

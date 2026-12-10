@@ -395,8 +395,6 @@ export function installFrames(): void {
   interfaces.define({
     srcdoc: reflectString("srcdoc"),
     allow: reflectString("allow"),
-    referrerPolicy: reflectString("referrerpolicy"),
-    loading: reflectString("loading"),
     allowFullscreen: {
       configurable: true,
       get(this: SNElement) {
