@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { stats } from "#headless-internals";
 import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -13,18 +14,18 @@ describe("incremental updates", () => {
       app.find(
         (element) => element.localName === "button" && label(element) === text,
       );
-    const like = (): ReturnType<typeof app.stats> => {
+    const like = (): ReturnType<typeof stats> => {
       const target = button("Like 3");
-      app.stats();
-      app.click(target);
-      const stats = app.stats();
-      app.click(target);
-      return stats;
+      stats(app);
+      app.tap(target);
+      const counts = stats(app);
+      app.tap(target);
+      return counts;
     };
     like();
     const short = like();
-    app.click(button("More"));
-    app.click(button("More"));
+    app.tap(button("More"));
+    app.tap(button("More"));
     like();
     const long = like();
 

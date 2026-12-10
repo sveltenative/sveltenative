@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
 import { getComputedStyle } from "#dom/window";
+import { own } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Computed from "./fixtures/Computed.svelte";
 
-function byClass(app: ReturnType<typeof render>, name: string): SNElement {
+function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -20,7 +20,7 @@ function compare(a: string, b: string): number {
 
 it("serializes every listed property, in Chromium's order", async () => {
   const app = render(Computed);
-  const style = getComputedStyle(byClass(app, "text"));
+  const style = getComputedStyle(own(byClass(app, "text")));
   const names = [...style];
   expect(names).toHaveLength(style.length);
   expect(names.slice(0, 3)).toEqual([
@@ -43,8 +43,8 @@ it("serializes every listed property, in Chromium's order", async () => {
 
 it("exposes camelCase getters, shorthands, and custom properties", async () => {
   const app = render(Computed);
-  const style = getComputedStyle(byClass(app, "text"));
-  const flex = getComputedStyle(byClass(app, "flex"));
+  const style = getComputedStyle(own(byClass(app, "text")));
+  const flex = getComputedStyle(own(byClass(app, "flex")));
   expect(read(style, "fontFamily")).toBe('"Helvetica Neue", Inter, sans-serif');
   expect(read(style, "fontVariantNumeric")).toBe("tabular-nums");
   expect(read(style, "flex")).toBe("1 1 0%");

@@ -1,4 +1,3 @@
-import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, PAGE_SIZE } from "#api";
@@ -7,6 +6,12 @@ import App from "./App.svelte";
 type Rendered = ReturnType<typeof render>;
 
 const LAST_PAGE = 2;
+
+function root(element: Element): HTMLHtmlElement {
+  const html = element.closest("html");
+  if (html == null) throw new Error("the element is not in the page");
+  return html;
+}
 
 function serve(failures: Set<number> = new Set()): Array<string> {
   const requested: Array<string> = [];
@@ -26,24 +31,26 @@ function images(src: string): [number, number] | null {
 }
 
 function launch(storage = new Map<string, string>()): Rendered {
-  return render(App, { storage, images });
+  return render(App, { localStorage: storage, images });
 }
 
-function text(app: Rendered, element?: SNElement): string {
+function text(app: Rendered, element?: HTMLElement): string {
   return app.text(element).replaceAll(/\s+/g, " ").trim();
 }
 
-function posts(app: Rendered): Array<SNElement> {
-  return [...app.elements()].filter((element) => element.tag === "article");
+function posts(app: Rendered): Array<HTMLElement> {
+  return [...app.elements()].filter(
+    (element) => element.localName === "article",
+  );
 }
 
-function secondLike(app: Rendered): SNElement {
+function secondLike(app: Rendered): HTMLElement {
   const article = posts(app)[1];
   return app.find(
     (element) =>
-      element.tag === "button" &&
-      (element.attributes.get("class") ?? "").split(" ").includes("like") &&
-      element.parent?.parent?.parent === article,
+      element.localName === "button" &&
+      (element.getAttribute("class") ?? "").split(" ").includes("like") &&
+      element.parentElement?.parentElement?.parentElement === article,
   );
 }
 
@@ -55,8 +62,8 @@ async function until(app: Rendered, check: () => void): Promise<void> {
 }
 
 function scrollToEnd(app: Rendered): void {
-  const html = app.byTag("main").parent?.parent as SNElement;
-  app.scroll(html, 0, app.scrollState(html).contentHeight);
+  const html = root(app.byTag("main"));
+  app.scroll(html, 0, html.scrollHeight);
 }
 
 afterEach(() => {
@@ -96,7 +103,7 @@ it("shows an error and retries a failed page", async () => {
   });
   expect(posts(app)).toHaveLength(0);
 
-  app.click(app.find((element) => text(app, element) === "Try again"));
+  app.tap(app.find((element) => text(app, element) === "Try again"));
   await until(app, () => {
     expect(posts(app)).toHaveLength(PAGE_SIZE);
   });
@@ -112,15 +119,14 @@ it("fits loaded photos to the column at their natural aspect ratio", async () =>
   });
   const photo = app.find(
     (element) =>
-      element.tag === "img" &&
-      (element.attributes.get("class") ?? "").includes("photo"),
+      element.localName === "img" &&
+      (element.getAttribute("class") ?? "").includes("photo"),
   );
-  const content = app.rect(photo.parent as SNElement);
+  const content = app.rect(photo.parentElement!);
   const rect = app.rect(photo);
   expect(rect.width).toBe(content.width);
   expect(rect.height).toBeCloseTo(Math.min(360, (rect.width * 400) / 600), 1);
-  const html = app.byTag("main").parent?.parent as SNElement;
-  expect(app.scrollState(html).contentWidth).toBe(390);
+  expect(root(app.byTag("main")).scrollWidth).toBe(390);
   await app.destroy();
 });
 
@@ -133,8 +139,8 @@ it("toggles likes and keeps them across launches", async () => {
   });
   const like = secondLike(first);
   const before = Number(text(first, like).split(" ").at(-1));
-  first.click(like);
-  expect(like.attributes.get("aria-pressed")).toBe("true");
+  first.tap(like);
+  expect(like.getAttribute("aria-pressed")).toBe("true");
   expect(text(first, like)).toBe(`♥ ${before + 1}`);
   await first.destroy();
 
@@ -142,8 +148,8 @@ it("toggles likes and keeps them across launches", async () => {
   await until(second, () => {
     expect(posts(second)).toHaveLength(PAGE_SIZE);
   });
-  expect(secondLike(second).attributes.get("aria-pressed")).toBe("true");
-  second.click(secondLike(second));
+  expect(secondLike(second).getAttribute("aria-pressed")).toBe("true");
+  second.tap(secondLike(second));
   expect(text(second, secondLike(second))).toBe(`♡ ${before}`);
   expect(JSON.parse(storage.get("liked") ?? "")).toEqual([]);
   await second.destroy();

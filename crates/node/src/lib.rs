@@ -295,6 +295,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn matches(&self, id: u32, selector: String) -> Option<bool> {
+        self.inner.matches(id, &selector)
+    }
+
+    #[napi]
     pub fn media_matches(&self, query: String) -> bool {
         self.inner.media_matches(&query)
     }
@@ -338,21 +343,18 @@ impl Core {
             .clone();
         let axes = self.inner.scroll_axes(&node);
         let (x, y) = self.inner.scroll_offset(id);
-        let env = self.inner.env();
-        let (width, height) = if id == sveltenative_core::tree::HTML {
-            (env.width, env.height)
-        } else {
-            (node.frame.width, node.frame.height)
-        };
+        let [min_x, min_y, max_x, max_y] = self.inner.scroll_range(&node);
         Some(
             [
                 f32::from(axes),
                 node.content[0],
                 node.content[1],
-                width,
-                height,
                 x,
                 y,
+                min_x,
+                min_y,
+                max_x,
+                max_y,
             ]
             .map(f64::from)
             .to_vec(),

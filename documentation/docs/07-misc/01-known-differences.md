@@ -9,7 +9,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
 - `container-type: size` and `inline-size` don't apply size containment, which means a container's size can still depend on its content (give the container a definite size)
 - 3D transforms are flattened to 2D, with `perspective()` dropped as well
-- a horizontal scroller with `direction: rtl` keeps its scroll origin on the left, so `scrollLeft` starts at 0 and never goes negative. Content that overflows to the left can't be scrolled into view
 - a relatively positioned inline element ignores a percentage `top` or `bottom`, and an absolutely positioned box inside a relatively positioned inline box uses the wrong containing block
 - a `<textarea>` with no width takes its width from `cols` times the average character width, while Chromium makes it 271px
 - tables ignore `visibility: collapse`, `empty-cells`, `position: relative` on cells and rows, and percentage heights inside cells
@@ -34,7 +33,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 ## Animations
 
 - `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
-- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces)
+- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
 ## DOM and web APIs
 

@@ -518,9 +518,9 @@ export const probes: Record<string, () => unknown> = {
 
   async navigation() {
     const out: Array<unknown> = [];
-    const tick = async (): Promise<void> =>
+    const fired = async (type: string): Promise<void> =>
       new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        globalThis.addEventListener(type, () => resolve(), { once: true });
       });
     history.replaceState({ step: 0 }, "", "/start");
     const length = history.length;
@@ -542,20 +542,32 @@ export const probes: Record<string, () => unknown> = {
     globalThis.addEventListener("hashchange", (event) => {
       events.push(`hashchange:${new URL(event.newURL).hash}`);
     });
+    let settled = fired("hashchange");
     location.hash = "part";
     out.push(location.hash, events.length);
-    await tick();
+    await settled;
     out.push(history.length - length, events.join(" "));
+    settled = fired("hashchange");
     history.back();
     out.push(location.hash);
-    await tick();
+    await settled;
     out.push(location.hash, events.join(" "));
+    settled = fired("popstate");
     history.back();
-    await tick();
+    await settled;
     out.push(location.pathname, events.join(" "));
+    settled = fired("popstate");
     history.forward();
-    await tick();
+    await settled;
     out.push(location.pathname, location.search);
+    events.length = 0;
+    globalThis.addEventListener("popstate", () => {
+      queueMicrotask(() => events.push("microtask"));
+    });
+    settled = fired("hashchange");
+    history.forward();
+    await settled;
+    out.push(events.join(" "));
     let error = "";
     try {
       history.pushState(null, "", "https://elsewhere.test/");
@@ -1669,5 +1681,60 @@ export const probes: Record<string, () => unknown> = {
     ];
     script.remove();
     return [...result, [...document.scripts].includes(script)];
+  },
+  selectorMatching() {
+    const detached = document.createElement("section");
+    detached.innerHTML = '<p class="a"><b>x</b></p>';
+    const bold = detached.querySelector("b");
+    const error = (run: () => unknown): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error_) {
+        return error_ instanceof DOMException
+          ? `${error_.name}: ${error_.message}`
+          : String(error_);
+      }
+    };
+    return [
+      document.documentElement.matches("html"),
+      document.documentElement.matches(":root"),
+      document.body.closest("html") === document.documentElement,
+      document.querySelector("html") === document.documentElement,
+      document.querySelectorAll("html, body").length,
+      detached.matches("section"),
+      bold?.matches("section .a > b"),
+      bold?.closest("section") === detached,
+      error(() => document.body.matches("##")),
+      error(() => document.body.closest("##")),
+      error(() => document.querySelector("##")),
+      error(() => document.body.querySelectorAll("##")),
+      error(() => document.createDocumentFragment().querySelector("##")),
+    ];
+  },
+  hierarchyErrors() {
+    const text = document.createTextNode("a");
+    const out: Array<string> = [];
+    for (const run of [
+      () => text.appendChild(document.createElement("b")),
+      () => text.insertBefore(document.createElement("b"), null),
+      () => text.removeChild(document.createElement("b")),
+      () =>
+        text.replaceChild(
+          document.createElement("b"),
+          document.createElement("i"),
+        ),
+    ])
+      try {
+        run();
+        out.push("no error");
+      } catch (error) {
+        out.push(
+          error instanceof DOMException
+            ? `${error.name}: ${error.message}`
+            : String(error),
+        );
+      }
+    return out;
   },
 };

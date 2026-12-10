@@ -184,6 +184,7 @@ pub struct Paint {
     pub will_change: Rc<str>,
     pub overscroll: [u8; 2],
     pub isolate: bool,
+    pub animated: bool,
 }
 
 impl Default for Paint {
@@ -214,6 +215,7 @@ impl Default for Paint {
             will_change: Rc::from("auto"),
             overscroll: [0, 0],
             isolate: false,
+            animated: false,
         }
     }
 }

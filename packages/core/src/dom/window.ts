@@ -256,17 +256,23 @@ class History {
         withoutHash(previous) === withoutHash(target.url) &&
         previous.hash !== target.url.hash
       )
-        fireOnWindow(
-          new HashChangeEvent("hashchange", {
-            oldURL: previous.href,
-            newURL: target.url.href,
-          }),
-        );
+        queueHashChange(previous, target.url);
     }, 0);
   }
 }
 
 const history = new History();
+
+function queueHashChange(oldURL: URL, newURL: URL): void {
+  setTimeout(() => {
+    fireOnWindow(
+      new HashChangeEvent("hashchange", {
+        oldURL: oldURL.href,
+        newURL: newURL.href,
+      }),
+    );
+  }, 0);
+}
 
 function unload(url: URL, commit: () => void): void {
   fireOnWindow(new Event("beforeunload", { cancelable: true }));
@@ -286,15 +292,7 @@ function navigate(href: string, isReplace: boolean): void {
     history.add(null, next, isReplace);
     scrollToFragment(next);
     fireOnWindow(new PopStateEvent("popstate", { state: null }));
-    if (next.hash !== current.hash)
-      setTimeout(() => {
-        fireOnWindow(
-          new HashChangeEvent("hashchange", {
-            oldURL: current.href,
-            newURL: next.href,
-          }),
-        );
-      }, 0);
+    if (next.hash !== current.hash) queueHashChange(current, next);
     return;
   }
   unload(next, () => {
@@ -680,6 +678,10 @@ class VisualViewport extends EventTarget {
 }
 
 const visualViewport = new VisualViewport();
+
+export function hasHistoryEntry(delta: number): boolean {
+  return history.entries[history.index + delta] != null;
+}
 
 export function keyboardChanged(inset: number): void {
   if (inset === visualViewport.keyboard) return;

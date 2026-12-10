@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DropdownMenu } from "@sveltenative/ui/bits";
+  import { DropdownMenu } from "@sveltenative/ui/internal/bits";
 
   let wrap = $state(false);
   let grid = $state(true);

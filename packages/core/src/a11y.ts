@@ -28,7 +28,7 @@ export type AXState = {
   valuestep?: number;
 };
 
-export type AXRecord = AXState & {
+export type AXNode = AXState & {
   id: number;
   role: string;
   name?: string;
@@ -36,26 +36,25 @@ export type AXRecord = AXState & {
   value?: string;
   placeholder?: string;
   url?: string;
-  actions: Array<string>;
+  actions?: Array<string>;
   controls?: Array<number>;
-  bounds?: Rect;
-  translate?: [number, number];
+  rect?: Rect;
+  offscreen?: true;
   scroll?: { x: number; y: number; maxX: number; maxY: number };
-  /** The element is a surface root: its subtree's rects are relative to the surface's origin, not the page. */
   surface?: true;
   kind?: (typeof KINDS)[number];
   customActions?: Array<{ id: number; name: string }>;
-  children: Array<number>;
+  children?: Array<AXNode>;
 };
 
-export type AXNode = Omit<
-  AXRecord,
-  "children" | "bounds" | "translate" | "actions"
+export type AXRecord = Omit<
+  AXNode,
+  "actions" | "rect" | "offscreen" | "children"
 > & {
-  actions?: Array<string>;
-  rect?: Rect;
-  offscreen?: true;
-  children?: Array<AXNode>;
+  actions: Array<string>;
+  bounds?: Rect;
+  translate?: [number, number];
+  children: Array<number>;
 };
 
 export type AXUpdate = {
@@ -132,7 +131,8 @@ const BUTTON_ROLES = new Set(["button"]);
 
 function pick<T>(list: ReadonlyArray<T>, index: number): T {
   const value = list[index];
-  if (value === undefined) throw new Error(`a11y: unknown enum value ${index}`);
+  if (value === undefined)
+    throw new Error(`unknown accessibility enum value ${index}`);
   return value;
 }
 

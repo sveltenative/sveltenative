@@ -121,9 +121,7 @@ it("rejects with a TypeError when the network fails", async () => {
   respond(2, 200, "http://localhost:5173/b");
   const response = await during;
   complete(2, "reset");
-  await expect(response.text()).rejects.toThrow(
-    "Network request failed: reset",
-  );
+  await expect(response.text()).rejects.toThrow("network error");
 });
 
 it("aborts before and after the response arrives", async () => {
@@ -295,7 +293,7 @@ it("errors the body stream when the network fails mid-stream", async () => {
   complete(1, "reset");
   const failure = reader.read();
   await expect(failure).rejects.toThrow(TypeError);
-  await expect(failure).rejects.toThrow("Network request failed: reset");
+  await expect(failure).rejects.toThrow("network error");
 });
 
 it("cancels the request when the body stream is canceled", async () => {

@@ -1,4 +1,3 @@
-import type { SNElement } from "@sveltenative/core/internal/renderer";
 import {
   HeadlessData,
   installWindow,
@@ -22,37 +21,26 @@ function open(data?: HeadlessData): App {
   return app;
 }
 
-function byClass(app: App, name: string): SNElement {
+function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
-function text(app: App, element: SNElement): string {
+function text(app: App, element: HTMLElement): string {
   return app.text(element).replaceAll(/\s+/g, " ").trim();
-}
-
-function select(app: App, title: string): void {
-  const [menu] = app.surfaces();
-  app.natives.call(
-    menu?.handle ?? 0,
-    "menu",
-    "user-select",
-    JSON.stringify({ title }),
-  );
-  app.settle();
 }
 
 it("edits the profile in a native dialog and returns focus to the trigger", async () => {
   const app = open();
   const trigger = byClass(app, "dialog-trigger");
   trigger.focus();
-  app.click(trigger);
+  app.tap(trigger);
   await new Promise((resolve) => setTimeout(resolve, 40));
   app.settle();
   expect(app.surfaces().map((surface) => surface.name)).toContain("dialog");
   app.type(byClass(app, "name"), " Byron");
-  app.click(byClass(app, "save"));
+  app.tap(byClass(app, "save"));
   expect(text(app, byClass(app, "status"))).toBe("Last action: Saved profile");
   expect(app.text()).toContain("Name: Ada Lovelace Byron");
   expect(app.surfaces().map((surface) => surface.name)).not.toContain("dialog");
@@ -61,7 +49,7 @@ it("edits the profile in a native dialog and returns focus to the trigger", asyn
 
 it("opens the filters sheet without detents so it hugs its content", () => {
   const app = open();
-  app.click(byClass(app, "drawer-trigger"));
+  app.tap(byClass(app, "drawer-trigger"));
   const sheet = app.surfaces().find((surface) => surface.name === "sheet");
   expect(sheet).toBeDefined();
   expect(sheet?.props.detents ?? []).toEqual([]);
@@ -71,34 +59,34 @@ it("opens the filters sheet without detents so it hugs its content", () => {
 
 it("runs native menu selections synchronously", () => {
   const app = open();
-  app.click(byClass(app, "menu-trigger"));
-  select(app, "Bold");
-  select(app, "Large");
+  app.tap(byClass(app, "menu-trigger"));
+  app.select("Bold");
+  app.select("Large");
   expect(app.text()).toContain("Bold: on, size: large");
-  app.openMenu(byClass(app, "area"));
-  select(app, "Copy");
+  app.longPress(byClass(app, "area"));
+  app.select("Copy");
   expect(text(app, byClass(app, "status"))).toBe("Last action: Copied");
 });
 
 it("picks a city from the native select menu", () => {
   const app = open();
-  app.click(byClass(app, "select-trigger"));
+  app.tap(byClass(app, "select-trigger"));
   const [menu] = app.surfaces();
   expect(menu?.items).toMatchObject([{ kind: "section", title: "Cities" }]);
-  select(app, "Lisbon");
+  app.select("Lisbon");
   expect(text(app, byClass(app, "picked"))).toBe("City: Lisbon, country: none");
 });
 
 it("keeps the combobox input focused while picking a suggestion", async () => {
   const app = open();
   const input = byClass(app, "combobox-input");
-  app.click(input);
+  app.tap(input);
   app.type(input, "au");
   for (let index = 0; index < 4; index++) {
     await new Promise((resolve) => setTimeout(resolve, 20));
     app.settle();
   }
-  app.click(byClass(app, "country-option"));
+  app.tap(byClass(app, "country-option"));
   expect(text(app, byClass(app, "picked"))).toBe(
     "City: none, country: Australia",
   );
@@ -107,25 +95,19 @@ it("keeps the combobox input focused while picking a suggestion", async () => {
 
 it("opens a context menu inside the filters sheet", () => {
   const app = open();
-  app.click(byClass(app, "drawer-trigger"));
-  app.openMenu(byClass(app, "saved"));
+  app.tap(byClass(app, "drawer-trigger"));
+  app.longPress(byClass(app, "saved"));
   const menu = app.surfaces().find((surface) => surface.name === "menu");
   expect(menu?.items).toMatchObject([{ title: "Rename" }]);
-  app.natives.call(
-    menu?.handle ?? 0,
-    "menu",
-    "user-select",
-    '{"title":"Rename"}',
-  );
-  app.settle();
+  app.select("Rename");
   expect(app.surfaces().map((surface) => surface.name)).toContain("sheet");
 });
 
 it("keeps the page usable behind the non-modal mini player sheet", () => {
   const app = open();
-  app.click(byClass(app, "player-trigger"));
+  app.tap(byClass(app, "player-trigger"));
   expect(app.surfaces().map((surface) => surface.name)).toContain("sheet");
-  app.click(byClass(app, "dialog-trigger"));
+  app.tap(byClass(app, "dialog-trigger"));
   expect(app.surfaces().map((surface) => surface.name)).toEqual(
     expect.arrayContaining(["sheet", "dialog"]),
   );
@@ -147,7 +129,7 @@ it("searches 100,000 items in a worker and on the main thread", async () => {
   expect(await status()).toMatch(/^[\d,]+ matches in \d+ ms$/);
   const first = text(app, byClass(app, "worker-item"));
   expect(first).toContain("kalo");
-  app.click(byClass(app, "worker-main"));
+  app.tap(byClass(app, "worker-main"));
   expect(await status()).toMatch(/^[\d,]+ matches in \d+ ms$/);
   expect(text(app, byClass(app, "worker-item"))).toBe(first);
 });
@@ -165,9 +147,9 @@ it("keeps notes in IndexedDB across launches", async () => {
     first.settle();
     expect(first.text()).toContain("Call Ada");
   });
-  first.click(
+  first.tap(
     first.find(
-      (element) => element.attributes.get("aria-label") === "Delete Buy film",
+      (element) => element.getAttribute("aria-label") === "Delete Buy film",
     ),
   );
   await vi.waitFor(() => {
@@ -183,7 +165,7 @@ it("keeps notes in IndexedDB across launches", async () => {
     expect(
       [...second.elements()]
         .filter((element) =>
-          (element.attributes.get("class") ?? "").split(" ").includes("note"),
+          (element.getAttribute("class") ?? "").split(" ").includes("note"),
         )
         .map((element) => text(second, element)),
     ).toEqual(["Call Ada"]);
@@ -198,7 +180,7 @@ it("trades messages with the srcdoc frame", async () => {
   await vi.waitFor(() => {
     expect(frame.loads).toBe(1);
   });
-  app.click(byClass(app, "ping"));
+  app.tap(byClass(app, "ping"));
   expect(frame.messages).toEqual([{ data: "ping", targetOrigin: "*" }]);
   frame.reply("pong");
   app.settle();
@@ -207,7 +189,7 @@ it("trades messages with the srcdoc frame", async () => {
   );
 });
 
-function painted(canvas: SNElement): number {
+function painted(canvas: HTMLElement): number {
   if (!(canvas instanceof HTMLCanvasElement)) return 0;
   const ctx = canvas.getContext("2d");
   if (ctx == null) return 0;

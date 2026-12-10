@@ -1,6 +1,5 @@
 import "./setup.ts";
-import type { AXNode } from "@sveltenative/core/headless";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
+import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import { render, walk } from "@sveltenative/core/headless";
 import { afterEach, expect, it } from "vitest";
 import A11y from "./fixtures/A11y.svelte";
@@ -12,30 +11,30 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
-function byClass(target: App, name: string): SNElement {
+function byClass(target: App, name: string): HTMLElement {
   return target.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
 async function open(trigger: string): Promise<App> {
   const target = render(A11y);
   apps.push(target);
-  target.click(byClass(target, trigger));
+  target.tap(byClass(target, trigger));
   await new Promise((resolve) => setTimeout(resolve, 40));
   target.settle();
   return target;
 }
 
-function nodes(target: App): Array<AXNode> {
+function nodes(target: App): Array<HeadlessAXNode> {
   return [...walk(target.a11y())];
 }
 
-function surfaces(target: App): Array<AXNode> {
+function surfaces(target: App): Array<HeadlessAXNode> {
   return nodes(target).filter((node) => node.surface === true);
 }
 
-function named(target: App, name: string): AXNode | undefined {
+function named(target: App, name: string): HeadlessAXNode | undefined {
   return nodes(target).find((node) => node.name === name);
 }
 
@@ -57,7 +56,7 @@ it.each([
       surface: true,
       rect: target.rect(byClass(target, kind)),
     });
-    expect(byClass(target, "main").attributes.has("inert")).toBe(true);
+    expect(byClass(target, "main").hasAttribute("inert")).toBe(true);
     expect(
       nodes(target).filter(
         (node) => node.role === "main" || node.name === "Before",
@@ -68,9 +67,7 @@ it.each([
 
 it("brings the page back when the modal closes", async () => {
   const target = await open("dialog-trigger");
-  target.click(
-    target.find((element) => target.text(element).trim() === "Save"),
-  );
+  target.tap(target.find((element) => target.text(element).trim() === "Save"));
   expect(surfaces(target)).toEqual([]);
   expect(named(target, "Before")?.role).toBe("button");
 });

@@ -1,7 +1,16 @@
 import { runInNewContext } from "node:vm";
 import { decode, encode } from "./dom/frame-wire.ts";
 
-export type FrameMessage = { data: unknown; targetOrigin: string };
+export type HeadlessFrame = {
+  readonly url: string;
+  readonly attributes: Map<string, string>;
+  readonly messages: Array<{ data: unknown; targetOrigin: string }>;
+  readonly navigations: Array<string>;
+  readonly loads: number;
+  readonly origin: string;
+  reply: (data: unknown, origin?: string) => void;
+  open: (url: string) => void;
+};
 
 type Send = (type: string, detail: Record<string, unknown>) => void;
 
@@ -16,7 +25,7 @@ function configOf(html: string): {
   };
 }
 
-export class HeadlessFrame {
+export class FrameStub implements HeadlessFrame {
   private readonly key: string;
   private readonly send: Send;
   private isOpen = true;
@@ -24,7 +33,7 @@ export class HeadlessFrame {
   readonly node: number;
   readonly url: string;
   readonly attributes: Map<string, string>;
-  readonly messages: Array<FrameMessage> = [];
+  readonly messages: Array<{ data: unknown; targetOrigin: string }> = [];
   readonly navigations: Array<string> = [];
   loads = 0;
 

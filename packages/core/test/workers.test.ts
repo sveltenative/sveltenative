@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
+import { internals } from "#headless-internals";
 import { structuredClone } from "#web/clone";
 import { DOMException } from "#web/events";
 import { Blob } from "#web/form-data";
@@ -221,9 +222,13 @@ describe("workers", () => {
     expect(await reply(worker)).toBe("started");
     worker.postMessage({ op: "spin" });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(session.app?.workers.count).toBe(1);
+    expect(
+      session.app == null ? null : internals(session.app).workers.count,
+    ).toBe(1);
     worker.terminate();
-    expect(session.app?.workers.count).toBe(0);
+    expect(
+      session.app == null ? null : internals(session.app).workers.count,
+    ).toBe(0);
     worker.postMessage({ op: "echo", value: "ignored" });
   });
 
@@ -236,7 +241,9 @@ describe("workers", () => {
     worker.postMessage({ op: "close" });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(seen).toEqual(["closing", "after close"]);
-    expect(session.app?.workers.count).toBe(0);
+    expect(
+      session.app == null ? null : internals(session.app).workers.count,
+    ).toBe(0);
   });
 
   it("passes MessagePorts in both directions", async () => {

@@ -20,9 +20,7 @@ async function prepare(ios: Host): Promise<void> {
       path.join(ios.directory, "Frameworks", "SvelteNativeCore.xcframework"),
     )
   )
-    throw new Error(
-      `Reinstall ${ios.directory}, which is missing its frameworks`,
-    );
+    throw new Error(`${ios.directory} is missing its frameworks; reinstall it`);
 }
 
 function color(hex: string): Record<string, string> {
@@ -96,7 +94,7 @@ function registration(shell: Shell): string {
   const body =
     modules.length === 0
       ? ""
-      : `\n  SvelteNativeView.register(${modules.map((name) => `${name}.self`).join(", ")})\n`;
+      : `\n  registerModules(${modules.map((name) => `${name}.self`).join(", ")})\n`;
   return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
 }
 

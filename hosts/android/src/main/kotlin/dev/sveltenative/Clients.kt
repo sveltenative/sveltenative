@@ -10,12 +10,13 @@ import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
-object Clients {
+@DevApi
+public object Clients {
   @Volatile private var http: OkHttpClient? = null
   @Volatile private var cookies: Cookies? = null
   @Volatile private var images: ImageLoader? = null
 
-  fun http(context: Context): OkHttpClient =
+  public fun http(context: Context): OkHttpClient =
     http ?: synchronized(this) {
       http ?: OkHttpClient.Builder()
         .cache(Cache(context.applicationContext.cacheDir.resolve("sveltenative-http"), HTTP_CACHE_BYTES))

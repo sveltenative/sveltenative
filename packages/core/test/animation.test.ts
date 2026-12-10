@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Motion from "./fixtures/Motion.svelte";
@@ -8,9 +7,9 @@ installWindow();
 
 type App = ReturnType<typeof render>;
 
-function byClass(app: App, name: string): SNElement {
+function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -50,7 +49,7 @@ it("samples CSS transitions at fixed times and fires events in order", async () 
       if (event instanceof TransitionEvent)
         seen.push(`${type}:${event.propertyName}:${event.elapsedTime}`);
     });
-  app.click(byClass(app, "toggle"));
+  app.tap(byClass(app, "toggle"));
   expect(opacity(app, "swatch")).toBe(1);
   app.advance(0);
   app.advance(50);
@@ -70,12 +69,9 @@ it("runs CSS animations and exposes them through getAnimations", async () => {
   const spinner = byClass(app, "spinner");
   app.advance(250);
   expect(app.style(spinner, "rotate")).toBe("90deg");
-  const [animation] = spinner.getAnimations() as Array<{
-    animationName: string;
-    playState: string;
-    currentTime: number;
-    pause: () => void;
-  }>;
+  const animation = spinner
+    .getAnimations()
+    .find((each): each is CSSAnimation => "animationName" in each);
   expect(animation?.animationName).toMatch(/-spin$/);
   expect(animation?.playState).toBe("running");
   animation?.pause();
@@ -92,7 +88,7 @@ it("resolves WAAPI promises and tracks playState", async () => {
   const animation = swatch.animate(
     [{ transform: "translateX(0px)" }, { transform: "translateX(100px)" }],
     { duration: 100, easing: "linear" },
-  ) as Animation;
+  );
   expect(animation.playState).toBe("running");
   expect(animation.pending).toBe(true);
   const { ready } = animation;
@@ -123,7 +119,7 @@ it("resolves WAAPI promises and tracks playState", async () => {
 
 it("keeps outroing elements until their transition finishes", async () => {
   const app = render(Motion);
-  app.click(byClass(app, "show"));
+  app.tap(byClass(app, "show"));
   await frames(app, 100);
   const flier = byClass(app, "flier");
   expect(opacity(app, "flier")).toBeGreaterThan(0.3);
@@ -131,7 +127,7 @@ it("keeps outroing elements until their transition finishes", async () => {
   expect(app.style(flier, "transform")).not.toBe("none");
   await frames(app, 150);
   expect(opacity(app, "flier")).toBe(1);
-  app.click(byClass(app, "show"));
+  app.tap(byClass(app, "show"));
   await frames(app, 50);
   expect(isPresent(app, "flier")).toBe(true);
   await frames(app, 100);
@@ -143,7 +139,7 @@ it("runs global transitions when an outer block goes away", async () => {
   const app = render(Motion);
   await frames(app, 150);
   expect(opacity(app, "global")).toBe(1);
-  app.click(byClass(app, "outer"));
+  app.tap(byClass(app, "outer"));
   await frames(app, 50);
   expect(isPresent(app, "global")).toBe(true);
   expect(opacity(app, "global")).toBeLessThan(1);
@@ -156,7 +152,7 @@ it("animates keyed each moves with animate:flip", async () => {
   const app = render(Motion);
   const first = app.byText("1");
   const top = app.rect(first).y;
-  app.click(byClass(app, "shuffle"));
+  app.tap(byClass(app, "shuffle"));
   await frames(app, 20);
   const moving = app.rect(first).y;
   expect(moving).toBeGreaterThan(top);

@@ -396,9 +396,10 @@ export function createFetch(
       entry.controller?.close();
       return;
     }
-    const failure = new TypeError(`Network request failed: ${error}`);
-    if (entry.controller == null) entry.reject(failure);
-    else entry.controller.error(failure);
+    if (entry.controller == null)
+      entry.reject(new TypeError("Failed to fetch", { cause: error }));
+    else
+      entry.controller.error(new TypeError("network error", { cause: error }));
   };
   return async function fetch(
     input: string | URL | Request,

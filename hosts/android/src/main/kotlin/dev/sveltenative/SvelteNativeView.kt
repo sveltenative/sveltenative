@@ -45,7 +45,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import okhttp3.Request
 
-class SvelteNativeView @JvmOverloads constructor(
+@DevApi
+public class SvelteNativeView @JvmOverloads public constructor(
   context: Context,
   origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
@@ -107,13 +108,13 @@ class SvelteNativeView @JvmOverloads constructor(
   private var hidden = false
   private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
-  var url = url
+  public var url: String = url
     private set
-  var onSend: ((String) -> Unit)? = null
-  var onReload: (() -> Unit)? = null
-  var preferredDark: Boolean? = null
-  var preferredFontScale: Float? = null
-  var preferredReducedMotion: Boolean? = null
+  public var onSend: ((String) -> Unit)? = null
+  public var onReload: (() -> Unit)? = null
+  public var preferredDark: Boolean? = null
+  public var preferredFontScale: Float? = null
+  public var preferredReducedMotion: Boolean? = null
 
   private val motionObserver =
     object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -161,19 +162,21 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  fun run() {
+  public fun run() {
     prepare()
     host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
   }
 
-  fun evaluate(source: String, url: String) {
+  public fun evaluate(source: String, url: String) {
     prepare()
     host.evaluate(source, url)
   }
 
-  fun receive(text: String) = host.receive(text)
+  public fun receive(text: String) {
+    host.receive(text)
+  }
 
-  fun destroy() {
+  public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     probe?.stop()
     network.cancelAll()
@@ -498,6 +501,8 @@ class SvelteNativeView @JvmOverloads constructor(
       viewportHeight,
       extent(viewportWidth, html?.frameRight ?: 0, html?.absoluteX ?: 0f, html?.contentWidth ?: 0f, NodeView.HORIZONTAL),
       extent(viewportHeight, html?.frameBottom ?: 0, html?.absoluteY ?: 0f, html?.contentHeight ?: 0f, NodeView.VERTICAL),
+      ((html?.scrollOriginX ?: 0f) * density).roundToInt(),
+      ((html?.scrollOriginY ?: 0f) * density).roundToInt(),
     )
   }
 
@@ -844,15 +849,10 @@ class SvelteNativeView @JvmOverloads constructor(
     return metrics.widthPixels to metrics.heightPixels
   }
 
-  companion object {
+  private companion object {
     private const val TAG = "SvelteNative"
     private const val FLING_GRACE = 100L
     private const val POOL_LIMIT = 256
     private const val DARK_CANVAS = 0xFF121212.toInt()
-
-    @JvmStatic
-    fun register(vararg modules: () -> Module) {
-      Natives.registered.addAll(modules)
-    }
   }
 }
