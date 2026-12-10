@@ -409,6 +409,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     canvas.restoreToCount(under)
   }
 
+  private fun stackingHost(): NodeView? {
+    var cursor = parent
+    while (cursor != null) {
+      if (cursor is NodeView && cursor.flags and STACKING != 0) return cursor
+      cursor = cursor.parent
+    }
+    return null
+  }
+
   private fun setSoftBlend(mode: Int) {
     if ((mode != 0) != (softBlend != 0)) {
       if (mode == 0) {
