@@ -2161,18 +2161,14 @@ pub(crate) fn substitute(
         }
         let end = end?;
         let inner = &rest[inner_start..end];
-        let (name, fallback) = match values::split_top_level(inner, ',').as_slice() {
-            [] => return None,
-            [name] => ((*name).to_owned(), None),
-            _ => {
-                let comma = inner.find(',')?;
-                (
-                    inner[..comma].trim().to_owned(),
-                    Some(inner[comma + 1..].trim()),
-                )
-            }
+        let (name, fallback) = match inner.split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
         };
-        let resolved = match vars.get(&name) {
+        if name.is_empty() {
+            return None;
+        }
+        let resolved = match vars.get(name) {
             Some(v) => Some(v.clone()),
             None => fallback.map(str::to_owned),
         }?;

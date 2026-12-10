@@ -898,3 +898,17 @@ fn a_resize_restyles_only_what_depends_on_the_viewport() {
     assert_eq!(core.frame(units).map(|f| f.width), Some(30.0));
     assert_eq!(core.frame(inline).map(|f| f.width), Some(60.0));
 }
+
+#[test]
+fn var_with_an_empty_fallback_substitutes_nothing() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".dim { --tw-blur: blur(0.5px); --tw-grayscale: grayscale(100%); filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-grayscale,) var(--tw-sepia,); }
+         .none { filter: var(--tw-blur,) var(--tw-sepia,); }",
+    );
+    let dim = b.element(BODY, "div", &[("class", "dim")]);
+    let none = b.element(BODY, "div", &[("class", "none")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, dim, "filter"), "blur(0.5px) grayscale(1)");
+    assert_eq!(value(&mut core, none, "filter"), "none");
+}
