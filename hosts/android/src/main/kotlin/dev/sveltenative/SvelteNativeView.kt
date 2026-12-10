@@ -272,7 +272,10 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   private fun touch(target: View, down: Long, action: Int, x: Float, y: Float) {
-    val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }
+    val pointer = MotionEvent.PointerProperties().apply {
+      id = 0
+      toolType = MotionEvent.TOOL_TYPE_FINGER
+    }
     val coords =
       MotionEvent.PointerCoords().apply {
         this.x = x * density
