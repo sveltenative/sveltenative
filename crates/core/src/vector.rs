@@ -2170,6 +2170,32 @@ impl DisplayList {
         })
     }
 
+    pub fn within_box(&self, levels: &[(usize, usize)], x: f32, y: f32) -> bool {
+        levels.iter().all(|&level| {
+            let mut bounds = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
+            for shape in &self.clips[span(level)] {
+                if let Some(rect) = self
+                    .path(shape)
+                    .and_then(|path| path.transform(skia(&shape.transform)))
+                    .map(|path| path.bounds())
+                {
+                    bounds = [
+                        bounds[0].min(rect.left()),
+                        bounds[1].min(rect.top()),
+                        bounds[2].max(rect.right()),
+                        bounds[3].max(rect.bottom()),
+                    ];
+                }
+            }
+            x >= bounds[0] && y >= bounds[1] && x < bounds[2] && y < bounds[3]
+        }) && self.within(levels, x, y)
+    }
+
     pub fn clip_key(&self, levels: &[(usize, usize)]) -> u64 {
         if levels.is_empty() {
             return 0;
