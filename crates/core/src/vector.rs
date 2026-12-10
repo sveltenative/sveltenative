@@ -416,7 +416,11 @@ impl Writer<'_> {
             && !style.paint.filters.is_empty()
             && let Some(filters) = style.css_value("filter")
         {
-            attribute(out, "filter", &filters);
+            attribute(
+                out,
+                "filter",
+                &filters.replace("url(\"", "url(").replace("\")", ")"),
+            );
         }
         for (key, url) in [
             ("clip-path", svg.clip_path.as_deref()),
@@ -704,12 +708,12 @@ fn defs(
     writer.markup
 }
 
-pub fn mask_markup(
+pub fn reference_markup(
     tree: &Tree,
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
     measurer: &dyn TextMeasurer,
     owner: NodeId,
-    id: &str,
+    (attribute, id): (&str, &str),
     [width, height]: [f32; 2],
 ) -> String {
     let (width, height) = (serialize_number(width), serialize_number(height));
@@ -718,9 +722,30 @@ pub fn mask_markup(
     let mut text = defs(tree, styles, measurer, owner, open).text;
     let _ = write!(
         text,
-        "<rect width=\"{width}\" height=\"{height}\" mask=\"url(#{id})\"/></svg>"
+        "<rect width=\"{width}\" height=\"{height}\" {attribute}=\"url(#{id})\"/></svg>"
     );
     text
+}
+
+pub fn filter_content(markup: &str) -> Option<GroupFilter> {
+    fn find(group: &usvg::Group) -> Option<&usvg::Group> {
+        if group.filters().is_empty() {
+            group.children().iter().find_map(|child| match child {
+                usvg::Node::Group(child) => find(child),
+                _ => None,
+            })
+        } else {
+            Some(group)
+        }
+    }
+    let tree = usvg::Tree::from_str(
+        markup,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
+    let group = find(tree.root())?;
+    Some(GroupFilter::new(group.filters(), group.abs_transform()))
 }
 
 pub fn mask_content(
@@ -864,6 +889,167 @@ pub struct Effect {
     pub opacity: f32,
     pub clips: Vec<(usize, usize)>,
     pub mask: Option<usize>,
+    pub filter: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GroupFilter {
+    pub filters: Vec<std::sync::Arc<usvg::filter::Filter>>,
+    pub transform: usvg::Transform,
+    pub region: [f32; 4],
+    pub key: u64,
+}
+
+impl PartialEq for GroupFilter {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl GroupFilter {
+    fn new(filters: &[std::sync::Arc<usvg::filter::Filter>], transform: usvg::Transform) -> Self {
+        let region = filters
+            .iter()
+            .filter_map(|filter| filter.rect().transform(transform))
+            .reduce(|found, rect| {
+                usvg::NonZeroRect::from_ltrb(
+                    found.left().min(rect.left()),
+                    found.top().min(rect.top()),
+                    found.right().max(rect.right()),
+                    found.bottom().max(rect.bottom()),
+                )
+                .unwrap_or(found)
+            })
+            .map_or([0.0; 4], |rect| {
+                [rect.x(), rect.y(), rect.width(), rect.height()]
+            });
+        let mut hasher = rustc_hash::FxHasher::default();
+        format!("{filters:?}{transform:?}{region:?}").hash(&mut hasher);
+        GroupFilter {
+            filters: filters.to_vec(),
+            transform,
+            region,
+            key: hasher.finish().max(1),
+        }
+    }
+
+    pub fn reach(&self, [width, height]: [f32; 2]) -> f32 {
+        let [x, y, w, h] = self.region;
+        [-x, -y, x + w - width, y + h - height]
+            .into_iter()
+            .fold(0.0, f32::max)
+            .ceil()
+    }
+
+    pub fn apply(&self, rect: [f32; 4], width: u32, height: u32, pixels: &mut [u8]) -> bool {
+        use resvg::tiny_skia::{
+            FilterQuality, IntRect, Pixmap, PixmapMut, PixmapPaint, Rect, Transform,
+        };
+        if rect[2] <= 0.0 || rect[3] <= 0.0 {
+            return false;
+        }
+        let Some(mut source) = PixmapMut::from_bytes(pixels, width, height) else {
+            return false;
+        };
+        let full = Transform::from_scale(width as f32 / rect[2], height as f32 / rect[3])
+            .pre_translate(-rect[0], -rect[1])
+            .pre_concat(self.transform);
+        let (sx, sy) = (full.sx.hypot(full.ky), full.kx.hypot(full.sy));
+        let rest = Transform::from_row(
+            full.sx / sx,
+            full.ky / sx,
+            full.kx / sy,
+            full.sy / sy,
+            0.0,
+            0.0,
+        );
+        let Some(inverse) = rest.invert() else {
+            return false;
+        };
+        let local = inverse.pre_concat(full);
+        let Some(captured) = Rect::from_xywh(0.0, 0.0, width as f32, height as f32)
+            .and_then(|area| area.transform(inverse))
+            .and_then(|area| area.round_out())
+        else {
+            return false;
+        };
+        let Some(area) = self
+            .filters
+            .iter()
+            .filter_map(|filter| filter.rect().transform(local)?.to_rect().round_out())
+            .reduce(|found, next| {
+                IntRect::from_ltrb(
+                    found.left().min(next.left()),
+                    found.top().min(next.top()),
+                    found.right().max(next.right()),
+                    found.bottom().max(next.bottom()),
+                )
+                .unwrap_or(found)
+            })
+            .and_then(|area| area.intersect(&captured))
+        else {
+            source.fill(resvg::tiny_skia::Color::TRANSPARENT);
+            return true;
+        };
+        let Some(mut layer) = Pixmap::new(area.width(), area.height()) else {
+            return false;
+        };
+        let paint = PixmapPaint {
+            quality: if rest.is_identity() {
+                FilterQuality::Nearest
+            } else {
+                FilterQuality::Bilinear
+            },
+            ..PixmapPaint::default()
+        };
+        let (x, y) = (area.x() as f32, area.y() as f32);
+        layer.draw_pixmap(
+            0,
+            0,
+            source.as_ref(),
+            &paint,
+            Transform::from_translate(-x, -y).pre_concat(inverse),
+            None,
+        );
+        let placed = Transform::from_translate(-x, -y).pre_concat(local);
+        let (sx, sy) = placed.get_scale();
+        let transform = filtra::Transform::new(sx, sy, placed.tx, placed.ty);
+        let mut pool = filtra::cpu::BufferPool::new(0);
+        for filter in &self.filters {
+            filtra::apply(
+                filter,
+                filtra::cpu::PixmapMut::from_data(layer.data_mut(), area.width(), area.height()),
+                &mut pool,
+                transform,
+                |root, subregion, area, data| {
+                    let Some(mut target) = PixmapMut::from_bytes(data, area.width(), area.height())
+                    else {
+                        return;
+                    };
+                    let placed = Transform::from_row(
+                        transform.sx,
+                        0.0,
+                        0.0,
+                        transform.sy,
+                        subregion.x * transform.sx + transform.tx - area.x0 as f32,
+                        subregion.y * transform.sy + transform.ty - area.y0 as f32,
+                    );
+                    for child in root.children() {
+                        if let Some(bounds) = child.abs_layer_bounding_box() {
+                            resvg::render_node(
+                                child,
+                                placed.pre_translate(bounds.x(), bounds.y()),
+                                &mut target,
+                            );
+                        }
+                    }
+                },
+            );
+        }
+        source.fill(resvg::tiny_skia::Color::TRANSPARENT);
+        source.draw_pixmap(0, 0, layer.as_ref(), &paint, rest.pre_translate(x, y), None);
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -954,6 +1140,7 @@ pub struct DisplayList {
     pub runs: Vec<crate::svg_text::Run>,
     pub foreign: Vec<(NodeId, Affine)>,
     pub masks: Vec<MaskImage>,
+    pub filters: Vec<GroupFilter>,
 }
 
 impl DisplayList {
@@ -1436,6 +1623,8 @@ impl Flattener<'_> {
                 .mask()
                 .filter(|_| split)
                 .and_then(|mask| self.mask_image(mask, transform)),
+            filter: (split && !group.filters().is_empty())
+                .then(|| self.group_filter(group, transform)),
         };
         let layers = if split {
             self.list.commands.push(Command::Group {
@@ -1477,6 +1666,13 @@ impl Flattener<'_> {
         }
     }
 
+    fn group_filter(&mut self, group: &usvg::Group, transform: usvg::Transform) -> usize {
+        self.list
+            .filters
+            .push(GroupFilter::new(group.filters(), transform));
+        self.list.filters.len() - 1
+    }
+
     fn mask_image(&mut self, mask: &usvg::Mask, transform: usvg::Transform) -> Option<usize> {
         let bounds = mask.rect().transform(transform)?;
         let scale = self
@@ -1503,7 +1699,7 @@ impl Flattener<'_> {
         let mut found = false;
         for child in group.children() {
             match child {
-                usvg::Node::Group(inner) if inner.filters().is_empty() => {
+                usvg::Node::Group(inner) => {
                     if self.mark(inner) {
                         self.split.insert(std::ptr::from_ref(inner));
                         found = true;
@@ -1660,7 +1856,8 @@ pub fn split(list: &DisplayList) -> Vec<Segment> {
                     continue;
                 };
                 let inner = std::mem::replace(&mut children, parent);
-                let plain = effect.clips.is_empty() && effect.mask.is_none();
+                let plain =
+                    effect.clips.is_empty() && effect.mask.is_none() && effect.filter.is_none();
                 if plain && effect.opacity >= 1.0 {
                     for segment in inner {
                         add(&mut children, segment);

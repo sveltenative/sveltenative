@@ -423,7 +423,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       }
     }
     effects = next
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRenderEffect(next.renderEffect(next.filters, root.density))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      setRenderEffect(if (next.needsSoftware) null else next.renderEffect(next.filters, root.density))
+    }
     refreshLayer()
   }
 
@@ -549,7 +551,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     } finally {
       rendering = false
     }
-    canvas.drawBitmap(Software.apply(bitmap, effects.filters, root.density), -margin.toFloat(), -margin.toFloat(), picture)
+    val density = root.density
+    val area = floatArrayOf(-margin / density, -margin / density, bitmap.width / density, bitmap.height / density)
+    val filtered = Software.apply(bitmap, effects.filters, density) { index, image -> root.svgFilter(nodeId, index, area, image) }
+    canvas.drawBitmap(filtered, -margin.toFloat(), -margin.toFloat(), picture)
   }
 
   private fun backdropReach(): Float = effects.backdrop.sumOf { it.reach.toDouble() }.toFloat() * root.density

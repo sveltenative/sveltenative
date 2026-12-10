@@ -742,6 +742,7 @@ struct Host {
         const SnFilter& filter = paint.filters[i];
         if (filter.kind == 0) spill += filter.amount * 3;
         if (filter.kind == 9) spill += std::fmax(std::fabs(filter.shadow.x), std::fabs(filter.shadow.y)) + filter.shadow.blur * 1.5f;
+        if (filter.kind == 10) spill += filter.amount;
       }
       node.reach += spill;
     }
@@ -2343,6 +2344,20 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv*
   env->SetByteArrayRegion(out, 0, sizeof(header), reinterpret_cast<const jbyte*>(header));
   if (pixels > 0) env->SetByteArrayRegion(out, sizeof(header), static_cast<jsize>(pixels), reinterpret_cast<const jbyte*>(mask.alpha));
   return out;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeSvgFilter(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                         jint index, jfloat x, jfloat y, jfloat width,
+                                                                         jfloat height, jint pixelWidth, jint pixelHeight,
+                                                                         jbyteArray pixels) {
+  size_t size = static_cast<size_t>(pixelWidth) * static_cast<size_t>(pixelHeight) * 4;
+  if (pixelWidth <= 0 || pixelHeight <= 0 || static_cast<size_t>(env->GetArrayLength(pixels)) != size) return JNI_FALSE;
+  jbyte* bytes = env->GetByteArrayElements(pixels, nullptr);
+  bool done = sn_core_svg_filter(from(handle)->core, static_cast<uint32_t>(id), static_cast<uint32_t>(index), x, y, width,
+                                 height, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight),
+                                 reinterpret_cast<uint8_t*>(bytes));
+  env->ReleaseByteArrayElements(pixels, bytes, done ? 0 : JNI_ABORT);
+  return done ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,

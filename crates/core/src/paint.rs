@@ -12,14 +12,17 @@ pub struct Shadow {
     pub inset: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     pub kind: u8,
     pub amount: f32,
     pub shadow: Option<Shadow>,
+    pub url: Option<std::sync::Arc<str>>,
 }
 
-pub const FILTERS: [&str; 10] = [
+pub const FILTER_URL: u8 = 10;
+
+pub const FILTERS: [&str; 11] = [
     "blur",
     "brightness",
     "contrast",
@@ -30,6 +33,7 @@ pub const FILTERS: [&str; 10] = [
     "saturate",
     "sepia",
     "drop-shadow",
+    "url",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -374,6 +378,7 @@ fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
         kind,
         amount,
         shadow,
+        url: None,
     })
 }
 
@@ -1103,7 +1108,19 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             } else {
                 functions(value).and_then(|list| {
                     list.into_iter()
-                        .map(|(name, args)| filter(&name, args, units, dark))
+                        .map(|(function, args)| match function.as_str() {
+                            "url" if name == "filter" => {
+                                let url = args.trim_matches(|c| c == '"' || c == '\'');
+                                Some(Filter {
+                                    kind: FILTER_URL,
+                                    amount: 0.0,
+                                    shadow: None,
+                                    url: Some(std::sync::Arc::from(url)),
+                                })
+                            }
+                            "url" => None,
+                            _ => filter(&function, args, units, dark),
+                        })
                         .collect::<Option<Vec<Filter>>>()
                 })
             };
@@ -1638,6 +1655,9 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
             list.iter()
                 .map(|filter| {
                     let name = FILTERS[usize::from(filter.kind)];
+                    if let Some(url) = &filter.url {
+                        return format!("url(\"{url}\")");
+                    }
                     let amount = match (name, filter.shadow) {
                         (_, Some(shadow)) => shadow_css(&shadow, current, true),
                         ("blur", _) => format!("{}px", values::serialize_number(filter.amount)),

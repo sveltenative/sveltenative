@@ -262,7 +262,7 @@ export type Measured = {
   styles: Record<string, string>;
   hit: number;
   inSvg: boolean;
-  geometry: Geometry | null;
+  geometry: Geometry | "raster" | null;
 };
 
 export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
@@ -360,8 +360,11 @@ export const PAINT_FIXTURES = [
   "SvgTextOrientation",
   "SvgForeignClip",
   "SvgForeignMask",
+  "SvgForeignFilter",
+  "SvgForeignResource",
   "ClipPathHtml",
   "MaskHtml",
+  "FilterHtml",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {};
 export const HIT_STEP = 5;
