@@ -1,9 +1,10 @@
 import type { SNParent } from "#renderer";
-import { document, html, SNElement } from "#renderer";
+import { document, html, optionsOf, SNElement } from "#renderer";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("HTMLCollection");
 const sources = new WeakMap<object, () => Array<SNElement>>();
+const setters = new WeakMap<object, (index: number, value: unknown) => void>();
 
 function isIndex(key: string | symbol): key is string {
   return typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key);
@@ -66,10 +67,15 @@ export class HTMLCollection {
         return typeof key === "string" && namedIn(listOf(proxy), key) != null;
       },
       set(target, key, value) {
-        if (isIndex(key))
-          throw new TypeError(
-            `Failed to set an indexed property [${key}] on 'HTMLCollection': Indexed property setter is not supported.`,
-          );
+        if (isIndex(key)) {
+          const setter = setters.get(proxy);
+          if (setter == null)
+            throw new TypeError(
+              `Failed to set an indexed property [${key}] on 'HTMLCollection': Indexed property setter is not supported.`,
+            );
+          setter(Number(key), value);
+          return true;
+        }
         return Reflect.set(target, key, value, proxy);
       },
       ownKeys(target) {
@@ -141,6 +147,86 @@ function* tree(root: SNParent): Generator<SNElement> {
     yield child;
     yield* tree(child);
   }
+}
+
+export function elementCollection(
+  source: () => Array<SNElement>,
+): HTMLCollection {
+  return new HTMLCollection(TOKEN, source);
+}
+
+const selects = new WeakMap<object, SNElement>();
+
+function selectOf(collection: object): SNElement {
+  const select = selects.get(collection);
+  if (select == null) throw new TypeError("Illegal invocation");
+  return select;
+}
+
+export class HTMLOptionsCollection extends HTMLCollection {
+  constructor(token?: symbol, select?: SNElement) {
+    if (token !== TOKEN || select == null)
+      throw new TypeError(
+        "Failed to construct 'HTMLOptionsCollection': Illegal constructor",
+      );
+    super(TOKEN, () => optionsOf(select));
+    selects.set(this, select);
+    setters.set(this, (index, value) => {
+      select.setOptionAt(index, value);
+    });
+  }
+
+  override get length(): number {
+    return selectOf(this).length;
+  }
+
+  override set length(next: number) {
+    selectOf(this).length = next;
+  }
+
+  get selectedIndex(): number {
+    return selectOf(this).selectedIndex;
+  }
+
+  set selectedIndex(next: number) {
+    selectOf(this).selectedIndex = next;
+  }
+
+  add(element: unknown, before: unknown = null): void {
+    selectOf(this).add(element, before);
+  }
+
+  remove(index: number): void {
+    selectOf(this).remove(index);
+  }
+
+  override get [Symbol.toStringTag](): string {
+    return "HTMLOptionsCollection";
+  }
+}
+
+export function Option(
+  text?: unknown,
+  value?: unknown,
+  defaultSelected?: unknown,
+  selected?: unknown,
+): SNElement {
+  const option = document.createElement("option");
+  if (text !== undefined && String(text) !== "")
+    option.textContent = String(text);
+  if (value !== undefined) option.setAttribute("value", String(value));
+  if (defaultSelected === true) option.setAttribute("selected", "");
+  option.selected = selected === true;
+  return option;
+}
+
+Object.defineProperty(Option, Symbol.hasInstance, {
+  value: (value: unknown) =>
+    value instanceof SNElement && value.tag === "option",
+});
+
+export function optionsCollection(select: SNElement): HTMLCollection {
+  return new HTMLOptionsCollection(TOKEN, select);
 }
 
 export function liveCollection(
@@ -327,6 +413,8 @@ function allCollection(): HTMLAllCollection {
 export function installCollections(): {
   HTMLCollection: typeof HTMLCollection;
   HTMLAllCollection: typeof HTMLAllCollection;
+  HTMLOptionsCollection: typeof HTMLOptionsCollection;
+  Option: typeof Option;
 } {
   const embeds = liveCollection(html, (element) => isHTML(element, "embed"));
   const collections = {
@@ -351,5 +439,5 @@ export function installCollections(): {
       configurable: true,
       get: () => collection,
     });
-  return { HTMLCollection, HTMLAllCollection };
+  return { HTMLCollection, HTMLAllCollection, HTMLOptionsCollection, Option };
 }

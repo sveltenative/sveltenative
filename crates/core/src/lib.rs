@@ -94,7 +94,6 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "lang",
     "cellpadding",
     "border",
-    "selected",
     "multiple",
     "size",
     "label",
@@ -1208,6 +1207,13 @@ impl Core {
 
     fn state_changed(&mut self, id: NodeId) {
         self.element_changed(id);
+        if self
+            .tree
+            .element(id)
+            .is_some_and(|element| element.tag == "option")
+        {
+            self.content_changed(id);
+        }
         let ancestors: Vec<NodeId> =
             std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
                 .collect();

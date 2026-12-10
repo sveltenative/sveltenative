@@ -1871,7 +1871,7 @@ impl Accessibility {
         if role::is_text_field(role) {
             node.set_value(name::text_value(tree, id, element));
         } else if role == Role::ComboBox && tag == "select" {
-            let selected = name::selected_options(tree, id);
+            let selected = tree.selected_options(id);
             node.set_value(
                 selected
                     .first()
@@ -1933,17 +1933,8 @@ impl Accessibility {
             node.set_toggled(state);
         }
         if tag == "option" && ctx.in_select.is_some() {
-            let select = tree.node(id).parent.and_then(|parent| {
-                if tree.element(parent).is_some_and(|e| e.tag == "optgroup") {
-                    tree.node(parent).parent
-                } else {
-                    Some(parent)
-                }
-            });
             if !disabled {
-                let selected =
-                    select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
-                node.set_selected(selected);
+                node.set_selected(tree.is_selected(id));
             }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
