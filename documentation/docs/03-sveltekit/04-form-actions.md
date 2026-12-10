@@ -71,8 +71,6 @@ We recommend `use:enhance` on every form with `method="POST"`. Since JavaScript 
 
 A form submits the way it does in a browser: a tap on a submit button, `requestSubmit()`, or the return key in a text field (which submits a form with no submit button only when it has a single text field). The `submit` event can be canceled and has `event.submitter` (the button that was tapped).
 
-There are a few limits:
+`required`, `pattern`, and the other constraints stop a submit the way a browser does: they focus the first invalid field and show its `validationMessage` in a native bubble. Still, validate in the action and return a `fail`.
 
-- `required`, `pattern`, and the other constraints stop a submit and focus the first invalid field, the way a browser does, but no message bubble appears (show `validationMessage` yourself, and still validate in the action and return a `fail`)
-- `FormData` leaves out file inputs
-- forms with `method="GET"` haven't been tested with SvelteKit's router on a device yet
+Forms with `method="GET"` have not been tested on a device with SvelteKit's router yet.

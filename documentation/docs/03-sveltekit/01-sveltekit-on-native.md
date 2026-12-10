@@ -72,6 +72,5 @@ Every one of these runs on the device and is covered by tests:
 A few parts aren't settled yet:
 
 - a _full-page_ navigation (a link with `data-sveltekit-reload`, an assignment to `location.href`, or a form without `use:enhance`) restarts the app at the new URL. In development, the app reloads from the dev server. A release app reruns its bundled bytecode, which hasn't been tested on a device yet
-- a full-page navigation also loses `sessionStorage`, which lives in the JavaScript context, along with the scroll positions and snapshots SvelteKit keeps there
 - the first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders (a prerendered route's data comes from the bundle instead)
 - an installed app keeps calling a server that may have moved on, because the app never checks its version against the server

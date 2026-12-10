@@ -4,6 +4,37 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: web host channel and network APIs
+
+- Host-bridged web APIs share one generic channel instead of a host method each. JS calls `host.web(op, id, json, data?)`, which returns a JSON string synchronously, and the host answers with `webEvent(op, id, json, data?)`. Binary payloads travel as an optional byte buffer beside the JSON. `HeadlessWeb` implements the same channel over Node's `fetch` and `WebSocket` for both headless hosts.
+- A streamed request body (a `ReadableStream` with `duplex: "half"`) goes out as `upload.start`, `upload.chunk`, and `upload.end`. The iOS host writes the chunks into a bound stream pair behind `httpBodyStream`. The Android host writes them into an okio `Pipe` behind a `RequestBody` of unknown length. Both stream over HTTP/1.1 with chunked encoding, where Chromium rejects a streamed upload that isn't on HTTP/2.
+- `WebSocket` is JS over URLSessionWebSocketTask and OkHttp. URL parsing, subprotocol checks, close code checks, and their error messages copy Chromium, and the `networkErrors` DOM probe compares them.
+- `EventSource` is the `eventsource` package (5.1.7) over the facade's `fetch`, which gives reconnection, `Last-Event-ID`, and `retry`.
+- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages. A synchronous request throws an `InvalidAccessError`, because blocking the UI thread on the network breaks axiom 4.
+- `sessionStorage` lives in a host store keyed by origin for the life of the process, so it survives a reload and a full-page navigation but not an app restart.
+- Prior art checked: React Native (`XMLHttpRequest` and `WebSocket` over native modules, `fetch` as whatwg-fetch over XHR, no `EventSource` or upload streaming), react-native-sse, xhr-shim and xmlhttprequest-polyfill (both unmaintained), the `eventsource` package (maintained, built on `fetch`), Chromium's upload streaming rules, and browsers' per-tab `sessionStorage`.
+
+### 2026-12-09: selection
+
+- Text controls keep their selection in JS and push each change to the native field through `selection.set`. The host reports a selection the user makes as a `selection` event, which updates the state synchronously and queues `selectionchange`. `selectionchange` coalesces per target, and `select` fires only when the selection changed, as in Chromium. A user selection reports `selectionDirection` as `"none"`, because neither UITextField nor EditText exposes a direction.
+- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. A selection over text that isn't editable stays in JS: the hosts draw no highlight and offer no touch selection of static text, because native views hold no text node boundaries to map back. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
+- Prior art checked: the Selection API and DOM Range standards, Chromium's text control selection and event order, React Native's `TextInput` `selection` prop and `onSelectionChange` (asynchronous), and NativeScript (no DOM selection).
+
+### 2026-12-09: devicePixelRatio
+
+- `devicePixelRatio` asks the host for the screen scale on first read and watches for a `scale` event, which the host sends when the scale changes. The scale also reaches the core in `SnEnv`, so that `resolution`, `min-resolution`, `max-resolution`, and `-webkit-device-pixel-ratio` media queries agree with it. The headless hosts default to 3.
+- Prior art checked: React Native's `PixelRatio` and `Dimensions` change events, Flutter's `MediaQuery.devicePixelRatio`, and the Media Queries resolution feature.
+
+### 2026-12-09: file inputs
+
+- A file input asks the host to pick with its `accept`, `multiple`, and `capture`. iOS uses PHPicker when `accept` lists only image and video types and UIDocumentPicker otherwise; Android uses the Photo Picker and the `OpenDocument` contracts through the activity's result registry. Because the host reads the picked files into memory and sends them with the `file.picked` event, `File` and `Blob` reads stay synchronous. `value`, `files`, `FormData`, and urlencoded submits follow Chromium, including the empty `application/octet-stream` entry when nothing is picked. The `fileInputs` DOM probe compares with Chromium.
+- Prior art checked: WKWebView and mobile Safari (a menu over the photo and document pickers), Chrome for Android (the Photo Picker for image and video types), Capacitor, and Expo's ImagePicker and DocumentPicker.
+
+### 2026-12-09: validation bubble
+
+- `reportValidity()` and a blocked submit send `bubble.show` with the field's `validationMessage` and its rect. The iOS host shows a small popover view next to the field. The Android host shows a PopupWindow. Each hides after five seconds, on input into the field, or when focus leaves it. The headless host records the bubble for tests.
+- Prior art checked: WebKit's ValidationBubble and Chrome for Android's validation message bubble.
+
 ### 2026-12-09: date and time validation
 
 - `date`, `month`, `week`, `time`, and `datetime-local` inputs parse and sanitize their values as the HTML standard says (an invalid string becomes empty, and `datetime-local` normalizes to its shortest form with a `T`), and validate `min`, `max`, and `step` with each type's step scale, default step, and default step base. Steps of `date`, `month`, and `week` round to whole units, as in Chromium. A `time` range whose `min` is after its `max` wraps past midnight. `valueAsNumber` and `valueAsDate` follow the standard.
@@ -44,7 +75,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - The DOM facade implements the constraint validation API on controls and forms: `validity`, `validationMessage`, `willValidate`, `setCustomValidity()`, `checkValidity()`, and `reportValidity()`, with Chromium's English messages. A submit through a button, Enter, or `requestSubmit()` validates the form first, unless the form has `novalidate` or the submitter has `formnovalidate`. `submit()` skips validation, as browsers do.
 - JS works out each control's validity and sends it to the core as element state (valid, invalid, user validity, in range, and out of range) when the op buffer flushes. The core matches `:valid`, `:invalid`, `:user-valid`, `:user-invalid`, `:in-range`, and `:out-of-range` from that state, the same way it matches `:focus`. The core matches `:required` and `:optional` from attributes. The DOM probes compare the API, the messages, and the pseudo-classes with Chromium.
-- `reportValidity()` and a blocked submit fire `invalid` at each invalid control, then focus the first control whose event wasn't canceled and scroll it into view. Neither host shows a message bubble yet. Mobile Safari and WKWebView show WebKit's message in a native popover, and Chrome for Android shows its own bubble under the field. Because of that, a host should show the message in the platform's popover (UIPopoverPresentationController and PopupWindow), anchored to the field.
+- `reportValidity()` and a blocked submit fire `invalid` at each invalid control, then focus the first control whose event wasn't canceled and scroll it into view. Mobile Safari and WKWebView show WebKit's message in a native popover, and Chrome for Android shows its own bubble under the field.
 - Prior art checked: WebKit's interactive form validation (its ValidationBubble is a native popover), Chrome for Android, Capacitor (its web view shows the engine's own bubble), and React Native (no constraint validation).
 
 ### 2026-12-09: documentation on mdsvex
@@ -225,16 +256,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `background-repeat: space` and `round` behave as `repeat`.
 - On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
-- On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
-- Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
-- On native, `FormData` leaves out file inputs.
-- On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
 - Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
