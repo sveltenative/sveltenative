@@ -4,6 +4,7 @@ import { installWindow, render } from "@sveltenative/core/headless";
 import {
   dom,
   internals,
+  nodeIdOf,
   own,
   pseudo,
 } from "@sveltenative/core/internal/headless";
@@ -166,9 +167,8 @@ function isWithin(
   node: number | null | undefined,
   element: SNElement,
 ): boolean {
-  if (node === element.nodeId) return true;
-  for (let child = element.first; child != null; child = child.next)
-    if (child.kind === "element" && isWithin(node, child)) return true;
+  if (node === nodeIdOf(element)) return true;
+  for (const child of element.children) if (isWithin(node, child)) return true;
   return false;
 }
 
@@ -189,14 +189,13 @@ function union(
 function outerSvg(element: SNElement): SNElement | null {
   if (element.namespaceURI !== SVG_NAMESPACE) return null;
   let found: SNElement | null = null;
-  let current = element.parent;
+  let current = element.parentElement;
   while (
-    current?.kind === "element" &&
-    current.namespaceURI === SVG_NAMESPACE &&
-    current.tag !== "foreignObject"
+    current?.namespaceURI === SVG_NAMESPACE &&
+    current.localName !== "foreignObject"
   ) {
-    if (current.tag === "svg") found = current;
-    current = current.parent;
+    if (current.localName === "svg") found = current;
+    current = current.parentElement;
   }
   return found;
 }
@@ -252,7 +251,7 @@ function headlessHit(
   const found = target == null ? -1 : ids.indexOf(target);
   const struck = elements[found];
   const svg = struck == null ? null : outerSvg(own(struck));
-  return svg == null ? found : ids.indexOf(svg.nodeId);
+  return svg == null ? found : ids.indexOf(nodeIdOf(svg));
 }
 
 async function headlessMeasure(
@@ -268,7 +267,7 @@ async function headlessMeasure(
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const elements = [...app.elements()];
-  const ids = elements.map((element) => own(element).nodeId);
+  const ids = elements.map((element) => nodeIdOf(element));
   for (const [index, element] of elements.entries()) {
     const node = own(element);
     pseudos.push(...headlessPseudos(app, element, index));
@@ -291,21 +290,21 @@ async function headlessMeasure(
     const hit = headlessHit(app, elements, ids, hx + hw / 2, hy + hh / 2);
     const owner = outerSvg(node);
     const commands =
-      owner == null || !SHAPES.includes(node.tag)
+      owner == null || !SHAPES.includes(node.localName)
         ? []
         : (internals(app)
-            .core.svg(owner.nodeId)
+            .core.svg(nodeIdOf(owner))
             ?.commands.filter((item) =>
-              node.tag === "text" || node.tag === "tspan"
+              node.localName === "text" || node.localName === "tspan"
                 ? item.kind === "text" && isWithin(item.node, node)
-                : item.node === node.nodeId,
+                : item.node === nodeIdOf(node),
             ) ?? []);
     const command = commands[0];
     const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = union(commands);
     const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
       command?.transform ?? [];
     out.push({
-      tag: node.tag,
+      tag: node.localName,
       rect: [x, y, width, height],
       rects,
       text,
@@ -675,7 +674,7 @@ async function headlessPaint(
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: oracle.viewport });
-  const ids = [...app.elements()].map((element) => own(element).nodeId);
+  const ids = [...app.elements()].map((element) => nodeIdOf(element));
   const pairs = internals(app).core.paintLayers();
   const byId = new Map<number, number>();
   for (let index = 0; index < pairs.length; index += 2)

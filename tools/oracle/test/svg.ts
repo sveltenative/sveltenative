@@ -1,7 +1,7 @@
 import "#window";
 import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
-import { internals, own } from "@sveltenative/core/internal/headless";
+import { internals, nodeIdOf, own } from "@sveltenative/core/internal/headless";
 import { Buffer } from "node:buffer";
 import { afterAll, expect } from "vitest";
 import type { Image } from "#pixels";
@@ -29,18 +29,26 @@ afterAll(async () => {
 type Crop = { id: number; rect: Array<number> };
 
 function isOuterSvg(element: SNElement): boolean {
-  if (element.tag !== "svg") return false;
-  for (let parent = element.parent; parent != null; parent = parent.parent)
-    if (parent.kind === "element" && parent.tag === "svg") return false;
+  if (element.localName !== "svg") return false;
+  for (
+    let parent = element.parentElement;
+    parent != null;
+    parent = parent.parentElement
+  )
+    if (parent.localName === "svg") return false;
   return true;
 }
 
 function paintRoot(element: SNElement): number {
-  if (isOuterSvg(element)) return element.nodeId;
+  if (isOuterSvg(element)) return nodeIdOf(element);
   let root = element;
-  for (let parent = element.parent; parent != null; parent = parent.parent)
-    if (parent.kind === "element") root = parent;
-  return root.nodeId;
+  for (
+    let parent = element.parentElement;
+    parent != null;
+    parent = parent.parentElement
+  )
+    root = parent;
+  return nodeIdOf(root);
 }
 
 function cropOf(rect: Array<number>): Array<number> {
@@ -127,10 +135,10 @@ group("svg pixels against Chromium", () => {
       const crops: Array<Crop> = [];
       for (const element of app.elements()) {
         const node = own(element);
-        const rect = core.rect(node.nodeId);
+        const rect = core.rect(nodeIdOf(node));
         if (
           rect == null ||
-          !(isOuterSvg(node) || node.attributes.has("data-pixels"))
+          !(isOuterSvg(node) || node.hasAttribute("data-pixels"))
         )
           continue;
         const crop = cropOf(rect);

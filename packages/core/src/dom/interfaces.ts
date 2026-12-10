@@ -130,19 +130,20 @@ const MEMBERS: Record<string, string> = {
   HTMLLinkElement:
     "disabled href media referrerPolicy rel relList sheet target type",
   HTMLMapElement: "name",
+  HTMLObjectElement:
+    "checkValidity form reportValidity setCustomValidity validationMessage validity willValidate",
   HTMLMediaElement:
     "autoplay buffered canPlayType controls crossOrigin currentSrc currentTime defaultMuted defaultPlaybackRate duration ended error load loop muted networkState pause paused play playbackRate played preload readyState seekable seeking src srcObject volume",
   HTMLMetaElement: "media name",
   HTMLMeterElement: "labels max min value",
   HTMLOListElement: "type",
   HTMLOptGroupElement: "disabled label",
-  HTMLOptionElement:
-    "defaultSelected disabled form index label selected text value",
+  HTMLOptionElement: "disabled form label selected text value",
   HTMLOutputElement: `${LISTED} defaultValue htmlFor labels type value`,
   HTMLParamElement: "name type value",
   HTMLProgressElement: "labels max value",
   HTMLScriptElement: "htmlFor referrerPolicy src type",
-  HTMLSelectElement: `${LISTED} add autocomplete disabled item labels length multiple namedItem options required selectedIndex selectedOptions type value`,
+  HTMLSelectElement: `${LISTED} autocomplete disabled labels length multiple options required selectedIndex selectedOptions type value`,
   HTMLSlotElement: "assign assignedElements assignedNodes name",
   HTMLSourceElement: "media src type",
   HTMLStyleElement: "disabled media sheet type",
@@ -162,8 +163,6 @@ const MEMBERS: Record<string, string> = {
   SVGScriptElement: "href type",
   SVGStyleElement: "disabled media sheet title type",
   SVGSVGElement: "getElementById",
-  SVGTextContentElement:
-    "getCharNumAtPosition getComputedTextLength getEndPositionOfChar getExtentOfChar getNumberOfChars getRotationOfChar getStartPositionOfChar getSubStringLength",
   SVGTextPathElement: "href",
   SVGUseElement: "href",
 };

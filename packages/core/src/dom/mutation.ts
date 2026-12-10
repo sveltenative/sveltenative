@@ -1,4 +1,5 @@
 import { report } from "#web/events";
+import { idl, slotted } from "#web/idl";
 
 type Options = {
   childList: boolean;
@@ -107,73 +108,148 @@ function unregister(
   registrations.set(node, kept);
 }
 
-function notify(): void {
-  state.isQueued = false;
-  const observers = [...pending].toSorted((a, b) => a.sequence - b.sequence);
-  pending.clear();
-  for (const observer of observers) {
-    const records = observer.takeRecords();
-    observer.dropTransients();
-    if (records.length > 0) observer.deliver(records);
-  }
-}
+type RecordFields = {
+  addedNodes?: Array<object>;
+  removedNodes?: Array<object>;
+  previousSibling?: object | null;
+  nextSibling?: object | null;
+  attributeName?: string | null;
+  oldValue?: string | null;
+};
+
+const records = slotted<
+  Required<RecordFields> & { type: string; target: object }
+>();
+const RECORD = Symbol("MutationRecord");
 
 export class MutationRecord {
-  readonly type: string;
-  readonly target: object;
-  readonly addedNodes: Array<object>;
-  readonly removedNodes: Array<object>;
-  readonly previousSibling: object | null;
-  readonly nextSibling: object | null;
-  readonly attributeName: string | null;
-  readonly attributeNamespace = null;
-  readonly oldValue: string | null;
-
   constructor(
     type: string,
     target: object,
-    fields: {
-      addedNodes?: Array<object>;
-      removedNodes?: Array<object>;
-      previousSibling?: object | null;
-      nextSibling?: object | null;
-      attributeName?: string | null;
-      oldValue?: string | null;
-    },
+    fields: RecordFields,
+    token?: symbol,
   ) {
-    this.type = type;
-    this.target = target;
-    this.addedNodes = fields.addedNodes ?? [];
-    this.removedNodes = fields.removedNodes ?? [];
-    this.previousSibling = fields.previousSibling ?? null;
-    this.nextSibling = fields.nextSibling ?? null;
-    this.attributeName = fields.attributeName ?? null;
-    this.oldValue = fields.oldValue ?? null;
+    if (token !== RECORD) throw new TypeError("Illegal constructor");
+    records.slots.set(this, {
+      type,
+      target,
+      addedNodes: fields.addedNodes ?? [],
+      removedNodes: fields.removedNodes ?? [],
+      previousSibling: fields.previousSibling ?? null,
+      nextSibling: fields.nextSibling ?? null,
+      attributeName: fields.attributeName ?? null,
+      oldValue: fields.oldValue ?? null,
+    });
+  }
+
+  get type(): string {
+    return records.slot(this).type;
+  }
+
+  get target(): object {
+    return records.slot(this).target;
+  }
+
+  get addedNodes(): Array<object> {
+    return records.slot(this).addedNodes;
+  }
+
+  get removedNodes(): Array<object> {
+    return records.slot(this).removedNodes;
+  }
+
+  get previousSibling(): object | null {
+    return records.slot(this).previousSibling;
+  }
+
+  get nextSibling(): object | null {
+    return records.slot(this).nextSibling;
+  }
+
+  get attributeName(): string | null {
+    return records.slot(this).attributeName;
+  }
+
+  get attributeNamespace(): string | null {
+    records.slot(this);
+    return null;
+  }
+
+  get oldValue(): string | null {
+    return records.slot(this).oldValue;
+  }
+}
+
+type ObserverSlot = {
+  callback: Callback;
+  records: Array<MutationRecord>;
+  nodes: Set<WeakRef<object>>;
+  sequence: number;
+};
+
+const observers = slotted<ObserverSlot>();
+
+function* observed(slot: ObserverSlot): Generator<object> {
+  for (const reference of slot.nodes) {
+    const node = reference.deref();
+    if (node == null) slot.nodes.delete(reference);
+    else yield node;
+  }
+}
+
+function takeRecords(slot: ObserverSlot): Array<MutationRecord> {
+  const taken = slot.records;
+  slot.records = [];
+  return taken;
+}
+
+function watch(
+  observer: MutationObserver,
+  node: object,
+  source: Registration,
+): void {
+  listOf(node).push({ observer, options: source.options, source });
+  state.count += 1;
+  observers.slot(observer).nodes.add(new WeakRef(node));
+}
+
+function notify(): void {
+  state.isQueued = false;
+  const queued = [...pending].toSorted(
+    (a, b) => observers.slot(a).sequence - observers.slot(b).sequence,
+  );
+  pending.clear();
+  for (const observer of queued) {
+    const slot = observers.slot(observer);
+    const taken = takeRecords(slot);
+    for (const node of observed(slot))
+      unregister(
+        node,
+        (registration) =>
+          registration.observer === observer && registration.source != null,
+      );
+    if (taken.length === 0) continue;
+    try {
+      slot.callback(taken, observer);
+    } catch (error) {
+      report(error);
+    }
   }
 }
 
 export class MutationObserver {
-  private readonly callback: Callback;
-  private records: Array<MutationRecord> = [];
-  private readonly nodes = new Set<WeakRef<object>>();
-  readonly sequence: number;
-
   constructor(callback: Callback) {
     if (typeof callback !== "function")
       throw new TypeError(
         "Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.",
       );
-    this.callback = callback;
     state.sequence += 1;
-    this.sequence = state.sequence;
-  }
-
-  private *observed(): Generator<object> {
-    for (const reference of this.nodes) {
-      const node = reference.deref();
-      if (node == null) this.nodes.delete(reference);
-      else yield node;
-    }
+    observers.slots.set(this, {
+      callback,
+      records: [],
+      nodes: new Set(),
+      sequence: state.sequence,
+    });
   }
 
   observe(target: object, init: Init = {}): void {
@@ -182,6 +258,7 @@ export class MutationObserver {
       typeof Reflect.get(target, "nodeType") !== "number"
     )
       throw failure("parameter 1 is not of type 'Node'.");
+    const slot = observers.slot(this);
     const options = normalize(init);
     const list = listOf(target);
     const existing = list.find(
@@ -191,55 +268,29 @@ export class MutationObserver {
     if (existing == null) {
       list.push({ observer: this, options, source: null });
       state.count += 1;
-      this.nodes.add(new WeakRef(target));
+      slot.nodes.add(new WeakRef(target));
       return;
     }
-    for (const node of this.observed())
+    for (const node of observed(slot))
       unregister(node, (registration) => registration.source === existing);
     existing.options = options;
   }
 
   disconnect(): void {
-    for (const node of this.observed())
+    const slot = observers.slot(this);
+    for (const node of observed(slot))
       unregister(node, (registration) => registration.observer === this);
-    this.nodes.clear();
-    this.records = [];
+    slot.nodes.clear();
+    slot.records = [];
   }
 
   takeRecords(): Array<MutationRecord> {
-    const { records } = this;
-    this.records = [];
-    return records;
-  }
-
-  enqueue(record: MutationRecord): void {
-    this.records.push(record);
-    pending.add(this);
-  }
-
-  watch(node: object, source: Registration): void {
-    listOf(node).push({ observer: this, options: source.options, source });
-    state.count += 1;
-    this.nodes.add(new WeakRef(node));
-  }
-
-  dropTransients(): void {
-    for (const node of this.observed())
-      unregister(
-        node,
-        (registration) =>
-          registration.observer === this && registration.source != null,
-      );
-  }
-
-  deliver(records: Array<MutationRecord>): void {
-    try {
-      this.callback(records, this);
-    } catch (error) {
-      report(error);
-    }
+    return takeRecords(observers.slot(this));
   }
 }
+
+idl(MutationRecord);
+idl(MutationObserver);
 
 function isInterested(
   options: Options,
@@ -283,7 +334,7 @@ function isOldValueWanted(options: Options, type: string): boolean {
 function queue(
   type: "attributes" | "characterData" | "childList",
   target: object,
-  fields: ConstructorParameters<typeof MutationRecord>[2],
+  fields: RecordFields,
 ): void {
   const interested = new Map<MutationObserver, string | null>();
   const name = fields.attributeName ?? null;
@@ -296,8 +347,14 @@ function queue(
       else if (!interested.has(observer)) interested.set(observer, null);
     }
   }
-  for (const [observer, oldValue] of interested)
-    observer.enqueue(new MutationRecord(type, target, { ...fields, oldValue }));
+  for (const [observer, oldValue] of interested) {
+    observers
+      .slot(observer)
+      .records.push(
+        new MutationRecord(type, target, { ...fields, oldValue }, RECORD),
+      );
+    pending.add(observer);
+  }
   if (interested.size === 0 || state.isQueued) return;
   state.isQueued = true;
   queueMicrotask(notify);
@@ -339,7 +396,7 @@ export function keepObserving(node: object, parent: object): void {
     const list = registrations.get(ancestor) ?? [];
     for (const registration of list) {
       if (registration.options.subtree)
-        registration.observer.watch(node, registration);
+        watch(registration.observer, node, registration);
     }
   }
 }

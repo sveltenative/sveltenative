@@ -1,5 +1,7 @@
 import { SNDocument } from "#renderer";
-import { Attr, AttributeMap } from "./attributes.ts";
+import { DOMException } from "#web/events";
+import { idl, slotted } from "#web/idl";
+import { Attr, NamedNodeMap } from "./attributes.ts";
 
 type TraversalNode = {
   readonly nodeType: number;
@@ -19,7 +21,7 @@ const ACCEPT = 1;
 const REJECT = 2;
 const SKIP = 3;
 
-export const NodeFilter = Object.freeze({
+const FILTER_CONSTANTS = {
   FILTER_ACCEPT: ACCEPT,
   FILTER_REJECT: REJECT,
   FILTER_SKIP: SKIP,
@@ -36,7 +38,18 @@ export const NodeFilter = Object.freeze({
   SHOW_DOCUMENT_TYPE: 0x2_00,
   SHOW_DOCUMENT_FRAGMENT: 0x4_00,
   SHOW_NOTATION: 0x8_00,
-});
+};
+
+export const NodeFilter = Object.defineProperty(
+  (): never => {
+    throw new TypeError("Illegal constructor");
+  },
+  "name",
+  { value: "NodeFilter" },
+) as (() => never) & typeof FILTER_CONSTANTS;
+
+for (const [name, value] of Object.entries(FILTER_CONSTANTS))
+  Object.defineProperty(NodeFilter, name, { enumerable: true, value });
 
 function firstOf(node: TraversalNode): TraversalNode | null {
   return node.firstChild ?? null;
@@ -83,232 +96,288 @@ function preceding(
   return sibling;
 }
 
-class Traversal {
-  private isActive = false;
-  protected method = "";
-  protected readonly owner: "NodeIterator" | "TreeWalker" = "TreeWalker";
-  readonly root: TraversalNode;
-  readonly whatToShow: number;
-  readonly filter: Filter;
+type Slot = {
+  root: TraversalNode;
+  whatToShow: number;
+  filter: Filter;
+  owner: "NodeIterator" | "TreeWalker";
+  method: string;
+  isActive: boolean;
+  current: TraversalNode;
+  isBefore: boolean;
+};
 
-  constructor(root: TraversalNode, whatToShow: number, filter: Filter) {
-    this.root = root;
-    this.whatToShow = whatToShow >>> 0;
-    this.filter = filter;
-  }
+const traversals = slotted<Slot>();
+const TOKEN = Symbol("traversal");
 
-  protected test(node: TraversalNode): number {
-    if (this.isActive)
-      throw new DOMException(
-        `Failed to execute '${this.method}' on '${this.owner}': Filter function can't be recursive`,
-        "InvalidStateError",
-      );
-    if ((this.whatToShow & (1 << (node.nodeType - 1))) === 0) return SKIP;
-    const { filter } = this;
-    if (filter == null) return ACCEPT;
-    this.isActive = true;
-    try {
-      return Number(
-        typeof filter === "function" ? filter(node) : filter.acceptNode(node),
-      );
-    } finally {
-      this.isActive = false;
-    }
+function test(slot: Slot, node: TraversalNode): number {
+  if (slot.isActive)
+    throw new DOMException(
+      `Failed to execute '${slot.method}' on '${slot.owner}': Filter function can't be recursive`,
+      "InvalidStateError",
+    );
+  if ((slot.whatToShow & (1 << (node.nodeType - 1))) === 0) return SKIP;
+  const { filter } = slot;
+  if (filter == null) return ACCEPT;
+  slot.isActive = true;
+  try {
+    return Number(
+      typeof filter === "function" ? filter(node) : filter.acceptNode(node),
+    );
+  } finally {
+    slot.isActive = false;
   }
 }
 
-export class NodeIterator extends Traversal {
-  protected override readonly owner = "NodeIterator";
-  referenceNode: TraversalNode;
-  pointerBeforeReferenceNode = true;
+function start(self: object, method: string): Slot {
+  const slot = traversals.slot(self);
+  slot.method = method;
+  return slot;
+}
 
-  constructor(root: TraversalNode, whatToShow: number, filter: Filter) {
-    super(root, whatToShow, filter);
-    this.referenceNode = root;
+function create(
+  self: object,
+  owner: Slot["owner"],
+  root: TraversalNode,
+  whatToShow: number,
+  filter: Filter,
+): void {
+  traversals.slots.set(self, {
+    root,
+    whatToShow: whatToShow >>> 0,
+    filter,
+    owner,
+    method: "",
+    isActive: false,
+    current: root,
+    isBefore: true,
+  });
+}
+
+function traverse(slot: Slot, isNext: boolean): TraversalNode | null {
+  let node: TraversalNode | null = slot.current;
+  let isBefore = slot.isBefore;
+  for (;;) {
+    if (isNext && !isBefore) node = following(node, slot.root);
+    else if (!isNext && isBefore) node = preceding(node, slot.root);
+    if (node == null) return null;
+    isBefore = !isNext;
+    if (test(slot, node) === ACCEPT) break;
+  }
+  slot.current = node;
+  slot.isBefore = isBefore;
+  return node;
+}
+
+export class NodeIterator {
+  constructor(
+    root: TraversalNode,
+    whatToShow: number,
+    filter: Filter,
+    token?: symbol,
+  ) {
+    if (token !== TOKEN) throw new TypeError("Illegal constructor");
+    create(this, "NodeIterator", root, whatToShow, filter);
   }
 
-  private traverse(isNext: boolean): TraversalNode | null {
-    let node: TraversalNode | null = this.referenceNode;
-    let isBefore = this.pointerBeforeReferenceNode;
-    for (;;) {
-      if (isNext && !isBefore) node = following(node, this.root);
-      else if (!isNext && isBefore) node = preceding(node, this.root);
-      if (node == null) return null;
-      isBefore = !isNext;
-      if (this.test(node) === ACCEPT) break;
-    }
-    this.referenceNode = node;
-    this.pointerBeforeReferenceNode = isBefore;
-    return node;
+  get root(): TraversalNode {
+    return traversals.slot(this).root;
   }
 
-  nextNode(): TraversalNode | null {
-    this.method = "nextNode";
-    return this.traverse(true);
+  get referenceNode(): TraversalNode {
+    return traversals.slot(this).current;
   }
 
-  previousNode(): TraversalNode | null {
-    this.method = "previousNode";
-    return this.traverse(false);
+  get pointerBeforeReferenceNode(): boolean {
+    return traversals.slot(this).isBefore;
+  }
+
+  get whatToShow(): number {
+    return traversals.slot(this).whatToShow;
+  }
+
+  get filter(): Filter {
+    return traversals.slot(this).filter;
   }
 
   detach(): void {}
+
+  nextNode(): TraversalNode | null {
+    return traverse(start(this, "nextNode"), true);
+  }
+
+  previousNode(): TraversalNode | null {
+    return traverse(start(this, "previousNode"), false);
+  }
 }
 
-export class TreeWalker extends Traversal {
-  private current: TraversalNode;
+function accept(slot: Slot, node: TraversalNode): TraversalNode {
+  slot.current = node;
+  return node;
+}
 
-  constructor(root: TraversalNode, whatToShow: number, filter: Filter) {
-    super(root, whatToShow, filter);
-    this.current = root;
+function climb(
+  slot: Slot,
+  from: TraversalNode,
+  isFirst: boolean,
+): TraversalNode | null {
+  for (let node = from; ;) {
+    const sibling = isFirst ? nextOf(node) : previousOf(node);
+    if (sibling != null) return sibling;
+    const parent = node.parentNode;
+    if (parent == null || parent === slot.root || parent === slot.current)
+      return null;
+    node = parent;
   }
+}
 
-  private children(isFirst: boolean): TraversalNode | null {
-    let node = isFirst ? firstOf(this.current) : lastOf(this.current);
-    while (node != null) {
-      const result = this.test(node);
-      if (result === ACCEPT) return this.accept(node);
-      const child = isFirst ? firstOf(node) : lastOf(node);
-      if (result === SKIP && child != null) {
-        node = child;
-        continue;
-      }
-      node = this.climb(node, isFirst);
+function children(slot: Slot, isFirst: boolean): TraversalNode | null {
+  let node = isFirst ? firstOf(slot.current) : lastOf(slot.current);
+  while (node != null) {
+    const result = test(slot, node);
+    if (result === ACCEPT) return accept(slot, node);
+    const child = isFirst ? firstOf(node) : lastOf(node);
+    if (result === SKIP && child != null) {
+      node = child;
+      continue;
     }
-    return null;
+    node = climb(slot, node, isFirst);
+  }
+  return null;
+}
+
+function scan(
+  slot: Slot,
+  from: TraversalNode,
+  isNext: boolean,
+): { node: TraversalNode; isFound: boolean } {
+  let node = from;
+  let sibling = isNext ? nextOf(node) : previousOf(node);
+  while (sibling != null) {
+    node = sibling;
+    const result = test(slot, node);
+    if (result === ACCEPT) return { node: accept(slot, node), isFound: true };
+    sibling = isNext ? firstOf(node) : lastOf(node);
+    if (result === REJECT || sibling == null)
+      sibling = isNext ? nextOf(node) : previousOf(node);
+  }
+  return { node, isFound: false };
+}
+
+function siblings(slot: Slot, isNext: boolean): TraversalNode | null {
+  let node = slot.current;
+  if (node === slot.root) return null;
+  for (;;) {
+    const scanned = scan(slot, node, isNext);
+    if (scanned.isFound) return scanned.node;
+    const parent = scanned.node.parentNode;
+    if (parent == null || parent === slot.root || test(slot, parent) === ACCEPT)
+      return null;
+    node = parent;
+  }
+}
+
+function after(slot: Slot, from: TraversalNode): TraversalNode | null {
+  for (
+    let node: TraversalNode | null = from;
+    node != null;
+    node = node.parentNode
+  ) {
+    if (node === slot.root) return null;
+    const sibling = nextOf(node);
+    if (sibling != null) return sibling;
+  }
+  return null;
+}
+
+export class TreeWalker {
+  constructor(
+    root: TraversalNode,
+    whatToShow: number,
+    filter: Filter,
+    token?: symbol,
+  ) {
+    if (token !== TOKEN) throw new TypeError("Illegal constructor");
+    create(this, "TreeWalker", root, whatToShow, filter);
   }
 
-  private climb(start: TraversalNode, isFirst: boolean): TraversalNode | null {
-    for (let node = start; ;) {
-      const sibling = isFirst ? nextOf(node) : previousOf(node);
-      if (sibling != null) return sibling;
-      const parent = node.parentNode;
-      if (parent == null || parent === this.root || parent === this.current)
-        return null;
-      node = parent;
-    }
+  get root(): TraversalNode {
+    return traversals.slot(this).root;
   }
 
-  private scan(
-    from: TraversalNode,
-    isNext: boolean,
-  ): { node: TraversalNode; isFound: boolean } {
-    let node = from;
-    let sibling = isNext ? nextOf(node) : previousOf(node);
-    while (sibling != null) {
-      node = sibling;
-      const result = this.test(node);
-      if (result === ACCEPT) return { node: this.accept(node), isFound: true };
-      sibling = isNext ? firstOf(node) : lastOf(node);
-      if (result === REJECT || sibling == null)
-        sibling = isNext ? nextOf(node) : previousOf(node);
-    }
-    return { node, isFound: false };
+  get whatToShow(): number {
+    return traversals.slot(this).whatToShow;
   }
 
-  private siblings(isNext: boolean): TraversalNode | null {
-    let node = this.current;
-    if (node === this.root) return null;
-    for (;;) {
-      const scanned = this.scan(node, isNext);
-      if (scanned.isFound) return scanned.node;
-      const parent = scanned.node.parentNode;
-      if (
-        parent == null ||
-        parent === this.root ||
-        this.test(parent) === ACCEPT
-      )
-        return null;
-      node = parent;
-    }
-  }
-
-  private after(start: TraversalNode): TraversalNode | null {
-    for (
-      let node: TraversalNode | null = start;
-      node != null;
-      node = node.parentNode
-    ) {
-      if (node === this.root) return null;
-      const sibling = nextOf(node);
-      if (sibling != null) return sibling;
-    }
-    return null;
-  }
-
-  private accept(node: TraversalNode): TraversalNode {
-    this.current = node;
-    return node;
+  get filter(): Filter {
+    return traversals.slot(this).filter;
   }
 
   get currentNode(): TraversalNode {
-    return this.current;
+    return traversals.slot(this).current;
   }
 
   set currentNode(node: TraversalNode) {
-    this.current = node;
+    traversals.slot(this).current = node;
   }
 
   parentNode(): TraversalNode | null {
-    this.method = "parentNode";
-    let node: TraversalNode | null = this.current;
-    while (node != null && node !== this.root) {
+    const slot = start(this, "parentNode");
+    let node: TraversalNode | null = slot.current;
+    while (node != null && node !== slot.root) {
       node = node.parentNode;
-      if (node != null && this.test(node) === ACCEPT) return this.accept(node);
+      if (node != null && test(slot, node) === ACCEPT)
+        return accept(slot, node);
     }
     return null;
   }
 
   firstChild(): TraversalNode | null {
-    this.method = "firstChild";
-    return this.children(true);
+    return children(start(this, "firstChild"), true);
   }
 
   lastChild(): TraversalNode | null {
-    this.method = "lastChild";
-    return this.children(false);
-  }
-
-  nextSibling(): TraversalNode | null {
-    this.method = "nextSibling";
-    return this.siblings(true);
+    return children(start(this, "lastChild"), false);
   }
 
   previousSibling(): TraversalNode | null {
-    this.method = "previousSibling";
-    return this.siblings(false);
+    return siblings(start(this, "previousSibling"), false);
+  }
+
+  nextSibling(): TraversalNode | null {
+    return siblings(start(this, "nextSibling"), true);
   }
 
   previousNode(): TraversalNode | null {
-    this.method = "previousNode";
-    let node = this.current;
-    while (node !== this.root) {
+    const slot = start(this, "previousNode");
+    let node = slot.current;
+    while (node !== slot.root) {
       let sibling = previousOf(node);
       while (sibling != null) {
         node = sibling;
-        let result = this.test(node);
+        let result = test(slot, node);
         for (
           let child = lastOf(node);
           result !== REJECT && child != null;
           child = lastOf(node)
         ) {
           node = child;
-          result = this.test(node);
+          result = test(slot, node);
         }
-        if (result === ACCEPT) return this.accept(node);
+        if (result === ACCEPT) return accept(slot, node);
         sibling = previousOf(node);
       }
       const parent = node.parentNode;
-      if (parent == null || node === this.root) return null;
+      if (parent == null || node === slot.root) return null;
       node = parent;
-      if (this.test(node) === ACCEPT) return this.accept(node);
+      if (test(slot, node) === ACCEPT) return accept(slot, node);
     }
     return null;
   }
 
   nextNode(): TraversalNode | null {
-    this.method = "nextNode";
-    let node = this.current;
+    const slot = start(this, "nextNode");
+    let node = slot.current;
     let result = ACCEPT;
     for (;;) {
       for (
@@ -317,17 +386,20 @@ export class TreeWalker extends Traversal {
         child = firstOf(node)
       ) {
         node = child;
-        result = this.test(node);
-        if (result === ACCEPT) return this.accept(node);
+        result = test(slot, node);
+        if (result === ACCEPT) return accept(slot, node);
       }
-      const sibling = this.after(node);
+      const sibling = after(slot, node);
       if (sibling == null) return null;
       node = sibling;
-      result = this.test(node);
-      if (result === ACCEPT) return this.accept(node);
+      result = test(slot, node);
+      if (result === ACCEPT) return accept(slot, node);
     }
   }
 }
+
+idl(NodeIterator);
+idl(TreeWalker);
 
 export function installTraversal(): Record<string, unknown> {
   Object.defineProperties(SNDocument.prototype, {
@@ -339,7 +411,7 @@ export function installTraversal(): Record<string, unknown> {
         whatToShow = NodeFilter.SHOW_ALL,
         filter: Filter = null,
       ) {
-        return new NodeIterator(root, whatToShow, filter);
+        return new NodeIterator(root, whatToShow, filter, TOKEN);
       },
     },
     createTreeWalker: {
@@ -350,15 +422,9 @@ export function installTraversal(): Record<string, unknown> {
         whatToShow = NodeFilter.SHOW_ALL,
         filter: Filter = null,
       ) {
-        return new TreeWalker(root, whatToShow, filter);
+        return new TreeWalker(root, whatToShow, filter, TOKEN);
       },
     },
   });
-  return {
-    Attr,
-    NamedNodeMap: AttributeMap,
-    NodeFilter,
-    NodeIterator,
-    TreeWalker,
-  };
+  return { Attr, NamedNodeMap, NodeFilter, NodeIterator, TreeWalker };
 }

@@ -1,6 +1,6 @@
 import { commands, OP } from "./canvas-commands.ts";
 import { registerHostType } from "./clone.ts";
-import { DOMException } from "./events.ts";
+import { DOMException, EventTarget, withEventHandlers } from "./events.ts";
 import { Blob, blobBytes } from "./form-data.ts";
 import {
   DOMMatrix,
@@ -12,10 +12,17 @@ import {
   DOMRectReadOnly,
   matrixInit,
 } from "./geometry.ts";
+import { idl, illegal, slotted } from "./idl.ts";
 
 type Matrix = [number, number, number, number, number, number];
 type Rgba = [number, number, number, number];
 type Paint = CanvasGradient | CanvasPattern | { color: string; rgba: Rgba };
+
+const INTERNAL = Symbol("canvas");
+
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
 
 export type CanvasSource = {
   kind: "image" | "canvas";
@@ -330,7 +337,7 @@ export class Surface {
       commands.target(this.id);
       commands.push(OP.resize, this.id, width, height);
     }
-    this.context?.resetState();
+    if (this.context != null) painterOf(this.context).resetState();
   }
 
   source(): CanvasSource {
@@ -367,57 +374,86 @@ export class Surface {
   }
 }
 
-export class TextMetrics {
-  readonly width: number;
-  readonly actualBoundingBoxLeft: number;
-  readonly actualBoundingBoxRight: number;
-  readonly fontBoundingBoxAscent: number;
-  readonly fontBoundingBoxDescent: number;
-  readonly actualBoundingBoxAscent: number;
-  readonly actualBoundingBoxDescent: number;
-  readonly emHeightAscent: number;
-  readonly emHeightDescent: number;
-  readonly hangingBaseline: number;
-  readonly alphabeticBaseline: number;
-  readonly ideographicBaseline: number;
+const metrics = slotted<Array<number>>();
 
-  constructor(values: Array<number>) {
-    const [
-      width = 0,
-      left = 0,
-      right = 0,
-      fontAscent = 0,
-      fontDescent = 0,
-      actualAscent = 0,
-      actualDescent = 0,
-      emAscent = 0,
-      emDescent = 0,
-      hanging = 0,
-      alphabetic = 0,
-      ideographic = 0,
-    ] = values;
-    this.width = width;
-    this.actualBoundingBoxLeft = left;
-    this.actualBoundingBoxRight = right;
-    this.fontBoundingBoxAscent = fontAscent;
-    this.fontBoundingBoxDescent = fontDescent;
-    this.actualBoundingBoxAscent = actualAscent;
-    this.actualBoundingBoxDescent = actualDescent;
-    this.emHeightAscent = emAscent;
-    this.emHeightDescent = emDescent;
-    this.hangingBaseline = hanging;
-    this.alphabeticBaseline = alphabetic;
-    this.ideographicBaseline = ideographic;
+export class TextMetrics {
+  constructor(token?: symbol, values: Array<number> = []) {
+    if (token !== INTERNAL) throw illegalConstructor("TextMetrics");
+    metrics.slots.set(this, values);
+  }
+
+  get width(): number {
+    return metrics.slot(this)[0] ?? 0;
+  }
+
+  get actualBoundingBoxLeft(): number {
+    return metrics.slot(this)[1] ?? 0;
+  }
+
+  get actualBoundingBoxRight(): number {
+    return metrics.slot(this)[2] ?? 0;
+  }
+
+  get fontBoundingBoxAscent(): number {
+    return metrics.slot(this)[3] ?? 0;
+  }
+
+  get fontBoundingBoxDescent(): number {
+    return metrics.slot(this)[4] ?? 0;
+  }
+
+  get actualBoundingBoxAscent(): number {
+    return metrics.slot(this)[5] ?? 0;
+  }
+
+  get actualBoundingBoxDescent(): number {
+    return metrics.slot(this)[6] ?? 0;
+  }
+
+  get emHeightAscent(): number {
+    return metrics.slot(this)[7] ?? 0;
+  }
+
+  get emHeightDescent(): number {
+    return metrics.slot(this)[8] ?? 0;
+  }
+
+  get hangingBaseline(): number {
+    return metrics.slot(this)[9] ?? 0;
+  }
+
+  get alphabeticBaseline(): number {
+    return metrics.slot(this)[10] ?? 0;
+  }
+
+  get ideographicBaseline(): number {
+    return metrics.slot(this)[11] ?? 0;
   }
 }
 
-export class ImageData {
-  readonly width: number;
-  readonly height: number;
-  readonly data: Uint8ClampedArray<ArrayBuffer>;
-  readonly colorSpace = "srgb";
-  readonly pixelFormat = "rgba-unorm8";
+idl(TextMetrics);
 
+const images = slotted<{
+  width: number;
+  height: number;
+  data: Uint8ClampedArray<ArrayBuffer>;
+}>();
+
+function setImage(
+  image: ImageData,
+  width: number,
+  height: number,
+  data: Uint8ClampedArray<ArrayBuffer>,
+): void {
+  images.slots.set(image, { width, height, data });
+  Object.defineProperty(image, "data", {
+    value: data,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+export class ImageData {
   constructor(
     first: number | Uint8ClampedArray<ArrayBuffer>,
     second: number,
@@ -455,9 +491,7 @@ export class ImageData {
           `${label}The input data length is not equal to (4 * width * height).`,
           "IndexSizeError",
         );
-      this.width = width;
-      this.height = rows;
-      this.data = first;
+      setImage(this, width, rows, first);
       return;
     }
     const width = toUnsigned(first);
@@ -474,22 +508,48 @@ export class ImageData {
       );
     if (width * height * 4 > 2 ** 31 - 1)
       throw new RangeError(`${label}Out of memory at ImageData creation.`);
-    this.width = width;
-    this.height = height;
-    this.data = new Uint8ClampedArray(width * height * 4);
+    setImage(this, width, height, new Uint8ClampedArray(width * height * 4));
+  }
+
+  get width(): number {
+    return images.slot(this).width;
+  }
+
+  get height(): number {
+    return images.slot(this).height;
+  }
+
+  get data(): Uint8ClampedArray<ArrayBuffer> {
+    return images.slot(this).data;
+  }
+
+  get colorSpace(): string {
+    images.slot(this);
+    return "srgb";
+  }
+
+  get pixelFormat(): string {
+    images.slot(this);
+    return "rgba-unorm8";
   }
 }
 
-export class CanvasGradient {
-  private readonly head: Array<number>;
-  private readonly stops: Array<[number, Rgba]> = [];
-  version = 0;
+idl(ImageData);
 
-  constructor(head: Array<number>) {
-    this.head = head;
+const gradients = slotted<{
+  head: Array<number>;
+  stops: Array<[number, Rgba]>;
+  version: number;
+}>();
+
+export class CanvasGradient {
+  constructor(token?: symbol, head: Array<number> = []) {
+    if (token !== INTERNAL) throw illegalConstructor("CanvasGradient");
+    gradients.slots.set(this, { head, stops: [], version: 0 });
   }
 
   addColorStop(offset: number, color: string): void {
+    const slot = gradients.slot(this);
     const at = offset;
     if (!Number.isFinite(at))
       throw new TypeError(
@@ -507,78 +567,106 @@ export class CanvasGradient {
         "SyntaxError",
       );
     const rgba: Rgba = parsed === "current" ? [0, 0, 0, 1] : parsed;
-    let index = this.stops.length;
-    while (index > 0 && (this.stops[index - 1]?.[0] ?? 0) > at) index--;
-    this.stops.splice(index, 0, [at, rgba]);
-    this.version++;
-  }
-
-  encode(): Array<number> {
-    const out = [...this.head, this.stops.length];
-    for (const [offset, rgba] of this.stops) out.push(offset, ...rgba);
-    return out;
+    const { stops } = slot;
+    let index = stops.length;
+    while (index > 0 && (stops[index - 1]?.[0] ?? 0) > at) index--;
+    stops.splice(index, 0, [at, rgba]);
+    slot.version++;
   }
 }
 
-export class CanvasPattern {
-  readonly image: number;
-  readonly repetition: number;
-  matrix: Matrix = [...IDENTITY];
-  version = 0;
+idl(CanvasGradient);
 
-  constructor(image: number, repetition: number) {
-    this.image = image;
-    this.repetition = repetition;
+const patterns = slotted<{
+  image: number;
+  repetition: number;
+  matrix: Matrix;
+  version: number;
+}>();
+
+export class CanvasPattern {
+  constructor(token?: symbol, image = 0, repetition = 0) {
+    if (token !== INTERNAL) throw illegalConstructor("CanvasPattern");
+    patterns.slots.set(this, {
+      image,
+      repetition,
+      matrix: [...IDENTITY],
+      version: 0,
+    });
     track(this, OP.release, image);
   }
 
   setTransform(transform: unknown = {}): void {
+    const slot = patterns.slot(this);
     const values = matrixInit(transform) as Matrix;
     if (!isFiniteAll(values)) return;
-    this.matrix = values;
-    this.version++;
-  }
-
-  encode(): Array<number> {
-    return [4, this.image, this.repetition, ...this.matrix];
+    slot.matrix = values;
+    slot.version++;
   }
 }
 
-export class ImageBitmap {
-  private bitmap: { id: number; width: number; height: number } | null;
+idl(CanvasPattern);
 
-  constructor(id: number, width: number, height: number) {
-    this.bitmap = { id, width, height };
+function paintVersion(paint: CanvasGradient | CanvasPattern): number {
+  return paint instanceof CanvasGradient
+    ? gradients.slot(paint).version
+    : patterns.slot(paint).version;
+}
+
+function encodePaint(paint: CanvasGradient | CanvasPattern): Array<number> {
+  if (paint instanceof CanvasGradient) {
+    const { head, stops } = gradients.slot(paint);
+    const out = [...head, stops.length];
+    for (const [offset, rgba] of stops) out.push(offset, ...rgba);
+    return out;
+  }
+  const { image, repetition, matrix } = patterns.slot(paint);
+  return [4, image, repetition, ...matrix];
+}
+
+type Bitmap = { id: number; width: number; height: number };
+
+const bitmaps = slotted<{ bitmap: Bitmap | null }>();
+
+function bitmapHandle(image: ImageBitmap): CanvasSource | null {
+  const { bitmap } = bitmaps.slot(image);
+  return bitmap == null ? null : { kind: "image", ...bitmap };
+}
+
+function detachBitmap(image: ImageBitmap): Array<number> {
+  const slot = bitmaps.slot(image);
+  const { bitmap } = slot;
+  if (bitmap == null) return [];
+  releases?.unregister(image);
+  slot.bitmap = null;
+  return [bitmap.id, bitmap.width, bitmap.height];
+}
+
+export class ImageBitmap {
+  constructor(token?: symbol, id = 0, width = 0, height = 0) {
+    if (token !== INTERNAL) throw illegalConstructor("ImageBitmap");
+    bitmaps.slots.set(this, { bitmap: { id, width, height } });
     track(this, OP.release, id);
   }
 
   get width(): number {
-    return this.bitmap?.width ?? 0;
+    return bitmaps.slot(this).bitmap?.width ?? 0;
   }
 
   get height(): number {
-    return this.bitmap?.height ?? 0;
-  }
-
-  get handle(): CanvasSource | null {
-    return this.bitmap == null ? null : { kind: "image", ...this.bitmap };
-  }
-
-  detach(): Array<number> {
-    const { bitmap } = this;
-    if (bitmap == null) return [];
-    releases?.unregister(this);
-    this.bitmap = null;
-    return [bitmap.id, bitmap.width, bitmap.height];
+    return bitmaps.slot(this).bitmap?.height ?? 0;
   }
 
   close(): void {
-    const { bitmap } = this;
+    const slot = bitmaps.slot(this);
+    const { bitmap } = slot;
     if (bitmap == null) return;
-    this.bitmap = null;
+    slot.bitmap = null;
     commands.push(OP.release, bitmap.id);
   }
 }
+
+idl(ImageBitmap);
 
 type PathPart =
   | { code: number; args: Array<number>; text?: undefined; path?: undefined }
@@ -643,28 +731,42 @@ function cornerRadii(radii: unknown, type: string): Array<number> | null {
   return (orders[corners.length] ?? [a, b, c, d]).flat();
 }
 
-class PathBuilder {
-  protected type = "Path2D";
+type Sink = {
+  readonly type: string;
+  emit: (code: number, args: Array<number>, text?: string) => void;
+};
 
-  protected emit(code: number, args: Array<number>, text?: string): void {
-    this.record({ code, args, text });
+const sinks = slotted<Sink>();
+
+class PathSink implements Sink {
+  readonly type = "Path2D";
+  readonly parts: Array<PathPart> = [];
+
+  emit(code: number, args: Array<number>, text?: string): void {
+    this.parts.push({ code, args, text });
   }
+}
 
-  protected record(_part: PathPart): void {}
+function partsOf(path: Path2D): Array<PathPart> {
+  const sink = sinks.slot(path);
+  if (!(sink instanceof PathSink)) throw illegal();
+  return sink.parts;
+}
 
+class PathBuilder {
   moveTo(x: number, y: number): void {
     const args = [x, y];
-    if (isFiniteAll(args)) this.emit(OP.move, args);
+    if (isFiniteAll(args)) sinks.slot(this).emit(OP.move, args);
   }
 
   lineTo(x: number, y: number): void {
     const args = [x, y];
-    if (isFiniteAll(args)) this.emit(OP.line, args);
+    if (isFiniteAll(args)) sinks.slot(this).emit(OP.line, args);
   }
 
   quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void {
     const args = [cpx, cpy, x, y].map(Number);
-    if (isFiniteAll(args)) this.emit(OP.quad, args);
+    if (isFiniteAll(args)) sinks.slot(this).emit(OP.quad, args);
   }
 
   bezierCurveTo(
@@ -676,14 +778,14 @@ class PathBuilder {
     y: number,
   ): void {
     const args = [cp1x, cp1y, cp2x, cp2y, x, y].map(Number);
-    if (isFiniteAll(args)) this.emit(OP.cubic, args);
+    if (isFiniteAll(args)) sinks.slot(this).emit(OP.cubic, args);
   }
 
   arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void {
     const args = [x1, y1, x2, y2, radius].map(Number);
     if (!isFiniteAll(args)) return;
-    checkRadius("arcTo", args[4] ?? 0, this.type);
-    this.emit(OP.arcTo, args);
+    checkRadius("arcTo", args[4] ?? 0, sinks.slot(this).type);
+    sinks.slot(this).emit(OP.arcTo, args);
   }
 
   arc(
@@ -696,8 +798,8 @@ class PathBuilder {
   ): void {
     const args = [x, y, radius, startAngle, endAngle].map(Number);
     if (!isFiniteAll(args)) return;
-    checkRadius("arc", args[2] ?? 0, this.type);
-    this.emit(OP.arc, [...args, isCounterclockwise ? 1 : 0]);
+    checkRadius("arc", args[2] ?? 0, sinks.slot(this).type);
+    sinks.slot(this).emit(OP.arc, [...args, isCounterclockwise ? 1 : 0]);
   }
 
   ellipse(
@@ -716,20 +818,20 @@ class PathBuilder {
     if (!isFiniteAll(args)) return;
     if ((args[2] ?? 0) < 0)
       throw new DOMException(
-        `${prefix("ellipse", this.type)}The major-axis radius provided (${args[2]}) is negative.`,
+        `${prefix("ellipse", sinks.slot(this).type)}The major-axis radius provided (${args[2]}) is negative.`,
         "IndexSizeError",
       );
     if ((args[3] ?? 0) < 0)
       throw new DOMException(
-        `${prefix("ellipse", this.type)}The minor-axis radius provided (${args[3]}) is negative.`,
+        `${prefix("ellipse", sinks.slot(this).type)}The minor-axis radius provided (${args[3]}) is negative.`,
         "IndexSizeError",
       );
-    this.emit(OP.ellipse, [...args, isCounterclockwise ? 1 : 0]);
+    sinks.slot(this).emit(OP.ellipse, [...args, isCounterclockwise ? 1 : 0]);
   }
 
   rect(x: number, y: number, width: number, height: number): void {
     const args = [x, y, width, height].map(Number);
-    if (isFiniteAll(args)) this.emit(OP.rect, args);
+    if (isFiniteAll(args)) sinks.slot(this).emit(OP.rect, args);
   }
 
   roundRect(
@@ -740,28 +842,24 @@ class PathBuilder {
     radii?: unknown,
   ): void {
     const args = [x, y, width, height].map(Number);
-    const corners = cornerRadii(radii, this.type);
+    const corners = cornerRadii(radii, sinks.slot(this).type);
     if (corners == null || !isFiniteAll(args)) return;
-    this.emit(OP.roundRect, [...args, ...corners]);
+    sinks.slot(this).emit(OP.roundRect, [...args, ...corners]);
   }
 
   closePath(): void {
-    this.emit(OP.close, []);
+    sinks.slot(this).emit(OP.close, []);
   }
 }
 
 export class Path2D extends PathBuilder {
-  parts: Array<PathPart> = [];
-
   constructor(path?: Path2D | string) {
     super();
-    if (path instanceof Path2D) this.parts = [...path.parts];
+    const sink = new PathSink();
+    sinks.slots.set(this, sink);
+    if (path instanceof Path2D) sink.parts.push(...partsOf(path));
     else if (path != null)
-      this.parts.push({ code: OP.pathData, args: [], text: path });
-  }
-
-  protected override record(part: PathPart): void {
-    this.parts.push(part);
+      sink.parts.push({ code: OP.pathData, args: [], text: path });
   }
 
   addPath(path: Path2D, transform?: unknown): void {
@@ -771,9 +869,11 @@ export class Path2D extends PathBuilder {
       );
     const matrix = matrixInit(transform ?? {}) as Matrix;
     if (!isFiniteAll(matrix)) return;
-    this.parts.push({ code: 0, args: matrix, path: [...path.parts] });
+    partsOf(this).push({ code: 0, args: matrix, path: [...partsOf(path)] });
   }
 }
+
+idl(Path2D);
 
 function replay(parts: Array<PathPart>, transform: Matrix): void {
   for (const part of parts) {
@@ -864,78 +964,79 @@ function defaults(): State {
   };
 }
 
-export class BaseContext extends PathBuilder {
-  private state = defaults();
+class Painter implements Sink {
+  state = defaults();
 
-  private stack: Array<State> = [];
+  stack: Array<State> = [];
 
-  private readonly settings: Record<string, unknown>;
+  readonly settings: Record<string, unknown>;
 
-  protected readonly surface: Surface;
+  readonly surface: Surface;
+
+  readonly type: string;
 
   constructor(
     surface: Surface,
     settings: Record<string, unknown>,
     type: string,
   ) {
-    super();
     this.surface = surface;
     this.type = type;
     this.settings = settings;
   }
 
-  private begin(): void {
+  begin(): void {
     commands.target(this.surface.ensure());
   }
 
-  private setMatrix(matrix: Matrix): void {
+  setMatrix(matrix: Matrix): void {
     if (!isFiniteAll(matrix)) return;
     this.state.transform = matrix;
     this.emit(OP.transform, matrix);
   }
 
-  private paintOf(value: unknown): Paint | null {
+  paintOf(value: unknown): Paint | null {
     if (value instanceof CanvasGradient || value instanceof CanvasPattern)
       return value;
     const rgba = resolveColor(String(value), this.surface.owner);
     return rgba == null ? null : { color: serializeColor(rgba), rgba };
   }
 
-  private sendPaint(which: 0 | 1, paint: Paint): number {
+  sendPaint(which: 0 | 1, paint: Paint): number {
     this.begin();
     if (paint instanceof CanvasGradient || paint instanceof CanvasPattern) {
-      commands.push(OP.style, which, ...paint.encode());
-      return paint.version;
+      commands.push(OP.style, which, ...encodePaint(paint));
+      return paintVersion(paint);
     }
     commands.push(OP.style, which, 0, ...paint.rgba);
     return 0;
   }
 
-  private syncPaint(which: 0 | 1): void {
+  syncPaint(which: 0 | 1): void {
     const paint = which === 0 ? this.state.fill : this.state.stroke;
     if (!(paint instanceof CanvasGradient || paint instanceof CanvasPattern))
       return;
     const sent =
       which === 0 ? this.state.fillVersion : this.state.strokeVersion;
-    if (paint.version === sent) return;
+    if (paintVersion(paint) === sent) return;
     const version = this.sendPaint(which, paint);
     if (which === 0) this.state.fillVersion = version;
     else this.state.strokeVersion = version;
   }
 
-  private sendShadow(): void {
+  sendShadow(): void {
     const { shadowX, shadowY, shadowBlur, shadowRgba } = this.state;
     this.emit(OP.shadow, [shadowX, shadowY, shadowBlur, ...shadowRgba]);
   }
 
-  private sendSmoothing(): void {
+  sendSmoothing(): void {
     this.emit(OP.smoothing, [
       this.state.smoothing ? 1 : 0,
       QUALITIES.indexOf(this.state.quality),
     ]);
   }
 
-  private spacing(text: string): number | null {
+  spacing(text: string): number | null {
     const match = /^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(
       text.trim(),
     );
@@ -949,7 +1050,7 @@ export class BaseContext extends PathBuilder {
     return factor == null ? null : value * factor;
   }
 
-  private sendText(): void {
+  sendText(): void {
     const { align, baseline, letterSpacing, wordSpacing, kerning } = this.state;
     this.emit(OP.text, [
       ALIGNS.indexOf(align),
@@ -961,23 +1062,23 @@ export class BaseContext extends PathBuilder {
     ]);
   }
 
-  private isRTL(): boolean {
+  isRTL(): boolean {
     const { direction } = this.state;
     if (direction === "inherit")
       return this.surface.owner?.direction() === "rtl";
     return direction === "rtl";
   }
 
-  private withPath(path: unknown): number {
+  withPath(path: unknown): number {
     if (!(path instanceof Path2D)) return 0;
     this.begin();
     commands.push(OP.scratch);
-    replay(path.parts, IDENTITY);
+    replay(partsOf(path), IDENTITY);
     commands.push(OP.scratchEnd);
     return 1;
   }
 
-  private text(
+  text(
     code: number,
     text: unknown,
     x: number,
@@ -993,7 +1094,7 @@ export class BaseContext extends PathBuilder {
     commands.push(code, commands.string(String(text)), ...point, limit);
   }
 
-  protected override emit(code: number, args: Array<number>): void {
+  emit(code: number, args: Array<number>): void {
     this.begin();
     commands.push(code, ...args);
   }
@@ -1002,13 +1103,32 @@ export class BaseContext extends PathBuilder {
     this.state = defaults();
     this.stack = [];
   }
+}
+
+function painterOf(context: BaseContext): Painter {
+  const sink = sinks.slot(context);
+  if (!(sink instanceof Painter)) throw illegal();
+  return sink;
+}
+
+export class BaseContext extends PathBuilder {
+  constructor(
+    surface?: Surface,
+    settings: Record<string, unknown> = {},
+    type = "CanvasRenderingContext2D",
+  ) {
+    super();
+    if (!(surface instanceof Surface)) throw illegalConstructor(type);
+    sinks.slots.set(this, new Painter(surface, settings, type));
+  }
 
   getContextAttributes(): Record<string, unknown> {
+    const painter = painterOf(this);
     return {
-      alpha: this.settings.alpha !== false,
+      alpha: painter.settings.alpha !== false,
       colorSpace: "srgb",
-      desynchronized: this.settings.desynchronized === true,
-      willReadFrequently: this.settings.willReadFrequently === true,
+      desynchronized: painter.settings.desynchronized === true,
+      willReadFrequently: painter.settings.willReadFrequently === true,
     };
   }
 
@@ -1017,35 +1137,43 @@ export class BaseContext extends PathBuilder {
   }
 
   save(): void {
-    this.stack.push({ ...this.state, dash: [...this.state.dash] });
-    this.emit(OP.save, []);
+    const painter = painterOf(this);
+    painter.stack.push({ ...painter.state, dash: [...painter.state.dash] });
+    painter.emit(OP.save, []);
   }
 
   restore(): void {
-    const previous = this.stack.pop();
+    const painter = painterOf(this);
+    const previous = painter.stack.pop();
     if (previous == null) return;
-    this.state = previous;
-    this.emit(OP.restore, []);
+    painter.state = previous;
+    painter.emit(OP.restore, []);
   }
 
   reset(): void {
-    this.resetState();
-    this.emit(OP.reset, []);
+    const painter = painterOf(this);
+    painter.resetState();
+    painter.emit(OP.reset, []);
   }
 
   scale(x: number, y: number): void {
-    this.setMatrix(multiply(this.state.transform, [x, 0, 0, y, 0, 0]));
+    const painter = painterOf(this);
+    painter.setMatrix(multiply(painter.state.transform, [x, 0, 0, y, 0, 0]));
   }
 
   rotate(angle: number): void {
     if (!Number.isFinite(angle)) return;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
-    this.setMatrix(multiply(this.state.transform, [cos, sin, -sin, cos, 0, 0]));
+    const painter = painterOf(this);
+    painter.setMatrix(
+      multiply(painter.state.transform, [cos, sin, -sin, cos, 0, 0]),
+    );
   }
 
   translate(x: number, y: number): void {
-    this.setMatrix(multiply(this.state.transform, [1, 0, 0, 1, x, y]));
+    const painter = painterOf(this);
+    painter.setMatrix(multiply(painter.state.transform, [1, 0, 0, 1, x, y]));
   }
 
   transform(
@@ -1058,7 +1186,8 @@ export class BaseContext extends PathBuilder {
   ): void {
     const values = [a, b, c, d, e, f].map(Number) as Matrix;
     if (!isFiniteAll(values)) return;
-    this.setMatrix(multiply(this.state.transform, values));
+    const painter = painterOf(this);
+    painter.setMatrix(multiply(painter.state.transform, values));
   }
 
   setTransform(
@@ -1069,218 +1198,257 @@ export class BaseContext extends PathBuilder {
     e?: number,
     f?: number,
   ): void {
+    const painter = painterOf(this);
     if (typeof a === "object" || a === undefined) {
-      this.setMatrix(matrixInit(a ?? {}) as Matrix);
+      painter.setMatrix(matrixInit(a ?? {}) as Matrix);
       return;
     }
-    this.setMatrix([a, b, c, d, e, f].map(Number) as Matrix);
+    painter.setMatrix([a, b, c, d, e, f].map(Number) as Matrix);
   }
 
   getTransform(): DOMMatrix {
-    return new DOMMatrix(this.state.transform);
+    const painter = painterOf(this);
+    return new DOMMatrix(painter.state.transform);
   }
 
   resetTransform(): void {
-    this.setMatrix([...IDENTITY]);
+    const painter = painterOf(this);
+    painter.setMatrix([...IDENTITY]);
   }
 
   get globalAlpha(): number {
-    return this.state.alpha;
+    const painter = painterOf(this);
+    return painter.state.alpha;
   }
 
   set globalAlpha(value: number) {
     const alpha = value;
     if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) return;
-    this.state.alpha = alpha;
-    this.emit(OP.alpha, [alpha]);
+    const painter = painterOf(this);
+    painter.state.alpha = alpha;
+    painter.emit(OP.alpha, [alpha]);
   }
 
   get globalCompositeOperation(): string {
-    return this.state.composite;
+    const painter = painterOf(this);
+    return painter.state.composite;
   }
 
   set globalCompositeOperation(value: string) {
     const index = COMPOSITES.indexOf(value);
     if (index === -1) return;
-    this.state.composite = value;
-    this.emit(OP.composite, [index]);
+    const painter = painterOf(this);
+    painter.state.composite = value;
+    painter.emit(OP.composite, [index]);
   }
 
   get fillStyle(): string | CanvasGradient | CanvasPattern {
-    const { fill } = this.state;
+    const painter = painterOf(this);
+    const { fill } = painter.state;
     return "color" in fill ? fill.color : fill;
   }
 
   set fillStyle(value: unknown) {
-    const paint = this.paintOf(value);
+    const painter = painterOf(this);
+    const paint = painter.paintOf(value);
     if (paint == null) return;
-    this.state.fill = paint;
-    this.state.fillVersion = this.sendPaint(0, paint);
+    painter.state.fill = paint;
+    painter.state.fillVersion = painter.sendPaint(0, paint);
   }
 
   get strokeStyle(): string | CanvasGradient | CanvasPattern {
-    const { stroke } = this.state;
+    const painter = painterOf(this);
+    const { stroke } = painter.state;
     return "color" in stroke ? stroke.color : stroke;
   }
 
   set strokeStyle(value: unknown) {
-    const paint = this.paintOf(value);
+    const painter = painterOf(this);
+    const paint = painter.paintOf(value);
     if (paint == null) return;
-    this.state.stroke = paint;
-    this.state.strokeVersion = this.sendPaint(1, paint);
+    painter.state.stroke = paint;
+    painter.state.strokeVersion = painter.sendPaint(1, paint);
   }
 
   get lineWidth(): number {
-    return this.state.lineWidth;
+    const painter = painterOf(this);
+    return painter.state.lineWidth;
   }
 
   set lineWidth(value: number) {
     const width = value;
     if (!Number.isFinite(width) || width <= 0) return;
-    this.state.lineWidth = width;
-    this.emit(OP.lineWidth, [width]);
+    const painter = painterOf(this);
+    painter.state.lineWidth = width;
+    painter.emit(OP.lineWidth, [width]);
   }
 
   get lineCap(): string {
-    return this.state.lineCap;
+    const painter = painterOf(this);
+    return painter.state.lineCap;
   }
 
   set lineCap(value: string) {
     const index = CAPS.indexOf(value);
     if (index === -1) return;
-    this.state.lineCap = value;
-    this.emit(OP.lineCap, [index]);
+    const painter = painterOf(this);
+    painter.state.lineCap = value;
+    painter.emit(OP.lineCap, [index]);
   }
 
   get lineJoin(): string {
-    return this.state.lineJoin;
+    const painter = painterOf(this);
+    return painter.state.lineJoin;
   }
 
   set lineJoin(value: string) {
     const index = JOINS.indexOf(value);
     if (index === -1) return;
-    this.state.lineJoin = value;
-    this.emit(OP.lineJoin, [index]);
+    const painter = painterOf(this);
+    painter.state.lineJoin = value;
+    painter.emit(OP.lineJoin, [index]);
   }
 
   get miterLimit(): number {
-    return this.state.miterLimit;
+    const painter = painterOf(this);
+    return painter.state.miterLimit;
   }
 
   set miterLimit(value: number) {
     const limit = value;
     if (!Number.isFinite(limit) || limit <= 0) return;
-    this.state.miterLimit = limit;
-    this.emit(OP.miter, [limit]);
+    const painter = painterOf(this);
+    painter.state.miterLimit = limit;
+    painter.emit(OP.miter, [limit]);
   }
 
   setLineDash(segments: Iterable<number>): void {
     const values = [...segments].map(Number);
     if (!isFiniteAll(values) || values.some((value) => value < 0)) return;
     const dash = values.length % 2 === 1 ? [...values, ...values] : values;
-    this.state.dash = dash;
-    this.emit(OP.dash, [dash.length, ...dash]);
+    const painter = painterOf(this);
+    painter.state.dash = dash;
+    painter.emit(OP.dash, [dash.length, ...dash]);
   }
 
   getLineDash(): Array<number> {
-    return [...this.state.dash];
+    const painter = painterOf(this);
+    return [...painter.state.dash];
   }
 
   get lineDashOffset(): number {
-    return this.state.dashOffset;
+    const painter = painterOf(this);
+    return painter.state.dashOffset;
   }
 
   set lineDashOffset(value: number) {
     const offset = value;
     if (!Number.isFinite(offset)) return;
-    this.state.dashOffset = offset;
-    this.emit(OP.dashOffset, [offset]);
+    const painter = painterOf(this);
+    painter.state.dashOffset = offset;
+    painter.emit(OP.dashOffset, [offset]);
   }
 
   get shadowOffsetX(): number {
-    return this.state.shadowX;
+    const painter = painterOf(this);
+    return painter.state.shadowX;
   }
 
   set shadowOffsetX(value: number) {
     if (!Number.isFinite(value)) return;
-    this.state.shadowX = value;
-    this.sendShadow();
+    const painter = painterOf(this);
+    painter.state.shadowX = value;
+    painter.sendShadow();
   }
 
   get shadowOffsetY(): number {
-    return this.state.shadowY;
+    const painter = painterOf(this);
+    return painter.state.shadowY;
   }
 
   set shadowOffsetY(value: number) {
     if (!Number.isFinite(value)) return;
-    this.state.shadowY = value;
-    this.sendShadow();
+    const painter = painterOf(this);
+    painter.state.shadowY = value;
+    painter.sendShadow();
   }
 
   get shadowBlur(): number {
-    return this.state.shadowBlur;
+    const painter = painterOf(this);
+    return painter.state.shadowBlur;
   }
 
   set shadowBlur(value: number) {
     const blur = value;
     if (!Number.isFinite(blur) || blur < 0) return;
-    this.state.shadowBlur = blur;
-    this.sendShadow();
+    const painter = painterOf(this);
+    painter.state.shadowBlur = blur;
+    painter.sendShadow();
   }
 
   get shadowColor(): string {
-    return this.state.shadowColor;
+    const painter = painterOf(this);
+    return painter.state.shadowColor;
   }
 
   set shadowColor(value: string) {
-    const rgba = resolveColor(value, this.surface.owner);
+    const painter = painterOf(this);
+    const rgba = resolveColor(value, painter.surface.owner);
     if (rgba == null) return;
-    this.state.shadowRgba = rgba;
-    this.state.shadowColor = serializeColor(rgba);
-    this.sendShadow();
+    painter.state.shadowRgba = rgba;
+    painter.state.shadowColor = serializeColor(rgba);
+    painter.sendShadow();
   }
 
   get filter(): string {
-    return this.state.filter;
+    const painter = painterOf(this);
+    return painter.state.filter;
   }
 
   set filter(value: string) {
     const text = value;
+    const painter = painterOf(this);
     if (
-      text === this.state.filter ||
+      text === painter.state.filter ||
       commands.query(OP.parseFilter, [commands.string(text)])[0] !== 1
     )
       return;
-    this.state.filter = text;
-    this.begin();
+    painter.state.filter = text;
+    painter.begin();
     commands.push(OP.filter, commands.string(text));
   }
 
   get imageSmoothingEnabled(): boolean {
-    return this.state.smoothing;
+    const painter = painterOf(this);
+    return painter.state.smoothing;
   }
 
   set imageSmoothingEnabled(value: boolean) {
-    this.state.smoothing = value;
-    this.sendSmoothing();
+    const painter = painterOf(this);
+    painter.state.smoothing = value;
+    painter.sendSmoothing();
   }
 
   get imageSmoothingQuality(): string {
-    return this.state.quality;
+    const painter = painterOf(this);
+    return painter.state.quality;
   }
 
   set imageSmoothingQuality(value: string) {
     if (!QUALITIES.includes(value)) return;
-    this.state.quality = value;
-    this.sendSmoothing();
+    const painter = painterOf(this);
+    painter.state.quality = value;
+    painter.sendSmoothing();
   }
 
   get font(): string {
-    return this.state.font;
+    const painter = painterOf(this);
+    return painter.state.font;
   }
 
   set font(value: string) {
-    const base = this.surface.owner?.fontBase() ?? 10;
+    const painter = painterOf(this);
+    const base = painter.surface.owner?.fontBase() ?? 10;
     const key = `${base} ${value}`;
     let serialized = parsedFonts.get(key);
     if (serialized == null) {
@@ -1291,97 +1459,115 @@ export class BaseContext extends PathBuilder {
       parsedFonts.set(key, serialized);
     }
     if (serialized === "") return;
-    this.state.font = serialized;
-    this.state.fontSize = Number(/([\d.]+)px/.exec(serialized)?.[1] ?? 10);
-    this.begin();
+    painter.state.font = serialized;
+    painter.state.fontSize = Number(/([\d.]+)px/.exec(serialized)?.[1] ?? 10);
+    painter.begin();
     commands.push(OP.font, commands.string(serialized), base);
-    this.sendText();
+    painter.sendText();
   }
 
   get textAlign(): string {
-    return this.state.align;
+    const painter = painterOf(this);
+    return painter.state.align;
   }
 
   set textAlign(value: string) {
     if (!ALIGNS.includes(value)) return;
-    this.state.align = value;
-    this.sendText();
+    const painter = painterOf(this);
+    painter.state.align = value;
+    painter.sendText();
   }
 
   get textBaseline(): string {
-    return this.state.baseline;
+    const painter = painterOf(this);
+    return painter.state.baseline;
   }
 
   set textBaseline(value: string) {
     if (!BASELINES.includes(value)) return;
-    this.state.baseline = value;
-    this.sendText();
+    const painter = painterOf(this);
+    painter.state.baseline = value;
+    painter.sendText();
   }
 
   get direction(): string {
-    return this.state.direction;
+    const painter = painterOf(this);
+    return painter.state.direction;
   }
 
   set direction(value: string) {
     if (!["ltr", "rtl", "inherit"].includes(value)) return;
-    this.state.direction = value;
-    this.sendText();
+    const painter = painterOf(this);
+    painter.state.direction = value;
+    painter.sendText();
   }
 
   get letterSpacing(): string {
-    return this.state.letterSpacing;
+    const painter = painterOf(this);
+    return painter.state.letterSpacing;
   }
 
   set letterSpacing(value: string) {
     const text = value.trim();
-    if (this.spacing(text) == null) return;
-    this.state.letterSpacing = text;
-    this.sendText();
+    const painter = painterOf(this);
+    if (painter.spacing(text) == null) return;
+    painter.state.letterSpacing = text;
+    painter.sendText();
   }
 
   get wordSpacing(): string {
-    return this.state.wordSpacing;
+    const painter = painterOf(this);
+    return painter.state.wordSpacing;
   }
 
   set wordSpacing(value: string) {
     const text = value.trim();
-    if (this.spacing(text) == null) return;
-    this.state.wordSpacing = text;
-    this.sendText();
+    const painter = painterOf(this);
+    if (painter.spacing(text) == null) return;
+    painter.state.wordSpacing = text;
+    painter.sendText();
   }
 
   get fontKerning(): string {
-    return this.state.kerning;
+    const painter = painterOf(this);
+    return painter.state.kerning;
   }
 
   set fontKerning(value: string) {
     if (!KERNINGS.has(value)) return;
-    this.state.kerning = value;
-    this.sendText();
+    const painter = painterOf(this);
+    painter.state.kerning = value;
+    painter.sendText();
   }
 
   get fontStretch(): string {
-    return this.state.stretch;
+    const painter = painterOf(this);
+    return painter.state.stretch;
   }
 
   set fontStretch(value: string) {
-    if (STRETCHES.has(value)) this.state.stretch = value;
+    const painter = painterOf(this);
+    if (STRETCHES.has(value)) painter.state.stretch = value;
   }
 
   get fontVariantCaps(): string {
-    return this.state.variantCaps;
+    const painter = painterOf(this);
+    return painter.state.variantCaps;
   }
 
   set fontVariantCaps(value: string) {
-    if (VARIANT_CAPS.has(value)) this.state.variantCaps = value;
+    const painter = painterOf(this);
+    if (VARIANT_CAPS.has(value)) painter.state.variantCaps = value;
   }
 
   get textRendering(): string {
-    return this.state.rendering;
+    const painter = painterOf(this);
+    return painter.state.rendering;
   }
 
   set textRendering(value: string) {
-    if (RENDERINGS.has(value)) this.state.rendering = value;
+    const painter = painterOf(this);
+    if (RENDERINGS.has(value)) painter.state.rendering = value;
   }
 
   createLinearGradient(
@@ -1391,9 +1577,10 @@ export class BaseContext extends PathBuilder {
     y1: number,
   ): CanvasGradient {
     const values = [x0, y0, x1, y1].map(Number);
+    const painter = painterOf(this);
     if (!isFiniteAll(values))
-      throw nonFinite("createLinearGradient", this.type);
-    return new CanvasGradient([1, ...values]);
+      throw nonFinite("createLinearGradient", painter.type);
+    return new CanvasGradient(INTERNAL, [1, ...values]);
   }
 
   createRadialGradient(
@@ -1405,14 +1592,15 @@ export class BaseContext extends PathBuilder {
     r1: number,
   ): CanvasGradient {
     const values = [x0, y0, r0, x1, y1, r1].map(Number);
+    const painter = painterOf(this);
     if (!isFiniteAll(values))
-      throw nonFinite("createRadialGradient", this.type);
+      throw nonFinite("createRadialGradient", painter.type);
     if ((values[2] ?? 0) < 0 || (values[5] ?? 0) < 0)
       throw new DOMException(
-        `${prefix("createRadialGradient", this.type)}The ${(values[2] ?? 0) < 0 ? "r0" : "r1"} provided is less than 0.`,
+        `${prefix("createRadialGradient", painter.type)}The ${(values[2] ?? 0) < 0 ? "r0" : "r1"} provided is less than 0.`,
         "IndexSizeError",
       );
-    return new CanvasGradient([2, ...values]);
+    return new CanvasGradient(INTERNAL, [2, ...values]);
   }
 
   createConicGradient(
@@ -1421,21 +1609,24 @@ export class BaseContext extends PathBuilder {
     y: number,
   ): CanvasGradient {
     const values = [startAngle, x, y].map(Number);
-    if (!isFiniteAll(values)) throw nonFinite("createConicGradient", this.type);
-    return new CanvasGradient([3, ...values]);
+    const painter = painterOf(this);
+    if (!isFiniteAll(values))
+      throw nonFinite("createConicGradient", painter.type);
+    return new CanvasGradient(INTERNAL, [3, ...values]);
   }
 
   createPattern(
     image: unknown,
     repetition: string | null,
   ): CanvasPattern | null {
-    const source = resolveSource(image, "createPattern", this.type);
+    const painter = painterOf(this);
+    const source = resolveSource(image, "createPattern", painter.type);
     const mode =
       repetition == null || repetition === "" ? "repeat" : repetition;
     const index = REPETITIONS.indexOf(mode);
     if (index === -1)
       throw new DOMException(
-        `${prefix("createPattern", this.type)}The provided type ('${mode}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`,
+        `${prefix("createPattern", painter.type)}The provided type ('${mode}') is not one of 'repeat', 'no-repeat', 'repeat-x', or 'repeat-y'.`,
         "SyntaxError",
       );
     if (source == null) return null;
@@ -1449,39 +1640,44 @@ export class BaseContext extends PathBuilder {
       0,
       1,
     ]);
-    return id === 0 ? null : new CanvasPattern(id, index);
+    return id === 0 ? null : new CanvasPattern(INTERNAL, id, index);
   }
 
   beginPath(): void {
-    this.emit(OP.begin, []);
+    const painter = painterOf(this);
+    painter.emit(OP.begin, []);
   }
 
   fill(path?: unknown, rule?: unknown): void {
     const isPath = path instanceof Path2D;
-    const source = this.withPath(path);
-    this.syncPaint(0);
-    this.emit(OP.fill, [fillRule(isPath ? rule : path), source]);
+    const painter = painterOf(this);
+    const source = painter.withPath(path);
+    painter.syncPaint(0);
+    painter.emit(OP.fill, [fillRule(isPath ? rule : path), source]);
   }
 
   stroke(path?: unknown): void {
-    const source = this.withPath(path);
-    this.syncPaint(1);
-    this.emit(OP.stroke, [source]);
+    const painter = painterOf(this);
+    const source = painter.withPath(path);
+    painter.syncPaint(1);
+    painter.emit(OP.stroke, [source]);
   }
 
   clip(path?: unknown, rule?: unknown): void {
     const isPath = path instanceof Path2D;
-    const source = this.withPath(path);
-    this.emit(OP.clip, [fillRule(isPath ? rule : path), source]);
+    const painter = painterOf(this);
+    const source = painter.withPath(path);
+    painter.emit(OP.clip, [fillRule(isPath ? rule : path), source]);
   }
 
   isPointInPath(...args: Array<unknown>): boolean {
     const isPath = args[0] instanceof Path2D;
-    const source = this.withPath(args[0]);
+    const painter = painterOf(this);
+    const source = painter.withPath(args[0]);
     const [x, y, rule] = isPath ? args.slice(1) : args;
     const point = [Number(x), Number(y)];
     if (!isFiniteAll(point)) return false;
-    this.begin();
+    painter.begin();
     return (
       commands.query(OP.inPath, [...point, fillRule(rule), source])[0] === 1
     );
@@ -1489,54 +1685,63 @@ export class BaseContext extends PathBuilder {
 
   isPointInStroke(...args: Array<unknown>): boolean {
     const isPath = args[0] instanceof Path2D;
-    const source = this.withPath(args[0]);
+    const painter = painterOf(this);
+    const source = painter.withPath(args[0]);
     const [x, y] = isPath ? args.slice(1) : args;
     const point = [Number(x), Number(y)];
     if (!isFiniteAll(point)) return false;
-    this.begin();
+    painter.begin();
     return commands.query(OP.inStroke, [...point, source])[0] === 1;
   }
 
   fillRect(x: number, y: number, width: number, height: number): void {
     const args = [x, y, width, height].map(Number);
     if (!isFiniteAll(args)) return;
-    this.syncPaint(0);
-    this.emit(OP.fillRect, args);
+    const painter = painterOf(this);
+    painter.syncPaint(0);
+    painter.emit(OP.fillRect, args);
   }
 
   strokeRect(x: number, y: number, width: number, height: number): void {
     const args = [x, y, width, height].map(Number);
     if (!isFiniteAll(args)) return;
-    this.syncPaint(1);
-    this.emit(OP.strokeRect, args);
+    const painter = painterOf(this);
+    painter.syncPaint(1);
+    painter.emit(OP.strokeRect, args);
   }
 
   clearRect(x: number, y: number, width: number, height: number): void {
     const args = [x, y, width, height].map(Number);
-    if (isFiniteAll(args)) this.emit(OP.clearRect, args);
+    const painter = painterOf(this);
+    if (isFiniteAll(args)) painter.emit(OP.clearRect, args);
   }
 
   fillText(text: string, x: number, y: number, maxWidth?: number): void {
-    this.text(OP.fillText, text, x, y, maxWidth);
+    const painter = painterOf(this);
+    painter.text(OP.fillText, text, x, y, maxWidth);
   }
 
   strokeText(text: string, x: number, y: number, maxWidth?: number): void {
-    this.text(OP.strokeText, text, x, y, maxWidth);
+    const painter = painterOf(this);
+    painter.text(OP.strokeText, text, x, y, maxWidth);
   }
 
   measureText(text: string): TextMetrics {
-    this.begin();
+    const painter = painterOf(this);
+    painter.begin();
     return new TextMetrics(
+      INTERNAL,
       commands.numbers(OP.measure, [commands.string(text)]),
     );
   }
 
   drawImage(image: unknown, ...values: Array<number>): void {
+    const painter = painterOf(this);
     if (![2, 4, 8].includes(values.length))
       throw new TypeError(
-        `${prefix("drawImage", this.type)}Valid arities are: [3, 5, 9], but ${values.length + 1} arguments provided.`,
+        `${prefix("drawImage", painter.type)}Valid arities are: [3, 5, 9], but ${values.length + 1} arguments provided.`,
       );
-    const source = resolveSource(image, "drawImage", this.type);
+    const source = resolveSource(image, "drawImage", painter.type);
     if (source == null) return;
     const numbers = values.map(Number);
     if (!isFiniteAll(numbers)) return;
@@ -1550,7 +1755,7 @@ export class BaseContext extends PathBuilder {
     if (dw < 0) [dx, dw] = [dx + dw, -dw];
     if (dh < 0) [dy, dh] = [dy + dh, -dh];
     if (sw === 0 || sh === 0 || dw === 0 || dh === 0) return;
-    this.emit(source.kind === "image" ? OP.drawImage : OP.drawCanvas, [
+    painter.emit(source.kind === "image" ? OP.drawImage : OP.drawCanvas, [
       source.id,
       sx,
       sy,
@@ -1568,9 +1773,10 @@ export class BaseContext extends PathBuilder {
       return new ImageData(first.width, first.height);
     const width = Math.abs(toLong(first));
     const rows = Math.abs(toLong(height));
+    const painter = painterOf(this);
     if (width === 0 || rows === 0)
       throw new DOMException(
-        `${prefix("createImageData", this.type)}The source ${width === 0 ? "width" : "height"} is 0.`,
+        `${prefix("createImageData", painter.type)}The source ${width === 0 ? "width" : "height"} is 0.`,
         "IndexSizeError",
       );
     return new ImageData(width, rows);
@@ -1580,18 +1786,19 @@ export class BaseContext extends PathBuilder {
     let [x, y, width, height] = [sx, sy, sw, sh].map((value) =>
       toLong(value),
     ) as [number, number, number, number];
+    const painter = painterOf(this);
     if (width === 0 || height === 0)
       throw new DOMException(
-        `${prefix("getImageData", this.type)}The source ${width === 0 ? "width" : "height"} is 0.`,
+        `${prefix("getImageData", painter.type)}The source ${width === 0 ? "width" : "height"} is 0.`,
         "IndexSizeError",
       );
     if (width < 0) [x, width] = [x + width, -width];
     if (height < 0) [y, height] = [y + height, -height];
     if (width * height * 4 > 2 ** 31 - 1)
       throw new RangeError(
-        `${prefix("getImageData", this.type)}Out of memory at ImageData creation.`,
+        `${prefix("getImageData", painter.type)}Out of memory at ImageData creation.`,
       );
-    this.begin();
+    painter.begin();
     const bytes = commands.query(OP.getImageData, [x, y, width, height]);
     const data = new Uint8ClampedArray(width * height * 4);
     data.set(bytes.subarray(0, data.length));
@@ -1607,9 +1814,10 @@ export class BaseContext extends PathBuilder {
     dirtyWidth?: number,
     dirtyHeight?: number,
   ): void {
+    const painter = painterOf(this);
     if (!(imageData instanceof ImageData))
       throw new TypeError(
-        `${prefix("putImageData", this.type)}parameter 1 is not of type 'ImageData'.`,
+        `${prefix("putImageData", painter.type)}parameter 1 is not of type 'ImageData'.`,
       );
     const values = [
       imageData.width,
@@ -1621,7 +1829,7 @@ export class BaseContext extends PathBuilder {
       toLong(dirtyWidth ?? imageData.width),
       toLong(dirtyHeight ?? imageData.height),
     ];
-    this.begin();
+    painter.begin();
     commands.query(
       OP.putImageData,
       values,
@@ -1631,23 +1839,22 @@ export class BaseContext extends PathBuilder {
       ),
     );
   }
-
-  drawFocusIfNeeded(): void {}
-
-  scrollPathIntoView(): void {}
 }
 
 export class CanvasRenderingContext2D extends BaseContext {
   get canvas(): unknown {
-    return this.surface.element;
+    return painterOf(this).surface.element;
   }
 }
 
 export class OffscreenCanvasRenderingContext2D extends BaseContext {
   get canvas(): unknown {
-    return this.surface.element;
+    return painterOf(this).surface.element;
   }
 }
+
+idl(CanvasRenderingContext2D);
+idl(OffscreenCanvasRenderingContext2D);
 
 function snapshotOf(source: CanvasSource, values: Array<number>): number {
   if (source.kind === "image")
@@ -1668,11 +1875,12 @@ function offscreenSurface(canvas: OffscreenCanvas, method: string): Surface {
   return surface;
 }
 
-export class OffscreenCanvas {
-  oncontextlost: ((event: Event) => void) | null = null;
-  oncontextrestored: ((event: Event) => void) | null = null;
+export class OffscreenCanvas extends EventTarget {
+  declare oncontextlost: ((event: Event) => void) | null;
+  declare oncontextrestored: ((event: Event) => void) | null;
 
   constructor(width: number, height: number, id = 0) {
+    super();
     const surface = new Surface(
       toUnsigned(width),
       toUnsigned(height),
@@ -1741,7 +1949,7 @@ export class OffscreenCanvas {
     commands.push(OP.transform, ...IDENTITY);
     commands.push(OP.clearRect, 0, 0, width, height);
     commands.push(OP.restore);
-    return new ImageBitmap(id, width, height);
+    return new ImageBitmap(INTERNAL, id, width, height);
   }
 
   async convertToBlob(
@@ -1756,11 +1964,10 @@ export class OffscreenCanvas {
       );
     return blob;
   }
-
-  get [Symbol.toStringTag](): string {
-    return "OffscreenCanvas";
-  }
 }
+
+withEventHandlers(OffscreenCanvas, ["contextlost", "contextrestored"]);
+idl(OffscreenCanvas);
 
 export function surfaceOfOffscreen(canvas: OffscreenCanvas): Surface | null {
   return offscreen.get(canvas) ?? null;
@@ -1768,7 +1975,7 @@ export function surfaceOfOffscreen(canvas: OffscreenCanvas): Surface | null {
 
 addImageSource((value) => {
   if (value instanceof ImageBitmap) {
-    const handle = value.handle;
+    const handle = bitmapHandle(value);
     if (handle == null)
       throw new DOMException(
         "The image source is detached.",
@@ -1790,7 +1997,7 @@ registerHostType({
   name: "ImageBitmap",
   matches: (value) => value instanceof ImageBitmap,
   clone: (value) => {
-    const handle = (value as ImageBitmap).handle;
+    const handle = bitmapHandle(value as ImageBitmap);
     if (handle == null) return [0, 0, 0];
     const id = snapshotOf(handle, [
       0,
@@ -1804,10 +2011,10 @@ registerHostType({
     ]);
     return [id, handle.width, handle.height];
   },
-  transfer: (value) => (value as ImageBitmap).detach(),
-  isDetached: (value) => (value as ImageBitmap).handle == null,
+  transfer: (value) => detachBitmap(value as ImageBitmap),
+  isDetached: (value) => bitmapHandle(value as ImageBitmap) == null,
   create: ([id = 0, width = 0, height = 0]) =>
-    new ImageBitmap(id, width, height),
+    new ImageBitmap(INTERNAL, id, width, height),
 });
 
 registerHostType({
@@ -1939,7 +2146,7 @@ export async function createImageBitmap(
     options?.imageOrientation === "flipY" ? 1 : 0,
     Math.max(0, quality),
   ]);
-  return new ImageBitmap(id, width, height);
+  return new ImageBitmap(INTERNAL, id, width, height);
 }
 
 export const canvasGlobals = {

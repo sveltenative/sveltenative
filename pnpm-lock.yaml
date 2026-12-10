@@ -475,6 +475,9 @@ importers:
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21
+      observable-polyfill:
+        specifier: 0.0.29
+        version: 0.0.29
       parse5:
         specifier: 8.1.1
         version: 8.1.1
@@ -499,6 +502,9 @@ importers:
       ws:
         specifier: ^8.23.1
         version: 8.23.1
+      xpath:
+        specifier: 0.1.0
+        version: 0.1.0
     devDependencies:
       '@awesome.me/webawesome':
         specifier: 3.15.0
@@ -2643,6 +2649,9 @@ packages:
   object-deep-merge@2.0.1:
     resolution: {integrity: sha512-aKttDKcU3pyZqKcCkDhsMn70WmZFG2JGDQLP9EcLyTSIFQRCPWLAmBZRLJnrVUrhPG1jETEEbfdgbNtJf1LyMg==}
 
+  observable-polyfill@0.0.29:
+    resolution: {integrity: sha512-/sOoCFLPOgxkabgJ6uppEbQzMa22wStqDoSDaklyt/QwSqhJmG11PwZvVq+pquzvkXKYWbRED9oL/XnHV3R6sw==}
+
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
@@ -3239,6 +3248,10 @@ packages:
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
+
+  xpath@0.1.0:
+    resolution: {integrity: sha512-p2A4mxd3/chYyTKQGCVqnP3Vuud95BU/9iVgnWk30asx6PRoloCwIpdoh+jQpkkr//uQeDr2O9S2iK6/hNlzYA==}
+    engines: {node: '>=0.6.0'}
 
   yaml-eslint-parser@2.1.0:
     resolution: {integrity: sha512-1zo9KRfp6vIAXBEhWAz09ex3hUwh3T+/6dGbGteHvNseA0Uk4FgQnPES55klZ6cDzSy9FpgKS0D/CoLUvCCj4w==}
@@ -5382,6 +5395,8 @@ snapshots:
 
   object-deep-merge@2.0.1: {}
 
+  observable-polyfill@0.0.29: {}
+
   obug@3.0.0: {}
 
   opentype.js@2.0.0: {}
@@ -5906,6 +5921,8 @@ snapshots:
   ws@8.23.1: {}
 
   xml-name-validator@5.0.0: {}
+
+  xpath@0.1.0: {}
 
   yaml-eslint-parser@2.1.0:
     dependencies:

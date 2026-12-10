@@ -1,4 +1,5 @@
 import { registerHostType } from "./clone.ts";
+import { idl, slotted } from "./idl.ts";
 
 type Matrix = [
   number,
@@ -84,6 +85,8 @@ function invert(m: Matrix): Matrix | null {
   ];
 }
 
+const points = slotted<{ x: number; y: number; z: number; w: number }>();
+
 export class DOMPointReadOnly {
   static fromPoint(init: {
     x?: number;
@@ -94,25 +97,35 @@ export class DOMPointReadOnly {
     return new this(init.x, init.y, init.z, init.w);
   }
 
-  readonly x: number;
-
-  readonly y: number;
-
-  readonly z: number;
-
-  readonly w: number;
-
   constructor(x = 0, y = 0, z = 0, w = 1) {
-    this.x = Number(x);
-    this.y = Number(y);
-    this.z = Number(z);
-    this.w = Number(w);
+    points.slots.set(this, {
+      x: Number(x),
+      y: Number(y),
+      z: Number(z),
+      w: Number(w),
+    });
+  }
+
+  get x(): number {
+    return points.slot(this).x;
+  }
+
+  get y(): number {
+    return points.slot(this).y;
+  }
+
+  get z(): number {
+    return points.slot(this).z;
+  }
+
+  get w(): number {
+    return points.slot(this).w;
   }
 
   matrixTransform(init: DOMMatrixInit): DOMPoint {
     const m =
-      init instanceof DOMMatrixReadOnly ? init.values() : fromInit(init);
-    const { x, y, z, w } = this;
+      init instanceof DOMMatrixReadOnly ? matrixOf(init).m : fromInit(init);
+    const { x, y, z, w } = points.slot(this);
     return new DOMPoint(
       m[0] * x + m[4] * y + m[8] * z + m[12] * w,
       m[1] * x + m[5] * y + m[9] * z + m[13] * w,
@@ -122,16 +135,47 @@ export class DOMPointReadOnly {
   }
 
   toJSON(): Record<string, number> {
-    return { x: this.x, y: this.y, z: this.z, w: this.w };
+    const { x, y, z, w } = points.slot(this);
+    return { x, y, z, w };
   }
 }
 
 export class DOMPoint extends DOMPointReadOnly {
-  declare x: number;
-  declare y: number;
-  declare z: number;
-  declare w: number;
+  override get x(): number {
+    return points.slot(this).x;
+  }
+
+  override set x(value: unknown) {
+    points.slot(this).x = Number(value);
+  }
+
+  override get y(): number {
+    return points.slot(this).y;
+  }
+
+  override set y(value: unknown) {
+    points.slot(this).y = Number(value);
+  }
+
+  override get z(): number {
+    return points.slot(this).z;
+  }
+
+  override set z(value: unknown) {
+    points.slot(this).z = Number(value);
+  }
+
+  override get w(): number {
+    return points.slot(this).w;
+  }
+
+  override set w(value: unknown) {
+    points.slot(this).w = Number(value);
+  }
 }
+
+idl(DOMPointReadOnly);
+idl(DOMPoint);
 
 export type DOMRectInit = {
   x?: number;
@@ -201,10 +245,6 @@ export class DOMRectReadOnly {
     return Math.min(x, x + width);
   }
 
-  get [Symbol.toStringTag](): string {
-    return "DOMRectReadOnly";
-  }
-
   toJSON(): Record<string, number> {
     return {
       x: this.x,
@@ -255,10 +295,6 @@ export class DOMRect extends DOMRectReadOnly {
   override set height(value: unknown) {
     valuesOf(this)[3] = Number(value);
   }
-
-  override get [Symbol.toStringTag](): string {
-    return "DOMRect";
-  }
 }
 
 export class DOMRectList {
@@ -295,11 +331,11 @@ export class DOMRectList {
   [Symbol.iterator](): IterableIterator<DOMRect> {
     return this.#rects.values();
   }
-
-  get [Symbol.toStringTag](): string {
-    return "DOMRectList";
-  }
 }
+
+idl(DOMRectReadOnly);
+idl(DOMRect);
+idl(DOMRectList);
 
 export function rectList(list: Array<DOMRect>): DOMRectList {
   return new DOMRectList(listToken, list);
@@ -314,10 +350,20 @@ for (const Rect of [DOMRect, DOMRectReadOnly])
       new Rect(x, y, width, height),
   });
 
+const matrices = slotted<{ m: Matrix; flat: boolean }>();
+
+function matrixOf(matrix: DOMMatrixReadOnly): { m: Matrix; flat: boolean } {
+  return matrices.slot(matrix);
+}
+
+export function setMatrix2D(matrix: DOMMatrixReadOnly, is2D: boolean): void {
+  matrixOf(matrix).flat = is2D;
+}
+
 export class DOMMatrixReadOnly {
   static fromMatrix(init: DOMMatrixInit = {}): DOMMatrix {
     const matrix = new DOMMatrix();
-    matrix.m = fromInit(init);
+    matrixOf(matrix).m = fromInit(init);
     return matrix;
   }
 
@@ -329,22 +375,18 @@ export class DOMMatrixReadOnly {
     return new DOMMatrix(array);
   }
 
-  protected m: Matrix;
-
-  protected flat: boolean;
-
   constructor(init?: string | ArrayLike<number>) {
-    this.m = [...IDENTITY];
-    this.flat = true;
+    const slot = { m: [...IDENTITY] as Matrix, flat: true };
+    matrices.slots.set(this, slot);
     if (init == null || typeof init === "string") return;
     if (init.length === 6) {
       const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = [
         ...(Array.prototype.slice.call(init) as Array<number>),
       ];
-      this.m = fromInit({ a, b, c, d, e, f });
+      slot.m = fromInit({ a, b, c, d, e, f });
     } else if (init.length === 16) {
-      this.m = Array.prototype.slice.call(init) as Matrix;
-      this.flat = false;
+      slot.m = Array.prototype.slice.call(init) as Matrix;
+      slot.flat = false;
     } else {
       throw new TypeError(
         "Failed to construct 'DOMMatrix': The sequence must contain 6 elements for a 2D matrix or 16 elements for a 3D matrix.",
@@ -352,113 +394,111 @@ export class DOMMatrixReadOnly {
     }
   }
 
-  values(): Matrix {
-    return this.m;
-  }
-
   get a(): number {
-    return this.m[0];
+    return matrixOf(this).m[0];
   }
 
   get b(): number {
-    return this.m[1];
+    return matrixOf(this).m[1];
   }
 
   get c(): number {
-    return this.m[4];
+    return matrixOf(this).m[4];
   }
 
   get d(): number {
-    return this.m[5];
+    return matrixOf(this).m[5];
   }
 
   get e(): number {
-    return this.m[12];
+    return matrixOf(this).m[12];
   }
 
   get f(): number {
-    return this.m[13];
+    return matrixOf(this).m[13];
   }
 
   get m11(): number {
-    return this.m[0];
+    return matrixOf(this).m[0];
   }
 
   get m12(): number {
-    return this.m[1];
+    return matrixOf(this).m[1];
   }
 
   get m13(): number {
-    return this.m[2];
+    return matrixOf(this).m[2];
   }
 
   get m14(): number {
-    return this.m[3];
+    return matrixOf(this).m[3];
   }
 
   get m21(): number {
-    return this.m[4];
+    return matrixOf(this).m[4];
   }
 
   get m22(): number {
-    return this.m[5];
+    return matrixOf(this).m[5];
   }
 
   get m23(): number {
-    return this.m[6];
+    return matrixOf(this).m[6];
   }
 
   get m24(): number {
-    return this.m[7];
+    return matrixOf(this).m[7];
   }
 
   get m31(): number {
-    return this.m[8];
+    return matrixOf(this).m[8];
   }
 
   get m32(): number {
-    return this.m[9];
+    return matrixOf(this).m[9];
   }
 
   get m33(): number {
-    return this.m[10];
+    return matrixOf(this).m[10];
   }
 
   get m34(): number {
-    return this.m[11];
+    return matrixOf(this).m[11];
   }
 
   get m41(): number {
-    return this.m[12];
+    return matrixOf(this).m[12];
   }
 
   get m42(): number {
-    return this.m[13];
+    return matrixOf(this).m[13];
   }
 
   get m43(): number {
-    return this.m[14];
+    return matrixOf(this).m[14];
   }
 
   get m44(): number {
-    return this.m[15];
+    return matrixOf(this).m[15];
   }
 
   get is2D(): boolean {
-    return this.flat;
+    return matrixOf(this).flat;
   }
 
   get isIdentity(): boolean {
-    return this.m.every((value, index) => value === IDENTITY[index]);
+    return matrixOf(this).m.every((value, index) => value === IDENTITY[index]);
   }
 
   multiply(other: DOMMatrixInit): DOMMatrix {
+    const { m, flat } = matrixOf(this);
     const right =
-      other instanceof DOMMatrixReadOnly ? other.values() : fromInit(other);
+      other instanceof DOMMatrixReadOnly ? matrixOf(other).m : fromInit(other);
     const out = new DOMMatrix();
-    out.m = multiply(this.m, right);
-    out.flat =
-      this.flat && (!(other instanceof DOMMatrixReadOnly) || other.is2D);
+    Object.assign(matrixOf(out), {
+      m: multiply(m, right),
+      flat: flat && (!(other instanceof DOMMatrixReadOnly) || other.is2D),
+    });
     return out;
   }
 
@@ -478,8 +518,9 @@ export class DOMMatrixReadOnly {
   }
 
   inverse(): DOMMatrix {
+    const { m } = matrixOf(this);
     const out = new DOMMatrix();
-    out.m = invert(this.m) ?? (IDENTITY.map(() => NaN) as Matrix);
+    matrixOf(out).m = invert(m) ?? (IDENTITY.map(() => NaN) as Matrix);
     return out;
   }
 
@@ -498,11 +539,11 @@ export class DOMMatrixReadOnly {
   }
 
   toFloat64Array(): Float64Array {
-    return Float64Array.from(this.m);
+    return Float64Array.from(matrixOf(this).m);
   }
 
   toFloat32Array(): Float32Array {
-    return Float32Array.from(this.m);
+    return Float32Array.from(matrixOf(this).m);
   }
 
   toJSON(): Record<string, number | boolean> {
@@ -519,70 +560,72 @@ export class DOMMatrixReadOnly {
   }
 
   toString(): string {
-    return this.flat
-      ? `matrix(${[this.a, this.b, this.c, this.d, this.e, this.f].join(", ")})`
-      : `matrix3d(${this.m.join(", ")})`;
+    const { m, flat } = matrixOf(this);
+    return flat
+      ? `matrix(${[m[0], m[1], m[4], m[5], m[12], m[13]].join(", ")})`
+      : `matrix3d(${m.join(", ")})`;
   }
 }
 
 export class DOMMatrix extends DOMMatrixReadOnly {
   override get a(): number {
-    return this.m[0];
+    return matrixOf(this).m[0];
   }
 
-  override set a(value: number) {
-    this.m[0] = value;
+  override set a(value: unknown) {
+    matrixOf(this).m[0] = Number(value);
   }
 
   override get b(): number {
-    return this.m[1];
+    return matrixOf(this).m[1];
   }
 
-  override set b(value: number) {
-    this.m[1] = value;
+  override set b(value: unknown) {
+    matrixOf(this).m[1] = Number(value);
   }
 
   override get c(): number {
-    return this.m[4];
+    return matrixOf(this).m[4];
   }
 
-  override set c(value: number) {
-    this.m[4] = value;
+  override set c(value: unknown) {
+    matrixOf(this).m[4] = Number(value);
   }
 
   override get d(): number {
-    return this.m[5];
+    return matrixOf(this).m[5];
   }
 
-  override set d(value: number) {
-    this.m[5] = value;
+  override set d(value: unknown) {
+    matrixOf(this).m[5] = Number(value);
   }
 
   override get e(): number {
-    return this.m[12];
+    return matrixOf(this).m[12];
   }
 
-  override set e(value: number) {
-    this.m[12] = value;
+  override set e(value: unknown) {
+    matrixOf(this).m[12] = Number(value);
   }
 
   override get f(): number {
-    return this.m[13];
+    return matrixOf(this).m[13];
   }
 
-  override set f(value: number) {
-    this.m[13] = value;
+  override set f(value: unknown) {
+    matrixOf(this).m[13] = Number(value);
   }
 
   multiplySelf(other: DOMMatrixInit): this {
-    this.m = this.multiply(other).values();
+    matrixOf(this).m = matrixOf(this.multiply(other)).m;
     return this;
   }
 
   preMultiplySelf(other: DOMMatrixInit): this {
+    const slot = matrixOf(this);
     const left =
-      other instanceof DOMMatrixReadOnly ? other.values() : fromInit(other);
-    this.m = multiply(left, this.m);
+      other instanceof DOMMatrixReadOnly ? matrixOf(other).m : fromInit(other);
+    slot.m = multiply(left, slot.m);
     return this;
   }
 
@@ -595,15 +638,18 @@ export class DOMMatrix extends DOMMatrixReadOnly {
   }
 
   rotateSelf(degrees = 0): this {
-    this.m = this.rotate(degrees).values();
+    matrixOf(this).m = matrixOf(this.rotate(degrees)).m;
     return this;
   }
 
   invertSelf(): this {
-    this.m = this.inverse().values();
+    matrixOf(this).m = matrixOf(this.inverse()).m;
     return this;
   }
 }
+
+idl(DOMMatrixReadOnly);
+idl(DOMMatrix);
 
 export function matrixInit(value: unknown): Array<number> {
   if (value instanceof DOMMatrixReadOnly)

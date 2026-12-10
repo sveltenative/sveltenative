@@ -56,7 +56,7 @@ Shadow DOM and custom elements work as they do in Chromium, so Lit components, W
 
 `attachShadow()` creates open and closed shadow roots, with named and manual slots, `slotchange`, `delegatesFocus`, and events that retarget and follow `composedPath()`. Styles inside a shadow root stay there. `:host`, `::slotted()`, and `::part()` reach across the boundary as in a browser. A shadow root or the document can adopt a constructed `CSSStyleSheet` through `adoptedStyleSheets`. `setHTMLUnsafe()` attaches declarative shadow roots from `<template shadowrootmode>`.
 
-`customElements.define()` registers autonomous elements and customized built-ins (`is=`), upgrades the elements already in the tree, and runs `connectedCallback`, `disconnectedCallback`, and `attributeChangedCallback`. `attachInternals()` gives an element form association (its value goes into `FormData`, and it takes part in validation and reset), default ARIA values, and custom states that `:state()` matches. `adoptedCallback` and `formStateRestoreCallback` never run, because the app has one document and nothing restores form state.
+`customElements.define()` registers autonomous elements and customized built-ins (`is=`), upgrades the elements already in the tree, and runs `connectedCallback`, `disconnectedCallback`, `adoptedCallback`, and `attributeChangedCallback`. `attachInternals()` gives an element form association (its value goes into `FormData`, and it takes part in validation and reset), default ARIA values, and custom states that `:state()` matches. `formStateRestoreCallback` never runs, because nothing restores form state.
 
 `document.styleSheets`, `<style>.sheet`, and `new CSSStyleSheet()` follow the CSSOM, and changing a rule restyles the page.
 

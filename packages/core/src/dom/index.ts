@@ -16,7 +16,10 @@ import {
   shouldInsertKey,
 } from "#renderer";
 import { settleAfterHostEvents } from "#web/channel";
-import { IntersectionObserver } from "#web/intersection";
+import {
+  IntersectionObserver,
+  IntersectionObserverEntry,
+} from "#web/intersection";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
@@ -104,4 +107,4 @@ hermes?.enablePromiseRejectionTracker?.({
   },
   onHandled: () => {},
 });
-Object.assign(globalThis, { IntersectionObserver });
+Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { internals, own } from "#headless-internals";
+import { internals, nodeIdOf } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import TableEdit from "./fixtures/TableEdit.svelte";
 import TableEdited from "./fixtures/TableEdited.svelte";
@@ -32,12 +32,12 @@ it("hit tests the table through border spacing and cells", async () => {
   const cell = app.find((element) => element.localName === "td");
   const { x, y, width, height } = app.rect(cell);
   expect(internals(app).core.hitTest(x + width / 2, y + height / 2)).toBe(
-    own(cell).nodeId,
+    nodeIdOf(cell),
   );
   const row = app.find((element) => element.localName === "tr");
   const area = app.rect(row);
   expect(
     internals(app).core.hitTest(area.x + area.width - 1, area.y + 1),
-  ).not.toBe(own(row).nodeId);
+  ).not.toBe(nodeIdOf(row));
   await app.destroy();
 });

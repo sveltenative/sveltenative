@@ -9,6 +9,7 @@ import {
 } from "./events.ts";
 import { Request, synchronousFetch } from "./fetch.ts";
 import { Blob } from "./form-data.ts";
+import { idl, slotted } from "./idl.ts";
 
 const UNSENT = 0;
 const OPENED = 1;
@@ -73,59 +74,77 @@ function join(chunks: Array<Uint8Array>, length: number): Uint8Array {
 }
 
 type ProgressHandler = ((event: ProgressEvent) => void) | null;
+const UPLOAD = Symbol("XMLHttpRequestUpload");
 
 export class XMLHttpRequestEventTarget extends EventTarget {
-  onloadstart: ProgressHandler = null;
-  onprogress: ProgressHandler = null;
-  onabort: ProgressHandler = null;
-  onerror: ProgressHandler = null;
-  onload: ProgressHandler = null;
-  ontimeout: ProgressHandler = null;
-  onloadend: ProgressHandler = null;
-}
+  declare onloadstart: ProgressHandler;
+  declare onprogress: ProgressHandler;
+  declare onabort: ProgressHandler;
+  declare onerror: ProgressHandler;
+  declare onload: ProgressHandler;
+  declare ontimeout: ProgressHandler;
+  declare onloadend: ProgressHandler;
 
-withEventHandlers(XMLHttpRequestEventTarget);
-
-export class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {
-  get [Symbol.toStringTag](): string {
-    return "XMLHttpRequestUpload";
+  constructor() {
+    super();
+    if (this.constructor === XMLHttpRequestEventTarget)
+      throw new TypeError(
+        "Failed to construct 'XMLHttpRequestEventTarget': Illegal constructor",
+      );
   }
 }
 
-export class XMLHttpRequest extends XMLHttpRequestEventTarget {
-  static readonly UNSENT = UNSENT;
-  static readonly OPENED = OPENED;
-  static readonly HEADERS_RECEIVED = HEADERS_RECEIVED;
-  static readonly LOADING = LOADING;
-  static readonly DONE = DONE;
-  private method = "GET";
-  private target = "";
-  private headers: Array<[string, string]> = [];
-  private isSent = false;
-  private isSync = false;
-  private type: ResponseType = "";
-  private mime: string | null = null;
-  private controller: AbortController | null = null;
-  private response_: Response | null = null;
-  private chunks: Array<Uint8Array> = [];
-  private received = 0;
-  private bytes: Uint8Array | null = null;
-  private parsed: unknown = undefined;
-  private isTimedOut = false;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private generation = 0;
-  private wait = 0;
-  readonly UNSENT = UNSENT;
-  readonly OPENED = OPENED;
-  readonly HEADERS_RECEIVED = HEADERS_RECEIVED;
-  readonly LOADING = LOADING;
-  readonly DONE = DONE;
-  readonly upload = new XMLHttpRequestUpload();
+withEventHandlers(XMLHttpRequestEventTarget, [
+  "loadstart",
+  "progress",
+  "abort",
+  "error",
+  "load",
+  "timeout",
+  "loadend",
+]);
+idl(XMLHttpRequestEventTarget);
+
+export class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {
+  constructor(token?: symbol) {
+    super();
+    if (token !== UPLOAD)
+      throw new TypeError(
+        "Failed to construct 'XMLHttpRequestUpload': Illegal constructor",
+      );
+  }
+}
+
+idl(XMLHttpRequestUpload);
+
+class Transfer {
+  method = "GET";
+  target = "";
+  headers: Array<[string, string]> = [];
+  isSent = false;
+  isSync = false;
+  type: ResponseType = "";
+  mime: string | null = null;
+  controller: AbortController | null = null;
+  response_: Response | null = null;
+  chunks: Array<Uint8Array> = [];
+  received = 0;
+  bytes: Uint8Array | null = null;
+  parsed: unknown = undefined;
+  isTimedOut = false;
+  timer: ReturnType<typeof setTimeout> | null = null;
+  generation = 0;
+  wait = 0;
+  readonly owner: XMLHttpRequest;
+  readonly upload = new XMLHttpRequestUpload(UPLOAD);
   readyState = UNSENT;
   withCredentials = false;
-  onreadystatechange: ((event: Event) => void) | null = null;
 
-  private reset(): void {
+  constructor(owner: XMLHttpRequest) {
+    this.owner = owner;
+  }
+
+  reset(): void {
     this.chunks = [];
     this.received = 0;
     this.bytes = null;
@@ -133,7 +152,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.isTimedOut = false;
   }
 
-  private terminate(): void {
+  terminate(): void {
     this.generation++;
     if (this.timer != null) clearTimeout(this.timer);
     this.timer = null;
@@ -141,25 +160,25 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.controller = null;
   }
 
-  private body(): Uint8Array {
+  body(): Uint8Array {
     this.bytes ??= join(this.chunks, this.received);
     return this.bytes;
   }
 
-  private contentType(): string {
+  contentType(): string {
     return this.mime ?? this.response_?.headers.get("content-type") ?? "";
   }
 
-  private fire(type: string): void {
-    this.dispatchEvent(new Event(type));
+  fire(type: string): void {
+    this.owner.dispatchEvent(new Event(type));
   }
 
-  private progress(
+  progress(
     type: string,
     loaded: number,
     total: number,
     isComputable: boolean,
-    target: EventTarget = this,
+    target: EventTarget = this.owner,
   ): void {
     target.dispatchEvent(
       new ProgressEvent(type, {
@@ -170,7 +189,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     );
   }
 
-  private finish(type: "load" | "error" | "abort" | "timeout"): void {
+  finish(type: "load" | "error" | "abort" | "timeout"): void {
     if (type !== "load") {
       this.progress(type, 0, 0, false);
       this.progress("loadend", 0, 0, false);
@@ -183,16 +202,16 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.progress("loadend", this.received, total, total > 0);
   }
 
-  private total(): number {
+  total(): number {
     const length = Number(this.response_?.headers.get("content-length") ?? "");
     return Number.isFinite(length) ? length : 0;
   }
 
-  private isDocument(): boolean {
+  isDocument(): boolean {
     return synchronousFetch()?.isWorker !== true;
   }
 
-  private sendSync(request: Request): void {
+  sendSync(request: Request): void {
     const transport = synchronousFetch();
     if (transport == null) return;
     const isDocument = !transport.isWorker;
@@ -226,14 +245,14 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.finish("load");
   }
 
-  private uploaded(size: number): void {
+  uploaded(size: number): void {
     this.progress("loadstart", 0, size, true, this.upload);
     this.progress("progress", size, size, true, this.upload);
     this.progress("load", size, size, true, this.upload);
     this.progress("loadend", size, size, true, this.upload);
   }
 
-  private async run(
+  async run(
     fetch: Fetch,
     request: Request,
     generation: number,
@@ -256,7 +275,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     }
   }
 
-  private chunk(value: Uint8Array): void {
+  chunk(value: Uint8Array): void {
     this.chunks.push(value);
     this.received += value.byteLength;
     this.bytes = null;
@@ -266,7 +285,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.progress("progress", this.received, total, total > 0);
   }
 
-  private async read(response: Response, generation: number): Promise<void> {
+  async read(response: Response, generation: number): Promise<void> {
     const reader = response.body?.getReader();
     for (;;) {
       if (reader == null) break;
@@ -284,7 +303,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.finish("load");
   }
 
-  private fail(type: "error" | "timeout"): void {
+  fail(type: "error" | "timeout"): void {
     if (this.timer != null) clearTimeout(this.timer);
     this.timer = null;
     this.response_ = null;
@@ -338,10 +357,6 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     return this.response_?.url ?? "";
   }
 
-  get responseXML(): null {
-    return null;
-  }
-
   get responseText(): string {
     if (this.type !== "" && this.type !== "text")
       throw new DOMException(
@@ -388,10 +403,6 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     username: string | null = null,
     password: string | null = null,
   ): void {
-    if (arguments.length < 2)
-      throw new TypeError(
-        `Failed to execute 'open' on 'XMLHttpRequest': 2 arguments required, but only ${arguments.length} present.`,
-      );
     const name = String(method);
     if (!TOKEN.test(name))
       throw failure(
@@ -543,8 +554,134 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.readyState = UNSENT;
     this.response_ = null;
   }
+}
 
-  get [Symbol.toStringTag](): string {
-    return "XMLHttpRequest";
+const transfers = slotted<Transfer>();
+
+export class XMLHttpRequest extends XMLHttpRequestEventTarget {
+  declare static readonly UNSENT: number;
+  declare static readonly OPENED: number;
+  declare static readonly HEADERS_RECEIVED: number;
+  declare static readonly LOADING: number;
+  declare static readonly DONE: number;
+  declare readonly UNSENT: number;
+  declare readonly OPENED: number;
+  declare readonly HEADERS_RECEIVED: number;
+  declare readonly LOADING: number;
+  declare readonly DONE: number;
+  declare onreadystatechange: ((event: Event) => void) | null;
+
+  constructor() {
+    super();
+    transfers.slots.set(this, new Transfer(this));
+  }
+
+  get readyState(): number {
+    return transfers.slot(this).readyState;
+  }
+
+  get timeout(): number {
+    return transfers.slot(this).timeout;
+  }
+
+  set timeout(value: unknown) {
+    transfers.slot(this).timeout = value;
+  }
+
+  get withCredentials(): boolean {
+    return transfers.slot(this).withCredentials;
+  }
+
+  set withCredentials(value: unknown) {
+    const transfer = transfers.slot(this);
+    if (
+      (transfer.readyState !== UNSENT && transfer.readyState !== OPENED) ||
+      transfer.isSent
+    )
+      throw new DOMException(
+        "Failed to set the 'withCredentials' property on 'XMLHttpRequest': The value may only be set if the object's state is UNSENT or OPENED.",
+        "InvalidStateError",
+      );
+    transfer.withCredentials = Boolean(value);
+  }
+
+  get upload(): XMLHttpRequestUpload {
+    return transfers.slot(this).upload;
+  }
+
+  get responseURL(): string {
+    return transfers.slot(this).responseURL;
+  }
+
+  get status(): number {
+    return transfers.slot(this).status;
+  }
+
+  get statusText(): string {
+    return transfers.slot(this).statusText;
+  }
+
+  get responseType(): ResponseType {
+    return transfers.slot(this).responseType;
+  }
+
+  set responseType(value: string) {
+    transfers.slot(this).responseType = value;
+  }
+
+  get response(): unknown {
+    return transfers.slot(this).response;
+  }
+
+  get responseText(): string {
+    return transfers.slot(this).responseText;
+  }
+
+  get responseXML(): null {
+    transfers.slot(this);
+    return null;
+  }
+
+  open(
+    method: unknown,
+    url: unknown,
+    ...rest: [
+      isAsync?: boolean,
+      username?: string | null,
+      password?: string | null,
+    ]
+  ): void {
+    if (arguments.length < 2)
+      throw new TypeError(
+        `Failed to execute 'open' on 'XMLHttpRequest': 2 arguments required, but only ${arguments.length} present.`,
+      );
+    transfers.slot(this).open(method, url, ...rest);
+  }
+
+  setRequestHeader(name: unknown, value: unknown): void {
+    transfers.slot(this).setRequestHeader(name, value);
+  }
+
+  send(body: unknown = null): void {
+    transfers.slot(this).send(body);
+  }
+
+  abort(): void {
+    transfers.slot(this).abort();
+  }
+
+  getResponseHeader(name: unknown): string | null {
+    return transfers.slot(this).getResponseHeader(name);
+  }
+
+  getAllResponseHeaders(): string {
+    return transfers.slot(this).getAllResponseHeaders();
+  }
+
+  overrideMimeType(mime: unknown): void {
+    transfers.slot(this).overrideMimeType(mime);
   }
 }
+
+withEventHandlers(XMLHttpRequest, ["readystatechange"]);
+idl(XMLHttpRequest, { UNSENT, OPENED, HEADERS_RECEIVED, LOADING, DONE });

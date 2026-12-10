@@ -3,149 +3,24 @@ import {
   document,
   html,
   nodesOf,
-  optionsOf,
-  setOptionAt,
+  slots,
+  SNDocument,
   SNElement,
 } from "#renderer";
+import {
+  elementCollection,
+  HTMLCollection,
+  HTMLFormControlsCollection,
+  HTMLOptionsCollection,
+  NodeList,
+  RadioNodeList,
+} from "./lists.ts";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const TOKEN = Symbol("HTMLCollection");
-const sources = new WeakMap<object, () => Array<SNElement>>();
-const setters = new WeakMap<object, (index: number, value: unknown) => void>();
+const TOKEN = Symbol("HTMLAllCollection");
 
 function isIndex(key: string | symbol): key is string {
   return typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key);
-}
-
-function listOf(collection: object): Array<SNElement> {
-  return sources.get(collection)?.() ?? [];
-}
-
-function namedIn(list: Array<SNElement>, name: string): SNElement | null {
-  if (name === "") return null;
-  for (const element of list) {
-    if (
-      element.getAttribute("id") === name ||
-      (element.namespaceURI === HTML_NAMESPACE &&
-        element.getAttribute("name") === name)
-    )
-      return element;
-  }
-  return null;
-}
-
-function supportedNames(list: Array<SNElement>): Array<string> {
-  const names = new Set<string>();
-  for (const element of list) {
-    const id = element.getAttribute("id") ?? "";
-    if (id !== "") names.add(id);
-    const name =
-      element.namespaceURI === HTML_NAMESPACE
-        ? (element.getAttribute("name") ?? "")
-        : "";
-    if (name !== "") names.add(name);
-  }
-  return [...names];
-}
-
-function required(method: string, count: number): void {
-  if (count === 0)
-    throw new TypeError(
-      `Failed to execute '${method}' on 'HTMLCollection': 1 argument required, but only 0 present.`,
-    );
-}
-
-export class HTMLCollection {
-  constructor(token?: symbol, source?: () => Array<SNElement>) {
-    if (token !== TOKEN || source == null)
-      throw new TypeError(
-        "Failed to construct 'HTMLCollection': Illegal constructor",
-      );
-    const proxy: HTMLCollection = new Proxy(this, {
-      get(target, key) {
-        if (isIndex(key)) return listOf(proxy)[Number(key)];
-        if (typeof key === "symbol" || Reflect.has(target, key))
-          return Reflect.get(target, key, proxy) as unknown;
-        return namedIn(listOf(proxy), key) ?? undefined;
-      },
-      has(target, key) {
-        if (isIndex(key)) return Number(key) < listOf(proxy).length;
-        if (Reflect.has(target, key)) return true;
-        return typeof key === "string" && namedIn(listOf(proxy), key) != null;
-      },
-      set(target, key, value) {
-        if (isIndex(key)) {
-          const setter = setters.get(proxy);
-          if (setter == null)
-            throw new TypeError(
-              `Failed to set an indexed property [${key}] on 'HTMLCollection': Indexed property setter is not supported.`,
-            );
-          setter(Number(key), value);
-          return true;
-        }
-        return Reflect.set(target, key, value, proxy);
-      },
-      ownKeys(target) {
-        const list = listOf(proxy);
-        return [
-          ...list.map((_, index) => String(index)),
-          ...supportedNames(list).filter((name) => !Reflect.has(target, name)),
-          ...Reflect.ownKeys(target),
-        ];
-      },
-      getOwnPropertyDescriptor(target, key) {
-        const own = Reflect.getOwnPropertyDescriptor(target, key);
-        if (own != null) return own;
-        const list = listOf(proxy);
-        if (isIndex(key)) {
-          const element = list[Number(key)];
-          return element == null
-            ? undefined
-            : {
-                value: element,
-                writable: false,
-                enumerable: true,
-                configurable: true,
-              };
-        }
-        if (typeof key !== "string" || Reflect.has(target, key)) return;
-        const element = namedIn(list, key);
-        return element == null
-          ? undefined
-          : {
-              value: element,
-              writable: false,
-              enumerable: false,
-              configurable: true,
-            };
-      },
-    });
-    sources.set(proxy, source);
-    return proxy;
-  }
-
-  get length(): number {
-    return listOf(this).length;
-  }
-
-  item(...args: Array<unknown>): SNElement | null {
-    required("item", args.length);
-    const index = Number(args[0]) >>> 0;
-    return listOf(this)[index] ?? null;
-  }
-
-  namedItem(...args: Array<unknown>): SNElement | null {
-    required("namedItem", args.length);
-    return namedIn(listOf(this), String(args[0]));
-  }
-
-  *[Symbol.iterator](): IterableIterator<SNElement> {
-    yield* listOf(this);
-  }
-
-  get [Symbol.toStringTag](): string {
-    return "HTMLCollection";
-  }
 }
 
 function* tree(root: SNParent): Generator<SNElement> {
@@ -153,62 +28,6 @@ function* tree(root: SNParent): Generator<SNElement> {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* tree(child);
-  }
-}
-
-export function elementCollection(
-  source: () => Array<SNElement>,
-): HTMLCollection {
-  return new HTMLCollection(TOKEN, source);
-}
-
-const selects = new WeakMap<object, SNElement>();
-
-function selectOf(collection: object): SNElement {
-  const select = selects.get(collection);
-  if (select == null) throw new TypeError("Illegal invocation");
-  return select;
-}
-
-export class HTMLOptionsCollection extends HTMLCollection {
-  constructor(token?: symbol, select?: SNElement) {
-    if (token !== TOKEN || select == null)
-      throw new TypeError(
-        "Failed to construct 'HTMLOptionsCollection': Illegal constructor",
-      );
-    super(TOKEN, () => optionsOf(select));
-    selects.set(this, select);
-    setters.set(this, (index, value) => {
-      setOptionAt(select, index, value);
-    });
-  }
-
-  override get length(): number {
-    return selectOf(this).length;
-  }
-
-  override set length(next: number) {
-    selectOf(this).length = next;
-  }
-
-  get selectedIndex(): number {
-    return selectOf(this).selectedIndex;
-  }
-
-  set selectedIndex(next: number) {
-    selectOf(this).selectedIndex = next;
-  }
-
-  add(element: unknown, before: unknown = null): void {
-    selectOf(this).add(element, before);
-  }
-
-  remove(index: number): void {
-    selectOf(this).remove(index);
-  }
-
-  override get [Symbol.toStringTag](): string {
-    return "HTMLOptionsCollection";
   }
 }
 
@@ -229,24 +48,22 @@ export function Option(
 
 Object.defineProperty(Option, Symbol.hasInstance, {
   value: (value: unknown) =>
-    value instanceof SNElement && value.tag === "option",
+    value instanceof SNElement && slots(value).tag === "option",
 });
-
-export function optionsCollection(select: SNElement): HTMLCollection {
-  return new HTMLOptionsCollection(TOKEN, select);
-}
 
 export function liveCollection(
   root: SNParent,
   isMember: (element: SNElement) => boolean,
 ): HTMLCollection {
-  return new HTMLCollection(TOKEN, () =>
+  return elementCollection(() =>
     [...tree(root)].filter((element) => isMember(element)),
   );
 }
 
 function isHTML(element: SNElement, ...tags: Array<string>): boolean {
-  return element.namespaceURI === HTML_NAMESPACE && tags.includes(element.tag);
+  return (
+    element.namespaceURI === HTML_NAMESPACE && tags.includes(slots(element).tag)
+  );
 }
 
 const ALL_NAMED = [
@@ -284,7 +101,7 @@ function allNamed(name: string): SNElement | HTMLCollection | null {
   if (found.length < 2) return found[0] ?? null;
   const cached =
     allNamedCollections.get(name) ??
-    new HTMLCollection(TOKEN, () =>
+    elementCollection(() =>
       everyElement().filter((element) => isAllNamed(element, name)),
     );
   allNamedCollections.set(name, cached);
@@ -417,12 +234,7 @@ function allCollection(): HTMLAllCollection {
   return proxy;
 }
 
-export function installCollections(): {
-  HTMLCollection: typeof HTMLCollection;
-  HTMLAllCollection: typeof HTMLAllCollection;
-  HTMLOptionsCollection: typeof HTMLOptionsCollection;
-  Option: typeof Option;
-} {
+export function installCollections(): Record<string, unknown> {
   const embeds = liveCollection(html, (element) => isHTML(element, "embed"));
   const collections = {
     images: liveCollection(html, (element) => isHTML(element, "img")),
@@ -442,9 +254,18 @@ export function installCollections(): {
     all: allCollection(),
   };
   for (const [name, collection] of Object.entries(collections))
-    Object.defineProperty(document, name, {
+    Object.defineProperty(SNDocument.prototype, name, {
       configurable: true,
+      enumerable: true,
       get: () => collection,
     });
-  return { HTMLCollection, HTMLAllCollection, HTMLOptionsCollection, Option };
+  return {
+    HTMLCollection,
+    HTMLAllCollection,
+    HTMLFormControlsCollection,
+    HTMLOptionsCollection,
+    NodeList,
+    Option,
+    RadioNodeList,
+  };
 }

@@ -538,6 +538,21 @@ impl Core {
             .collect()
     }
 
+    #[napi(js_name = "svgQuery")]
+    pub fn svg_query(
+        &mut self,
+        id: u32,
+        op: u32,
+        text: Option<String>,
+        args: Vec<f64>,
+    ) -> Option<Vec<f64>> {
+        let args: Vec<f32> = args.iter().map(|&value| value as f32).collect();
+        let values = self
+            .inner
+            .svg_query(id, op, text.as_deref().unwrap_or_default(), &args)?;
+        Some(values.into_iter().map(f64::from).collect())
+    }
+
     #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;

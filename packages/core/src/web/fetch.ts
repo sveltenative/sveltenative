@@ -12,6 +12,7 @@ import {
   isBufferSource,
   join,
 } from "./form-data.ts";
+import { idl, slotted } from "./idl.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
 export type BodyInit =
@@ -76,10 +77,37 @@ function executing(method: string, owner: string): string {
   return `Failed to execute '${method}' on '${owner}': `;
 }
 
-export class Headers {
-  private readonly list = new Map<string, Array<string>>();
+const headerLists = slotted<Map<string, Array<string>>>();
 
+function addHeader(
+  list: Map<string, Array<string>>,
+  name: string,
+  value: string,
+  context: string,
+): void {
+  const key = headerName(name, context);
+  const normalized = headerValue(value, context);
+  list.set(key, [...(list.get(key) ?? []), normalized]);
+}
+
+function* headerEntries(
+  list: Map<string, Array<string>>,
+): IterableIterator<[string, string]> {
+  const names = [...list.keys()].toSorted(byCodePoint);
+  for (const name of names) {
+    const values = list.get(name) ?? [];
+    if (name === "set-cookie") {
+      for (const value of values) yield [name, value];
+    } else {
+      yield [name, values.join(", ")];
+    }
+  }
+}
+
+export class Headers {
   constructor(init?: HeadersInit) {
+    const list = new Map<string, Array<string>>();
+    headerLists.slots.set(this, list);
     if (init == null) return;
     const entries =
       init instanceof Headers
@@ -88,57 +116,48 @@ export class Headers {
           ? init
           : Object.entries(init);
     for (const [name, value] of entries)
-      this.add(name, value, "Failed to construct 'Headers': ");
-  }
-
-  private add(name: string, value: string, context: string): void {
-    const key = headerName(name, context);
-    const normalized = headerValue(value, context);
-    this.list.set(key, [...(this.list.get(key) ?? []), normalized]);
+      addHeader(list, name, value, "Failed to construct 'Headers': ");
   }
 
   append(name: string, value: string): void {
-    this.add(name, value, executing("append", "Headers"));
-  }
-
-  set(name: string, value: string): void {
-    const context = executing("set", "Headers");
-    this.list.set(headerName(name, context), [headerValue(value, context)]);
-  }
-
-  get(name: string): string | null {
-    const key = headerName(name, executing("get", "Headers"));
-    return this.list.get(key)?.join(", ") ?? null;
-  }
-
-  getSetCookie(): Array<string> {
-    return [...(this.list.get("set-cookie") ?? [])];
-  }
-
-  has(name: string): boolean {
-    return this.list.has(headerName(name, executing("has", "Headers")));
+    addHeader(
+      headerLists.slot(this),
+      name,
+      value,
+      executing("append", "Headers"),
+    );
   }
 
   delete(name: string): void {
-    this.list.delete(headerName(name, executing("delete", "Headers")));
+    headerLists
+      .slot(this)
+      .delete(headerName(name, executing("delete", "Headers")));
   }
 
-  forEach(
-    callback: (value: string, name: string, headers: Headers) => void,
-  ): void {
-    for (const [name, value] of this.entries()) callback(value, name, this);
+  get(name: string): string | null {
+    const list = headerLists.slot(this);
+    const key = headerName(name, executing("get", "Headers"));
+    return list.get(key)?.join(", ") ?? null;
   }
 
-  *entries(): IterableIterator<[string, string]> {
-    const names = [...this.list.keys()].toSorted(byCodePoint);
-    for (const name of names) {
-      const values = this.list.get(name) ?? [];
-      if (name === "set-cookie") {
-        for (const value of values) yield [name, value];
-      } else {
-        yield [name, values.join(", ")];
-      }
-    }
+  getSetCookie(): Array<string> {
+    return [...(headerLists.slot(this).get("set-cookie") ?? [])];
+  }
+
+  has(name: string): boolean {
+    return headerLists
+      .slot(this)
+      .has(headerName(name, executing("has", "Headers")));
+  }
+
+  set(name: string, value: string): void {
+    const list = headerLists.slot(this);
+    const context = executing("set", "Headers");
+    list.set(headerName(name, context), [headerValue(value, context)]);
+  }
+
+  entries(): IterableIterator<[string, string]> {
+    return headerEntries(headerLists.slot(this));
   }
 
   *keys(): IterableIterator<string> {
@@ -149,10 +168,18 @@ export class Headers {
     for (const [, value] of this.entries()) yield value;
   }
 
+  forEach(
+    callback: (value: string, name: string, headers: Headers) => void,
+  ): void {
+    for (const [name, value] of this.entries()) callback(value, name, this);
+  }
+
   [Symbol.iterator](): IterableIterator<[string, string]> {
     return this.entries();
   }
 }
+
+idl(Headers);
 
 const encoder = new TextEncoder();
 const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
@@ -192,84 +219,57 @@ function isBytes(value: unknown): value is Uint8Array {
   );
 }
 
-class Body {
-  private readonly owner: "Request" | "Response";
-  readonly headers: Headers;
-  protected stream: ReadableStream<Uint8Array> | null;
+type BodySlot = {
+  owner: "Request" | "Response";
+  headers: Headers;
+  stream: ReadableStream<Uint8Array> | null;
+};
 
-  constructor(
-    stream: ReadableStream<Uint8Array> | null,
-    headers: Headers,
-    owner: "Request" | "Response",
-  ) {
-    this.stream = stream;
-    this.headers = headers;
-    this.owner = owner;
-  }
+function isBodyUsed({ stream }: BodySlot): boolean {
+  return stream != null && Reflect.get(stream, "_disturbed") === true;
+}
 
-  private async consume(method: string): Promise<Uint8Array<ArrayBuffer>> {
-    if (this.unusable())
-      throw new TypeError(
-        `${executing(method, this.owner)}body stream ${this.bodyUsed ? "already read" : "is locked"}`,
-      );
-    if (this.stream == null) return new Uint8Array(0);
-    const reader = this.stream.getReader();
-    const chunks: Array<Uint8Array> = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return join(chunks);
-      if (!isBytes(value)) throw new TypeError("Failed to fetch");
-      chunks.push(value);
-    }
-  }
+function isUnusable(slot: BodySlot): boolean {
+  return isBodyUsed(slot) || slot.stream?.locked === true;
+}
 
-  get body(): ReadableStream<Uint8Array> | null {
-    return this.stream;
-  }
-
-  get bodyUsed(): boolean {
-    return (
-      this.stream != null && Reflect.get(this.stream, "_disturbed") === true
+function tee(slot: BodySlot): ReadableStream<Uint8Array> | null {
+  if (isUnusable(slot))
+    throw new TypeError(
+      `${executing("clone", slot.owner)}${slot.owner} body is already used`,
     );
-  }
+  if (slot.stream == null) return null;
+  const [own, copy] = slot.stream.tee();
+  slot.stream = own;
+  return copy;
+}
 
-  protected unusable(): boolean {
-    return this.bodyUsed || this.stream?.locked === true;
+async function consume(
+  slot: BodySlot,
+  method: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (isUnusable(slot))
+    throw new TypeError(
+      `${executing(method, slot.owner)}body stream ${isBodyUsed(slot) ? "already read" : "is locked"}`,
+    );
+  if (slot.stream == null) return new Uint8Array(0);
+  const reader = slot.stream.getReader();
+  const chunks: Array<Uint8Array> = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return join(chunks);
+    if (!isBytes(value)) throw new TypeError("Failed to fetch");
+    chunks.push(value);
   }
+}
 
-  protected tee(): ReadableStream<Uint8Array> | null {
-    if (this.unusable())
-      throw new TypeError(
-        `${executing("clone", this.owner)}${this.owner} body is already used`,
-      );
-    if (this.stream == null) return null;
-    const [own, copy] = this.stream.tee();
-    this.stream = own;
-    return copy;
-  }
+async function consumeBlob(slot: BodySlot): Promise<Blob> {
+  const bytes = await consume(slot, "blob");
+  return new Blob([bytes], { type: slot.headers.get("content-type") ?? "" });
+}
 
-  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return this.consume("bytes");
-  }
-
-  async arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = await this.consume("arrayBuffer");
-    return bytes.buffer;
-  }
-
-  async blob(): Promise<Blob> {
-    const bytes = await this.consume("blob");
-    return new Blob([bytes], { type: this.headers.get("content-type") ?? "" });
-  }
-
-  async text(): Promise<string> {
-    return new TextDecoder().decode(await this.consume("text"));
-  }
-
-  async json(): Promise<unknown> {
-    const text = new TextDecoder().decode(await this.consume("json"));
-    return JSON.parse(text) as unknown;
-  }
+async function consumeText(slot: BodySlot, method: string): Promise<string> {
+  return new TextDecoder().decode(await consume(slot, method));
 }
 
 type RequestInit = {
@@ -316,11 +316,6 @@ function captureBlob(request: Request, from: Request | null): void {
       ? (blobs.get(from) ?? null)
       : resolveBlobURL(request.url),
   );
-}
-
-function withStatus(response: Response, status: number): Response {
-  Object.defineProperty(response, "status", { value: status });
-  return response;
 }
 
 const SAFELISTED_METHODS = new Set(["GET", "HEAD", "POST"]);
@@ -394,17 +389,21 @@ function checkMode(request: Request, init: RequestInit): void {
   keepNoCorsHeaders(request.headers);
 }
 
-export class Request extends Body {
-  readonly url: string;
-  readonly method: string;
-  readonly signal: AbortSignal | null;
-  readonly credentials: string;
-  readonly mode: string;
-  readonly cache: string;
-  readonly redirect: string;
+type RequestSlot = BodySlot & {
+  url: string;
+  method: string;
+  signal: AbortSignal | null;
+  credentials: string;
+  mode: string;
+  cache: string;
+  redirect: string;
+};
 
+const requests = slotted<RequestSlot>();
+
+export class Request {
   constructor(input: string | URL | Request, init: RequestInit = {}) {
-    const from = input instanceof Request ? input : null;
+    const from = input instanceof Request ? requests.slot(input) : null;
     let stream: ReadableStream<Uint8Array> | null = null;
     let payload: Uint8Array<ArrayBuffer> | null = null;
     let type: string | null = null;
@@ -418,47 +417,117 @@ export class Request extends Body {
       ({ bytes: payload, type } = bytesOf(init.body));
       stream = streamOf(payload);
     } else if (from?.stream != null) {
-      if (from.unusable())
+      if (isUnusable(from))
         throw new TypeError(
           `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
         );
       stream = from.stream.pipeThrough(new TransformStream());
-      payload = payloads.get(from) ?? null;
+      payload = payloads.get(input as Request) ?? null;
     }
-    super(stream, new Headers(init.headers ?? from?.headers), "Request");
-    if (payload != null) payloads.set(this, payload);
-    this.url = from?.url ?? requestURL(String(input));
+    const headers = new Headers(init.headers ?? from?.headers);
     const method = init.method ?? from?.method ?? "GET";
-    this.method = NORMALIZED.has(method.toUpperCase())
-      ? method.toUpperCase()
-      : method;
-    if (type != null && !this.headers.has("content-type"))
-      this.headers.set("content-type", type);
-    this.signal = init.signal ?? from?.signal ?? null;
-    this.credentials = init.credentials ?? from?.credentials ?? "same-origin";
-    this.mode = init.mode ?? from?.mode ?? "cors";
+    const slot: RequestSlot = {
+      owner: "Request",
+      headers,
+      stream,
+      url: from?.url ?? requestURL(String(input)),
+      method: NORMALIZED.has(method.toUpperCase())
+        ? method.toUpperCase()
+        : method,
+      signal: init.signal ?? from?.signal ?? null,
+      credentials: init.credentials ?? from?.credentials ?? "same-origin",
+      mode: init.mode ?? from?.mode ?? "cors",
+      cache: init.cache ?? from?.cache ?? "default",
+      redirect: init.redirect ?? from?.redirect ?? "follow",
+    };
+    requests.slots.set(this, slot);
+    if (payload != null) payloads.set(this, payload);
+    if (type != null && !headers.has("content-type"))
+      headers.set("content-type", type);
     checkMode(this, init);
-    this.cache = init.cache ?? from?.cache ?? "default";
-    this.redirect = init.redirect ?? from?.redirect ?? "follow";
-    captureBlob(this, from);
-    if (stream != null && (this.method === "GET" || this.method === "HEAD"))
+    captureBlob(this, input instanceof Request ? input : null);
+    if (stream != null && (slot.method === "GET" || slot.method === "HEAD"))
       throw new TypeError(
         `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
       );
   }
 
+  get method(): string {
+    return requests.slot(this).method;
+  }
+
+  get url(): string {
+    return requests.slot(this).url;
+  }
+
+  get headers(): Headers {
+    return requests.slot(this).headers;
+  }
+
+  get mode(): string {
+    return requests.slot(this).mode;
+  }
+
+  get credentials(): string {
+    return requests.slot(this).credentials;
+  }
+
+  get cache(): string {
+    return requests.slot(this).cache;
+  }
+
+  get redirect(): string {
+    return requests.slot(this).redirect;
+  }
+
+  get signal(): AbortSignal | null {
+    return requests.slot(this).signal;
+  }
+
+  get body(): ReadableStream<Uint8Array> | null {
+    return requests.slot(this).stream;
+  }
+
+  get bodyUsed(): boolean {
+    return isBodyUsed(requests.slot(this));
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    const bytes = await consume(requests.slot(this), "arrayBuffer");
+    return bytes.buffer;
+  }
+
+  async blob(): Promise<Blob> {
+    return consumeBlob(requests.slot(this));
+  }
+
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return consume(requests.slot(this), "bytes");
+  }
+
+  async json(): Promise<unknown> {
+    return JSON.parse(
+      await consumeText(requests.slot(this), "json"),
+    ) as unknown;
+  }
+
+  async text(): Promise<string> {
+    return consumeText(requests.slot(this), "text");
+  }
+
   clone(): Request {
-    const stream = this.tee();
-    const copy = new Request(this.url, {
-      method: this.method,
-      headers: this.headers,
-      signal: this.signal,
-      credentials: this.credentials,
-      mode: this.mode,
-      cache: this.cache,
-      redirect: this.redirect,
+    const slot = requests.slot(this);
+    const stream = tee(slot);
+    const copy = new Request(slot.url, {
+      method: slot.method,
+      headers: slot.headers,
+      signal: slot.signal,
+      credentials: slot.credentials,
+      mode: slot.mode,
+      cache: slot.cache,
+      redirect: slot.redirect,
     });
-    copy.stream = stream;
+    requests.slot(copy).stream = stream;
     if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
     if (payload != null) payloads.set(copy, payload);
@@ -472,18 +541,34 @@ type ResponseInit = {
   headers?: HeadersInit;
 };
 
-export class Response extends Body {
+type ResponseSlot = BodySlot & {
+  status: number;
+  statusText: string;
+  type: string;
+  url: string;
+  redirected: boolean;
+};
+
+const responses = slotted<ResponseSlot>();
+
+export function setResponse(
+  response: Response,
+  fields: Partial<Pick<ResponseSlot, "status" | "type" | "url" | "redirected">>,
+): Response {
+  Object.assign(responses.slot(response), fields);
+  return response;
+}
+
+export class Response {
+  static error(): Response {
+    return setResponse(new this(null), { status: 0, type: "error" });
+  }
+
   static json(data: unknown, init: ResponseInit = {}): Response {
     const headers = new Headers(init.headers);
     if (!headers.has("content-type"))
       headers.set("content-type", "application/json");
     return new this(JSON.stringify(data), { ...init, headers });
-  }
-
-  static error(): Response {
-    const response = withStatus(new this(null), 0);
-    Object.defineProperty(response, "type", { value: "error" });
-    return response;
   }
 
   static redirect(url: string, status = 302): Response {
@@ -497,13 +582,6 @@ export class Response extends Body {
     });
   }
 
-  readonly status: number;
-  readonly statusText: string;
-  readonly type: string;
-
-  url = "";
-  redirected = false;
-
   constructor(body?: BodyInit, init: ResponseInit = {}) {
     let stream: ReadableStream<Uint8Array> | null = null;
     let type: string | null = null;
@@ -513,40 +591,107 @@ export class Response extends Body {
       type = extracted.type;
       stream = streamOf(extracted.bytes);
     }
-    super(stream, new Headers(init.headers), "Response");
-    this.status = init.status ?? 200;
-    this.statusText = init.statusText ?? "";
-    if (this.status < 200 || this.status > 599)
+    const headers = new Headers(init.headers);
+    const status = init.status ?? 200;
+    if (status < 200 || status > 599)
       throw new RangeError(
-        `${CONSTRUCT_RESPONSE}The status provided (${this.status}) is outside the range [200, 599].`,
+        `${CONSTRUCT_RESPONSE}The status provided (${status}) is outside the range [200, 599].`,
       );
-    if (stream != null && NULL_BODY_STATUS.has(this.status))
+    if (stream != null && NULL_BODY_STATUS.has(status))
       throw new TypeError(
         `${CONSTRUCT_RESPONSE}Response with null body status cannot have body`,
       );
-    if (type != null && !this.headers.has("content-type"))
-      this.headers.set("content-type", type);
-    this.type = "default";
+    if (type != null && !headers.has("content-type"))
+      headers.set("content-type", type);
+    responses.slots.set(this, {
+      owner: "Response",
+      headers,
+      stream,
+      status,
+      statusText: init.statusText ?? "",
+      type: "default",
+      url: "",
+      redirected: false,
+    });
+  }
+
+  get type(): string {
+    return responses.slot(this).type;
+  }
+
+  get url(): string {
+    return responses.slot(this).url;
+  }
+
+  get redirected(): boolean {
+    return responses.slot(this).redirected;
+  }
+
+  get status(): number {
+    return responses.slot(this).status;
   }
 
   get ok(): boolean {
-    return this.status >= 200 && this.status < 300;
+    const { status } = responses.slot(this);
+    return status >= 200 && status < 300;
+  }
+
+  get statusText(): string {
+    return responses.slot(this).statusText;
+  }
+
+  get headers(): Headers {
+    return responses.slot(this).headers;
+  }
+
+  get body(): ReadableStream<Uint8Array> | null {
+    return responses.slot(this).stream;
+  }
+
+  get bodyUsed(): boolean {
+    return isBodyUsed(responses.slot(this));
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    const bytes = await consume(responses.slot(this), "arrayBuffer");
+    return bytes.buffer;
+  }
+
+  async blob(): Promise<Blob> {
+    return consumeBlob(responses.slot(this));
+  }
+
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return consume(responses.slot(this), "bytes");
+  }
+
+  async json(): Promise<unknown> {
+    return JSON.parse(
+      await consumeText(responses.slot(this), "json"),
+    ) as unknown;
+  }
+
+  async text(): Promise<string> {
+    return consumeText(responses.slot(this), "text");
   }
 
   clone(): Response {
-    const copy = withStatus(
-      new Response(this.tee(), {
-        headers: this.headers,
-        statusText: this.statusText,
-      }),
-      this.status,
-    );
-    copy.url = this.url;
-    copy.redirected = this.redirected;
-    Object.defineProperty(copy, "type", { value: this.type });
-    return copy;
+    const slot = responses.slot(this);
+    const copy = new Response(tee(slot), {
+      headers: slot.headers,
+      statusText: slot.statusText,
+    });
+    return setResponse(copy, {
+      status: slot.status,
+      type: slot.type,
+      url: slot.url,
+      redirected: slot.redirected,
+    });
   }
 }
+
+idl(Request);
+idl(Response);
 
 function byteRange(
   header: string | null,
@@ -593,8 +738,10 @@ function blobResponse(
     statusText: "OK",
     headers,
   });
-  Object.defineProperty(response, "type", { value: "basic" });
-  response.url = request.url.split("#", 1)[0] ?? request.url;
+  setResponse(response, {
+    type: "basic",
+    url: request.url.split("#", 1)[0] ?? request.url,
+  });
   return { response, bytes };
 }
 
@@ -1000,21 +1147,19 @@ function filtered(fetched: Fetched): Headers {
 function responseOf(fetched: Fetched): Response {
   const { wire, type, urlList } = fetched;
   const isOpaque = type === "opaque" || type === "opaqueredirect";
-  const response = withStatus(
-    new Response(isOpaque ? null : wire.body, {
-      statusText: isOpaque ? "" : wire.statusText,
-      headers: filtered(fetched),
-    }),
-    isOpaque ? 0 : wire.status,
-  );
-  Object.defineProperty(response, "type", { value: type });
-  if (type !== "opaque") {
-    const url = new URL(urlList.at(-1) ?? "");
-    url.hash = "";
-    response.url = url.href;
-  }
-  response.redirected = !isOpaque && urlList.length > 1;
-  return response;
+  const response = new Response(isOpaque ? null : wire.body, {
+    statusText: isOpaque ? "" : wire.statusText,
+    headers: filtered(fetched),
+  });
+  setResponse(response, {
+    status: isOpaque ? 0 : wire.status,
+    type,
+    redirected: !isOpaque && urlList.length > 1,
+  });
+  if (type === "opaque") return response;
+  const url = new URL(urlList.at(-1) ?? "");
+  url.hash = "";
+  return setResponse(response, { url: url.href });
 }
 
 function outgoing(headers: Headers): Array<[string, string]> {

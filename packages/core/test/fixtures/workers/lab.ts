@@ -193,6 +193,29 @@ function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
       scope.postMessage(synchronous(String(value)));
       break;
     }
+    case "cookies": {
+      const base = String(value);
+      const send = (path: string, isCredentialed: boolean): string => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", `${base}${path}`, false);
+        xhr.withCredentials = isCredentialed;
+        xhr.send();
+        return xhr.responseText;
+      };
+      const sent = [
+        send("/set?name=w", false),
+        send("/echo", true),
+        send("/set?name=w", true),
+        send("/echo", false),
+        send("/echo", true),
+      ];
+      void fetch(`${base}/echo`, { credentials: "include" })
+        .then(async (response) => response.text())
+        .then((text) => {
+          scope.postMessage([...sent, text]);
+        });
+      break;
+    }
     case "scope": {
       scope.postMessage({
         name: scope.name,
