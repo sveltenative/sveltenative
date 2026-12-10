@@ -33,7 +33,7 @@ title: Menus
 </DropdownMenu.Root>
 ```
 
-A tap on the trigger opens the menu next to it, and choosing an item calls its `onSelect` and closes the menu. `bind:open` and `onOpenChange` follow the native menu.
+A tap on the trigger opens the menu beside it, and choosing an item calls its `onSelect` and closes the menu. As in Bits UI, the menu stays open when the item sets `closeOnSelect={false}` or its `onSelect` calls `preventDefault()`. The platform's menu then updates in place, so a checkbox item shows its new state. A multiple `Select` stays open the same way; `bind:open` and `onOpenChange` follow the native menu.
 
 ## What becomes a menu item
 
@@ -45,9 +45,9 @@ A tap on the trigger opens the menu next to it, and choosing an item calls its `
 - `GroupHeading`, which starts a section with a title
 - `Sub`, with its `SubTrigger` and `SubContent`, which becomes a submenu
 
-Since the platform draws the menu, only text reaches it. Icons, images, and your own markup inside the menu don't appear, and neither do elements with `aria-hidden="true"` inside an item. An item with `data-variant="destructive"` (which shadcn-svelte's `variant="destructive"` sets) is drawn in the platform's destructive style.
+Since the platform draws the menu, only text and icons reach it. An `<svg>` at the start of an `Item` or a `SubTrigger` becomes the item's icon, which the platform tints like its own menu icons. Checkbox and radio items show the platform's check mark in place of any indicator in your markup. The menu does not show images, your own markup, or text inside an element with `aria-hidden="true"`. An item with `data-variant="destructive"` (which shadcn-svelte's `variant="destructive"` sets) is drawn in the platform's destructive style.
 
-A keyboard shortcut is an element inside the item with `data-slot` ending in `shortcut` (as in shadcn-svelte's `DropdownMenu.Shortcut`). iOS shows it under the title. Android registers it with the item, but phones don't draw menu shortcuts.
+A keyboard shortcut is an element inside the item with `data-slot` ending in `shortcut` (as in shadcn-svelte's `DropdownMenu.Shortcut`), which iOS shows under the title and Android shows after it. As on the web, it's only a label; pressing the keys doesn't choose the item.
 
 Because the platform places the menu next to the trigger on a device, the props that place the content (`side`, `align`, and Floating UI's options) are ignored.
 
@@ -77,7 +77,7 @@ A `ContextMenu` opens on a long press of its trigger:
 </ContextMenu.Root>
 ```
 
-On iOS, this is `UIContextMenuInteraction`, which lifts the trigger out of the page and shows the menu beside it. On Android, the menu opens at the point the user pressed, with a haptic tap.
+On iOS, this is `UIContextMenuInteraction`, which lifts the trigger out of the page and shows the menu beside it. On Android, the menu opens at the point the user pressed, with a haptic tap. A screen reader offers the menu on the trigger as a "Show Menu" action on iOS and a long-press action on Android, and it lists each item as an action of its own.
 
 ## Select
 
@@ -109,8 +109,3 @@ The trigger keeps the `combobox` role and `aria-expanded` that Bits UI gives it.
 On a device, `Select.ScrollUpButton` and `Select.ScrollDownButton` render nothing, because the platform's menu scrolls itself.
 
 For a list of choices the user filters by typing, use `Combobox`, which [stays in the DOM](bits-ui#combobox).
-
-## Known issues
-
-- native menus drop the icons inside menu items
-- on Android, pressing a shortcut while the menu is open closes the menu without selecting the item

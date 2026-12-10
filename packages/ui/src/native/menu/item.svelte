@@ -14,7 +14,7 @@
     disabled = false,
     child,
     children,
-    closeOnSelect: _closeOnSelect,
+    closeOnSelect = true,
     ...rest
   }: {
     kind?: "item" | "checkbox" | "radio" | "sub-trigger" | undefined;
@@ -56,20 +56,22 @@
         : checked,
   );
 
-  $effect(() =>
-    menu.register(id, (event) => {
-      onSelect?.(event);
-      if (event.defaultPrevented) return;
-      if (kind === "radio" && value != null) radios?.choose(value);
-      if (kind !== "checkbox") return;
+  function select(event: Event): boolean {
+    onSelect?.(event);
+    if (event.defaultPrevented) return true;
+    if (kind === "radio" && value != null) radios?.choose(value);
+    if (kind === "checkbox") {
       if (boxes != null && value != null) boxes.choose(value);
       else {
         checked = indeterminate || !checked;
         indeterminate = false;
         onCheckedChange?.(checked);
       }
-    }),
-  );
+    }
+    return !closeOnSelect;
+  }
+
+  $effect(() => menu.register(id, select, kind !== "sub-trigger"));
 
   const attributes: Record<string, unknown> = $derived({
     ...rest,
@@ -84,6 +86,9 @@
     "data-sveltenative-title": textValue,
     "data-disabled": disabled ? "" : undefined,
     "aria-disabled": disabled ? "true" : undefined,
+    onclick: () => {
+      if (!disabled) menu.select(id);
+    },
     ...(kind !== "item" &&
       kind !== "sub-trigger" && {
         "aria-checked": indeterminate ? "mixed" : isChecked,

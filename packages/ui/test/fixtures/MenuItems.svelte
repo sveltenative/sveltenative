@@ -31,6 +31,7 @@
         >Medium</DropdownMenu.RadioItem
       >
     </DropdownMenu.RadioGroup>
+    <DropdownMenu.Item onSelect={() => (wrap = false)}>Reset</DropdownMenu.Item>
   </DropdownMenu.Content>
 </DropdownMenu.Root>
 

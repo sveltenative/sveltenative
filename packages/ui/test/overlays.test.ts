@@ -1,6 +1,6 @@
 import "./setup.ts";
-import type { HeadlessElement } from "@sveltenative/core/headless";
-import { render } from "@sveltenative/core/headless";
+import type { AXNode, HeadlessElement } from "@sveltenative/core/headless";
+import { render, walk } from "@sveltenative/core/headless";
 import { nativeViews } from "@sveltenative/core/native";
 import { afterEach, expect, it } from "vitest";
 import Overlays from "./fixtures/Overlays.svelte";
@@ -26,6 +26,14 @@ function byClass(target: App, name: string): HeadlessElement {
 
 function state(target: App): Array<string> {
   return target.text(byClass(target, "state")).trim().split(/\s+/);
+}
+
+function findNode(
+  target: App,
+  isMatch: (node: AXNode) => boolean,
+): AXNode | undefined {
+  for (const node of walk(target.a11y())) if (isMatch(node)) return node;
+  return undefined;
 }
 
 function menuHandles(): Array<number> {
@@ -214,6 +222,23 @@ it("opens a context menu from the platform's long press", () => {
   expect(target.text(byClass(target, "log"))).toBe("copy");
 });
 
+it("offers a context menu and its items to the screen reader", () => {
+  const target = open();
+  const area = byClass(target, "area");
+  const node = findNode(target, (entry) =>
+    (entry.customActions ?? []).some((action) => action.name === "Copy"),
+  );
+  expect(node?.actions).toEqual(
+    expect.arrayContaining(["showContextMenu", "customAction"]),
+  );
+  const copy = node?.customActions?.[0]?.id ?? 0;
+  expect(target.act(area, "customAction", String(copy))).toBe(true);
+  target.settle();
+  expect(target.text(byClass(target, "log"))).toBe("copy");
+  expect(target.act(area, "showContextMenu")).toBe(true);
+  expect(target.surfaces()[0]?.items).toMatchObject([{ title: "Copy" }]);
+});
+
 it("keeps each menu's native view while it opens and closes", () => {
   const target = open();
   const before = menuHandles();
@@ -261,4 +286,17 @@ it("opens a tooltip on long press", async () => {
   expect(byClass(target, "tooltip").attributes.has("role")).toBe(false);
   target.dismiss("outside");
   expect(state(target)[5]).toBe("false");
+});
+
+it("opens a tooltip from the screen reader's long press, and leaves a popover trigger without one", () => {
+  const target = open();
+  const actionsOf = (name: string): Array<string> =>
+    findNode(target, (node) => node.role === "button" && node.name === name)
+      ?.actions ?? [];
+  expect(actionsOf("Details")).not.toContain("showContextMenu");
+  expect(
+    target.act(byClass(target, "tooltip-trigger"), "showContextMenu"),
+  ).toBe(true);
+  target.settle();
+  expect(state(target)[5]).toBe("true");
 });

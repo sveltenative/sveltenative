@@ -1,8 +1,18 @@
-import { createContext, getContext, setContext } from "svelte";
+import {
+  createContext,
+  flushSync,
+  getContext,
+  setContext,
+  untrack,
+} from "svelte";
 import type { MenuEntry } from "./entries.ts";
 import { entries, findById, Handlers } from "./entries.ts";
 
 export type MenuKind = "dropdown" | "context" | "select";
+
+export type Selected =
+  | { keep: true; items: Array<MenuEntry> }
+  | { keep: false };
 
 export class Menu {
   private readonly handlers = new Handlers();
@@ -11,6 +21,7 @@ export class Menu {
   private readonly write: (isOpen: boolean) => void;
   trigger = $state<Element | null>(null);
   container = $state<Element | null>(null);
+  actions = $state<Array<string>>([]);
 
   constructor({
     kind,
@@ -38,25 +49,42 @@ export class Menu {
     if (isOpen !== this.read()) this.write(isOpen);
   }
 
-  register(id: string, handler: (event: Event) => void): () => void {
-    return this.handlers.register(id, handler);
+  register(
+    id: string,
+    shouldKeepOpen: (event: Event) => boolean,
+    isAction: boolean,
+  ): () => void {
+    const unregister = this.handlers.register(id, shouldKeepOpen);
+    if (isAction)
+      untrack(() => {
+        this.actions.push(id);
+      });
+    return () => {
+      unregister();
+      if (isAction)
+        untrack(() => {
+          this.actions = this.actions.filter((action) => action !== id);
+        });
+    };
   }
 
   build(): Array<MenuEntry> {
     return this.container == null ? [] : entries(this.container);
   }
 
-  select(id: string): void {
-    const handler = this.handlers.get(id);
-    if (handler == null || this.container == null) return;
-    const element = findById(this.container, id);
-    if (element == null) return;
+  select(id: string): Selected {
+    const shouldKeepOpen = this.handlers.get(id);
+    const element =
+      this.container == null ? null : findById(this.container, id);
+    if (shouldKeepOpen == null || element == null) return { keep: false };
     const event = new CustomEvent("menuitemselect", {
       bubbles: true,
       cancelable: true,
     });
     element.dispatchEvent(event);
-    handler(event);
+    if (!shouldKeepOpen(event)) return { keep: false };
+    flushSync();
+    return { keep: true, items: this.build() };
   }
 }
 
