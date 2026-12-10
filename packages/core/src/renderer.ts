@@ -626,14 +626,14 @@ export abstract class SNNode extends EventTarget {
     return textOf(this);
   }
 
-  set textContent(value: string | null) {
+  set textContent(value: unknown) {
     if (this instanceof SNText || this instanceof SNComment) {
       this.data = value ?? "";
       return;
     }
     replaceAll(
       asParent(this, "textContent"),
-      value == null || value === "" ? [] : [createText(value)],
+      value == null || value === "" ? [] : [createText(String(value))],
     );
   }
 
@@ -643,7 +643,7 @@ export abstract class SNNode extends EventTarget {
       : null;
   }
 
-  set nodeValue(value: string | null) {
+  set nodeValue(value: unknown) {
     if (this instanceof SNText || this instanceof SNComment)
       this.data = value ?? "";
   }
@@ -2456,8 +2456,8 @@ export class SNText extends SNNode {
     return this.value;
   }
 
-  set data(text: string) {
-    const next = text;
+  set data(text: unknown) {
+    const next = String(text);
     queueCharacterData(this, this.value);
     if (next === this.value) return;
     this.value = next;
@@ -2490,9 +2490,9 @@ export class SNComment extends SNNode {
     return this.value;
   }
 
-  set data(text: string) {
+  set data(text: unknown) {
     queueCharacterData(this, this.value);
-    this.value = text;
+    this.value = String(text);
     rangesChanged(this, this.value.length);
   }
 
