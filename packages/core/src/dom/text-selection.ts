@@ -29,7 +29,12 @@ import {
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
-import { Range, selectByUser, selectionHooks } from "./selection.ts";
+import {
+  Range,
+  selectByUser,
+  selectedRange,
+  selectionHooks,
+} from "./selection.ts";
 
 type Point = [TreeNode, number];
 type Handle = "start" | "end";
@@ -337,8 +342,8 @@ function tapText(x: number, y: number): void {
 }
 
 function current(): Range | null {
-  if (selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
+  const range = selectedRange(selection);
+  if (range == null) return null;
   const owner = elementOf(range.startContainer);
   if ((owner != null && isTextControl(owner)) || range.collapsed) return null;
   return range;

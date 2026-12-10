@@ -1017,6 +1017,11 @@ function setSelection(
   selectionHooks.changed();
 }
 
+export function selectedRange(selection: Selection): Range | null {
+  const { focused, range } = selections.slot(selection);
+  return focused() == null ? range : null;
+}
+
 export function selectByUser(
   selection: Selection,
   range: Range | null,
@@ -1026,27 +1031,29 @@ export function selectByUser(
   setSelection(selections.slot(selection), range, isBackward, isDirectional);
 }
 
-function currentRange(slot: SelectionSlot): Range | null {
-  const control = slot.focused();
-  if (control == null) return slot.range;
-  const range = new Range();
+function controlPoint(control: TextControl): Point {
   const parent = control.parentNode as TreeNode | null;
-  if (parent != null) range.setStart(parent, childIndex(parent, control));
-  return range;
+  if (parent != null) return [parent, childIndex(parent, control)];
+  const document = context.document;
+  if (document == null) throw new Error("the document is not ready");
+  return [document, 0];
 }
 
 function anchorPoint(slot: SelectionSlot): Point | null {
-  const range = currentRange(slot);
+  const control = slot.focused();
+  if (control != null) return controlPoint(control);
+  const range = slot.range;
   if (range == null) return null;
-  return slot.isBackward && slot.focused() == null
+  return slot.isBackward
     ? [range.endContainer, range.endOffset]
     : [range.startContainer, range.startOffset];
 }
 
 function focusPoint(slot: SelectionSlot): Point | null {
-  const range = currentRange(slot);
+  const control = slot.focused();
+  if (control != null) return controlPoint(control);
+  const range = slot.range;
   if (range == null) return null;
-  if (slot.focused() != null) return [range.startContainer, range.startOffset];
   return slot.isBackward
     ? [range.startContainer, range.startOffset]
     : [range.endContainer, range.endOffset];
@@ -1208,7 +1215,13 @@ export class Selection {
   }
 
   getRangeAt(index: number): Range {
-    const range = currentRange(selections.slot(this));
+    const slot = selections.slot(this);
+    const control = slot.focused();
+    let range = slot.range;
+    if (control != null) {
+      range = new Range();
+      range.setStart(...controlPoint(control));
+    }
     if (index !== 0 || range == null)
       throw new DOMException(
         `Failed to execute 'getRangeAt' on 'Selection': ${index} is not a valid index.`,
