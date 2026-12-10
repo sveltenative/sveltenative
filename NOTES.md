@@ -4,6 +4,29 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: Windows bindings
+
+- Windows is supported for Android and the web, but iOS still needs a Mac. The Node binding ships as `@sveltenative/core-win32-x64-msvc` and `@sveltenative/core-win32-arm64-msvc`.
+- `.github/workflows/windows.yml` builds both on GitHub's `windows-latest` and `windows-11-arm` runners and uploads each `.node` file as an artifact. It runs only on `workflow_dispatch`. We don't cross-build them from a Mac, because that takes `cargo-xwin`, which downloads Microsoft's SDK under Microsoft's license.
+- The workflow also runs the headless suites, the counter's web build, a dev server smoke test (a headless tap and a web load), and the Android host build. The last run passed on both runners, with 89 test files and 443 tests each.
+- The oracle and the `dom`, `keys`, and `date-locales` suites don't run on Windows, because they compare with the host's Chromium, and Chromium on Windows differs from Chromium on a Mac in ways that aren't core bugs. It draws ButtonFace and the focus ring in other colors and uses other fonts. It also edits text differently: `selectionDirection`, word selection, CRLF line endings in copied text, and the distance that Space scrolls.
+- `pnpm run pack` doesn't build the win32 bindings; it stops unless `crates/node/npm/win32-*/sveltenative.node` holds the workflow's artifact.
+- Windows needed module paths compared with forward slashes in the Vite plugin and the API script, along with `cross-spawn` for the `.cmd` shims of pnpm and other tools. The headless host closes its SQLite databases when it exits, because Windows can't delete a file that's open.
+
+### 2026-12-10: web gaps
+
+- `pnpm web-gaps` finds what Chromium ships and the native side lacks, for CSS, HTML, and Web APIs. It runs at every rung checkpoint and after any upgrade of Playwright (a new Chromium), `@webref/*`, or `@mdn/browser-compat-data`. Its diff report is the list of new work.
+- The candidates come from the W3C's machine-readable specs: `@webref/css` for properties with their value grammars, selectors, at-rules, and descriptors, `@webref/elements` for elements, and `@webref/idl` for interfaces and members. HTML attributes and attribute values come from `@mdn/browser-compat-data`'s `html.*` entries, plus the string literals in Svelte's `elements.d.ts`.
+- Two checks decide whether Chromium ships an item: probing the pinned Chromium at runtime, and the `chrome` entries in `@mdn/browser-compat-data`. When they disagree, the snapshot marks the item `disagree` instead of picking one. We read desktop Chrome's entries, not Chrome for Android's, because the oracle's Chromium is the desktop build.
+- CSS values are probed with real examples generated from the webref grammars, because the core accepts `initial` for any property name.
+- The native side is probed in three places: the core through the Node binding, the DOM facade in an app that the real Vite plugin builds and the headless host runs, and a Web Worker in that host. An item that can't be probed (an attribute that doesn't reflect, a descriptor, or WebAssembly, which the headless host's V8 has and Hermes doesn't) is marked `unprobed`.
+- Each area has a scope file (`tools/oracle/css-scope.json`, `html-scope.json`, and `api-scope.json`) that holds only the decisions a machine can't make: each exclusion with its class (`PRINT` or `PLATFORM`), a reason, and, for a platform limit, what the native app does instead. Anything else Chromium ships that the native side lacks is a gap.
+- The snapshots (`tools/oracle/css-support.json`, `html-support.json`, and `api-support.json`) record each item with its Chromium, MDN, and native answers and its status, along with the Chromium, webref, and MDN versions they came from. They generate the CSS, HTML, and Web API reference pages and `packages/core/src/web-support.json`, the list the compiler warns about. Web APIs get no compiler warnings, because a missing global or member is undefined and feature detection finds it.
+- The Chromium probe is cached under `.oracle/web-gaps`, keyed by the versions and a hash of the probe sources. A test in `pnpm fast` probes the native side again in about 2 s. It fails when the native side gains or loses an item, when the cached Chromium answers differ from the snapshot, or when `web-support.json` is out of date.
+- The tool covers only whether an item is there, while how it behaves stays the oracle's job.
+- On the first run, CSS had 1,190 items supported and 452 gaps, HTML had 767 supported and 45 gaps, and Web APIs had 4,613 supported and 1,156 gaps (486 whole interfaces in the window and 173 in workers).
+- The member checks in `dom.test.ts` moved onto the API snapshot. The test keeps the other direction: no prototype has a member that Chromium's lacks.
+
 ### 2026-12-10: memory budgets in heavy.ts
 
 - `scripts/heavy.ts` admits jobs by memory budget instead of three fixed slots. A job declares its budget in megabytes with `--mem=<MB>` (3000 when it declares none). Each admitted job writes its budget to a file named after its pid in `~/.cache/sveltenative/heavy`, and heavy.ts deletes the file of any holder whose process has died.
@@ -703,7 +726,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
 - `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
-- There is no Windows binding. The other five bindings have passed the headless and oracle suites: darwin-x64 under Rosetta, the gnu bindings on AlmaLinux 8 (glibc 2.28), and the musl bindings on Alpine. The one exception is the ar-EG case of `date-locales.test.ts` on Linux, which launches Linux's own Chromium. That Chromium puts right-to-left marks in the Arabic date placeholders. The rest of the Linux suites drove Chromium on a Mac through Playwright's `run-server`, because Chromium on Linux measures text with other fonts and scrolls a different distance for Space.
+- The win32 bindings don't run the oracle or the `dom`, `keys`, and `date-locales` suites (see the Windows bindings decision). The other six bindings have passed the headless and oracle suites: darwin-x64 under Rosetta, the gnu bindings on AlmaLinux 8 (glibc 2.28), and the musl bindings on Alpine. The one exception is the ar-EG case of `date-locales.test.ts` on Linux, which launches Linux's own Chromium. That Chromium puts right-to-left marks in the Arabic date placeholders. The rest of the Linux suites drove Chromium on a Mac through Playwright's `run-server`, because Chromium on Linux measures text with other fonts and scrolls a different distance for Space.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.

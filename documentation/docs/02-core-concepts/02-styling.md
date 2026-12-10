@@ -112,7 +112,7 @@ text-shadow: 0 1px 2px black is not supported on iOS and Android yet, so the nat
 
 The build carries on. On the web the declaration stays, but the native app drops it, just as a browser drops a property it doesn't know.
 
-The check covers the `<style>` blocks and static `style` attributes of your own components. It skips custom properties and values that use `var()`, since those aren't known until the cascade runs. It doesn't look at `.css` files, Tailwind classes, or components in `node_modules`.
+The check also covers selectors, at-rules, media features, and container features, in the `<style>` blocks and static `style` attributes of your own components and in the CSS that your `.css` files compile to (Tailwind's output included). It skips custom properties and values that use `var()`, since those aren't known until the cascade runs, and properties that Chromium doesn't ship. It doesn't look at anything in `node_modules`.
 
 Selectors and at-rules follow the browser's rules for what the core doesn't understand. A rule whose selector the core can't parse is dropped as a whole. An at-rule the core doesn't apply is skipped along with everything inside it.
 

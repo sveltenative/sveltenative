@@ -6,17 +6,53 @@ The Vite plugin warns when a component uses something that works on the web but 
 
 ### Unsupported CSS
 
-The plugin checks every declaration in a component's `<style>` block, and the static text of its `style` attributes, against the [supported properties](css-properties). Custom properties and declarations that use `var()` don't warn, since their values aren't known until the cascade runs.
+The plugin checks every declaration in a component's `<style>` block, and the static text of its `style` attributes, against the [supported properties](css-properties). It also checks selectors, at-rules, media features, and container features against the [supported selectors](css-selectors) and [at-rules and queries](css-at-rules). The same checks run on the CSS that your `.css` files compile to, Tailwind's output included. Custom properties and declarations that use `var()` don't warn, since they aren't known until the cascade runs. Properties that Chromium doesn't ship don't warn either, because the web build ignores them.
 
 <!-- generated: warning-unsupported-css -->
 
 ```
-{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
+{feature} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
 ```
+
+These selectors warn:
+
+`::-webkit-input-placeholder`, `::checkmark`, `::column`, `::cue`, `::cue()`, `::details-content`, `::first-letter`, `::first-line`, `::grammar-error`, `::highlight()`, `::interest-button`, `::picker-icon`, `::picker()`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::search-text`, `::spelling-error`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:active-view-transition`, `:active-view-transition-type()`, `:autofill`, `:buffering`, `:current`, `:default`, `:first`, `:first-letter`, `:first-line`, `:fullscreen`, `:future`, `:interest-source`, `:interest-target`, `:lang()`, `:left`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:right`, `:seeking`, `:stalled`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:visited`, `:volume-locked`, `:xr-overlay`
+
+These at-rules warn:
+
+`@counter-style`, `@font-feature-values`, `@font-palette-values`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
+
+These media features warn:
+
+`(-webkit-transform-3d)`, `(aspect-ratio)`, `(color-gamut)`, `(color-index)`, `(device-aspect-ratio)`, `(device-height)`, `(device-width)`, `(display-mode)`, `(dynamic-range)`, `(forced-colors)`, `(grid)`, `(horizontal-viewport-segments)`, `(monochrome)`, `(overflow-block)`, `(overflow-inline)`, `(prefers-contrast)`, `(prefers-reduced-transparency)`, `(scan)`, `(scripting)`, `(update)`, `(vertical-viewport-segments)`
+
+These container features warn:
+
+`(scrollable)`, `(scrolled)`, `(snapped)`, `(stuck)`
 
 Declarations inside these at-rules never warn:
 
 `@font-face`, `@property`, `@counter-style`, `@page`
+
+<!-- end generated -->
+
+### Unsupported HTML
+
+In a component's markup, the plugin checks each element against the [supported elements](html-elements), along with its attributes and static attribute values. An attribute with a dynamic value is checked only by name.
+
+<!-- generated: warning-unsupported-html -->
+
+```
+{feature} is not supported on iOS and Android yet, so the native app treats it as unknown, while the web build still supports it.
+```
+
+These elements warn:
+
+`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<geolocation>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<ruby>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<mpath>`, `<set>`, `<usermedia>`
+
+These attributes warn:
+
+`<audio controlslist>`, `<video controlslist>`
 
 <!-- end generated -->
 
