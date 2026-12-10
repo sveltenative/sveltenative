@@ -1,4 +1,3 @@
-import "#web/event-globals";
 import type { Subscriber } from "observable-polyfill/fn";
 import * as observables from "observable-polyfill/fn";
 import { EventTarget } from "#web/events";
