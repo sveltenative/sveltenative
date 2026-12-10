@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { parse } from "acorn";
 import { chromium } from "playwright-core";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, inject, it } from "vitest";
 import { shell } from "#dom/frame-shell";
 import { decode, encode } from "#dom/frame-wire";
 
@@ -18,7 +18,7 @@ type Contents = {
   }>;
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 
 afterAll(async () => {
   await browser.close();

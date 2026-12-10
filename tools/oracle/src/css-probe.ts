@@ -87,7 +87,7 @@ const SAMPLES: Record<string, Array<string>> = {
   content: ['"a"'],
 };
 
-export const CSS_WIDE_KEYWORDS = new Set([
+const CSS_WIDE_KEYWORDS = new Set([
   "inherit",
   "initial",
   "unset",
@@ -183,8 +183,4 @@ export function supportedProperties(
     if (found != null) supported.set(name, found);
   }
   return supported;
-}
-
-export function isShorthand(name: string): boolean {
-  return Array.isArray(properties[name]?.computed);
 }

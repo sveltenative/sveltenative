@@ -371,7 +371,20 @@ impl<'a> Names<'a> {
             {
                 KEPT_SPACE.to_string()
             }
-            super::Generated::Plain => text.to_owned(),
+            super::Generated::Plain => {
+                let [starts_line, ends_line] = super::space::wrapped_edges(self.core, id);
+                let text = if starts_line {
+                    text.trim_ascii_start()
+                } else {
+                    text
+                };
+                if ends_line {
+                    text.trim_ascii_end()
+                } else {
+                    text
+                }
+                .to_owned()
+            }
             super::Generated::Alt(text) => text,
             super::Generated::Hidden | super::Generated::Unnamed => String::new(),
         }

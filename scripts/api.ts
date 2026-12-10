@@ -282,12 +282,11 @@ function shape(node: ts.Node, name: string, isTypeOnly: boolean): ts.Node {
   throw new Error(`${name} is exported as an unsupported kind of declaration`);
 }
 
+const PACKAGES = path.join(root, "packages").split(path.sep).join("/");
+
 function isInternal(declaration: ts.Declaration): boolean {
   const file = declaration.getSourceFile().fileName;
-  return (
-    file.startsWith(path.join(root, "packages")) &&
-    !file.includes("node_modules")
-  );
+  return file.startsWith(PACKAGES) && !file.includes("node_modules");
 }
 
 function literalUnion(

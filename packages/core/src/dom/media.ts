@@ -17,7 +17,7 @@ import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { presentation } from "./canvas.ts";
 
-export const MEDIA_VIEW = "#media";
+const MEDIA_VIEW = "#media";
 
 const EMPTY = 0;
 const IDLE = 1;
@@ -116,7 +116,7 @@ function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
 }
 
-export class MediaError {
+class MediaError {
   declare static readonly MEDIA_ERR_ABORTED: 1;
   declare static readonly MEDIA_ERR_NETWORK: 2;
   declare static readonly MEDIA_ERR_DECODE: 3;
@@ -158,7 +158,7 @@ function rangeAt(ranges: TimeRanges, index: number, method: string): Range {
   return range;
 }
 
-export class TimeRanges {
+class TimeRanges {
   constructor(token?: symbol, ranges: Array<Range> = []) {
     if (token !== MEDIA) throw illegalConstructor("TimeRanges");
     timeRanges.slots.set(
@@ -240,7 +240,7 @@ function isKnownCodec(codec: string, isOpen: boolean): boolean {
   return isOpen && OPEN_CODECS.some((pattern) => pattern.test(codec));
 }
 
-export function playability(type: string): "" | "maybe" | "probably" {
+function playability(type: string): "" | "maybe" | "probably" {
   const [head = "", ...parameters] = type.toLowerCase().split(";");
   const mime = head.trim();
   const platform = nativeHost()?.platform ?? "headless";
@@ -1101,7 +1101,7 @@ function defineDocument(): void {
   });
 }
 
-export function Audio(src?: string): SNElement {
+function Audio(src?: string): SNElement {
   const element = document.createElement("audio");
   element.setAttribute("preload", "auto");
   if (src !== undefined) element.setAttribute("src", src);

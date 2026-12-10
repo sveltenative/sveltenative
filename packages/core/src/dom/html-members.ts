@@ -2,6 +2,7 @@ import {
   cachedList,
   document,
   interfaces,
+  nodeTree,
   optionsOf,
   ownerSelect,
   slots,
@@ -43,10 +44,10 @@ function ancestorOf(
   tag: string,
   ...between: Array<string>
 ): SNElement | null {
-  const parent = node.parentElement;
+  const parent = nodeTree.element(node);
   if (!(parent instanceof SNElement)) return null;
   if (isHTML(parent, tag)) return parent;
-  const grand = parent.parentElement;
+  const grand = nodeTree.element(parent);
   return isHTML(parent, ...between) &&
     grand instanceof SNElement &&
     isHTML(grand, tag)
@@ -55,7 +56,7 @@ function ancestorOf(
 }
 
 function create(owner: SNElement, tag: string): SNElement {
-  return (owner.ownerDocument ?? document).createElement(tag);
+  return (nodeTree.owner(owner) ?? document).createElement(tag);
 }
 
 function tableRows(table: SNElement): Array<SNElement> {
@@ -102,11 +103,11 @@ function insertTableRow(table: SNElement, value: unknown): SNElement {
     body.append(row);
     table.append(body);
   } else if (rows.length === 0) bodies.at(-1)?.append(row);
-  else if (index === -1 || index === rows.length)
-    last?.parentElement?.append(row);
-  else {
+  else if (index === -1 || index === rows.length) {
+    if (last != null) nodeTree.element(last)?.append(row);
+  } else {
     const before = rows[index];
-    before?.parentElement?.insertBefore(row, before);
+    if (before != null) nodeTree.element(before)?.insertBefore(row, before);
   }
   return row;
 }
@@ -225,7 +226,7 @@ function rowIndex(row: SNElement): number {
 }
 
 function sectionRowIndex(row: SNElement): number {
-  const parent = row.parentElement;
+  const parent = nodeTree.element(row);
   if (!(parent instanceof SNElement)) return -1;
   if (isHTML(parent, "table")) return tableRows(parent).indexOf(row);
   if (isHTML(parent, ...SECTIONS)) return childrenOf(parent, "tr").indexOf(row);
@@ -248,7 +249,7 @@ function tableMembers(): PropertyDescriptorMap {
           );
         firstChild(this, "caption")?.remove();
         if (value instanceof SNElement)
-          this.insertBefore(value, this.firstChild);
+          this.insertBefore(value, nodeTree.first(this));
       },
     },
     tHead: {
@@ -285,7 +286,7 @@ function tableMembers(): PropertyDescriptorMap {
       const found = firstChild(self, "caption");
       if (found != null) return found;
       const caption = create(self, "caption");
-      self.insertBefore(caption, self.firstChild);
+      self.insertBefore(caption, nodeTree.first(self));
       return caption;
     }),
     deleteCaption: method(owner, "deleteCaption", 0, (self: SNElement) => {
@@ -314,7 +315,7 @@ function tableMembers(): PropertyDescriptorMap {
     createTBody: method(owner, "createTBody", 0, (self: SNElement) => {
       const body = create(self, "tbody");
       const last = childrenOf(self, "tbody").at(-1);
-      self.insertBefore(body, last?.nextSibling ?? null);
+      self.insertBefore(body, last == null ? null : nodeTree.next(last));
       return body;
     }),
     insertRow: method(owner, "insertRow", 0, (self: SNElement, [index]) =>
@@ -392,10 +393,7 @@ export function isReachable(source: SNElement, target: SNElement): boolean {
   return false;
 }
 
-export function referenced(
-  source: SNElement,
-  attribute: string,
-): SNElement | null {
+function referenced(source: SNElement, attribute: string): SNElement | null {
   const explicit = references.get(source)?.get(attribute)?.element.deref();
   if (explicit != null) return isReachable(source, explicit) ? explicit : null;
   const id = source.getAttribute(attribute);

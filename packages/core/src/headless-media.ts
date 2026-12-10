@@ -127,7 +127,7 @@ function probeMp3(bytes: Uint8Array, view: DataView): Probe | null {
   };
 }
 
-export function probeMedia(bytes: Uint8Array): Probe | null {
+function probeMedia(bytes: Uint8Array): Probe | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (find(bytes.subarray(0, 64), ascii("ftyp")) >= 0)
     return probeMp4(bytes, view);

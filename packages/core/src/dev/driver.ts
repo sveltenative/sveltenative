@@ -727,5 +727,3 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
   }
 }
-
-devState().drive = drive;

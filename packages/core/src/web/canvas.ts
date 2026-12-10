@@ -177,7 +177,7 @@ function toUnsigned(value: unknown): number {
   return Math.max(0, Math.trunc(number));
 }
 
-export function encodeBase64(bytes: Uint8Array): string {
+function encodeBase64(bytes: Uint8Array): string {
   let out = "";
   let index = 0;
   for (; index + 2 < bytes.length; index += 3) {
@@ -202,7 +202,7 @@ export function encodeBase64(bytes: Uint8Array): string {
   return out;
 }
 
-export function decodeBase64(text: string): Uint8Array<ArrayBuffer> {
+function decodeBase64(text: string): Uint8Array<ArrayBuffer> {
   const clean = text.replaceAll(/[^\w+/\-]/g, "");
   const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
   let length = 0;
@@ -870,7 +870,7 @@ class PathBuilder {
   }
 }
 
-export class Path2D extends PathBuilder {
+class Path2D extends PathBuilder {
   constructor(path?: Path2D | string) {
     super();
     const sink = new PathSink();
@@ -1987,10 +1987,6 @@ export class OffscreenCanvas extends EventTarget {
 withEventHandlers(OffscreenCanvas, ["contextlost", "contextrestored"]);
 idl(OffscreenCanvas);
 
-export function surfaceOfOffscreen(canvas: OffscreenCanvas): Surface | null {
-  return offscreen.get(canvas) ?? null;
-}
-
 addImageSource((value) => {
   if (value instanceof ImageBitmap) {
     const handle = bitmapHandle(value);
@@ -2129,7 +2125,7 @@ function scaledSize(
   ];
 }
 
-export async function createImageBitmap(
+async function createImageBitmap(
   image: unknown,
   ...rest: Array<unknown>
 ): Promise<ImageBitmap> {

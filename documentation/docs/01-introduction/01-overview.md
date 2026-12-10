@@ -20,7 +20,7 @@ On iOS and Android, that `<button>` is a UIKit view or an Android view, which th
 A few principles shape how Svelte Native behaves:
 
 - HTML and CSS are the vocabulary: templates use standard elements, styled with `class`, `style`, and `<style>`, and Tailwind works because it's just CSS. There are no style props and no native-named elements
-- the browser is the spec: within the supported subset of HTML and CSS, Chromium's behavior is correct, and a native difference is a bug. Form controls behave as they do in mobile Safari and Chrome
+- the browser is the spec: within the supported subset of HTML and CSS, Chromium's engine is correct. Any native difference is a bug. Layout, CSS, painting, the DOM, and events match Chromium on a phone. Editing, text selection, form controls, and the keyboard behave as in each platform's own browser (Chrome on Android, Safari on iOS)
 - a CSS declaration the native app can't apply is a [compiler warning](compiler-warnings) rather than a silent difference
 - text input, gestures, scrolling, and cancelable events never wait on an asynchronous round trip
 - nothing works on only one of iOS, Android, and the web, because they move together

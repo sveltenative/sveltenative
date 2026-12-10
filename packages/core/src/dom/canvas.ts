@@ -24,7 +24,7 @@ import {
 import { commands, OP } from "#web/canvas-commands";
 import { DOMException } from "#web/events";
 
-export const CANVAS_VIEW = "#canvas";
+const CANVAS_VIEW = "#canvas";
 
 type Decoded = {
   src: string;
@@ -207,7 +207,7 @@ function loadDetached(element: SNElement): void {
   decodeElement(element);
 }
 
-export function Image(width?: number, height?: number): SNElement {
+function Image(width?: number, height?: number): SNElement {
   const element = document.createElement("img");
   if (width !== undefined) element.setAttribute("width", String(width));
   if (height !== undefined) element.setAttribute("height", String(height));

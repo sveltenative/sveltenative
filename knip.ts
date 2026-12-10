@@ -31,7 +31,7 @@ export default {
   workspaces: {
     ".": {
       entry: ["scripts/*.ts", "documentation/docs/**/examples/*.svelte"],
-      ignoreDependencies: ["@sveltejs/package"],
+      ignoreDependencies: ["@sveltejs/package", "@sveltenative/ui"],
     },
     "apps/kit": {
       entry: [
@@ -41,7 +41,10 @@ export default {
       ],
       ignoreUnresolved: [/^\$app\//],
     },
-    "apps/lab": { ignoreIssues: { "src/lib/components/ui/**": ["exports"] } },
+    "apps/lab": {
+      ignoreDependencies: ["@sveltenative/ui"],
+      ignoreIssues: { "src/lib/components/ui/**": ["exports"] },
+    },
     "packages/cli": {
       entry: ["test/fixtures/**/main.js"],
       ignoreDependencies: ["@sveltenative/android", "@sveltenative/ios"],
@@ -58,7 +61,7 @@ export default {
         "src/intl.ts",
         "test/fixtures/workers/*",
       ],
-      ignoreDependencies: [/^@formatjs\//],
+      ignoreDependencies: [/^@formatjs\//, "@sveltejs/kit"],
     },
     "packages/create": {
       ignore: ["template/**"],
@@ -74,6 +77,6 @@ export default {
       ],
     },
   },
-  ignoreBinaries: ["cbindgen", "rustfmt", "rustup", "sips"],
+  ignoreBinaries: ["cbindgen", "rustc", "rustfmt", "rustup", "sips"],
   compilers: { svelte: scripts },
 } satisfies KnipConfig;

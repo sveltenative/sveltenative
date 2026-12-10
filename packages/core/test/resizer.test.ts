@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { afterAll, assert, describe, expect, it } from "vitest";
+import { afterAll, assert, describe, expect, inject, it } from "vitest";
 import { document, SNElement } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import { RESIZER_CASES } from "./fixtures/resizer-cases.ts";
@@ -32,7 +32,7 @@ function path(
   return points;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 const context = await browser.newContext({
   viewport: { width: 390, height: 844 },
   isMobile: true,

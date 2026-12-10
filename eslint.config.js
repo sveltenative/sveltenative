@@ -145,6 +145,13 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
+    files: ["packages/core/src/web/url/**"],
+    rules: {
+      "sonarjs/cognitive-complexity": "off",
+      "unicorn/prefer-code-point": "off",
+    },
+  },
+  {
     files: ["packages/core/src/web/common.ts"],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
@@ -174,7 +181,10 @@ export default antfu(
   },
   {
     files: ["packages/core/test/fixtures/*.svelte"],
-    rules: { "svelte/no-at-html-tags": "off" },
+    rules: {
+      "svelte/no-at-html-tags": "off",
+      "svelte/no-navigation-without-resolve": "off",
+    },
   },
   {
     files: [
@@ -184,6 +194,7 @@ export default antfu(
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
+      "packages/core/test/fixtures/url-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",

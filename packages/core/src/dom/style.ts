@@ -3,7 +3,7 @@ import { DOMException } from "#web/events";
 import {
   dashed,
   isPropertyName,
-  PROPERTY_NAMES,
+  propertyNames,
   resolve,
 } from "./css-properties.ts";
 
@@ -408,7 +408,7 @@ export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
       const indices: Array<string> = [];
       for (let index = 0; index < object.length; index += 1)
         indices.push(String(index));
-      return [...indices, ...Reflect.ownKeys(object), ...PROPERTY_NAMES];
+      return [...indices, ...Reflect.ownKeys(object), ...propertyNames()];
     },
     getOwnPropertyDescriptor(object, key) {
       const own = Reflect.getOwnPropertyDescriptor(object, key);

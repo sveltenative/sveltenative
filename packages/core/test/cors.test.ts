@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { runInThisContext } from "node:vm";
 import { chromium } from "playwright-core";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, expect, inject, it, vi } from "vitest";
 import type { Host } from "#host";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { attachChannel } from "#web/channel";
@@ -111,7 +111,7 @@ async function listen(): Promise<string> {
 
 const a = await listen();
 const b = await listen();
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 
 afterAll(async () => {
   await browser.close();
