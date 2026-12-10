@@ -393,8 +393,8 @@ fn paint_reaches_the_host() {
         assert_eq!((linear.start, linear.end), ([0.0, 50.0], [100.0, 50.0]));
         let stops = std::slice::from_raw_parts(linear.stops, linear.stop_count);
         let offsets: Vec<f32> = stops.iter().map(|stop| stop.offset).collect();
-        assert_eq!(offsets, vec![0.0, 0.25, 0.5, 1.0]);
-        assert_eq!((stops[1].color.r, stops[1].color.b), (0.5, 0.5));
+        assert_eq!(offsets, vec![0.0, 0.5, 1.0]);
+        assert_eq!((stops[1].color.r, stops[1].color.b), (0.0, 1.0));
         let radial = layers[1];
         assert_eq!((radial.kind, radial.clip), (3, 1));
         assert_eq!(radial.tile, [0.0, 0.0, 220.0, 120.0]);
@@ -483,6 +483,31 @@ fn gradient_stops_reach_the_host_unrepeated_and_in_srgb() {
         layer_stops("linear-gradient(in oklab 90deg, white, black)").len(),
         10
     );
+}
+
+#[test]
+fn gradient_hints_expand_into_stops_along_the_hint_curve() {
+    let stops = layer_stops("linear-gradient(90deg, red, 25%, blue)");
+    assert_eq!(stops.len(), 11, "{stops:?}");
+    let (offset, color) = stops[1];
+    assert!(close(offset, 0.25 / 3.0));
+    let weight = (0.25_f32 / 3.0).sqrt();
+    assert!(
+        close(color[0], 1.0 - weight) && close(color[2], weight),
+        "{color:?}"
+    );
+    let (offset, color) = stops[3];
+    assert!(close(offset, 0.25) && close(color[0], 0.5) && close(color[2], 0.5));
+    assert!(close(stops[9].0, 0.25 + 0.75 * 6.0 / 13.0));
+    let stops = layer_stops("linear-gradient(90deg, red, 75%, blue)");
+    assert_eq!(stops.len(), 11);
+    assert!(close(stops[1].0, 0.75 * 7.0 / 13.0) && close(stops[8].0, 0.75 + 0.25 / 3.0));
+    assert_eq!(
+        layer_stops("linear-gradient(90deg, red, 50%, blue)").len(),
+        2
+    );
+    let stops = layer_stops("linear-gradient(90deg, red 20%, 20%, blue)");
+    assert_eq!(stops[1], (0.2, [0.0, 0.0, 1.0, 1.0]));
 }
 
 static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -897,4 +922,199 @@ fn a_resize_restyles_only_what_depends_on_the_viewport() {
     resize(&mut core, 300.0);
     assert_eq!(core.frame(units).map(|f| f.width), Some(30.0));
     assert_eq!(core.frame(inline).map(|f| f.width), Some(60.0));
+}
+
+#[test]
+fn predefined_color_spaces_convert_to_srgb() {
+    use sveltenative_core::values::{ColorValue, Rgba, color};
+    let bytes = |css: &str| match color(css, Rgba::BLACK, false) {
+        Some(ColorValue::Rgba(rgba)) => {
+            [rgba.r, rgba.g, rgba.b].map(|channel| (channel * 255.0).round() as u8)
+        }
+        _ => panic!("{css} does not parse"),
+    };
+    assert_eq!(bytes("color(xyz 0.2 0.3 0.4)"), [0, 167, 164]);
+    assert_eq!(bytes("color(xyz-d50 0.2 0.3 0.4)"), [0, 168, 189]);
+    assert_eq!(bytes("color(a98-rgb 0.2 0.3 0.4)"), [29, 75, 103]);
+    assert_eq!(bytes("color(prophoto-rgb 0.2 0.3 0.4)"), [0, 100, 125]);
+    assert_eq!(bytes("color(rec2020 0.2 0.3 0.4)"), [36, 94, 118]);
+    assert_eq!(bytes("color(prophoto-rgb 0.9 0.1 0.1)"), [255, 0, 24]);
+}
+
+#[test]
+fn form_controls_take_the_user_agent_font() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { font: italic 700 20px/3 Georgia; letter-spacing: 2px; word-spacing: 3px;
+                text-indent: 5px; text-transform: uppercase; }",
+    );
+    let controls = ["button", "input", "select", "textarea"].map(|tag| b.element(BODY, tag, &[]));
+    let mut core = b.core();
+    core.update();
+    for (control, family) in controls
+        .into_iter()
+        .zip(["Arial", "Arial", "Arial", "monospace"])
+    {
+        for (name, expected) in [
+            ("font-family", family),
+            ("font-size", "13.3333px"),
+            ("font-weight", "400"),
+            ("font-style", "normal"),
+            ("line-height", "normal"),
+            ("letter-spacing", "normal"),
+            ("word-spacing", "0px"),
+            ("text-indent", "0px"),
+            ("text-transform", "none"),
+        ] {
+            assert_eq!(
+                value(&mut core, control, name),
+                expected,
+                "{name} of {control}"
+            );
+        }
+    }
+}
+
+#[test]
+fn controls_in_a_disabled_fieldset_are_disabled_outside_its_first_legend() {
+    let mut b = Builder::new();
+    b.sheet(
+        "button:active { color: rgb(255 0 0); }
+         :disabled { opacity: 0.5; }
+         :enabled { outline-offset: 9px; }",
+    );
+    let fieldset = b.element(BODY, "fieldset", &[("disabled", "")]);
+    let legend = b.element(fieldset, "legend", &[]);
+    let inside_legend = b.element(legend, "button", &[]);
+    let button = b.element(fieldset, "button", &[]);
+    let nested = b.element(fieldset, "fieldset", &[]);
+    let div = b.element(BODY, "div", &[]);
+    let mut core = b.core();
+    core.update();
+    assert!(core.is_disabled(button) && core.is_disabled(nested));
+    assert!(!core.is_disabled(inside_legend));
+    assert_eq!(value(&mut core, button, "opacity"), "0.5");
+    assert_eq!(value(&mut core, inside_legend, "outline-offset"), "9px");
+    assert_eq!(value(&mut core, div, "outline-offset"), "0px");
+    core.press(Some(button));
+    assert_eq!(value(&mut core, button, "color"), "rgba(16, 16, 16, 0.3)");
+    core.press(Some(inside_legend));
+    assert_eq!(value(&mut core, inside_legend, "color"), "rgb(255, 0, 0)");
+}
+
+#[test]
+fn container_query_units_in_style_attributes_follow_the_container() {
+    let mut b = Builder::new();
+    let container = b.element(
+        BODY,
+        "div",
+        &[("style", "container-type: size; width: 200px; height: 100px")],
+    );
+    let item = b.element(
+        container,
+        "div",
+        &[("style", "width: 50cqw; height: 10cqh")],
+    );
+    let mut core = b.core();
+    assert_eq!(
+        core.frame(item).map(|f| (f.width, f.height)),
+        Some((100.0, 10.0))
+    );
+    set_attr(
+        &mut core,
+        container,
+        "style",
+        "container-type: size; width: 300px; height: 50px",
+    );
+    assert_eq!(
+        core.frame(item).map(|f| (f.width, f.height)),
+        Some((150.0, 5.0))
+    );
+}
+
+#[test]
+fn text_decorations_skip_atomic_inlines_and_out_of_flow_descendants() {
+    let mut b = Builder::new();
+    b.sheet(".u { text-decoration: underline; position: relative; }");
+    let parent = b.element(BODY, "div", &[("class", "u")]);
+    let span = b.element(parent, "span", &[]);
+    let block = b.element(parent, "div", &[]);
+    let inline_block = b.element(parent, "span", &[("style", "display: inline-block")]);
+    let inside = b.element(inline_block, "span", &[]);
+    let inline_flex = b.element(parent, "span", &[("style", "display: inline-flex")]);
+    let absolute = b.element(parent, "div", &[("style", "position: absolute")]);
+    let fixed = b.element(parent, "span", &[("style", "position: fixed")]);
+    let mut core = b.core();
+    core.update();
+    let lines = |core: &sveltenative_core::Core, id: u32| {
+        core.style(id).expect("style").used_decoration().lines
+    };
+    assert_eq!(lines(&core, span), 1);
+    assert_eq!(lines(&core, block), 1);
+    for id in [inline_block, inside, inline_flex, absolute, fixed] {
+        assert_eq!(lines(&core, id), 0, "node {id}");
+    }
+}
+
+#[test]
+fn textareas_reserve_the_overlay_scrollbar_in_their_intrinsic_size() {
+    let mut b = Builder::new();
+    let plain = b.element(BODY, "textarea", &[]);
+    let hidden = b.element(BODY, "textarea", &[("style", "overflow: hidden")]);
+    let scroll = b.element(
+        BODY,
+        "textarea",
+        &[("style", "overflow: scroll"), ("rows", "3")],
+    );
+    let tall = b.element(
+        BODY,
+        "textarea",
+        &[("style", "overflow: hidden"), ("rows", "3")],
+    );
+    let mut core = b.core();
+    assert_eq!(value(&mut core, plain, "width"), "271px");
+    assert_eq!(value(&mut core, hidden, "width"), "267px");
+    assert_eq!(value(&mut core, scroll, "width"), "271px");
+    let height =
+        |core: &mut sveltenative_core::Core, id: u32| core.frame(id).map(|frame| frame.height);
+    assert_eq!(
+        height(&mut core, scroll)
+            .zip(height(&mut core, tall))
+            .map(|(a, b)| a - b),
+        Some(4.0)
+    );
+}
+
+#[test]
+fn urls_resolve_against_the_document_base_url_when_parsed() {
+    let mut b = Builder::new();
+    let base = b.string("https://example.com/app/page?x=1");
+    b.words.extend([op::SET_BASE_URL, base]);
+    b.sheet(
+        ".sheet { background-image: url(images/a.png); }
+         .layers { background: url('/b.png'), linear-gradient(red, blue); }",
+    );
+    let sheet = b.element(BODY, "div", &[("class", "sheet")]);
+    let layers = b.element(BODY, "div", &[("class", "layers")]);
+    let inline = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "background-image: url(\"../c.png\"), url(data:image/png;base64,AA==)",
+        )],
+    );
+    let mut core = b.core();
+    assert_eq!(
+        value(&mut core, sheet, "background-image"),
+        "url(\"https://example.com/app/images/a.png\")"
+    );
+    assert_eq!(
+        value(&mut core, layers, "background-image"),
+        "url(\"https://example.com/b.png\"), linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"
+    );
+    assert_eq!(
+        value(&mut core, inline, "background-image"),
+        "url(\"https://example.com/c.png\"), url(\"data:image/png;base64,AA==\")"
+    );
 }
