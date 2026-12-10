@@ -228,6 +228,7 @@ class Headless {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       scrollSize: (id) => this.core.scrollSize(id),
+      svgQuery: (id, op, text, args) => this.core.svgQuery(id, op, text, args),
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),

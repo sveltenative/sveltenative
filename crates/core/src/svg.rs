@@ -152,7 +152,7 @@ pub const BASELINES: [&str; 9] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 29] = [
+pub const PRESENTATION: [&str; 30] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -171,6 +171,7 @@ pub const PRESENTATION: [&str; 29] = [
     "color",
     "display",
     "visibility",
+    "pointer-events",
     "clip-path",
     "clip-rule",
     "mask",

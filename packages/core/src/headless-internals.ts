@@ -41,6 +41,12 @@ export type NativeCore = {
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
   scrollSize: (id: number) => Array<number> | null;
+  svgQuery: (
+    id: number,
+    op: number,
+    text: string | null,
+    args: Array<number>,
+  ) => Array<number> | null;
   pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;

@@ -120,6 +120,8 @@ const SKIPPED: [&str; 5] = ["style", "title", "desc", "metadata", "script"];
 
 const GENERATED: &str = "__sn";
 
+pub(crate) const RUN_PREFIX: &str = "__snrun";
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Markup {
     pub text: String,
@@ -249,7 +251,7 @@ impl Writer<'_> {
             self.measurer,
         );
         for run in runs {
-            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            let name = format!("{RUN_PREFIX}{}", self.markup.runs.len());
             let out = &mut self.markup.text;
             out.push_str("<rect");
             attribute(out, "id", &name);
@@ -532,6 +534,10 @@ fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
     if let Some([_, _, width, height]) = element.attr("viewBox").and_then(crate::svg::view_box) {
         return [width, height];
     }
+    viewport_size(element, outer)
+}
+
+pub(crate) fn viewport_size(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
     let side = |name: &str, outer: f32| {
         element
             .attr(name)
