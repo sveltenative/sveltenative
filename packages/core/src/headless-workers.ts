@@ -1,7 +1,9 @@
 import { availableParallelism } from "node:os";
-import { Worker as Thread } from "node:worker_threads";
+import { MessageChannel, Worker as Thread } from "node:worker_threads";
 import { binding } from "#binding";
+import type { SyncCall } from "./headless-sync.ts";
 import type { Host } from "./host.ts";
+import { answerRelays } from "./headless-sync.ts";
 
 type Delivery = {
   port: number;
@@ -77,6 +79,11 @@ export class HeadlessWorkers {
   private readonly target: () => Host | null;
   private readonly report: (error: unknown) => void;
   private readonly source: () => Promise<string>;
+  private readonly relay: (
+    call: SyncCall,
+  ) =>
+    | Promise<{ json: string; data: ArrayBuffer }>
+    | { json: string; data: ArrayBuffer };
   private readonly threads = new Map<
     number,
     { child: number; thread: Thread | null }
@@ -91,16 +98,19 @@ export class HeadlessWorkers {
     target,
     report,
     source,
+    relay,
     runtime,
   }: {
     target: () => Host | null;
     report: (error: unknown) => void;
     source: () => Promise<string>;
+    relay: HeadlessWorkers["relay"];
     runtime?: number;
   }) {
     this.target = target;
     this.report = report;
     this.source = source;
+    this.relay = relay;
     const wake = (): void => {
       this.schedule();
     };
@@ -164,8 +174,11 @@ export class HeadlessWorkers {
       return;
     }
     if (this.threads.get(id) !== entry) return;
+    const { port1, port2 } = new MessageChannel();
+    answerRelays(port1, this.relay);
     const thread = new Thread(THREAD, {
-      workerData: { runtime: entry.child, options, source },
+      workerData: { runtime: entry.child, options, source, relay: port2 },
+      transferList: [port2],
     });
     entry.thread = thread;
     thread.on("error", (error) => {

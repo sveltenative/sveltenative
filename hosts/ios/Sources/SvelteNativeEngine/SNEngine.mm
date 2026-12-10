@@ -473,9 +473,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   };
   auto method = [&](jsi::Object &target, const char *name, unsigned params,
                     std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
-    target.setProperty(rt, name, function(name, params, [weak, params, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    target.setProperty(rt, name, sveltenative::detail::hostFunction(rt, name, params, [weak, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       SNEngine *engine = weak;
-      if (engine == nil || count < params) return jsi::Value::undefined();
+      if (engine == nil) return jsi::Value::undefined();
       return body(engine, rt, args, count);
     }));
   };
@@ -519,7 +519,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                  url:string(rt, args[2])
                              headers:headerList(rt, args[3])
                                 body:count >= 5 ? bodyData(rt, args[4]) : nil
-                         credentials:count < 6 || !args[5].isBool() || args[5].getBool()];
+                         credentials:!args[5].isBool() || args[5].getBool()];
     return jsi::Value::undefined();
   });
   __weak id<SNEngineDelegate> delegate = _delegate;

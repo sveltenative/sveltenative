@@ -28,6 +28,7 @@ import {
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
@@ -270,6 +271,13 @@ class Headless {
         this.internal.shares.push({ id, title, text, url });
       },
       canvas: canvasRun,
+      requestSync: (method, url, headers, body, timeout, hasCredentials) => {
+        const { json, data } = spawnSync(
+          syncCall(method, url, headers, body, timeout, hasCredentials),
+          hasCredentials ? web.cookies : null,
+        );
+        return [json, data];
+      },
       readClipboard: () => this.internal.clipboard,
       writeClipboard: (text) => {
         this.internal.clipboard = text;
@@ -282,6 +290,8 @@ class Headless {
         const { workerRuntime } = await import("./vite-workers.ts");
         return workerRuntime();
       },
+      relay: async (call) =>
+        fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
     this.internal = {
       core: this.core,

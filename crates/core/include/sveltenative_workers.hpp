@@ -82,6 +82,23 @@ inline jsi::Function function(jsi::Runtime &rt, const char *name, unsigned param
   return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
 }
 
+inline jsi::JSError arityError(jsi::Runtime &rt, const std::string &name, unsigned params, size_t count) {
+  std::string message = "Failed to execute '" + name + "' on 'host': " + std::to_string(params) +
+                        (params == 1 ? " argument" : " arguments") + " required, but only " + std::to_string(count) +
+                        " present.";
+  jsi::Value error = rt.global().getPropertyAsFunction(rt, "TypeError").callAsConstructor(rt, jsi::String::createFromUtf8(rt, message));
+  return jsi::JSError(rt, std::move(error));
+}
+
+inline jsi::Function hostFunction(jsi::Runtime &rt, const char *name, unsigned params, jsi::HostFunctionType body) {
+  return function(rt, name, params,
+                  [label = std::string(name), params, body = std::move(body)](jsi::Runtime &rt, const jsi::Value &self,
+                                                                               const jsi::Value *args, size_t count) {
+                    if (count < params) throw arityError(rt, label, params, count);
+                    return body(rt, self, args, count);
+                  });
+}
+
 inline jsi::Value arrayBuffer(jsi::Runtime &rt, const uint8_t *bytes, size_t length) {
   jsi::Object object =
       rt.global().getPropertyAsFunction(rt, "ArrayBuffer").callAsConstructor(rt, static_cast<double>(length)).asObject(rt);
@@ -167,7 +184,7 @@ inline std::optional<std::vector<uint8_t>> blobBytes(const std::string &url) {
 
 inline facebook::jsi::Function requestSync(facebook::jsi::Runtime &rt, SyncTransport transport) {
   namespace jsi = facebook::jsi;
-  return detail::function(rt, "requestSync", 6, [transport = std::move(transport)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  return detail::hostFunction(rt, "requestSync", 6, [transport = std::move(transport)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3) throw jsi::JSError(rt, "requestSync takes a method, a URL, and headers");
     SyncRequest request;
     request.method = args[0].asString(rt).utf8(rt);
@@ -350,12 +367,12 @@ class Worker {
     host.setProperty(rt, "platform", jsi::String::createFromUtf8(rt, platform_->name));
     host.setProperty(rt, "worker", jsi::String::createFromUtf8(rt, options_));
     children.install(rt, host);
-    host.setProperty(rt, "load", detail::function(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value(false);
       return jsi::Value(load(rt, args[0].asString(rt).utf8(rt)));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
-    host.setProperty(rt, "close", detail::function(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+    host.setProperty(rt, "close", detail::hostFunction(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
       {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
@@ -364,7 +381,7 @@ class Worker {
       wakeup_.notify_all();
       return jsi::Value::undefined();
     }));
-    host.setProperty(rt, "randomBytes", detail::function(rt, "randomBytes", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    host.setProperty(rt, "randomBytes", detail::hostFunction(rt, "randomBytes", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       double requested = count >= 1 && args[0].isNumber() ? args[0].getNumber() : 0;
       if (!(requested >= 0 && requested <= 65536)) throw jsi::JSError(rt, "randomBytes takes a length from 0 to 65536");
       std::vector<uint8_t> bytes(static_cast<size_t>(requested));
@@ -500,7 +517,7 @@ class Worker {
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
-  host.setProperty(rt, "canvas", detail::function(rt, "canvas", 4, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
     jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);
     size_t length = std::min(static_cast<size_t>(args[1].asNumber()), commands.size(rt) / sizeof(double));
@@ -525,18 +542,18 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     return detail::arrayBuffer(rt, result.ptr, result.len);
   }));
   host.setProperty(rt, "hardwareConcurrency", static_cast<double>(std::max(1u, std::thread::hardware_concurrency())));
-  host.setProperty(rt, "blobRegister", detail::function(rt, "blobRegister", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "blobRegister", detail::hostFunction(rt, "blobRegister", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[2].isObject() || !args[2].getObject(rt).isArrayBuffer(rt)) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);
     std::string kind = args[1].asString(rt).utf8(rt);
     jsi::ArrayBuffer buffer = args[2].getObject(rt).getArrayBuffer(rt);
     return jsi::Value(sn_blobs_register(runtime_, detail::str(url), detail::str(kind), {buffer.data(rt), buffer.size(rt)}));
   }));
-  host.setProperty(rt, "blobRevoke", detail::function(rt, "blobRevoke", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "blobRevoke", detail::hostFunction(rt, "blobRevoke", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count >= 1) sn_blobs_revoke(detail::str(args[0].asString(rt).utf8(rt)));
     return jsi::Value::undefined();
   }));
-  host.setProperty(rt, "blobRead", detail::function(rt, "blobRead", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "blobRead", detail::hostFunction(rt, "blobRead", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1) return jsi::Value::null();
     SnBlob blob{};
     if (!sn_blobs_read(detail::str(args[0].asString(rt).utf8(rt)), &blob)) return jsi::Value::null();
@@ -545,7 +562,7 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     out.setValueAtIndex(rt, 1, detail::arrayBuffer(rt, blob.data.ptr, blob.data.len));
     return jsi::Value(rt, out);
   }));
-  host.setProperty(rt, "portChannel", detail::function(rt, "portChannel", 0, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+  host.setProperty(rt, "portChannel", detail::hostFunction(rt, "portChannel", 0, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     uint32_t ports[2] = {0, 0};
     sn_ports_channel(runtime_, ports);
     jsi::Array out(rt, 2);
@@ -553,7 +570,7 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     out.setValueAtIndex(rt, 1, static_cast<double>(ports[1]));
     return out;
   }));
-  host.setProperty(rt, "portPost", detail::function(rt, "portPost", 4, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "portPost", detail::hostFunction(rt, "portPost", 4, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 2) return jsi::Value(false);
     std::string json = args[1].asString(rt).utf8(rt);
     SnBytes data{nullptr, 0};
@@ -575,27 +592,27 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
                                     {reinterpret_cast<const uint8_t *>(json.data()), json.size()}, data,
                                     transferred.data(), transferred.size()));
   }));
-  host.setProperty(rt, "portStart", detail::function(rt, "portStart", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "portStart", detail::hostFunction(rt, "portStart", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count >= 1) sn_ports_start(runtime_, detail::id(args[0]));
     return jsi::Value::undefined();
   }));
-  host.setProperty(rt, "portClose", detail::function(rt, "portClose", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "portClose", detail::hostFunction(rt, "portClose", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count >= 1) sn_ports_close(runtime_, detail::id(args[0]));
     return jsi::Value::undefined();
   }));
-  host.setProperty(rt, "portJoin", detail::function(rt, "portJoin", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "portJoin", detail::hostFunction(rt, "portJoin", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1) return jsi::Value(0);
     std::string name = args[0].asString(rt).utf8(rt);
     return jsi::Value(static_cast<double>(
         sn_ports_join(runtime_, {reinterpret_cast<const uint8_t *>(name.data()), name.size()})));
   }));
-  host.setProperty(rt, "workerStart", detail::function(rt, "workerStart", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "workerStart", detail::hostFunction(rt, "workerStart", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 2) return jsi::Value(0);
     uint32_t workerId = ++next_;
     workers_[workerId] = Worker::start(platform_, runtime_, detail::id(args[0]), args[1].asString(rt).utf8(rt));
     return jsi::Value(static_cast<double>(workerId));
   }));
-  host.setProperty(rt, "workerTerminate", detail::function(rt, "workerTerminate", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+  host.setProperty(rt, "workerTerminate", detail::hostFunction(rt, "workerTerminate", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1) return jsi::Value::undefined();
     auto found = workers_.find(detail::id(args[0]));
     if (found == workers_.end()) return jsi::Value::undefined();

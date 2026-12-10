@@ -11,6 +11,7 @@ import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
+import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
@@ -248,6 +249,13 @@ export class HeadlessHost {
         });
       },
       web: (op, id, json, data) => web.call(op, id, json, data),
+      requestSync: (method, url, headers, body, timeout, hasCredentials) => {
+        const { json, data } = spawnSync(
+          syncCall(method, url, headers, body, timeout, hasCredentials),
+          hasCredentials ? web.cookies : null,
+        );
+        return [json, data];
+      },
       cancelRequest: (id) => {
         requests.get(id)?.abort();
         web.cancel(id);
@@ -344,6 +352,8 @@ export class HeadlessHost {
         host.uncaught?.(error);
       },
       source: workerRuntime,
+      relay: async (call) =>
+        fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
     this.workers = workers;
     Object.assign(host, workers.host());

@@ -1293,31 +1293,34 @@ struct Host {
     auto function = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
       return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
     };
+    auto hostFunction = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
+      return sveltenative::detail::hostFunction(rt, name, params, std::move(body));
+    };
 
     jsi::Object bridge(rt);
-    bridge.setProperty(rt, "apply", function("apply", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "apply", hostFunction("apply", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count >= 2) apply(rt, args[0].asObject(rt), args[1].asObject(rt).asArray(rt));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "android"));
     bridge.setProperty(rt, "name", jsi::String::createFromUtf8(rt, name));
-    bridge.setProperty(rt, "layout", function("layout", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "layout", hostFunction("layout", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       return layout(rt);
     }));
-    bridge.setProperty(rt, "rect", function("rect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+    bridge.setProperty(rt, "rect", hostFunction("rect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (!args[0].isNumber()) return jsi::Value::null();
       return rect(rt, static_cast<uint32_t>(args[0].asNumber()));
     }));
-    bridge.setProperty(rt, "scrollSize", function("scrollSize", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+    bridge.setProperty(rt, "scrollSize", hostFunction("scrollSize", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (!args[0].isNumber()) return jsi::Value::null();
       return scrollSize(rt, static_cast<uint32_t>(args[0].asNumber()));
     }));
-    bridge.setProperty(rt, "hitTest", function("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
+    bridge.setProperty(rt, "hitTest", hostFunction("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (!args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
       uint32_t id = sn_core_hit_test(core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
       return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
     }));
-    bridge.setProperty(rt, "stats", function("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "stats", hostFunction("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnStats stats = sn_core_stats(core);
       jsi::Object out(rt);
       out.setProperty(rt, "restyled", static_cast<double>(stats.restyled));
@@ -1331,7 +1334,7 @@ struct Host {
       out.setProperty(rt, "sent", static_cast<double>(stats.sent));
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "viewport", function("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "viewport", hostFunction("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
       out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
       out.setValueAtIndex(rt, 1, static_cast<double>(viewportHeight));
@@ -1348,13 +1351,11 @@ struct Host {
     jsi::Array languageList(rt, tags.size());
     for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
     bridge.setProperty(rt, "languages", languageList);
-    bridge.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 3) throw jsi::JSError(rt, "request takes an id, a method, and a URL");
+    bridge.setProperty(rt, "request", hostFunction("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "web", function("web", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 3) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+    bridge.setProperty(rt, "web", hostFunction("web", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring op = javaString(e, args[0].asString(rt).utf16(rt));
       jstring json = javaString(e, args[2].asString(rt).utf16(rt));
@@ -1376,21 +1377,20 @@ struct Host {
     bridge.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [fetches = fetches](const sveltenative::SyncRequest& request) {
       return fetches->request(request);
     }));
-    bridge.setProperty(rt, "cancelRequest", function("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
+    bridge.setProperty(rt, "cancelRequest", hostFunction("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "fonts", function("fonts", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "fonts", hostFunction("fonts", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnStr value = sn_core_fonts(core);
       return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
     }));
-    bridge.setProperty(rt, "loadFont", function("loadFont", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "loadFont", hostFunction("loadFont", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       syncFonts();
-      if (count > 0 && args[0].isNumber()) call(rt, loadFont, static_cast<jint>(args[0].asNumber()));
+      if (args[0].isNumber()) call(rt, loadFont, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "animations", function("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::null();
+    bridge.setProperty(rt, "animations", hostFunction("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
       SnStr value = sn_core_animations(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
       jsi::String out = jsi::String::createFromUtf8(rt, value.ptr, value.len);
@@ -1398,30 +1398,25 @@ struct Host {
       wake();
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "text", function("text", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::null();
+    bridge.setProperty(rt, "text", hostFunction("text", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
       SnStr value = sn_core_text(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
       return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
     }));
-    bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::null();
+    bridge.setProperty(rt, "computed", hostFunction("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
-    bridge.setProperty(rt, "matches", function("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::null();
+    bridge.setProperty(rt, "matches", hostFunction("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
-    bridge.setProperty(rt, "query", function("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::null();
+    bridge.setProperty(rt, "query", hostFunction("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return query(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
-    bridge.setProperty(rt, "mediaMatches", function("mediaMatches", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value(false);
+    bridge.setProperty(rt, "mediaMatches", hostFunction("mediaMatches", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
       return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}));
     }));
-    bridge.setProperty(rt, "screenshot", function("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "screenshot", hostFunction("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       auto executor = jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "capture"), 1,
           [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
@@ -1433,8 +1428,7 @@ struct Host {
           });
       return rt.global().getPropertyAsFunction(rt, "Promise").callAsConstructor(rt, executor);
     }));
-    bridge.setProperty(rt, "sweep", function("sweep", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 4) throw jsi::JSError(rt, "sweep takes a target, a distance, a duration, and a callback");
+    bridge.setProperty(rt, "sweep", hostFunction("sweep", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       swept = args[3].asObject(rt).asFunction(rt);
       JNIEnv* e = env();
       e->CallVoidMethod(owner, sweep, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
@@ -1442,16 +1436,14 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "tap", function("tap", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::undefined();
+    bridge.setProperty(rt, "tap", hostFunction("tap", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       jint surface = count > 2 && args[2].isNumber() ? static_cast<jint>(args[2].asNumber()) : -1;
       JNIEnv* e = env();
       e->CallVoidMethod(owner, tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()), surface);
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "press", function("press", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::undefined();
+    bridge.setProperty(rt, "press", hostFunction("press", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring key = javaString(e, args[0].asString(rt).utf16(rt));
       e->CallVoidMethod(owner, press, key, static_cast<jboolean>(args[1].getBool()));
@@ -1459,8 +1451,7 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "drag", function("drag", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 5) return jsi::Value::undefined();
+    bridge.setProperty(rt, "drag", hostFunction("drag", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       jint surface = count > 5 && args[5].isNumber() ? static_cast<jint>(args[5].asNumber()) : -1;
       JNIEnv* e = env();
       e->CallVoidMethod(owner, drag, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
@@ -1469,11 +1460,11 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "a11y", function("a11y", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "a11y", hostFunction("a11y", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnBytes bytes = sn_core_a11y_tree(core);
       return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Copied>(bytes.ptr, bytes.len)));
     }));
-    bridge.setProperty(rt, "a11yRoles", function("a11yRoles", 0, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "a11yRoles", hostFunction("a11yRoles", 0, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 256);
       for (int code = 0; code < 256; ++code) {
         SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
@@ -1481,13 +1472,13 @@ struct Host {
       }
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "focusOrder", function("focusOrder", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "focusOrder", hostFunction("focusOrder", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnIds ids = sn_core_a11y_focus_order(core);
       jsi::Array out(rt, ids.len);
       for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "reader", function("reader", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "reader", hostFunction("reader", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto text = static_cast<jstring>(e->CallObjectMethod(owner, reader));
       check(rt, e);
@@ -1495,8 +1486,7 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
-    bridge.setProperty(rt, "native", function("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 4) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+    bridge.setProperty(rt, "native", hostFunction("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring name = javaString(e, args[1].asString(rt).utf16(rt));
       jstring method = javaString(e, args[2].asString(rt).utf16(rt));
@@ -1511,8 +1501,8 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
-    bridge.setProperty(rt, "setEnv", function("setEnv", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1 || !args[0].isObject()) return jsi::Value::undefined();
+    bridge.setProperty(rt, "setEnv", hostFunction("setEnv", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (!args[0].isObject()) return jsi::Value::undefined();
       jsi::Object options = args[0].asObject(rt);
       jsi::Value dark = options.getProperty(rt, "dark");
       jsi::Value fontScale = options.getProperty(rt, "fontScale");
@@ -1524,8 +1514,7 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "send", function("send", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
+    bridge.setProperty(rt, "send", hostFunction("send", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
       e->CallVoidMethod(owner, send, text);
@@ -1534,15 +1523,14 @@ struct Host {
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "url", jsi::String::createFromUtf8(rt, url));
-    bridge.setProperty(rt, "reload", function("reload", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "reload", hostFunction("reload", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring next = count > 0 && args[0].isString() ? javaString(e, args[0].getString(rt).utf16(rt)) : nullptr;
       call(rt, reload, next);
       if (next != nullptr) e->DeleteLocalRef(next);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "cookie", function("cookie", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+    bridge.setProperty(rt, "cookie", hostFunction("cookie", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
       auto text = static_cast<jstring>(e->CallObjectMethod(owner, cookie, target));
@@ -1552,8 +1540,7 @@ struct Host {
       e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
-    bridge.setProperty(rt, "setCookie", function("setCookie", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::undefined();
+    bridge.setProperty(rt, "setCookie", hostFunction("setCookie", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
       jstring line = javaString(e, args[1].asString(rt).utf16(rt));
@@ -1562,16 +1549,14 @@ struct Host {
       e->DeleteLocalRef(line);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "openURL", function("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
+    bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
       call(rt, openURL, target);
       e->DeleteLocalRef(target);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "share", function("share", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 4) return jsi::Value::undefined();
+    bridge.setProperty(rt, "share", hostFunction("share", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring title = javaString(e, args[1].asString(rt).utf16(rt));
       jstring text = javaString(e, args[2].asString(rt).utf16(rt));
@@ -1582,8 +1567,7 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "wordBreaks", function("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value(rt, jsi::Array(rt, 0));
+    bridge.setProperty(rt, "wordBreaks", hostFunction("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
       auto breaks = static_cast<jintArray>(e->CallObjectMethod(owner, wordBreaks, text));
@@ -1597,7 +1581,7 @@ struct Host {
       for (size_t i = 0; i < values.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "readClipboard", hostFunction("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
       check(rt, e);
@@ -1605,8 +1589,7 @@ struct Host {
       e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
-    bridge.setProperty(rt, "writeClipboard", function("writeClipboard", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
+    bridge.setProperty(rt, "writeClipboard", hostFunction("writeClipboard", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
       call(rt, writeClipboard, text);
@@ -1631,15 +1614,14 @@ struct Host {
     };
     bridge.setProperty(rt, "scrollTo", byOffset("scrollTo", &scrollTo));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
-    bridge.setProperty(rt, "type", function("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 2) return jsi::Value::undefined();
+    bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       jstring text = javaString(env(), args[1].asString(rt).utf16(rt));
       call(rt, type, static_cast<jint>(args[0].asNumber()), text);
       env()->DeleteLocalRef(text);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "randomBytes", function("randomBytes", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      double length = count > 0 && args[0].isNumber() ? args[0].asNumber() : 0;
+    bridge.setProperty(rt, "randomBytes", hostFunction("randomBytes", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      double length = args[0].isNumber() ? args[0].asNumber() : 0;
       if (!(length >= 0 && length <= 65536)) throw jsi::JSError(rt, "randomBytes takes a length from 0 to 65536");
       return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Random>(static_cast<size_t>(length))));
     }));
@@ -1647,7 +1629,7 @@ struct Host {
     const char* stores[] = {"storage", "cache"};
     for (jint scope = 0; scope < 2; scope++) {
       jsi::Object store(rt);
-      store.setProperty(rt, "load", function("load", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      store.setProperty(rt, "load", hostFunction("load", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         JNIEnv* e = env();
         auto text = static_cast<jstring>(e->CallObjectMethod(owner, storageLoad, scope));
         check(rt, e);
@@ -1655,8 +1637,7 @@ struct Host {
         e->DeleteLocalRef(text);
         return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
       }));
-      store.setProperty(rt, "set", function("set", 2, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-        if (count < 1) return jsi::Value::undefined();
+      store.setProperty(rt, "set", hostFunction("set", 1, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
         JNIEnv* e = env();
         jstring key = javaString(e, args[0].asString(rt).utf16(rt));
         jstring value = count > 1 && args[1].isString() ? javaString(e, args[1].getString(rt).utf16(rt)) : nullptr;
@@ -1665,7 +1646,7 @@ struct Host {
         if (value != nullptr) e->DeleteLocalRef(value);
         return jsi::Value::undefined();
       }));
-      store.setProperty(rt, "clear", function("clear", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      store.setProperty(rt, "clear", hostFunction("clear", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         call(rt, storageClear, scope);
         return jsi::Value::undefined();
       }));
