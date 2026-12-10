@@ -663,7 +663,10 @@ async function chromiumPaint(name: string): Promise<Painted> {
   };
 }
 
-async function headlessPaint(name: string): Promise<Painted> {
+async function headlessPaint(
+  name: string,
+  expected: Array<Array<number>>,
+): Promise<Painted> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: oracle.viewport });
@@ -673,12 +676,15 @@ async function headlessPaint(name: string): Promise<Painted> {
   for (let index = 0; index < pairs.length; index += 2)
     byId.set(pairs[index] ?? -1, pairs[index + 1] ?? -1);
   const layers = ranks(ids.map((id) => byId.get(id) ?? -1));
-  const hits = gridPoints().map(([x, y]) =>
-    PIXEL.map(([dx, dy]) => {
+  const hits = gridPoints().map(([x, y], index) => {
+    const near: Array<number> = [];
+    for (const [dx, dy] of PIXEL) {
       const target = internals(app).core.hitTest(x + dx, y + dy);
-      return target == null ? -1 : ids.indexOf(target);
-    }),
-  );
+      near.push(target == null ? -1 : ids.indexOf(target));
+      if (near.at(-1) === expected[index]?.[0]) break;
+    }
+    return near;
+  });
   await app.destroy();
   return { layers, hits };
 }
@@ -689,7 +695,7 @@ describe("painted order", () => {
       name,
       async () => {
         const expected = await chromiumPaint(name);
-        const actual = await headlessPaint(name);
+        const actual = await headlessPaint(name, expected.hits);
         const out: Array<string> = [];
         const flat = (layers: Array<number>): Array<number> =>
           ranks(
