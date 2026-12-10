@@ -428,6 +428,15 @@ impl Core {
         Some(self.inner.scroll_size(id)?.map(f64::from).to_vec())
     }
 
+    #[napi(js_name = "paintLayers")]
+    pub fn paint_layers(&mut self) -> Vec<u32> {
+        self.inner
+            .paint_layers()
+            .into_iter()
+            .flat_map(|(id, layer)| [id, layer])
+            .collect()
+    }
+
     #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;

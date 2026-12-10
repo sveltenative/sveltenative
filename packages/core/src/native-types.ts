@@ -25,12 +25,22 @@ export type NativeViewProps<
 export type NativeViewOptions<
   Props extends NativeProps,
   Events extends NativeEvents,
-> = { web: Component<NativeViewProps<Props, Events>> };
+  Methods extends NativeFunctions,
+> = { web: Component<NativeViewProps<Props, Events>, Methods> };
+
+export type NativeViewRef<Methods extends NativeFunctions> = Methods;
 
 export type NativeViewFactory<
   Props extends NativeProps,
   Events extends NativeEvents,
-> = (props: () => NativeViewProps<Props, Events>) => Attachment<HTMLElement>;
+  Methods extends NativeFunctions,
+> = {
+  (
+    props: () => NativeViewProps<Props, Events>,
+    ref?: NativeViewRef<Methods>,
+  ): Attachment<HTMLElement>;
+  ref: () => NativeViewRef<Methods>;
+};
 
 export type NativeEmitter<Detail> = (detail: Detail) => void;
 
@@ -92,4 +102,32 @@ export function handlerOf(
   return typeof handler === "function"
     ? (handler as (detail: unknown) => unknown)
     : null;
+}
+
+type Invoke = (fn: string, args: Array<unknown>) => unknown;
+type Slot = { invoke: Invoke | null };
+
+const SLOT = Symbol("slot");
+
+export function createRef<Methods extends NativeFunctions>(
+  name: string,
+): NativeViewRef<Methods> {
+  const slot: Slot = { invoke: null };
+  return new Proxy({} as NativeViewRef<Methods>, {
+    get(_, key) {
+      if (key === SLOT) return slot;
+      if (typeof key !== "string" || key === "then") return;
+      return (...args: Array<unknown>) => {
+        if (slot.invoke == null)
+          throw new Error(`The ${name} view isn't mounted`);
+        return slot.invoke(key, args);
+      };
+    },
+  });
+}
+
+export function bindRef(ref: object | undefined, invoke: Invoke | null): void {
+  if (ref == null) return;
+  const slot = Reflect.get(ref, SLOT) as Slot | undefined;
+  if (slot != null) slot.invoke = invoke;
 }

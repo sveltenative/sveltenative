@@ -264,6 +264,14 @@ export function flush(): void {
   bridge.flush();
 }
 
+export function setNaturalSize(
+  id: number,
+  width: number,
+  height: number,
+): void {
+  bridge.emit(OP.setNaturalSize, id, Math.ceil(width), Math.ceil(height));
+}
+
 export function onFlush(listener: (flushed: Flushed) => void): () => void {
   bridge.flushListeners.add(listener);
   return () => bridge.flushListeners.delete(listener);

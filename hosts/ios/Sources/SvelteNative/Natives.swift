@@ -4,6 +4,7 @@ import UIKit
 
 private let log = Logger(subsystem: "dev.sveltenative", category: "modules")
 private let settleEvent = "#settle"
+private let sizeEvent = "#size"
 
 @MainActor
 private final class Loaded {
@@ -82,6 +83,7 @@ final class Natives {
       bound[handle] = entry
       return "true"
     case "call":
+      if let entry = hosted[handle] { return invoke(entry, handle: handle, parseObject(json)) }
       guard let entry = bound[handle] else { return reply(error: "\(name) is not connected") }
       return invoke(entry, handle: handle, parseObject(json))
     case "observe", "unobserve":
@@ -89,12 +91,11 @@ final class Natives {
       observe(entry, event: event, isStarting: method == "observe")
       return ""
     case "create":
-      create(handle, name: name, parseObject(json))
-      return ""
+      return create(handle, name: name, parseObject(json))
     case "update":
       guard let hosted = hosted[handle] else { return "" }
       apply(parseObject(json), to: hosted)
-      return ""
+      return measure(hosted.view)
     case "destroy":
       destroy(handle)
       return ""
@@ -116,33 +117,57 @@ final class Natives {
     let fn = request["fn"] as? String ?? ""
     guard let function = entry.definition.functions[fn] else { return reply(error: "\(name) has no function \(fn)") }
     let arguments = request["args"] as? Array<Any> ?? []
-    if let sync = function.sync {
-      do {
-        return reply(value: try sync(arguments))
-      } catch {
-        return reply(error: "\(name).\(fn): \(describe(error))")
-      }
+    let label = "\(name).\(fn)"
+    if let sync = function.sync { return run(label) { try sync(arguments) } }
+    guard let async = function.async, let json = serialize(arguments) else {
+      return reply(error: "\(label) could not start")
     }
-    guard let async = function.async, let id = (request["id"] as? NSNumber)?.doubleValue,
-      let json = serialize(arguments)
-    else {
-      return reply(error: "\(name).\(fn) could not start")
+    return track(handle, request, label, Task.detached { try await async(json) })
+  }
+
+  private func invoke(_ entry: Hosted, handle: Double, _ request: Dictionary<String, Any>) -> String {
+    let name = entry.definition.name
+    let fn = request["fn"] as? String ?? ""
+    guard let function = entry.definition.functions[fn] else { return reply(error: "\(name) has no function \(fn)") }
+    let arguments = request["args"] as? Array<Any> ?? []
+    let label = "\(name).\(fn)"
+    let view = entry.view
+    if let sync = function.sync { return run(label) { try sync(view, arguments) } }
+    guard let async = function.async else { return reply(error: "\(label) could not start") }
+    return track(handle, request, label, Task { try await async(view, arguments) })
+  }
+
+  private func run(_ label: String, _ body: () throws -> String) -> String {
+    do {
+      return reply(value: try body())
+    } catch {
+      return reply(error: "\(label): \(describe(error))")
+    }
+  }
+
+  private func track(
+    _ handle: Double, _ request: Dictionary<String, Any>, _ label: String, _ work: Task<String, any Error>
+  ) -> String {
+    guard let id = (request["id"] as? NSNumber)?.doubleValue else {
+      work.cancel()
+      return reply(error: "\(label) could not start")
     }
     nextTask += 1
     let key = nextTask
-    tasks[key] = Task.detached { [weak self] in
+    tasks[key] = Task { [weak self] in
       let detail: Dictionary<String, Any>
       do {
-        let value = try await async(json)
+        let value = try await withTaskCancellationHandler {
+          try await work.value
+        } onCancel: {
+          work.cancel()
+        }
         detail = ["id": id, "value": deserialize(value) ?? NSNull()]
       } catch {
-        detail = ["id": id, "error": "\(name).\(fn): \(describe(error))"]
+        detail = ["id": id, "error": "\(label): \(describe(error))"]
       }
-      let message = serialize(detail) ?? "{}"
-      await MainActor.run {
-        guard let self, self.tasks.removeValue(forKey: key) != nil else { return }
-        _ = self.send(handle, settleEvent, message)
-      }
+      guard let self, self.tasks.removeValue(forKey: key) != nil else { return }
+      _ = self.send(handle, settleEvent, serialize(detail) ?? "{}")
     }
     return "{\"pending\":true}"
   }
@@ -155,10 +180,10 @@ final class Natives {
     if count == 1, next == 0 { entry.definition.stops[event]?() }
   }
 
-  private func create(_ handle: Double, name: String, _ request: Dictionary<String, Any>) {
+  private func create(_ handle: Double, name: String, _ request: Dictionary<String, Any>) -> String {
     guard let definition = definitions[name], let node = (request["node"] as? NSNumber)?.uint32Value else {
       log.error("no native view is named \(name, privacy: .public)")
-      return
+      return ""
     }
     let context = ViewContext(natives: self, handle: handle, events: definition.events, viewName: name)
     let view = definition.create(context)
@@ -167,6 +192,17 @@ final class Natives {
     nodes[node] = handle
     apply(request["props"] as? Dictionary<String, Any> ?? [:], to: entry)
     owner.embed(node)
+    return measure(view)
+  }
+
+  private func measure(_ view: UIView) -> String {
+    let size = view.intrinsicContentSize
+    return serialize(["width": max(0, size.width), "height": max(0, size.height)]) ?? ""
+  }
+
+  func resize(_ handle: Double) {
+    guard let entry = hosted[handle] else { return }
+    _ = send(handle, sizeEvent, measure(entry.view))
   }
 
   private func apply(_ props: Dictionary<String, Any>, to entry: Hosted) {

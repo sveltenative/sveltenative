@@ -6,7 +6,10 @@ import type { Geometry, Measured } from "#properties";
 import { fixtures } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
+  HIT_AREA,
+  HIT_STEP,
   isSameStyle,
+  PAINT_FIXTURES,
   PROPERTIES,
   PSEUDO_PROPERTIES,
   PSEUDOS,
@@ -403,6 +406,113 @@ describe("chromium oracle", () => {
         ...differences(expected.boxes, actual.boxes),
         ...pseudoDifferences(expected.pseudos, actual.pseudos),
       ]).toEqual([]);
+    });
+  }
+});
+
+type Painted = { layers: Array<number>; hits: Array<Array<number>> };
+
+const PIXEL = [
+  [0, 0],
+  [1, 0],
+  [0, 1],
+  [1, 1],
+] as const;
+
+type Snapshot = {
+  strings: Array<string>;
+  documents: Array<{
+    nodes: { attributes: Array<Array<number>> };
+    layout: { nodeIndex: Array<number>; paintOrders: Array<number> };
+  }>;
+};
+
+function ranks(values: Array<number>): Array<number> {
+  const order = [...new Set(values)].toSorted((a, b) => a - b);
+  return values.map((value) => order.indexOf(value));
+}
+
+function gridPoints(): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let y = 2; y < HIT_AREA.height; y += HIT_STEP)
+    for (let x = 2; x < HIT_AREA.width; x += HIT_STEP) out.push([x, y]);
+  return out;
+}
+
+async function chromiumPaint(name: string): Promise<Painted> {
+  await oracle.open(name);
+  const hits = await page.evaluate((points) => {
+    const all = [
+      ...document.body.querySelectorAll<HTMLElement | SVGElement>("*"),
+    ];
+    for (const [index, element] of all.entries())
+      element.dataset.paint = String(index);
+    const positions = new Map<Element, number>(
+      all.map((element, index) => [element, index]),
+    );
+    return points.map(([x, y]) => {
+      const target = document.elementFromPoint(x, y);
+      return [target == null ? -1 : (positions.get(target) ?? -1)];
+    });
+  }, gridPoints());
+  const snapshot = (await cdp.send("DOMSnapshot.captureSnapshot", {
+    computedStyles: [],
+    includePaintOrder: true,
+  })) as Snapshot;
+  const [captured] = snapshot.documents;
+  const layers: Array<number> = [];
+  const indices = captured?.layout.nodeIndex ?? [];
+  for (const [at, node] of indices.entries()) {
+    const attributes = captured?.nodes.attributes[node] ?? [];
+    for (let index = 0; index < attributes.length; index += 2) {
+      if (snapshot.strings[attributes[index] ?? -1] !== "data-paint") continue;
+      const element = Number(snapshot.strings[attributes[index + 1] ?? -1]);
+      layers[element] ??= captured?.layout.paintOrders[at] ?? -1;
+    }
+  }
+  return { layers: ranks(layers), hits };
+}
+
+async function headlessPaint(name: string): Promise<Painted> {
+  const component = fixtures.get(name);
+  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const app = render(component, { viewport: VIEWPORT });
+  const ids = [...app.elements()].map((element) => element.nodeId);
+  const pairs = app.core.paintLayers();
+  const byId = new Map<number, number>();
+  for (let index = 0; index < pairs.length; index += 2)
+    byId.set(pairs[index] ?? -1, pairs[index + 1] ?? -1);
+  const layers = ranks(ids.map((id) => byId.get(id) ?? -1));
+  const hits = gridPoints().map(([x, y]) =>
+    PIXEL.map(([dx, dy]) => {
+      const target = app.core.hitTest(x + dx, y + dy);
+      return target == null ? -1 : ids.indexOf(target);
+    }),
+  );
+  await app.destroy();
+  return { layers, hits };
+}
+
+describe("painted order", () => {
+  for (const name of PAINT_FIXTURES) {
+    it(name, async () => {
+      const expected = await chromiumPaint(name);
+      const actual = await headlessPaint(name);
+      const out: Array<string> = [];
+      for (const [index, layer] of expected.layers.entries())
+        if (actual.layers[index] !== layer)
+          out.push(
+            `#${index} layer: chromium ${layer}; core ${actual.layers[index]}`,
+          );
+      const points = gridPoints();
+      for (const [index, [hit]] of expected.hits.entries()) {
+        const near = actual.hits[index] ?? [];
+        if (hit == null || near.includes(hit)) continue;
+        out.push(
+          `hit at ${points[index]?.join(", ")}: chromium #${hit}; core #${near[0]}`,
+        );
+      }
+      expect(out).toEqual([]);
     });
   }
 });

@@ -14,6 +14,10 @@
     label: string;
     onchange?: (detail: { value: number }) => unknown;
   } = $props();
+
+  export function reset(): void {
+    onchange?.({ value: min });
+  }
 </script>
 
 <input
@@ -29,7 +33,6 @@
 <style>
   input {
     width: 100%;
-    height: 100%;
     margin: 0;
   }
 </style>

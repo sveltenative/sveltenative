@@ -54,7 +54,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var paintOrder = 0
     private set
-  private val transform = FloatArray(6)
+  private val transform = FloatArray(9)
   private var transformed = false
   private val placed = Matrix()
   private var outlineWidth = 0f
@@ -217,12 +217,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     paintOrder = frame[at + 53]
     val wasTransformed = transformed
     var moved = false
-    for (k in 0 until 6) {
-      val value = Float.fromBits(frame[at + 54 + k])
+    for (k in 0 until 9) {
+      val value = Float.fromBits(frame[at + if (k < 6) 54 + k else 67 + k])
       if (transform[k] != value) moved = true
       transform[k] = value
     }
-    transformed = !(transform[0] == 1f && transform[1] == 0f && transform[2] == 0f && transform[3] == 1f && transform[4] == 0f && transform[5] == 0f)
+    transformed = !transform.contentEquals(IDENTITY)
     if (moved || wasTransformed != transformed) (parent as? View)?.invalidate()
     outlineWidth = Float.fromBits(frame[at + 61])
     outlineStyle = frame[at + 62]
@@ -249,7 +249,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   fun placedTransform(): Matrix? {
     if (!transformed) return null
     val d = root.density
-    placed.setValues(floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, 0f, 0f, 1f))
+    placed.setValues(
+      floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, transform[6] / d, transform[7] / d, transform[8]),
+    )
     placed.preTranslate(-frameLeft.toFloat(), -frameTop.toFloat())
     placed.postTranslate(frameLeft.toFloat(), frameTop.toFloat())
     return placed
@@ -826,7 +828,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 73
+    const val STRIDE = 76
+    private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0
     const val TEXT = 1

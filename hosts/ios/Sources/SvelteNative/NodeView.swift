@@ -51,7 +51,7 @@ struct Node {
   var image: String
   var imageRect: CGRect
   var svg: UInt64
-  var transform: CGAffineTransform
+  var transform: CATransform3D
   var paintOrder: Int
   var isStacking: Bool
   var pointerEvents: Bool
@@ -108,8 +108,17 @@ struct Node {
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
     svg = node.svg
     let t = node.transform
-    transform = CGAffineTransform(
-      a: CGFloat(t.0), b: CGFloat(t.1), c: CGFloat(t.2), d: CGFloat(t.3), tx: CGFloat(t.4), ty: CGFloat(t.5))
+    let p = node.perspective
+    transform = CATransform3DIdentity
+    transform.m11 = CGFloat(t.0)
+    transform.m12 = CGFloat(t.1)
+    transform.m14 = CGFloat(p.0)
+    transform.m21 = CGFloat(t.2)
+    transform.m22 = CGFloat(t.3)
+    transform.m24 = CGFloat(p.1)
+    transform.m41 = CGFloat(t.4)
+    transform.m42 = CGFloat(t.5)
+    transform.m44 = CGFloat(p.2)
     paintOrder = Int(node.paint_order)
     isStacking = node.stacking
     pointerEvents = node.pointer_events
@@ -137,9 +146,16 @@ struct Node {
   }
 
   var paintedFrame: CGRect {
-    transform.isIdentity
-      ? frame
-      : CGRect(origin: .zero, size: frame.size).applying(transform).offsetBy(dx: frame.minX, dy: frame.minY)
+    guard !CATransform3DIsIdentity(transform) else { return frame }
+    let t = transform
+    var out = CGRect.null
+    for (x, y) in [(0, 0), (frame.width, 0), (0, frame.height), (frame.width, frame.height)] {
+      let w = x * t.m14 + y * t.m24 + t.m44
+      guard w > 1e-6 else { return .infinite }
+      let point = CGPoint(x: (x * t.m11 + y * t.m21 + t.m41) / w, y: (x * t.m12 + y * t.m22 + t.m42) / w)
+      out = out.union(CGRect(origin: point, size: .zero))
+    }
+    return out.offsetBy(dx: frame.minX, dy: frame.minY)
   }
 
   var hasEffects: Bool { effects != 0 }
@@ -325,7 +341,7 @@ final class NodeView: UIView {
   ) {
     bounds = CGRect(origin: .zero, size: frame.size)
     center = frame.origin
-    transform = node.transform
+    transform3D = node.transform
     alpha = node.opacity * effects.opacity
     paintOrder = node.paintOrder
 

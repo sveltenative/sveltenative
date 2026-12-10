@@ -697,6 +697,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
   }
 
+  public func engineDrag(x: Double, y: Double, toX: Double, toY: Double, duration: Double, surface: UInt32) {
+    let drag = Drag(
+      view: self, from: CGPoint(x: x, y: y), to: CGPoint(x: toX, y: toY), steps: max(2, Int(duration / 16)),
+      surface: surface)
+    drag.send(drag.from, .began)
+    drag.timer = Timer.scheduledTimer(withTimeInterval: duration / 1000 / Double(drag.steps), repeats: true) { _ in
+      MainActor.assumeIsolated { drag.advance() }
+    }
+  }
+
   public func engineSetEnv(_ env: Dictionary<String, NSNumber>) {
     if let reduced = env["reducedMotion"]?.boolValue {
       reducedMotion = reduced
@@ -869,5 +879,48 @@ extension SnEnv {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
       && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
       && safe_area == other.safe_area && scale == other.scale
+  }
+}
+
+@MainActor
+private final class Drag {
+  weak var view: SvelteNativeView?
+  let from: CGPoint
+  let to: CGPoint
+  let steps: Int
+  let surface: UInt32
+  let window: UIWindow?
+  var target = noNode
+  var step = 0
+  var timer: Timer?
+
+  init(view: SvelteNativeView, from: CGPoint, to: CGPoint, steps: Int, surface: UInt32) {
+    self.view = view
+    self.from = from
+    self.to = to
+    self.steps = steps
+    self.surface = surface
+    window = SNTouches.isAvailable && surface == noNode ? view.window : nil
+  }
+
+  func send(_ point: CGPoint, _ phase: UITouch.Phase) {
+    guard let view else { return }
+    if let window {
+      SNTouches.send(phase, at: view.convert(point, to: window), in: window)
+      return
+    }
+    switch phase {
+    case .began: target = view.press(at: point, surface: surface)
+    case .ended: view.release(target, at: point, surface: surface)
+    default: view.move(target, to: point)
+    }
+  }
+
+  func advance() {
+    step += 1
+    let progress = CGFloat(step) / CGFloat(steps)
+    let point = CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress)
+    send(point, step < steps ? .moved : .ended)
+    if step >= steps { timer?.invalidate() }
   }
 }

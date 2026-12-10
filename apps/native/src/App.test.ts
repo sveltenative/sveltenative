@@ -33,6 +33,17 @@ it("binds the native slider to the app's state both ways", async () => {
   await app.destroy();
 });
 
+it("resets the slider through its method", async () => {
+  const app = stubbed();
+  app.click(app.byText("Reset"));
+  expect(app.natives.log).toContainEqual({
+    name: "Slider",
+    method: "reset",
+    args: [],
+  });
+  await app.destroy();
+});
+
 it("calls the device module synchronously and asynchronously", async () => {
   const app = stubbed();
   expect(app.text(app.find((element) => element.tag === "h1"))).toBe(

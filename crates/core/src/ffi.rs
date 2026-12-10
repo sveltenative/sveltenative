@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use crate::Core;
 use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
 use crate::paint;
+use crate::stack::Slot;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::{Hash, Hasher};
 
@@ -150,6 +151,7 @@ pub struct SnNode {
     pub image: SnStr,
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
+    pub perspective: [f32; 3],
     pub paint_order: i32,
     pub stacking: bool,
     pub pointer_events: bool,
@@ -319,6 +321,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         floats(&mut hasher, &values);
     }
     floats(&mut hasher, &node.transform);
+    floats(&mut hasher, &node.perspective);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
     (node.paint_order, node.stacking, node.effects_key, node.svg).hash(&mut hasher);
     (node.placeholder_font.weight, node.placeholder_font.italic).hash(&mut hasher);
@@ -540,8 +543,15 @@ pub struct SnIds {
     pub valid: bool,
 }
 
-fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
+fn node_of(
+    core: &Core,
+    node: &crate::layout::RenderNode,
+    style: &ComputedStyle,
+    position: usize,
+    slot: Slot,
+) -> SnNode {
     let frame = node.frame;
+    let transform = core.host_transform(position);
     let decoration = style.used_decoration();
     let is_text = matches!(node.paint, Paint::Text { .. });
     let cut = match node.paint {
@@ -608,19 +618,21 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
         _ => (None, 0.0, false, 0.0, 1.0),
     };
-    let natural = element.and_then(|element| element.natural);
+    let natural = element
+        .and_then(|element| element.natural)
+        .filter(|&(width, height)| width > 0.0 && height > 0.0);
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));
     let (effects, effects_key) = if is_text { (0, 0) } else { effects_of(style) };
     SnNode {
         id: node.id,
-        parent: node.parent.unwrap_or(u32::MAX),
+        parent: slot.parent.unwrap_or(u32::MAX),
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
-        x: frame.x,
-        y: frame.y,
+        x: slot.offset[0],
+        y: slot.offset[1],
         width: frame.width,
         height: frame.height,
         visible: style.visible && !node.hidden,
@@ -722,9 +734,10 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         } else {
             [0.0; 4]
         },
-        transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
-        paint_order: core.paint_order(node),
-        stacking: core.is_stacking_context(node),
+        transform: paint::affine_part(&transform),
+        perspective: [transform[2], transform[5], transform[8]],
+        paint_order: slot.layer.order,
+        stacking: slot.layer.stacking,
         pointer_events: style.pointer_events,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
@@ -886,12 +899,22 @@ pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    print: u64,
+    index: u32,
+    parent: u32,
+    order: i32,
+    boundary: bool,
+}
+
 #[derive(Default)]
 pub struct Frames {
     pub nodes: Vec<SnNode>,
     pub removed: Vec<u32>,
     pub sent: u32,
-    seen: HashMap<u32, (u64, u32)>,
+    seen: HashMap<u32, Sent>,
+    hoisted: HashSet<u32>,
 }
 
 impl Frames {
@@ -899,62 +922,97 @@ impl Frames {
         let mut known: Vec<(u32, u64, u32)> = self
             .seen
             .iter()
-            .map(|(&id, &(print, index))| (id, print, index))
+            .map(|(&id, sent)| (id, sent.print, sent.index))
             .collect();
         known.sort_unstable();
         known
     }
 
-    pub fn collect(&mut self, core: &mut Core) {
-        let Self {
-            nodes,
-            removed,
-            seen,
-            ..
-        } = self;
-        let changes = core.take_changes();
-        nodes.clear();
-        removed.clear();
-        let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-        if changes.layout || seen.is_empty() {
-            let mut next = HashMap::with_capacity_and_hasher(seen.len(), Default::default());
-            let mut indices: HashMap<u32, u32> = HashMap::default();
-            for node in core.rendered() {
-                let Some(style) = core.style(node.style_of) else {
-                    continue;
-                };
-                let mut converted = node_of(core, node, style);
-                let index = indices.entry(converted.parent).or_insert(0);
-                converted.index = *index;
-                *index += 1;
-                let print = fingerprint(&converted);
-                if seen.get(&converted.id).map(|(print, _)| *print) != Some(print)
-                    || forced.contains(&converted.id)
-                {
-                    nodes.push(converted);
-                }
-                next.insert(converted.id, (print, converted.index));
-            }
-            removed.extend(seen.keys().filter(|id| !next.contains_key(id)));
-            *seen = next;
+    fn remember(
+        &mut self,
+        node: &crate::layout::RenderNode,
+        converted: &SnNode,
+        print: u64,
+        boundary: bool,
+    ) {
+        self.seen.insert(
+            converted.id,
+            Sent {
+                print,
+                index: converted.index,
+                parent: converted.parent,
+                order: converted.paint_order,
+                boundary,
+            },
+        );
+        if node.parent.unwrap_or(u32::MAX) == converted.parent {
+            self.hoisted.remove(&converted.id);
         } else {
-            let mut visited = HashSet::default();
-            let tree = core.tree();
-            for &id in &changes.removed {
-                if core.render_node(id).is_none() && seen.remove(&id).is_some() {
-                    removed.push(id);
-                }
+            self.hoisted.insert(converted.id);
+        }
+    }
+
+    pub fn collect(&mut self, core: &mut Core) {
+        let changes = core.take_changes();
+        self.nodes.clear();
+        self.removed.clear();
+        let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
+        if changes.layout || self.seen.is_empty() {
+            self.collect_all(core, &forced);
+        } else {
+            self.collect_changes(core, &changes, &forced);
+        }
+        self.sent += (self.nodes.len() + self.removed.len()) as u32;
+    }
+
+    fn collect_all(&mut self, core: &Core, forced: &HashSet<u32>) {
+        let rendered = core.rendered();
+        let tree = core.paint_tree(0..rendered.len());
+        let ordinals = tree.ordinals();
+        let previous = std::mem::take(&mut self.seen);
+        self.seen.reserve(previous.len());
+        self.hoisted.clear();
+        for (position, node) in rendered.iter().enumerate() {
+            let Some(style) = core.style(node.style_of) else {
+                continue;
+            };
+            let layer = tree.layer(position);
+            let slot = Slot {
+                parent: tree.parent(position).map(|parent| rendered[parent].id),
+                offset: tree.offset(position),
+                layer,
+            };
+            let mut converted = node_of(core, node, style, position, slot);
+            converted.index = ordinals[position];
+            let print = fingerprint(&converted);
+            if previous.get(&converted.id).map(|sent| sent.print) != Some(print)
+                || forced.contains(&converted.id)
+            {
+                self.nodes.push(converted);
             }
-            let mut indices: HashMap<u32, u32> = HashMap::default();
-            let mut parents = changes.reparented.clone();
-            parents.sort_unstable();
-            parents.dedup();
-            for parent in parents {
-                for (index, id) in core.render_children(parent).into_iter().enumerate() {
-                    indices.insert(id, index as u32);
-                }
+            self.remember(node, &converted, print, layer.boundary);
+        }
+        self.removed
+            .extend(previous.keys().filter(|id| !self.seen.contains_key(id)));
+    }
+
+    fn collect_changes(&mut self, core: &Core, changes: &crate::Changes, forced: &HashSet<u32>) {
+        let tree = core.tree();
+        let mut pass = Pass {
+            reindex: changes.reparented.iter().copied().collect(),
+            ..Pass::default()
+        };
+        for &id in &changes.removed {
+            if core.render_node(id).is_none()
+                && let Some(sent) = self.seen.remove(&id)
+            {
+                self.removed.push(id);
+                self.hoisted.remove(&id);
+                pass.reindex.insert(sent.parent);
             }
-            let candidates = changes
+        }
+        let candidates =
+            changes
                 .styles
                 .iter()
                 .chain(&changes.attributes)
@@ -963,51 +1021,153 @@ impl Frames {
                         matches!(tree.node(child).kind, crate::tree::Kind::Text(_))
                     }))
                 });
-            let mut sent = HashSet::default();
-            let mut check = |node: &crate::layout::RenderNode, forced: bool| {
-                if !sent.insert(node.id) {
-                    return;
-                }
-                let known = seen.get(&node.id).copied();
-                let Some(index) = indices
-                    .get(&node.id)
-                    .copied()
-                    .or(known.map(|(_, index)| index))
-                else {
-                    return;
-                };
-                let Some(style) = core.style(node.style_of) else {
-                    return;
-                };
-                let mut converted = node_of(core, node, style);
-                converted.index = index;
-                let next = fingerprint(&converted);
-                if known.map(|(print, _)| print) != Some(next) || forced {
-                    nodes.push(converted);
-                    seen.insert(node.id, (next, index));
-                }
+        let mut visited: HashSet<u32> = HashSet::default();
+        for id in candidates.chain(changes.touched.iter().copied()) {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(start) = core.render_position(id) else {
+                continue;
             };
-            for id in candidates.chain(changes.touched.iter().copied()) {
-                if !visited.insert(id) {
-                    continue;
-                }
-                for node in core.fragments(id) {
-                    check(node, forced.contains(&id));
-                }
+            for offset in 0..core.fragments(id).len() {
+                pass.check(core, &self.seen, start + offset, forced.contains(&id));
             }
-            for &id in changes
-                .moved
-                .iter()
-                .chain(&changes.inserted)
-                .chain(indices.keys())
-            {
-                if let Some(node) = core.render_node(id) {
-                    check(node, forced.contains(&node.node));
-                }
-            }
-            nodes.sort_by_key(|node| core.render_position(node.id).unwrap_or(usize::MAX));
         }
-        self.sent += (self.nodes.len() + self.removed.len()) as u32;
+        for &id in changes.moved.iter().chain(&changes.inserted) {
+            if let Some(position) = core.render_position(id) {
+                let node = &core.rendered()[position];
+                pass.check(core, &self.seen, position, forced.contains(&node.node));
+                if core
+                    .style(node.style_of)
+                    .is_some_and(|style| style.paint.perspective.is_some())
+                {
+                    for child in core.render_children(id) {
+                        if let Some(position) = core.render_position(child) {
+                            pass.check(core, &self.seen, position, false);
+                        }
+                    }
+                }
+            }
+        }
+        if !changes.moved.is_empty() || !changes.inserted.is_empty() || !self.removed.is_empty() {
+            let mut hoisted: Vec<u32> = self.hoisted.iter().copied().collect();
+            hoisted.sort_unstable();
+            for id in hoisted {
+                if let Some(position) = core.render_position(id) {
+                    pass.check(core, &self.seen, position, false);
+                }
+            }
+        }
+        while let Some(position) = pass.rescan.pop() {
+            for inner in core.render_subtree(position).skip(1) {
+                if core.layer(&core.rendered()[inner]).layered {
+                    pass.check(core, &self.seen, inner, false);
+                }
+            }
+        }
+        let mut ordinals: HashMap<u32, u32> = HashMap::default();
+        let mut parents: Vec<u32> = pass.reindex.iter().copied().collect();
+        parents.sort_unstable();
+        for parent in parents {
+            for (ordinal, child) in core.paint_children(parent).into_iter().enumerate() {
+                ordinals.insert(child, ordinal as u32);
+            }
+        }
+        let mut reordered: Vec<u32> = ordinals
+            .iter()
+            .filter(|(id, ordinal)| {
+                !pass.visited.contains(id)
+                    && self
+                        .seen
+                        .get(id)
+                        .is_some_and(|sent| sent.index != **ordinal)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        reordered.sort_unstable();
+        for id in reordered {
+            if let Some(position) = core.render_position(id) {
+                pass.check(core, &self.seen, position, false);
+            }
+        }
+        let pending = pass.pending;
+        let mut order: Vec<(usize, u32)> = pending
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| (entry.position, at as u32))
+            .collect();
+        order.sort_unstable();
+        for (position, at) in order {
+            let entry = &pending[at as usize];
+            let mut converted = entry.node;
+            if let Some(&ordinal) = ordinals.get(&converted.id) {
+                converted.index = ordinal;
+            }
+            if converted.index == u32::MAX {
+                continue;
+            }
+            let print = fingerprint(&converted);
+            if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || entry.forced {
+                self.nodes.push(converted);
+            }
+            self.remember(
+                &core.rendered()[position],
+                &converted,
+                print,
+                entry.boundary,
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pass {
+    reindex: HashSet<u32>,
+    visited: HashSet<u32>,
+    rescan: Vec<usize>,
+    pending: Vec<Pending>,
+}
+
+struct Pending {
+    position: usize,
+    node: SnNode,
+    forced: bool,
+    boundary: bool,
+}
+
+impl Pass {
+    fn check(&mut self, core: &Core, seen: &HashMap<u32, Sent>, position: usize, forced: bool) {
+        let node = &core.rendered()[position];
+        if !self.visited.insert(node.id) {
+            return;
+        }
+        let Some(style) = core.style(node.style_of) else {
+            return;
+        };
+        let slot = core.slot(position);
+        let mut converted = node_of(core, node, style, position, slot);
+        match seen.get(&node.id) {
+            None => {
+                self.reindex.insert(converted.parent);
+                converted.index = u32::MAX;
+            }
+            Some(sent) => {
+                if sent.parent != converted.parent || sent.order != converted.paint_order {
+                    self.reindex.insert(sent.parent);
+                    self.reindex.insert(converted.parent);
+                }
+                if sent.boundary != slot.layer.boundary {
+                    self.rescan.push(position);
+                }
+                converted.index = sent.index;
+            }
+        }
+        self.pending.push(Pending {
+            position,
+            node: converted,
+            forced,
+            boundary: slot.layer.boundary,
+        });
     }
 }
 

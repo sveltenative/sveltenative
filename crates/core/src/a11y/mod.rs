@@ -16,6 +16,7 @@ use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
+const PRIMED: usize = 16;
 const SELF: u8 = 1;
 const SUBTREE: u8 = 2;
 
@@ -57,11 +58,22 @@ pub struct Accessibility {
     seen: HashSet<NodeId>,
     pub(crate) geometry: bool,
     pub(crate) placed: u32,
-    pub(crate) moved: Vec<(NodeId, bool)>,
+    pub(crate) moved: Vec<(NodeId, Move)>,
+    parents: HashMap<NodeId, NodeId>,
+    fresh: Vec<NodeId>,
+    frames: HashMap<NodeId, Option<(Rect, bool)>>,
+    exact: Option<Vec<crate::Exact>>,
     scrolled: HashSet<NodeId>,
     surfaces: HashSet<NodeId>,
     focus: NodeId,
     sent_focus: Option<NodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Move {
+    Own,
+    Shift,
+    Subtree,
 }
 
 pub struct Diff {
@@ -480,12 +492,14 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                 let Some(style) = core.style(child) else {
                     continue;
                 };
-                if style.display == Display::None
-                    || matches!(
-                        style.position,
-                        crate::style::Position::Absolute | crate::style::Position::Fixed
-                    )
-                {
+                if style.display == Display::None {
+                    continue;
+                }
+                if matches!(
+                    style.position,
+                    crate::style::Position::Absolute | crate::style::Position::Fixed
+                ) {
+                    found = true;
                     continue;
                 }
                 if !style.display.is_inline_level() && style.display != Display::Contents {
@@ -560,57 +574,61 @@ struct Placement {
     scroll: Option<[f64; 4]>,
 }
 
-fn rect_of(frame: crate::layout::Frame) -> Rect {
-    Rect::new(
-        f64::from(frame.x),
-        f64::from(frame.y),
-        f64::from(frame.x + frame.width),
-        f64::from(frame.y + frame.height),
-    )
+fn frame_of(core: &Core, id: NodeId, exact: Option<&[crate::Exact]>) -> Option<(Rect, bool)> {
+    if id == HTML {
+        let env = core.env();
+        return Some((
+            Rect::new(0.0, 0.0, f64::from(env.width), f64::from(env.height)),
+            true,
+        ));
+    }
+    core.exact_frame(id, exact)
+        .map(|([x0, y0, x1, y1], rigid)| (Rect::new(x0, y0, x1, y1), rigid))
 }
 
-fn placement(core: &Core, id: NodeId) -> Placement {
+fn scroll_of(core: &Core, id: NodeId) -> Option<[f64; 4]> {
+    let node = core.render_node(id)?;
+    let axes = core.scroll_axes(node);
+    if axes == 0 {
+        return None;
+    }
     let env = core.env();
-    let mut bounds = if id == HTML {
-        Some(Rect::new(
-            0.0,
-            0.0,
-            f64::from(env.width),
-            f64::from(env.height),
-        ))
+    let (width, height) = if id == HTML {
+        (env.width, env.height)
     } else {
-        core.layout_frame(id).map(rect_of)
+        (node.frame.width, node.frame.height)
     };
-    let scroll = core.render_node(id).and_then(|node| {
-        let axes = core.scroll_axes(node);
-        if axes == 0 {
-            return None;
-        }
-        let (width, height) = if id == HTML {
-            (env.width, env.height)
-        } else {
-            (node.frame.width, node.frame.height)
-        };
-        let (x, y) = core.scroll_offset(id);
-        Some([
-            f64::from(x),
-            f64::from(y),
-            f64::from((node.content[0] - width).max(0.0)),
-            f64::from((node.content[1] - height).max(0.0)),
-        ])
-    });
-    let mut transform = None;
-    if let Some([x, y, ..]) = scroll
-        && (x != 0.0 || y != 0.0)
-    {
-        transform = Some(Affine::translate((-x, -y)));
-        bounds = bounds.map(|rect| Rect::new(rect.x0 + x, rect.y0 + y, rect.x1 + x, rect.y1 + y));
-    }
+    let (x, y) = core.scroll_offset(id);
+    Some([
+        f64::from(x),
+        f64::from(y),
+        f64::from((node.content[0] - width).max(0.0)),
+        f64::from((node.content[1] - height).max(0.0)),
+    ])
+}
+
+fn stored(node: &Node) -> Placement {
     Placement {
-        bounds,
-        transform,
-        scroll,
+        bounds: node.bounds(),
+        transform: node.transform().copied(),
+        scroll: node.scroll_x().map(|x| {
+            [
+                x,
+                node.scroll_y().unwrap_or(0.0),
+                node.scroll_x_max().unwrap_or(0.0),
+                node.scroll_y_max().unwrap_or(0.0),
+            ]
+        }),
     }
+}
+
+fn offset_of(placement: &Placement) -> [f64; 2] {
+    let [x, y] = placement.transform.map_or([0.0, 0.0], |transform| {
+        let coefficients = transform.as_coeffs();
+        [coefficients[4], coefficients[5]]
+    });
+    let [sx, sy] = placement.scroll.map_or([0.0, 0.0], |[x, y, ..]| [x, y]);
+    [x + sx, y + sy]
 }
 
 fn place(node: &mut Node, placement: &Placement) {
@@ -751,7 +769,7 @@ impl Accessibility {
     }
 
     pub(crate) fn move_limit(&self) -> Option<usize> {
-        (self.built && !self.geometry).then_some(self.nodes.len() / 8)
+        (self.built && !self.geometry).then_some(self.nodes.len())
     }
 
     pub fn scrolled(&mut self, id: NodeId) {
@@ -789,6 +807,7 @@ impl Accessibility {
 
     fn drop_node(&mut self, id: NodeId) {
         for key in [id, id | POPUP] {
+            self.parents.remove(&key);
             if self.nodes.remove(&key).is_some() {
                 self.removed.insert(key);
             }
@@ -798,6 +817,7 @@ impl Accessibility {
     fn put(&mut self, id: NodeId, node: Node) {
         self.placed += 1;
         self.seen.insert(id);
+        self.fresh.push(id);
         if self.nodes.get(&id) != Some(&node) {
             self.nodes.insert(id, node);
             self.changed.insert(id);
@@ -863,11 +883,13 @@ impl Accessibility {
     pub fn refresh(&mut self, core: &Core) {
         let tree = core.tree();
         let full = !self.built;
+        self.frames.clear();
+        self.exact = None;
         if full {
-            core.prime_placements();
             self.entries.clear();
             self.seen.clear();
             self.related.clear();
+            self.parents.clear();
         }
         let surfaces: HashSet<NodeId> = core.surface_roots().into_iter().collect();
         let moved: Vec<NodeId> = surfaces
@@ -903,41 +925,48 @@ impl Accessibility {
                 self.drop_node(id);
             }
             self.built = true;
-            self.geometry = false;
         }
-        for id in moved {
+        for &id in &moved {
             if self.nodes.contains_key(&id) {
                 self.changed.insert(id);
             }
         }
         self.seen.clear();
-        if full {
-            self.moved.clear();
+        let fresh = std::mem::take(&mut self.fresh);
+        let mut relinked = Vec::new();
+        for &id in &fresh {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            for child in node.children() {
+                let child = child.0 as NodeId;
+                if self.parents.insert(child, id) != Some(id) {
+                    relinked.push(child);
+                }
+            }
         }
-        if self.geometry {
+        if full || self.geometry || !moved.is_empty() {
             self.geometry = false;
             self.scrolled.clear();
             self.moved.clear();
-            core.prime_placements();
-            let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
-            for id in ids {
+            self.exact = Some(core.exact_offsets());
+            self.place_all(core);
+        } else {
+            if (fresh.len() + self.moved.len() + self.scrolled.len()) * PRIMED > self.nodes.len() {
+                self.exact = Some(core.exact_offsets());
+            }
+            for id in fresh.into_iter().rev() {
+                if self.replace(core, id) == Some(true) {
+                    self.cascade(core, id);
+                }
+            }
+            for id in relinked {
                 self.replace(core, id);
             }
-        } else {
             for id in std::mem::take(&mut self.scrolled) {
                 self.replace(core, id);
             }
-            let mut stack = std::mem::take(&mut self.moved);
-            let mut visited = HashSet::default();
-            while let Some((id, subtree)) = stack.pop() {
-                if tree.get(id).is_none() || !visited.insert(id) {
-                    continue;
-                }
-                self.replace(core, id);
-                if subtree {
-                    stack.extend(tree.children(id).map(|child| (child, true)));
-                }
-            }
+            self.settle(core);
         }
         let focus = core
             .focused
@@ -948,20 +977,155 @@ impl Accessibility {
         self.focus = focus;
     }
 
-    fn replace(&mut self, core: &Core, id: NodeId) {
-        if id & POPUP != 0 {
-            return;
+    fn settle(&mut self, core: &Core) {
+        let tree = core.tree();
+        let mut stack = std::mem::take(&mut self.moved);
+        let mut visited: HashSet<(NodeId, bool)> = HashSet::default();
+        while let Some((id, kind)) = stack.pop() {
+            if tree.get(id).is_none() || !visited.insert((id, kind == Move::Own)) {
+                continue;
+            }
+            let found = self.replace(core, id);
+            match kind {
+                Move::Own => {
+                    if found == Some(true) {
+                        self.cascade(core, id);
+                    }
+                }
+                Move::Shift => {
+                    if found.is_none() {
+                        stack.extend(tree.children(id).map(|child| (child, Move::Shift)));
+                    } else if !self.frame(core, id).is_none_or(|(_, rigid)| rigid) {
+                        stack.extend(tree.children(id).map(|child| (child, Move::Subtree)));
+                    }
+                }
+                Move::Subtree => {
+                    stack.extend(tree.children(id).map(|child| (child, Move::Subtree)));
+                }
+            }
         }
+    }
+
+    fn cascade(&mut self, core: &Core, id: NodeId) {
+        let mut stack: Vec<NodeId> = self.children_of(id);
+        while let Some(child) = stack.pop() {
+            self.replace(core, child);
+            if self
+                .nodes
+                .get(&child)
+                .is_some_and(|node| node.bounds().is_none())
+            {
+                stack.extend(self.children_of(child));
+            }
+        }
+    }
+
+    fn children_of(&self, id: NodeId) -> Vec<NodeId> {
+        self.nodes.get(&id).map_or_else(Vec::new, |node| {
+            node.children()
+                .iter()
+                .map(|child| child.0 as NodeId)
+                .collect()
+        })
+    }
+
+    fn frame(&mut self, core: &Core, id: NodeId) -> Option<(Rect, bool)> {
+        *self
+            .frames
+            .entry(id)
+            .or_insert_with(|| frame_of(core, id, self.exact.as_deref()))
+    }
+
+    fn origin(&mut self, core: &Core, id: NodeId) -> [f64; 2] {
+        if id & POPUP != 0 {
+            return self.origin(core, id & !POPUP);
+        }
+        match self.frame(core, id) {
+            Some((frame, _)) => [frame.x0, frame.y0],
+            None => self.base(core, id),
+        }
+    }
+
+    fn base(&mut self, core: &Core, id: NodeId) -> [f64; 2] {
+        if id == HTML || self.surfaces.contains(&id) {
+            return [0.0, 0.0];
+        }
+        match self.parents.get(&id).copied() {
+            Some(parent) => self.origin(core, parent),
+            None => [0.0, 0.0],
+        }
+    }
+
+    fn carry(&self, id: NodeId, node: &mut Node) {
+        if let Some(old) = self.nodes.get(&id) {
+            place(node, &stored(old));
+        }
+    }
+
+    fn replace(&mut self, core: &Core, id: NodeId) -> Option<bool> {
+        if id & POPUP != 0 || !self.nodes.contains_key(&id) {
+            return None;
+        }
+        let base = self.base(core, id);
+        self.place_at(core, id, base).0
+    }
+
+    fn place_at(&mut self, core: &Core, id: NodeId, base: [f64; 2]) -> (Option<bool>, [f64; 2]) {
+        if id & POPUP != 0 {
+            return (None, base);
+        }
+        let base = if id == HTML || self.surfaces.contains(&id) {
+            [0.0, 0.0]
+        } else {
+            base
+        };
+        let frame = match self.frames.get(&id) {
+            Some(&frame) => frame,
+            None => frame_of(core, id, self.exact.as_deref()),
+        }
+        .map(|(frame, _)| frame);
+        let origin = frame.map_or(base, |frame| [frame.x0, frame.y0]);
         let Some(node) = self.nodes.get_mut(&id) else {
-            return;
+            return (None, origin);
         };
         self.placed += 1;
-        let placement = placement(core, id);
+        let scroll = scroll_of(core, id);
+        let [sx, sy] = scroll.map_or([0.0, 0.0], |[x, y, ..]| [x, y]);
+        let [dx, dy] = [origin[0] - base[0] - sx, origin[1] - base[1] - sy];
+        let placement = Placement {
+            bounds: frame.map(|rect| {
+                Rect::new(
+                    rect.x0 - origin[0] + sx,
+                    rect.y0 - origin[1] + sy,
+                    rect.x1 - origin[0] + sx,
+                    rect.y1 - origin[1] + sy,
+                )
+            }),
+            transform: (dx != 0.0 || dy != 0.0).then(|| Affine::translate((dx, dy))),
+            scroll,
+        };
         if placed(node, &placement) {
-            return;
+            return (Some(false), origin);
         }
+        let shifted = offset_of(&stored(node)) != offset_of(&placement);
         place(node, &placement);
         self.changed.insert(id);
+        (Some(shifted), origin)
+    }
+
+    fn place_all(&mut self, core: &Core) {
+        let mut stack = vec![(HTML, [0.0, 0.0])];
+        while let Some((id, base)) = stack.pop() {
+            let (_, origin) = self.place_at(core, id, base);
+            if let Some(node) = self.nodes.get(&id) {
+                stack.extend(
+                    node.children()
+                        .iter()
+                        .rev()
+                        .map(|child| (child.0 as NodeId, origin)),
+                );
+            }
+        }
     }
 
     fn visit(&mut self, names: &Names, id: NodeId, ctx: &Ctx, forced: bool, out: &mut Vec<NodeId>) {
@@ -1057,7 +1221,7 @@ impl Accessibility {
                 .collect::<Vec<_>>(),
         );
         node.add_action(Action::Focus);
-        place(&mut node, &placement(names.core, HTML));
+        self.carry(HTML, &mut node);
         self.put(HTML, node);
         Exposure::Included
     }
@@ -1081,7 +1245,7 @@ impl Accessibility {
         }
         let mut node = Node::new(Role::Label);
         node.set_value(text);
-        place(&mut node, &placement(names.core, id));
+        self.carry(id, &mut node);
         self.put(id, node);
         Exposure::Included
     }
@@ -1730,7 +1894,7 @@ impl Accessibility {
                 None => {}
             }
         }
-        place(&mut node, &placement(names.core, id));
+        self.carry(id, &mut node);
         node
     }
 
