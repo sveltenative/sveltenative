@@ -24,10 +24,10 @@ type Check = { name: string; prefs: Array<string>; resizes?: boolean };
 const CHECKS: Array<Check> = [
   { name: "light", prefs: ["dark=false"] },
   { name: "dark", prefs: ["dark=true"] },
-  { name: "largest-text", prefs: ["dark=false", "fontScale=2"] },
+  { name: "largest-text", prefs: ["dark=false", "font-scale=2"] },
   { name: "tablet", prefs: ["width=820", "height=1180"], resizes: true },
 ];
-const RESET = ["dark=false", "fontScale=1"];
+const RESET = ["dark=false", "font-scale=1"];
 const PHONE = ["width=390", "height=844"];
 const CONTROLS = new Set([
   "button",

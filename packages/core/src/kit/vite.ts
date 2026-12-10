@@ -10,7 +10,7 @@ import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#plugins";
 import { INTL_MODULE } from "#vite-intl";
 
-export type KitConfig = Record<string, unknown> & {
+export type KitOptions = Record<string, unknown> & {
   appDir?: string;
   files?: { src?: string; appTemplate?: string };
   paths?: { base?: string; assets?: string };
@@ -99,7 +99,7 @@ function lazy(modules: Record<string, string>): string {
     .join(", ");
 }
 
-function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
+function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
   const client = path.join(kitRoot, CLIENT);
   let generated = "";
   let prerendered = "";
@@ -193,14 +193,14 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 }
 
 export async function kitPlugins(
-  config: KitConfig,
+  config: KitOptions,
   { ui, intl, app }: { ui: boolean; intl: IntlOptions; app: AppOptions },
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
   const { sveltekit } = (await import(
     pathToFileURL(path.join(kitRoot, "src/exports/vite/index.js")).href
-  )) as { sveltekit: (config: KitConfig) => Promise<Array<PluginOption>> };
+  )) as { sveltekit: (config: KitOptions) => Promise<Array<PluginOption>> };
   const version = {
     name: Date.now().toString(),
     pollInterval: 0,

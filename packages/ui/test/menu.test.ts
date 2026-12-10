@@ -6,17 +6,10 @@ import MenuItems from "./fixtures/MenuItems.svelte";
 it("toggles checkbox and radio items that keep the menu open, unless onSelect cancels", async () => {
   const app = render(MenuItems);
   const byClass = (name: string): ReturnType<typeof app.find> =>
-    app.find((element) => element.attributes.get("class") === name);
+    app.find((element) => element.getAttribute("class") === name);
   const choose = (title: string): void => {
-    if (app.surfaces().length === 0) app.click(byClass("trigger"));
-    const [menu] = app.surfaces();
-    app.natives.call(
-      menu?.handle ?? 0,
-      "menu",
-      "user-select",
-      JSON.stringify({ title }),
-    );
-    app.settle();
+    if (app.surfaces().length === 0) app.tap(byClass("trigger"));
+    app.select(title);
   };
   for (const title of ["Wrap", "Grid", "Locked", "Small"]) choose(title);
   expect(app.text(byClass("state")).trim().split(/\s+/)).toEqual([
@@ -31,33 +24,23 @@ it("toggles checkbox and radio items that keep the menu open, unless onSelect ca
 it("keeps the native menu open and updates it when an item keeps it open, as Bits UI does", async () => {
   const app = render(MenuItems);
   const trigger = app.find(
-    (element) => element.attributes.get("class") === "trigger",
+    (element) => element.getAttribute("class") === "trigger",
   );
-  const pick = (title: string): void => {
-    const [menu] = app.surfaces();
-    app.natives.call(
-      menu?.handle ?? 0,
-      "menu",
-      "user-select",
-      JSON.stringify({ title }),
-    );
-    app.settle();
-  };
   const entry = (title: string): unknown =>
     (app.surfaces()[0]?.items as Array<{ title: string }> | null)?.find(
       (item) => item.title === title,
     );
-  app.click(trigger);
-  pick("Wrap");
+  app.tap(trigger);
+  app.select("Wrap");
   expect(app.surfaces()).toHaveLength(1);
-  expect(trigger.attributes.get("data-state")).toBe("open");
+  expect(trigger.dataset.state).toBe("open");
   expect(entry("Wrap")).toMatchObject({ checked: true });
-  pick("Locked");
+  app.select("Locked");
   expect(app.surfaces()).toHaveLength(1);
-  pick("Small");
+  app.select("Small");
   expect(entry("Small")).toMatchObject({ checked: true });
-  pick("Reset");
+  app.select("Reset");
   expect(app.surfaces()).toHaveLength(0);
-  expect(trigger.attributes.get("data-state")).toBe("closed");
+  expect(trigger.dataset.state).toBe("closed");
   await app.destroy();
 });

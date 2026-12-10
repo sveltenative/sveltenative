@@ -17,12 +17,12 @@
       "svelte": "./src/web/index.ts",
       "default": "./src/web/index.ts"
     },
-    "./bits": {
+    "./internal/bits": {
       "sveltenative": "./src/native/bits.ts",
       "svelte": "./src/web/bits.ts",
       "default": "./src/web/bits.ts"
     },
-    "./vaul": {
+    "./internal/vaul": {
       "sveltenative": "./src/native/vaul.ts",
       "svelte": "./src/web/vaul.ts",
       "default": "./src/web/vaul.ts"

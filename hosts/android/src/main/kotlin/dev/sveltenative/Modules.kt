@@ -10,32 +10,34 @@ import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
-abstract class Module {
+public abstract class Module {
   internal var natives: Natives? = null
   internal var name = ""
 
-  val context: Context
-    get() = natives?.context ?: error("$name is not attached to a SvelteNativeView")
+  public val context: Context
+    get() = natives?.context ?: error("$name is not attached to an app")
 
-  val activity: Activity?
+  public val activity: Activity?
     get() = natives?.activity
 
-  abstract fun definition(): ModuleDefinition
+  public abstract fun definition(): ModuleDefinition
 
-  fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? = natives?.emit(this, event, detail)
+  public fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? = natives?.emit(this, event, detail)
 }
 
-class ViewContext internal constructor(
+public class ViewContext internal constructor(
   private val natives: Natives,
   private val handle: Int,
   private val events: Set<String>,
   private val viewName: String,
 ) {
-  val context: Context get() = natives.context
+  public val context: Context get() = natives.context
 
-  fun invalidateSize() = natives.resize(handle)
+  public fun invalidateSize() {
+    natives.resize(handle)
+  }
 
-  fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? {
+  public fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? {
     if (event !in events) {
       Log.e(TAG, "$viewName emitted $event without declaring it in Events")
       return null
@@ -44,7 +46,7 @@ class ViewContext internal constructor(
   }
 }
 
-class NativeException(message: String) : Exception(message)
+internal class NativeException(message: String) : Exception(message)
 
 internal class FunctionDefinition(
   val sync: ((JSONArray) -> String)?,
@@ -56,15 +58,15 @@ internal class ViewFunction(
   val async: (suspend (View, JSONArray) -> String)?,
 )
 
-class ViewDefinition internal constructor(val name: String, internal val create: (ViewContext) -> View) {
+internal class ViewDefinition(val name: String, val create: (ViewContext) -> View) {
   internal val props = HashMap<String, (View, Any?) -> Unit>()
   internal val functions = HashMap<String, ViewFunction>()
   internal val events = HashSet<String>()
   internal val destroys = ArrayList<(View) -> Unit>()
 }
 
-class ViewDefinitionBuilder<V : View> internal constructor(private val definition: ViewDefinition) {
-  fun Events(vararg names: String) {
+public class ViewDefinitionBuilder<V : View> internal constructor(private val definition: ViewDefinition) {
+  public fun Events(vararg names: String) {
     definition.events.addAll(names)
   }
 
@@ -76,10 +78,10 @@ class ViewDefinitionBuilder<V : View> internal constructor(private val definitio
     }
   }
 
-  inline fun <reified T> Prop(name: String, noinline set: (V, T) -> Unit) =
+  public inline fun <reified T> Prop(name: String, noinline set: (V, T) -> Unit): Unit =
     prop(name, typeOf<T>()) { view, value -> set(view, value as T) }
 
-  fun OnDestroy(body: (V) -> Unit) {
+  public fun OnDestroy(body: (V) -> Unit) {
     @Suppress("UNCHECKED_CAST")
     definition.destroys.add { body(it as V) }
   }
@@ -96,24 +98,38 @@ class ViewDefinitionBuilder<V : View> internal constructor(private val definitio
     definition.functions[name] = ViewFunction(null) { view, args -> encode(body(view as V, decode(args, types))) }
   }
 
-  fun <R> Function(name: String, body: (V) -> R) = function(name, emptyList()) { view, _ -> body(view) }
+  public fun <R> Function(name: String, body: (V) -> R): Unit =
+    function(name, emptyList()) { view, _ -> body(view) }
 
-  inline fun <reified A, R> Function(name: String, noinline body: (V, A) -> R) =
+  public inline fun <reified A, R> Function(name: String, noinline body: (V, A) -> R): Unit =
     function(name, listOf(typeOf<A>())) { view, args -> body(view, args[0] as A) }
 
-  inline fun <reified A, reified B, R> Function(name: String, noinline body: (V, A, B) -> R) =
+  public inline fun <reified A, reified B, R> Function(name: String, noinline body: (V, A, B) -> R): Unit =
     function(name, listOf(typeOf<A>(), typeOf<B>())) { view, args -> body(view, args[0] as A, args[1] as B) }
 
-  fun <R> AsyncFunction(name: String, body: suspend (V) -> R) = asyncFunction(name, emptyList()) { view, _ -> body(view) }
+  public inline fun <reified A, reified B, reified C, R> Function(name: String, noinline body: (V, A, B, C) -> R): Unit =
+    function(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>())) { view, args -> body(view, args[0] as A, args[1] as B, args[2] as C) }
 
-  inline fun <reified A, R> AsyncFunction(name: String, noinline body: suspend (V, A) -> R) =
+  public inline fun <reified A, reified B, reified C, reified D, R> Function(name: String, noinline body: (V, A, B, C, D) -> R): Unit =
+    function(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>(), typeOf<D>())) { view, args -> body(view, args[0] as A, args[1] as B, args[2] as C, args[3] as D) }
+
+  public fun <R> AsyncFunction(name: String, body: suspend (V) -> R): Unit =
+    asyncFunction(name, emptyList()) { view, _ -> body(view) }
+
+  public inline fun <reified A, R> AsyncFunction(name: String, noinline body: suspend (V, A) -> R): Unit =
     asyncFunction(name, listOf(typeOf<A>())) { view, args -> body(view, args[0] as A) }
 
-  inline fun <reified A, reified B, R> AsyncFunction(name: String, noinline body: suspend (V, A, B) -> R) =
+  public inline fun <reified A, reified B, R> AsyncFunction(name: String, noinline body: suspend (V, A, B) -> R): Unit =
     asyncFunction(name, listOf(typeOf<A>(), typeOf<B>())) { view, args -> body(view, args[0] as A, args[1] as B) }
+
+  public inline fun <reified A, reified B, reified C, R> AsyncFunction(name: String, noinline body: suspend (V, A, B, C) -> R): Unit =
+    asyncFunction(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>())) { view, args -> body(view, args[0] as A, args[1] as B, args[2] as C) }
+
+  public inline fun <reified A, reified B, reified C, reified D, R> AsyncFunction(name: String, noinline body: suspend (V, A, B, C, D) -> R): Unit =
+    asyncFunction(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>(), typeOf<D>())) { view, args -> body(view, args[0] as A, args[1] as B, args[2] as C, args[3] as D) }
 }
 
-class ModuleDefinition internal constructor() {
+public class ModuleDefinition internal constructor() {
   internal var name = ""
   internal val functions = HashMap<String, FunctionDefinition>()
   internal val events = HashSet<String>()
@@ -124,31 +140,31 @@ class ModuleDefinition internal constructor() {
   internal val views = ArrayList<ViewDefinition>()
 }
 
-fun ModuleDefinition(body: ModuleDefinitionBuilder.() -> Unit): ModuleDefinition =
+public fun ModuleDefinition(body: ModuleDefinitionBuilder.() -> Unit): ModuleDefinition =
   ModuleDefinition().also { ModuleDefinitionBuilder(it).body() }
 
-class ModuleDefinitionBuilder internal constructor(private val definition: ModuleDefinition) {
-  fun Name(name: String) {
+public class ModuleDefinitionBuilder internal constructor(private val definition: ModuleDefinition) {
+  public fun Name(name: String) {
     definition.name = name
   }
 
-  fun Events(vararg names: String) {
+  public fun Events(vararg names: String) {
     definition.events.addAll(names)
   }
 
-  fun OnStartObserving(event: String, body: () -> Unit) {
+  public fun OnStartObserving(event: String, body: () -> Unit) {
     definition.starts[event] = body
   }
 
-  fun OnStopObserving(event: String, body: () -> Unit) {
+  public fun OnStopObserving(event: String, body: () -> Unit) {
     definition.stops[event] = body
   }
 
-  fun OnCreate(body: () -> Unit) {
+  public fun OnCreate(body: () -> Unit) {
     definition.creates.add(body)
   }
 
-  fun OnDestroy(body: () -> Unit) {
+  public fun OnDestroy(body: () -> Unit) {
     definition.destroys.add(body)
   }
 
@@ -162,29 +178,37 @@ class ModuleDefinitionBuilder internal constructor(private val definition: Modul
     definition.functions[name] = FunctionDefinition(null) { encode(body(decode(it, types))) }
   }
 
-  fun <R> Function(name: String, body: () -> R) = function(name, emptyList()) { body() }
+  public fun <R> Function(name: String, body: () -> R): Unit =
+    function(name, emptyList()) { body() }
 
-  inline fun <reified A, R> Function(name: String, noinline body: (A) -> R) =
+  public inline fun <reified A, R> Function(name: String, noinline body: (A) -> R): Unit =
     function(name, listOf(typeOf<A>())) { body(it[0] as A) }
 
-  inline fun <reified A, reified B, R> Function(name: String, noinline body: (A, B) -> R) =
+  public inline fun <reified A, reified B, R> Function(name: String, noinline body: (A, B) -> R): Unit =
     function(name, listOf(typeOf<A>(), typeOf<B>())) { body(it[0] as A, it[1] as B) }
 
-  inline fun <reified A, reified B, reified C, R> Function(name: String, noinline body: (A, B, C) -> R) =
+  public inline fun <reified A, reified B, reified C, R> Function(name: String, noinline body: (A, B, C) -> R): Unit =
     function(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>())) { body(it[0] as A, it[1] as B, it[2] as C) }
 
-  fun <R> AsyncFunction(name: String, body: suspend () -> R) = asyncFunction(name, emptyList()) { body() }
+  public inline fun <reified A, reified B, reified C, reified D, R> Function(name: String, noinline body: (A, B, C, D) -> R): Unit =
+    function(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>(), typeOf<D>())) { body(it[0] as A, it[1] as B, it[2] as C, it[3] as D) }
 
-  inline fun <reified A, R> AsyncFunction(name: String, noinline body: suspend (A) -> R) =
+  public fun <R> AsyncFunction(name: String, body: suspend () -> R): Unit =
+    asyncFunction(name, emptyList()) { body() }
+
+  public inline fun <reified A, R> AsyncFunction(name: String, noinline body: suspend (A) -> R): Unit =
     asyncFunction(name, listOf(typeOf<A>())) { body(it[0] as A) }
 
-  inline fun <reified A, reified B, R> AsyncFunction(name: String, noinline body: suspend (A, B) -> R) =
+  public inline fun <reified A, reified B, R> AsyncFunction(name: String, noinline body: suspend (A, B) -> R): Unit =
     asyncFunction(name, listOf(typeOf<A>(), typeOf<B>())) { body(it[0] as A, it[1] as B) }
 
-  inline fun <reified A, reified B, reified C, R> AsyncFunction(name: String, noinline body: suspend (A, B, C) -> R) =
+  public inline fun <reified A, reified B, reified C, R> AsyncFunction(name: String, noinline body: suspend (A, B, C) -> R): Unit =
     asyncFunction(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>())) { body(it[0] as A, it[1] as B, it[2] as C) }
 
-  fun <V : View> View(name: String, create: (ViewContext) -> V, body: ViewDefinitionBuilder<V>.() -> Unit = {}) {
+  public inline fun <reified A, reified B, reified C, reified D, R> AsyncFunction(name: String, noinline body: suspend (A, B, C, D) -> R): Unit =
+    asyncFunction(name, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>(), typeOf<D>())) { body(it[0] as A, it[1] as B, it[2] as C, it[3] as D) }
+
+  public fun <V : View> View(name: String, create: (ViewContext) -> V, body: ViewDefinitionBuilder<V>.() -> Unit = {}) {
     val view = ViewDefinition(name, create)
     ViewDefinitionBuilder<V>(view).body()
     definition.views.add(view)
@@ -192,6 +216,10 @@ class ModuleDefinitionBuilder internal constructor(private val definition: Modul
 }
 
 private const val TAG = "SvelteNative"
+
+public fun registerModules(vararg modules: () -> Module) {
+  Natives.registered.addAll(modules)
+}
 
 internal fun decode(arguments: JSONArray, types: List<KType>): List<Any?> =
   types.mapIndexed { index, type ->

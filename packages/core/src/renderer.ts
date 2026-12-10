@@ -390,13 +390,14 @@ function asChild(node: SNNode): SNChild {
     node instanceof SNComment
   )
     return node;
-  throw new TypeError("A document fragment cannot be a child node.");
+  throw new TypeError("a document fragment cannot be a child node");
 }
 
 function asParent(node: unknown, method: string): SNParent {
   if (node instanceof SNElement || node instanceof SNFragment) return node;
-  throw new TypeError(
+  throw new DOMException(
     `Failed to execute '${method}' on 'Node': This node type does not support this method.`,
+    "HierarchyRequestError",
   );
 }
 
@@ -564,6 +565,11 @@ export abstract class SNNode extends EventTarget {
   }
 
   removeChild<T extends SNChild>(node: T): T {
+    if (!(this instanceof SNElement || this instanceof SNFragment))
+      throw new DOMException(
+        "Failed to execute 'removeChild' on 'Node': This node type does not support this method.",
+        "NotFoundError",
+      );
     if (!Object.is(node.parent, this))
       throw new DOMException(
         "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
@@ -574,6 +580,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
+    asParent(this, "replaceChild");
     if (!Object.is(old.parent, this))
       throw new DOMException(
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
@@ -648,11 +655,11 @@ abstract class SNContainer extends SNNode {
   }
 
   querySelector(selector: string): SNElement | null {
-    return queryAll(this as SNParent, selector)[0] ?? null;
+    return queryAll(this as SNParent, selector, "querySelector")[0] ?? null;
   }
 
   querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(this as SNParent, selector);
+    return queryAll(this as SNParent, selector, "querySelectorAll");
   }
 
   getElementsByTagName(name: string): Array<SNElement> {
@@ -1089,11 +1096,12 @@ export class SNElement extends SNContainer {
   }
 
   matches(selector: string): boolean {
-    return doesMatch(this, selector);
+    return doesMatch(this, selector, "matches");
   }
 
   closest(selector: string): SNElement | null {
-    return closest(this, (element) => doesMatch(element, selector));
+    doesMatch(this, selector, "closest");
+    return closest(this, (element) => doesMatch(element, selector, "closest"));
   }
 
   get src(): string {
@@ -2116,11 +2124,11 @@ export class SNDocument extends EventTarget {
   }
 
   querySelector(selector: string): SNElement | null {
-    return queryAll(html, selector)[0] ?? null;
+    return documentQuery(selector, "querySelector")[0] ?? null;
   }
 
   querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(html, selector);
+    return documentQuery(selector, "querySelectorAll");
   }
 
   getElementsByTagName(name: string): Array<SNElement> {
@@ -2933,16 +2941,28 @@ function titleElement(): SNElement | undefined {
   return undefined;
 }
 
-function queryAll(scope: SNParent, selector: string): Array<SNElement> {
+function invalidSelector(
+  method: string,
+  owner: string,
+  selector: string,
+): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on '${owner}': '${selector}' is not a valid selector.`,
+    "SyntaxError",
+  );
+}
+
+function queryAll(
+  scope: SNParent,
+  selector: string,
+  method: string,
+  owner = scope instanceof SNElement ? "Element" : "DocumentFragment",
+): Array<SNElement> {
   const host = nativeHost();
   if (host?.query == null) throw new Error("querying needs a connected host");
   bridge.flush();
   const ids = host.query(scope.nodeId, selector);
-  if (ids == null)
-    throw new DOMException(
-      `Failed to execute 'querySelectorAll': '${selector}' is not a valid selector.`,
-      "SyntaxError",
-    );
+  if (ids == null) throw invalidSelector(method, owner, selector);
   const found: Array<SNElement> = [];
   for (const id of ids) {
     const element = id === html.nodeId ? html : bridge.element(id);
@@ -2951,9 +2971,25 @@ function queryAll(scope: SNParent, selector: string): Array<SNElement> {
   return found;
 }
 
-function doesMatch(element: SNElement, selector: string): boolean {
-  const { parent } = element;
-  return parent != null && queryAll(parent, selector).includes(element);
+function doesMatch(
+  element: SNElement,
+  selector: string,
+  method: string,
+  owner = "Element",
+): boolean {
+  const host = nativeHost();
+  if (host?.matches == null) throw new Error("matching needs a connected host");
+  bridge.flush();
+  const isMatch = host.matches(element.nodeId, selector);
+  if (isMatch == null) throw invalidSelector(method, owner, selector);
+  return isMatch;
+}
+
+function documentQuery(selector: string, method: string): Array<SNElement> {
+  const found = queryAll(html, selector, method, "Document");
+  return doesMatch(html, selector, method, "Document")
+    ? [html, ...found]
+    : found;
 }
 
 const BOOLEAN_ATTRIBUTES = new Set([

@@ -1,6 +1,6 @@
 import "./setup.ts";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
+import { own } from "@sveltenative/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import Select from "./fixtures/Select.svelte";
 
@@ -17,9 +17,9 @@ function open(): App {
   return app;
 }
 
-function byClass(target: App, name: string): SNElement {
+function byClass(target: App, name: string): HTMLElement {
   return target.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -27,26 +27,16 @@ function text(target: App, name: string): string {
   return target.text(byClass(target, name)).replaceAll(/\s+/g, " ").trim();
 }
 
-function select(target: App, title: string): void {
-  target.natives.call(
-    target.surfaces()[0]?.handle ?? 0,
-    "menu",
-    "user-select",
-    JSON.stringify({ title }),
-  );
-  target.settle();
-}
-
 it("presents a single select as a native radio menu anchored to its trigger", () => {
   const target = open();
   const trigger = byClass(target, "fruit-trigger");
-  expect(trigger.attributes.get("role")).toBe("combobox");
-  expect(trigger.attributes.get("aria-haspopup")).toBe("listbox");
+  expect(trigger.getAttribute("role")).toBe("combobox");
+  expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
   expect(text(target, "fruit-value")).toBe("Apple");
-  target.click(trigger);
+  target.tap(trigger);
   const [menu] = target.surfaces();
   expect(menu?.name).toBe("menu");
-  expect(menu?.props.anchor).toBe(trigger.nodeId);
+  expect(menu?.props.anchor).toBe(own(trigger).nodeId);
   expect(menu?.items).toMatchObject([
     {
       kind: "section",
@@ -58,44 +48,44 @@ it("presents a single select as a native radio menu anchored to its trigger", ()
       ],
     },
   ]);
-  expect(trigger.attributes.get("aria-expanded")).toBe("true");
-  select(target, "Banana");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  target.select("Banana");
   expect(text(target, "state")).toBe("banana none banana");
   expect(text(target, "fruit-value")).toBe("Banana");
-  expect(trigger.attributes.get("aria-expanded")).toBe("false");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
   const input = target.find(
     (element) =>
-      element.tag === "input" && element.attributes.get("name") === "fruit",
+      element.localName === "input" && element.getAttribute("name") === "fruit",
   );
-  expect(input.attributes.get("value")).toBe("banana");
+  expect(input.getAttribute("value")).toBe("banana");
 });
 
 it("does not deselect the chosen value of a single select", () => {
   const target = open();
-  target.click(byClass(target, "fruit-trigger"));
-  select(target, "Apple");
+  target.tap(byClass(target, "fruit-trigger"));
+  target.select("Apple");
   expect(text(target, "state")).toBe("apple none -");
 });
 
 it("toggles values of a multiple select as native checkbox items", () => {
   const target = open();
   const trigger = byClass(target, "toppings-trigger");
-  expect(trigger.attributes.has("data-placeholder")).toBe(true);
+  expect(trigger.dataset.placeholder).toBe("");
   expect(text(target, "toppings-value")).toBe("No toppings");
-  target.click(trigger);
+  target.tap(trigger);
   expect(target.surfaces()[0]?.items).toMatchObject([
     { kind: "checkbox", title: "Nuts", checked: false },
     { kind: "checkbox", title: "Honey", checked: false },
   ]);
-  select(target, "Nuts");
+  target.select("Nuts");
   expect(target.surfaces()[0]?.items).toMatchObject([
     { title: "Nuts", checked: true },
     { title: "Honey", checked: false },
   ]);
-  select(target, "Honey");
+  target.select("Honey");
   expect(text(target, "state")).toBe("apple nuts+honey -");
   expect(text(target, "toppings-value")).toBe("Nuts, Honey");
-  expect(trigger.attributes.has("data-placeholder")).toBe(false);
-  select(target, "Nuts");
+  expect(trigger.dataset.placeholder).toBeUndefined();
+  target.select("Nuts");
   expect(text(target, "state")).toBe("apple honey -");
 });

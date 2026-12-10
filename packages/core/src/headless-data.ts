@@ -2,10 +2,10 @@ import { statfsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Entry, Estimate, StoreOp } from "./web/data-store.ts";
 
-export class HeadlessData {
+class DataStore {
   private readonly database: DatabaseSync;
 
-  constructor(path = ":memory:") {
+  constructor(path: string) {
     this.database = new DatabaseSync(path);
     this.database.exec(
       "CREATE TABLE IF NOT EXISTS entries (origin TEXT NOT NULL, key BLOB NOT NULL, value BLOB NOT NULL, PRIMARY KEY (origin, key)) WITHOUT ROWID",
@@ -64,4 +64,26 @@ export class HeadlessData {
   close(): void {
     this.database.close();
   }
+}
+
+let storeOf: (data: HeadlessData) => DataStore;
+
+export class HeadlessData {
+  static {
+    storeOf = (data) => data.#store;
+  }
+
+  readonly #store: DataStore;
+
+  constructor(path = ":memory:") {
+    this.#store = new DataStore(path);
+  }
+
+  close(): void {
+    this.#store.close();
+  }
+}
+
+export function dataStore(data: HeadlessData): DataStore {
+  return storeOf(data);
 }

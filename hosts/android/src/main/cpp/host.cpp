@@ -1143,6 +1143,12 @@ struct Host {
     return out;
   }
 
+  jsi::Value matches(uint32_t id, const std::string& selector) {
+    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
+    if (result < 0) return jsi::Value::null();
+    return jsi::Value(result == 1);
+  }
+
   void startRequest(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
     JNIEnv* e = env();
     auto id = static_cast<jint>(args[0].asNumber());
@@ -1302,6 +1308,10 @@ struct Host {
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
+    }));
+    bridge.setProperty(rt, "matches", function("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::null();
+      return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
     bridge.setProperty(rt, "query", function("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();

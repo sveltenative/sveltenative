@@ -32,7 +32,7 @@ On a device, `Dialog.Content` appears as a native sheet on iOS and a Material ca
 
 ## The `ui` option
 
-You don't need to change your imports, since the Vite plugin aliases them. When `@sveltenative/ui` is installed, the native build resolves `bits-ui` to `@sveltenative/ui/bits` and `vaul-svelte` to `@sveltenative/ui/vaul`, while the web build resolves both to the real packages.
+You don't need to change your imports, since the Vite plugin aliases them. When `@sveltenative/ui` is installed, the native build resolves `bits-ui` and `vaul-svelte` to the native components of `@sveltenative/ui`, while the web build resolves both to the real packages.
 
 Because the alias covers imports in your own source files and in workspace packages, the shadcn-svelte components in `src/lib/components/ui` get the native versions without any edits. Packages installed in `node_modules` keep the real Bits UI.
 

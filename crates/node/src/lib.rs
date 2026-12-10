@@ -295,6 +295,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn matches(&self, id: u32, selector: String) -> Option<bool> {
+        self.inner.matches(id, &selector)
+    }
+
+    #[napi]
     pub fn media_matches(&self, query: String) -> bool {
         self.inner.media_matches(&query)
     }

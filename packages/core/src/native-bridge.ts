@@ -219,7 +219,7 @@ export function nativeModule<
     if (host.native(handle, name, "module", "{}") !== "true") {
       listeners.delete(handle);
       throw new Error(
-        `The app has no native module named ${name}. Register it on both platforms and rebuild the app.`,
+        `the app has no native module named ${name}; register it on both platforms and rebuild the app`,
       );
     }
     binding = { host, handle };
@@ -272,3 +272,4 @@ export function nativeModule<
     },
   });
 }
+export type { MenuEntry, NativeDetail } from "./native-types.ts";

@@ -14,6 +14,7 @@ import {
   rustStrings,
   supportedProperties,
 } from "#oracle/css-probe";
+import { apiSections } from "./api.ts";
 
 type MdnEntry = { syntax: string; status: string };
 
@@ -448,6 +449,7 @@ const sections: Record<string, string> = {
   cli: cli(),
   driver: driver(),
   ...warnings(),
+  ...(await apiSections()),
 };
 const unplaced = new Set(Object.keys(sections));
 for (const name of readdirSync(reference)) {
@@ -468,4 +470,4 @@ for (const name of readdirSync(reference)) {
   process.stdout.write(`${path.relative(root, file)}\n`);
 }
 if (unplaced.size > 0)
-  throw new Error(`No page has a place for ${[...unplaced].join(", ")}`);
+  throw new Error(`no page has a place for ${[...unplaced].join(", ")}`);

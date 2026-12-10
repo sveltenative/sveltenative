@@ -445,8 +445,8 @@ function nativeModules(): Plugin {
 }
 
 const UI_ALIASES = new Map([
-  ["bits-ui", "@sveltenative/ui/bits"],
-  ["vaul-svelte", "@sveltenative/ui/vaul"],
+  ["bits-ui", "@sveltenative/ui/internal/bits"],
+  ["vaul-svelte", "@sveltenative/ui/internal/vaul"],
 ]);
 
 function uiAliases(): Plugin {
