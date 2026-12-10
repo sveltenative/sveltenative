@@ -442,6 +442,7 @@ class SvelteNativeView @JvmOverloads constructor(
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
+        if (view.blend != 0) parentView?.refreshLayer()
       } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }
