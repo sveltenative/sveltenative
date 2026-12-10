@@ -10,6 +10,7 @@ import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { keyboardChanged, viewportResized } from "./dom/window.ts";
+import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
@@ -37,6 +38,7 @@ import renderer, {
   SNElement,
 } from "./renderer.ts";
 import { CacheStorage } from "./web/caches.ts";
+import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
@@ -152,6 +154,7 @@ function textOf(element: SNElement): string {
 }
 
 const shared = new native.Core();
+connectCanvas(canvasRun);
 
 function dataImage(src: string): ImageSize {
   const match = /^data:[^,]*;base64,(.*)$/s.exec(src);
@@ -255,6 +258,7 @@ export class Headless {
       share: (id, title, text, url) => {
         this.shares.push({ id, title, text, url });
       },
+      canvas: canvasRun,
       readClipboard: () => this.clipboard,
       writeClipboard: (text) => {
         this.clipboard = text;

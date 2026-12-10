@@ -888,10 +888,11 @@ impl<'a> Layout<'a> {
         } else if let Some(sizing) = self.sizing(id) {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
-        } else if let Some(element) = element.filter(|element| element.tag == "img") {
-            let image = element
-                .natural
-                .filter(|&(width, height)| width > 0.0 && height > 0.0);
+        } else if let Some(element) = element.filter(|element| {
+            !element.svg && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
+        }) {
+            let image =
+                replaced_natural(element).filter(|&(width, height)| width > 0.0 && height > 0.0);
             natural = Some(image.unwrap_or((0.0, 0.0)));
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
@@ -2792,6 +2793,31 @@ fn replaced(natural: (f32, f32), known: Size<Option<f32>>) -> Size<f32> {
         (None, None) => (natural_width, natural_height),
     };
     Size { width, height }
+}
+
+fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
+    let attribute = |name: &str, fallback: f32| {
+        element
+            .attr(name)
+            .and_then(|value| {
+                let digits: String = value
+                    .trim_start()
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                digits.parse::<u32>().ok()
+            })
+            .map_or(fallback, |value| value as f32)
+    };
+    let loaded = element
+        .natural
+        .filter(|&(width, height)| width > 0.0 && height > 0.0);
+    match element.tag.as_str() {
+        "canvas" => Some((attribute("width", 300.0), attribute("height", 150.0))),
+        "video" => loaded.or(Some((300.0, 150.0))),
+        "audio" => Some((300.0, 54.0)),
+        _ => element.natural,
+    }
 }
 
 fn vector(ratio: Option<f32>, known: Size<Option<f32>>, available: AvailableSpace) -> Size<f32> {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
+import { canvasRun } from "./headless-canvas.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
 
@@ -37,7 +38,12 @@ function text(url: string): string | null {
   }
 }
 
-const host: Host = { apply: () => {}, worker: options, platform: "headless" };
+const host: Host = {
+  apply: () => {},
+  worker: options,
+  platform: "headless",
+  canvas: canvasRun,
+};
 const report = (error: unknown): void => {
   host.uncaught?.(error);
 };

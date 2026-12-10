@@ -46,6 +46,12 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  canvas?: (
+    commands: ArrayBuffer,
+    count: number,
+    strings: Array<string>,
+    data: ArrayBuffer | null,
+  ) => ArrayBuffer | null;
   focus?: (id: number) => void;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;

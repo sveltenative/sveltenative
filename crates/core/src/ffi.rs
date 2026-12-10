@@ -2264,3 +2264,219 @@ pub unsafe extern "C" fn sn_ports_next(runtime: u32, out: *mut SnDelivery) -> bo
     }
     true
 }
+
+pub struct SnPathSink {
+    builder: tiny_skia::PathBuilder,
+}
+
+pub type SnTextPath = extern "C" fn(
+    context: *mut c_void,
+    text: SnStr,
+    font: *const SnFont,
+    rtl: bool,
+    sink: *mut SnPathSink,
+) -> SnMeasured;
+
+struct HostGlyphs {
+    context: usize,
+    callback: SnTextPath,
+}
+
+impl crate::canvas::text::GlyphSource for HostGlyphs {
+    fn run(&self, request: &crate::canvas::text::TextRequest) -> crate::canvas::text::GlyphRun {
+        let family = crate::canvas::text::host_family(request.font);
+        let mut features = Vec::new();
+        if !request.kerning {
+            features.push("\"kern\" 0");
+        }
+        if request.font.small_caps {
+            features.push("\"smcp\" 1");
+        }
+        let features = features.join(", ");
+        let font = SnFont {
+            family: SnStr::of(&family),
+            size: request.font.size,
+            weight: request.font.weight,
+            italic: request.font.italic || request.font.oblique,
+            letter_spacing: request.letter_spacing,
+            line_height: -1.0,
+            numeric: 0,
+            features: SnStr::of(&features),
+        };
+        let mut sink = SnPathSink {
+            builder: tiny_skia::PathBuilder::new(),
+        };
+        let measured = (self.callback)(
+            self.context as *mut c_void,
+            SnStr::of(request.text),
+            &font,
+            request.rtl,
+            &mut sink,
+        );
+        crate::canvas::text::GlyphRun {
+            advance: measured.width,
+            path: sink.builder.finish(),
+            ascent: measured.ascent,
+            descent: measured.descent,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct SnCanvasInfo {
+    pub width: u32,
+    pub height: u32,
+    pub version: u64,
+}
+
+thread_local! {
+    static CANVAS_RESULT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_canvas_set_text(callback: SnTextPath, context: *mut c_void) {
+    crate::canvas::text::set_source(std::sync::Arc::new(HostGlyphs {
+        context: context as usize,
+        callback,
+    }));
+}
+
+/// # Safety
+/// `commands` must point to `count` numbers, `strings` to `string_count` strings, and `data` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_run(
+    commands: *const f64,
+    count: usize,
+    strings: *const SnStr,
+    string_count: usize,
+    data: SnBytes,
+) -> SnBytes {
+    let commands = if commands.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(commands, count) }
+    };
+    let owned: Vec<String> = if strings.is_null() {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(strings, string_count) }
+            .iter()
+            .map(|text| unsafe { text.to_string() })
+            .collect()
+    };
+    let borrowed: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let data = if data.ptr.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(data.ptr, data.len) }
+    };
+    let result = crate::canvas::run(commands, &borrowed, data);
+    CANVAS_RESULT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        *slot = result;
+        SnBytes {
+            ptr: slot.as_ptr(),
+            len: slot.len(),
+        }
+    })
+}
+
+/// # Safety
+/// `out` must be null or point to writable memory for one `SnCanvasInfo`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_info(id: u32, out: *mut SnCanvasInfo) -> bool {
+    let Some(info) = crate::canvas::info(id) else {
+        return false;
+    };
+    if !out.is_null() {
+        unsafe {
+            *out = SnCanvasInfo {
+                width: info.width,
+                height: info.height,
+                version: info.version,
+            };
+        }
+    }
+    true
+}
+
+/// # Safety
+/// `target` must point to `len` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_read(id: u32, target: *mut u8, len: usize) -> u64 {
+    if target.is_null() {
+        return 0;
+    }
+    let target = unsafe { std::slice::from_raw_parts_mut(target, len) };
+    crate::canvas::read(id, target).map_or(0, |info| info.version)
+}
+
+/// # Safety
+/// `pixels` must point to `height` rows of `stride` bytes of premultiplied RGBA.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_put_image(
+    id: u32,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+    stride: usize,
+) -> u32 {
+    if pixels.is_null() {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, stride * height as usize) };
+    crate::canvas::put_image(id, width, height, bytes, stride)
+}
+
+/// # Safety
+/// `sink` must be the sink that the core passed to the text callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_path_move(sink: *mut SnPathSink, x: f32, y: f32) {
+    if let Some(sink) = unsafe { sink.as_mut() } {
+        sink.builder.move_to(x, y);
+    }
+}
+
+/// # Safety
+/// `sink` must be the sink that the core passed to the text callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_path_line(sink: *mut SnPathSink, x: f32, y: f32) {
+    if let Some(sink) = unsafe { sink.as_mut() } {
+        sink.builder.line_to(x, y);
+    }
+}
+
+/// # Safety
+/// `sink` must be the sink that the core passed to the text callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_path_quad(sink: *mut SnPathSink, cx: f32, cy: f32, x: f32, y: f32) {
+    if let Some(sink) = unsafe { sink.as_mut() } {
+        sink.builder.quad_to(cx, cy, x, y);
+    }
+}
+
+/// # Safety
+/// `sink` must be the sink that the core passed to the text callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_path_cubic(
+    sink: *mut SnPathSink,
+    c1x: f32,
+    c1y: f32,
+    c2x: f32,
+    c2y: f32,
+    x: f32,
+    y: f32,
+) {
+    if let Some(sink) = unsafe { sink.as_mut() } {
+        sink.builder.cubic_to(c1x, c1y, c2x, c2y, x, y);
+    }
+}
+
+/// # Safety
+/// `sink` must be the sink that the core passed to the text callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_path_close(sink: *mut SnPathSink) {
+    if let Some(sink) = unsafe { sink.as_mut() } {
+        sink.builder.close();
+    }
+}

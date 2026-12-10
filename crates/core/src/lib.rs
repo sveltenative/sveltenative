@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+pub mod canvas;
 pub mod computed;
 pub mod container;
 pub mod css;

@@ -45,6 +45,7 @@ import {
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
+import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -716,6 +717,7 @@ export function installWindow(): void {
   const host = nativeHost();
   history.load(initialURL());
   installFrames();
+  installCanvas();
   installScripts();
   const define = (name: string, value: unknown): void => {
     Object.defineProperty(globalThis, name, {
@@ -845,6 +847,7 @@ export function installWindow(): void {
     ErrorEvent,
     EventTarget,
     UserActivation,
+    ...canvasWindowGlobals,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),

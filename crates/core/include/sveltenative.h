@@ -7,6 +7,8 @@
 
 typedef struct SnCore SnCore;
 
+typedef struct SnPathSink SnPathSink;
+
 typedef struct {
   float width;
   float ascent;
@@ -287,6 +289,18 @@ typedef struct {
   size_t count;
 } SnDelivery;
 
+typedef SnMeasured (*SnTextPath)(void *context,
+                                 SnStr text,
+                                 const SnFont *font,
+                                 bool rtl,
+                                 SnPathSink *sink);
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  uint64_t version;
+} SnCanvasInfo;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -395,6 +409,34 @@ void sn_ports_close(uint32_t runtime, uint32_t port);
 bool sn_ports_transfer(uint32_t from, uint32_t port, uint32_t to);
 
 bool sn_ports_next(uint32_t runtime, SnDelivery *out);
+
+void sn_canvas_set_text(SnTextPath callback, void *context);
+
+SnBytes sn_canvas_run(const double *commands,
+                      size_t count,
+                      const SnStr *strings,
+                      size_t string_count,
+                      SnBytes data);
+
+bool sn_canvas_info(uint32_t id, SnCanvasInfo *out);
+
+uint64_t sn_canvas_read(uint32_t id, uint8_t *target, size_t len);
+
+uint32_t sn_canvas_put_image(uint32_t id,
+                             uint32_t width,
+                             uint32_t height,
+                             const uint8_t *pixels,
+                             size_t stride);
+
+void sn_path_move(SnPathSink *sink, float x, float y);
+
+void sn_path_line(SnPathSink *sink, float x, float y);
+
+void sn_path_quad(SnPathSink *sink, float cx, float cy, float x, float y);
+
+void sn_path_cubic(SnPathSink *sink, float c1x, float c1y, float c2x, float c2y, float x, float y);
+
+void sn_path_close(SnPathSink *sink);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -16,6 +16,7 @@ import {
 } from "web-streams-polyfill";
 import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
+import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
 import { structuredClone } from "./clone.ts";
 import { createCrypto } from "./crypto.ts";
@@ -70,6 +71,7 @@ define("TextEncoderStream", TextEncoderStream);
 define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);
+for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));
