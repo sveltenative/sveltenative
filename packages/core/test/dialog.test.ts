@@ -92,8 +92,10 @@ describe("dialogs and popovers", () => {
       app.find((element) => element.classList.contains(name));
     const dialog = byClass("modal") as HTMLDialogElement;
     app.scroll(byClass("scroller"), 0, 150);
+    window.scrollTo(0, 300);
     dialog.showModal();
     app.settle();
+    expect(window.scrollY).toBe(300);
     const rect = app.rect(dialog);
     expect(rect.x).toBeCloseTo((viewport.width - 206) / 2, 0);
     expect(rect.y).toBeCloseTo((viewport.height - 106) / 2, 0);
