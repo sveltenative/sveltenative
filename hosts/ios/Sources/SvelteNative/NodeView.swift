@@ -189,6 +189,7 @@ struct Decoration {
   var inset: Array<Shadow> = []
   var tableEdges: Array<TableEdge> = []
   var holes: Array<CGRect> = []
+  var clips: Array<CGRect> = []
 }
 
 final class Scroller: UIScrollView {
@@ -511,6 +512,7 @@ final class NodeView: UIView {
       Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
       && backgrounds.isEmpty && insetShadows.isEmpty && effects.area == nil && tableEdges.isEmpty
+      && effects.clips.isEmpty
     let target = face ?? (layer as! NodeLayer)
     if let face {
       (layer as! NodeLayer).decoration = nil
@@ -533,7 +535,7 @@ final class NodeView: UIView {
       target.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
         radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
-        tableEdges: tableEdges, holes: effects.holes)
+        tableEdges: tableEdges, holes: effects.holes, clips: effects.clips)
     }
     target.cornerCurve = .circular
     clipsToBounds = false
@@ -922,6 +924,10 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     let (frame, radii) = boxes[kind >= 3 ? 0 : Int(kind)]
     return (frame, roundedPath(frame, radii: radii))
   }
+  context.saveGState()
+  if !decoration.clips.isEmpty {
+    context.clip(to: decoration.clips)
+  }
   if let background = decoration.background {
     context.addPath(clip(decoration.backgrounds.last?.clip ?? 0).1)
     context.setFillColor(background)
@@ -932,6 +938,7 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     drawBackground(context, layer, clip: path, area: area)
   }
   drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
+  context.restoreGState()
   context.saveGState()
   if !decoration.holes.isEmpty {
     context.addRect(rect.insetBy(dx: -100, dy: -100))

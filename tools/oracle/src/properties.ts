@@ -342,6 +342,7 @@ export const PAINT_FIXTURES = [
   "Preserve3d",
   "ContainmentPaint",
   "TopLayer",
+  "CollapsedColumns",
 ];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

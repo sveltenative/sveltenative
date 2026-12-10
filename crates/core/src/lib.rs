@@ -3109,6 +3109,26 @@ impl Core {
         self.layout.table_paint(id)
     }
 
+    pub fn in_collapsed_cell(&self, node: &RenderNode) -> bool {
+        if !self.layout.has_collapsed() {
+            return false;
+        }
+        let mut current = Some(node.style_of);
+        while let Some(id) = current {
+            if self.layout.is_collapsed(id) {
+                return node.id != id;
+            }
+            if self
+                .style(id)
+                .is_some_and(|style| style.position != style::Position::Static)
+            {
+                return false;
+            }
+            current = self.tree.get(id).and_then(|item| item.parent);
+        }
+        false
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {

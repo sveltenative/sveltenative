@@ -573,6 +573,7 @@ pub struct TablePaint {
     pub area: Option<[f32; 4]>,
     pub edges: Vec<EdgePaint>,
     pub holes: Vec<[f32; 4]>,
+    pub clips: Vec<[f32; 4]>,
 }
 
 #[derive(Default)]
@@ -590,6 +591,7 @@ pub struct LayoutState {
     pass: u32,
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
     tables: HashMap<NodeId, TablePaint>,
+    collapsed: HashSet<NodeId>,
     pub surfaces: HashSet<NodeId>,
     pub top_layer: Vec<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
@@ -712,6 +714,14 @@ impl LayoutState {
             return None;
         }
         self.tables.get(&id)
+    }
+
+    pub fn has_collapsed(&self) -> bool {
+        !self.collapsed.is_empty()
+    }
+
+    pub fn is_collapsed(&self, id: NodeId) -> bool {
+        self.collapsed.contains(&id)
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
@@ -919,6 +929,9 @@ impl<'a> Layout<'a> {
         }
         if !self.state.tables.is_empty() {
             self.state.tables.remove(&id);
+        }
+        if !self.state.collapsed.is_empty() {
+            self.state.collapsed.remove(&id);
         }
     }
 

@@ -295,8 +295,8 @@ impl Layout<'_> {
             element,
             TablePaint {
                 area: Some([0.0, outset, width, output.size.height - outset]),
-                edges: Vec::new(),
                 holes: vec![[x, 0.0, legend_size.width, legend_size.height.max(top)]],
+                ..TablePaint::default()
             },
         );
         output.size.width = width;

@@ -740,6 +740,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
     val outer = outerRadii()
+    val cells = canvas.save()
+    if (effects.clips.isNotEmpty()) {
+      val density = root.density
+      val path = Path()
+      for (clip in effects.clips) path.addRect(clip[0] * density, clip[1] * density, (clip[0] + clip[2]) * density, (clip[1] + clip[3]) * density, Path.Direction.CW)
+      canvas.clipPath(path)
+    }
     if (effects.layers.isEmpty() && effects.shadows.none { it.inset }) {
       if (fillColor ushr 24 != 0) {
         fill.color = fillColor
@@ -749,6 +756,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       drawLayers(canvas, w, h, border, outer)
     }
     if (effects.layers.any { it.clip == CLIP_TEXT }) drawClippedText(canvas, w, h, outer)
+    canvas.restoreToCount(cells)
     val clipped = canvas.save()
     if (effects.holes.isNotEmpty()) {
       val density = root.density

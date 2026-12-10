@@ -128,7 +128,7 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 
 - The core computes collapsed borders the way Chromium's `TablePainter::PaintCollapsedBorders` does: every grid edge is drawn once, at its full winning width, centered on its grid line, and the joints come from Chromium's `ComputeEdgeJoints` and `CompareForPaint` (width, then style, then box order). Each edge becomes fill rects (solid, the two stripes of `double`, the two halves of `groove` and `ridge`, with `inset` and `outset` drawn as `ridge` and `groove`) or a dashed or dotted line with its dash intervals, all snapped to whole points. The collapsed table and its cells keep their used border widths but send transparent border colors.
 - `sn_core_paint` carries the edges, under the new `SN_EFFECT_TABLE` bit. A cell draws the edges that touch its rect, clipped to itself, after its own background, so borders paint over cell and row backgrounds and under the content, as in Chromium. The table draws all edges with its element cells' rects clipped out.
-- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders.
+- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders. When one of them has a background, `sn_core_paint` sends the rects of its cells as `clips`, and the hosts paint the background only inside them, as Chromium does.
 - Prior art checked: Chromium's `table_painters.cc` (`PaintCollapsedBorders`, `ComputeEdgeJoints`), `BoxBorderPainter::DrawBoxSide`, `TableBorders` box order, and `TableGridRect` painting; WebKit's `RenderTableCell::paintCollapsedBorders`, which instead paints per cell side with half widths and different joints.
 
 ### 2026-12-10: driver actionability
@@ -492,8 +492,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The core ignores images in `content` and `@counter-style` rules.
 - `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
 - A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
-- Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.
-- A cell that spans only collapsed columns hides its own background, border, and text, but its descendant elements still draw.
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
