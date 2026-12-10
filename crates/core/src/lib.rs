@@ -147,6 +147,7 @@ pub struct Core {
     font_status: rustc_hash::FxHashMap<String, u8>,
     font_times: rustc_hash::FxHashMap<String, (f64, Option<f64>)>,
     font_gates: rustc_hash::FxHashMap<String, font::Gate>,
+    fonts_reported: bool,
     font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
@@ -190,6 +191,7 @@ impl Core {
             font_status: rustc_hash::FxHashMap::default(),
             font_times: rustc_hash::FxHashMap::default(),
             font_gates: rustc_hash::FxHashMap::default(),
+            fonts_reported: false,
             font_due: None,
             dirty: true,
             timelines_moved: false,
@@ -1174,6 +1176,9 @@ impl Core {
     }
 
     pub fn update(&mut self) {
+        if std::mem::take(&mut self.fonts_reported) {
+            self.update_font_gates();
+        }
         if !self.dirty {
             return;
         }
@@ -2224,7 +2229,7 @@ impl Core {
             _ => {}
         }
         self.font_status.insert(key, status.min(3));
-        self.update_font_gates();
+        self.fonts_reported = true;
     }
 
     fn face_gate(&self, face: &font::FontFace, now: f64) -> (font::Gate, Option<f64>) {
