@@ -20,6 +20,8 @@ import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.ViewTreeObserver
 import coil3.request.Disposable
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -42,6 +44,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   var pieceContext = 0
     private set
   var pieces: List<PlanePiece>? = null
+    private set
+  private var clipKey = 0
+  var clipPaths: List<Path>? = null
+    private set
+  private var maskKey = 0
+  var mask: NodeMask? = null
     private set
   var index = 0
     private set
@@ -212,6 +220,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       piecesKey = frame[at + 94]
       pieces = if (piecesKey == 0) null else readPieces(root.pieces(nodeId))
     }
+    if (frame[at + 95] != clipKey) {
+      clipKey = frame[at + 95]
+      clipPaths = if (clipKey == 0) null else readClip(root.clip(nodeId))
+      (this.parent as? View)?.invalidate()
+    }
+    if (frame[at + 96] != maskKey) {
+      maskKey = frame[at + 96]
+      mask = if (maskKey == 0) null else readMask(root.mask(nodeId))
+      (this.parent as? View)?.invalidate()
+    }
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
@@ -299,6 +317,31 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     place(parent)
     updateImage()
     invalidate()
+  }
+
+  private fun readClip(values: FloatArray): List<Path> {
+    val reader = SvgDrawing.Reader(values)
+    val scale = Matrix().apply { setScale(root.density, root.density) }
+    return List(reader.int()) {
+      val level = Path()
+      repeat(reader.int()) {
+        val (path, transform) = reader.path()
+        path.transform(transform)
+        level.op(path, Path.Op.UNION)
+      }
+      level.apply { transform(scale) }
+    }
+  }
+
+  private fun readMask(bytes: ByteArray): NodeMask? {
+    val header = ByteBuffer.wrap(bytes, 0, 24).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val width = header[0].toInt()
+    val height = header[1].toInt()
+    if (width == 0 || height == 0) return null
+    val colors = IntArray(width * height) { (bytes[24 + it].toInt() and 0xff) shl 24 }
+    val d = root.density
+    val rect = RectF(header[2] * d, header[3] * d, (header[2] + header[4]) * d, (header[3] + header[5]) * d)
+    return NodeMask(Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888), rect)
   }
 
   private fun readPieces(values: FloatArray): List<PlanePiece> {
@@ -1107,7 +1150,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 95
+    const val STRIDE = 97
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

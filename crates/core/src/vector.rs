@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use usvg::tiny_skia_path::{self, PathSegment};
@@ -235,10 +236,71 @@ struct Writer<'a> {
     reference: [f32; 2],
     objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
     pending: bool,
+    clipping: bool,
     markup: Markup,
 }
 
+fn glyph_outline(run: &crate::svg_text::Run) -> Option<tiny_skia_path::Path> {
+    use crate::canvas::text::{FontSpec, TextRequest};
+    let glyphs = crate::canvas::text::source().run(&TextRequest {
+        text: &run.text,
+        font: &FontSpec {
+            family: run.family.clone(),
+            size: run.size,
+            weight: run.weight,
+            italic: run.italic,
+            ..FontSpec::default()
+        },
+        letter_spacing: run.letter_spacing,
+        word_spacing: 0.0,
+        kerning: true,
+        rtl: false,
+    });
+    let [a, b, c, d, e, f] = run.local.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    glyphs.path?.transform(
+        tiny_skia_path::Transform::from_row(a, b, c, d, e, f).pre_translate(run.x, run.y),
+    )
+}
+
+fn path_data(path: &tiny_skia_path::Path) -> String {
+    let mut out = String::new();
+    for segment in path.segments() {
+        let (verb, points) = match segment {
+            PathSegment::MoveTo(p) => ('M', vec![p]),
+            PathSegment::LineTo(p) => ('L', vec![p]),
+            PathSegment::QuadTo(p1, p) => ('Q', vec![p1, p]),
+            PathSegment::CubicTo(p1, p2, p) => ('C', vec![p1, p2, p]),
+            PathSegment::Close => ('Z', Vec::new()),
+        };
+        out.push(verb);
+        for point in points {
+            out.push_str(&format!("{} {} ", point.x, point.y));
+        }
+    }
+    out
+}
+
 impl Writer<'_> {
+    fn outlines(&mut self, id: NodeId) -> String {
+        let runs = crate::svg_text::layout(
+            self.tree,
+            self.styles,
+            self.root,
+            id,
+            self.reference,
+            self.measurer,
+        );
+        let mut data = String::new();
+        for run in runs {
+            if let Some(path) = glyph_outline(&run) {
+                data.push_str(&path_data(&path));
+            }
+            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            self.markup.runs.insert(name, run);
+        }
+        data
+    }
+
     fn runs(&mut self, id: NodeId) {
         let runs = crate::svg_text::layout(
             self.tree,
@@ -292,8 +354,10 @@ impl Writer<'_> {
         if is_foreign {
             self.markup.foreign.insert(id);
         }
+        let outlined = is_text && self.clipping;
         let written = match element.tag.as_str() {
             "image" | "foreignObject" => "rect",
+            "text" if outlined => "path",
             "text" => "g",
             tag => tag,
         };
@@ -361,7 +425,7 @@ impl Writer<'_> {
         attribute(
             out,
             "clip-rule",
-            crate::svg::FILL_RULES[usize::from(svg.clip_rule)],
+            crate::svg::FILL_RULES[usize::from(if outlined { 0 } else { svg.clip_rule })],
         );
         let current = style.color;
         if style.display == Display::None {
@@ -463,6 +527,12 @@ impl Writer<'_> {
         if svg.non_scaling_stroke {
             self.markup.non_scaling.insert(id);
         }
+        if outlined {
+            let data = self.outlines(id);
+            attribute(&mut self.markup.text, "d", &data);
+            self.markup.text.push_str("/>");
+            return;
+        }
         self.markup.text.push('>');
         if is_text {
             self.runs(id);
@@ -482,9 +552,12 @@ impl Writer<'_> {
         if size.is_none() && element.tag == "svg" {
             self.reference = viewport(element, outer);
         }
+        let clipping = self.clipping;
+        self.clipping |= element.tag == "clipPath";
         for child in children {
             self.element(child, None);
         }
+        self.clipping = clipping;
         self.reference = outer;
         let out = &mut self.markup.text;
         out.push_str("</");
@@ -513,6 +586,7 @@ pub fn markup(
         reference,
         objects: None,
         pending: false,
+        clipping: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
@@ -528,6 +602,7 @@ pub fn markup(
         reference,
         objects: Some(&objects),
         pending: false,
+        clipping: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
@@ -636,6 +711,25 @@ pub struct HitRule {
 pub struct Effect {
     pub opacity: f32,
     pub clips: Vec<(usize, usize)>,
+    pub mask: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskImage {
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    pub alpha: Vec<u8>,
+}
+
+impl MaskImage {
+    pub fn key(&self) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        self.rect.map(f32::to_bits).hash(&mut hasher);
+        (self.width, self.height).hash(&mut hasher);
+        self.alpha.hash(&mut hasher);
+        hasher.finish().max(1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -707,6 +801,7 @@ pub struct DisplayList {
     pub pictures: Vec<Picture>,
     pub runs: Vec<crate::svg_text::Run>,
     pub foreign: Vec<(NodeId, Affine)>,
+    pub masks: Vec<MaskImage>,
 }
 
 impl DisplayList {
@@ -1173,11 +1268,15 @@ impl Flattener<'_> {
             clips.push((start, self.list.clips.len() - start));
             clip = path.clip_path();
         }
+        let split = self.split.contains(&std::ptr::from_ref(group));
         let effect = Effect {
             opacity: group.opacity().get(),
             clips,
+            mask: group
+                .mask()
+                .filter(|_| split)
+                .and_then(|mask| self.mask_image(mask, transform)),
         };
-        let split = self.split.contains(&std::ptr::from_ref(group));
         let layers = if split {
             self.list.commands.push(Command::Group {
                 node: self.markup.ids.get(group.id()).copied().unwrap_or(u32::MAX),
@@ -1201,6 +1300,9 @@ impl Flattener<'_> {
         };
         for child in group.children() {
             match child {
+                usvg::Node::Group(child) if self.split.contains(&std::ptr::from_ref(&**child)) => {
+                    self.group(child, transform);
+                }
                 _ if rasterized(child) => self.raster(child, transform),
                 usvg::Node::Group(child) => self.group(child, transform),
                 usvg::Node::Path(path) => self.path(path, transform),
@@ -1215,17 +1317,39 @@ impl Flattener<'_> {
         }
     }
 
+    fn mask_image(&mut self, mask: &usvg::Mask, transform: usvg::Transform) -> Option<usize> {
+        let bounds = mask.rect().transform(transform)?;
+        let scale = self
+            .scale
+            .min(MAX_BITMAP_SIDE / bounds.width())
+            .min(MAX_BITMAP_SIDE / bounds.height());
+        let width = (bounds.width() * scale).ceil().max(1.0);
+        let height = (bounds.height() * scale).ceil().max(1.0);
+        let placement =
+            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
+                .pre_translate(-bounds.x(), -bounds.y())
+                .pre_concat(transform);
+        let alpha = mask_alpha(mask, placement, width as u32, height as u32)?;
+        self.list.masks.push(MaskImage {
+            rect: [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+            width: width as u32,
+            height: height as u32,
+            alpha,
+        });
+        Some(self.list.masks.len() - 1)
+    }
+
     fn mark(&mut self, group: &usvg::Group) -> bool {
         let mut found = false;
         for child in group.children() {
             match child {
-                _ if rasterized(child) => {}
-                usvg::Node::Group(inner) => {
+                usvg::Node::Group(inner) if inner.filters().is_empty() => {
                     if self.mark(inner) {
                         self.split.insert(std::ptr::from_ref(inner));
                         found = true;
                     }
                 }
+                _ if rasterized(child) => {}
                 usvg::Node::Path(path) => {
                     found |= self
                         .markup
@@ -1238,6 +1362,37 @@ impl Flattener<'_> {
         }
         found
     }
+}
+
+fn mask_alpha(
+    mask: &usvg::Mask,
+    placement: usvg::Transform,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    for child in mask.root().children() {
+        if let Some(bounds) = child.abs_layer_bounding_box() {
+            resvg::render_node(
+                child,
+                placement.pre_translate(bounds.x(), bounds.y()),
+                &mut pixmap.as_mut(),
+            );
+        }
+    }
+    let mut region = resvg::tiny_skia::Mask::new(width, height)?;
+    region.fill_path(
+        &resvg::tiny_skia::PathBuilder::from_rect(mask.rect().to_rect()),
+        resvg::tiny_skia::FillRule::Winding,
+        true,
+        placement,
+    );
+    pixmap.apply_mask(&region);
+    let kind = match mask.kind() {
+        usvg::MaskType::Luminance => resvg::tiny_skia::MaskType::Luminance,
+        usvg::MaskType::Alpha => resvg::tiny_skia::MaskType::Alpha,
+    };
+    Some(resvg::tiny_skia::Mask::from_pixmap(pixmap.as_ref(), kind).take())
 }
 
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
@@ -1332,11 +1487,12 @@ pub fn split(list: &DisplayList) -> Vec<Segment> {
                     continue;
                 };
                 let inner = std::mem::replace(&mut children, parent);
-                if effect.clips.is_empty() && effect.opacity >= 1.0 {
+                let plain = effect.clips.is_empty() && effect.mask.is_none();
+                if plain && effect.opacity >= 1.0 {
                     for segment in inner {
                         add(&mut children, segment);
                     }
-                } else if effect.clips.is_empty() && inner.len() == 1 {
+                } else if plain && inner.len() == 1 {
                     for mut segment in inner {
                         segment.fade(effect.opacity);
                         add(&mut children, segment);
@@ -1507,6 +1663,33 @@ impl DisplayList {
         }
     }
 
+    pub fn within(&self, levels: &[(usize, usize)], x: f32, y: f32) -> bool {
+        levels.iter().all(|&level| {
+            level.1 == 0
+                || self.clips[span(level)]
+                    .iter()
+                    .any(|shape| self.contains(shape, x, y))
+        })
+    }
+
+    pub fn clip_key(&self, levels: &[(usize, usize)]) -> u64 {
+        if levels.is_empty() {
+            return 0;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        for &level in levels {
+            level.1.hash(&mut hasher);
+            for shape in &self.clips[span(level)] {
+                self.verbs(shape).hash(&mut hasher);
+                for value in self.points(shape).iter().chain(&shape.transform) {
+                    value.to_bits().hash(&mut hasher);
+                }
+                shape.rule.hash(&mut hasher);
+            }
+        }
+        hasher.finish().max(1)
+    }
+
     pub fn hit<'a>(
         &self,
         commands: impl IntoIterator<Item = &'a Command>,
@@ -1514,20 +1697,13 @@ impl DisplayList {
         y: f32,
         accept: impl Fn(NodeId) -> Option<HitRule>,
     ) -> Option<NodeId> {
-        let passes = |clips: (usize, usize)| {
-            clips.1 == 0
-                || self.clips[span(clips)]
-                    .iter()
-                    .any(|shape| self.contains(shape, x, y))
-        };
+        let passes = |clips: (usize, usize)| self.within(&[clips], x, y);
         let mut open: Vec<bool> = Vec::new();
         let mut found = None;
         for command in commands {
             match command {
                 Command::Push { clips, .. } => open.push(passes(*clips)),
-                Command::Group { effect, .. } => {
-                    open.push(effect.clips.iter().all(|&clips| passes(clips)));
-                }
+                Command::Group { effect, .. } => open.push(self.within(&effect.clips, x, y)),
                 Command::Pop | Command::End => {
                     open.pop();
                 }

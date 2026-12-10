@@ -152,13 +152,16 @@ struct Drawing {
 pub enum Role {
     Run {
         pieces: Vec<std::ops::Range<usize>>,
-        wraps: Vec<(usize, usize)>,
         key: u64,
         clips: bool,
         opacity: f32,
     },
     Group {
         opacity: f32,
+        clips: Vec<(usize, usize)>,
+        clip: u64,
+        mask: Option<usize>,
+        mask_key: u64,
     },
     Foreign {
         opacity: f32,
@@ -259,7 +262,7 @@ impl Planner<'_> {
         })
     }
 
-    fn walk(&mut self, segments: &[vector::Segment], parent: NodeId, wraps: &[(usize, usize)]) {
+    fn walk(&mut self, segments: &[vector::Segment], parent: NodeId) {
         for segment in segments {
             match segment {
                 vector::Segment::Run { pieces, opacity } => {
@@ -279,7 +282,6 @@ impl Planner<'_> {
                         Member {
                             role: Role::Run {
                                 pieces: pieces.clone(),
-                                wraps: wraps.to_vec(),
                                 key: std::hash::Hasher::finish(&hasher).max(1),
                                 clips: self.clips,
                                 opacity: *opacity,
@@ -309,6 +311,10 @@ impl Planner<'_> {
                         Member {
                             role: Role::Group {
                                 opacity: effect.opacity,
+                                clips: effect.clips.clone(),
+                                clip: self.list.clip_key(&effect.clips),
+                                mask: effect.mask,
+                                mask_key: effect.mask.map_or(0, |mask| self.list.masks[mask].key()),
                             },
                             svg: self.svg,
                             parent,
@@ -316,9 +322,7 @@ impl Planner<'_> {
                             frame: Frame::default(),
                         },
                     ));
-                    let mut inner = wraps.to_vec();
-                    inner.extend_from_slice(&effect.clips);
-                    self.walk(children, id, &inner);
+                    self.walk(children, id);
                 }
                 vector::Segment::Foreign { node, opacity } => self.out.push((
                     *node,
@@ -338,20 +342,11 @@ impl Planner<'_> {
 fn run_commands(
     list: &vector::DisplayList,
     pieces: &[std::ops::Range<usize>],
-    wraps: &[(usize, usize)],
 ) -> Vec<vector::Command> {
-    let mut out: Vec<vector::Command> = wraps
+    pieces
         .iter()
-        .map(|&clips| vector::Command::Push {
-            opacity: 1.0,
-            clips,
-        })
-        .collect();
-    for piece in pieces {
-        out.extend_from_slice(&list.commands[piece.clone()]);
-    }
-    out.extend(wraps.iter().map(|_| vector::Command::Pop));
-    out
+        .flat_map(|piece| list.commands[piece.clone()].iter().cloned())
+        .collect()
 }
 
 pub struct Core {
@@ -2149,7 +2144,7 @@ impl Core {
                         seen: rustc_hash::FxHashMap::default(),
                         out: Vec::new(),
                     };
-                    planner.walk(&vector::split(built), id, &[]);
+                    planner.walk(&vector::split(built), id);
                     (planner.out, planner.ids)
                 }
                 _ => (Vec::new(), rustc_hash::FxHashMap::default()),
@@ -2346,15 +2341,34 @@ impl Core {
     ) -> Option<(&vector::DisplayList, Vec<vector::Command>, [f32; 2])> {
         self.update();
         let member = self.members.get(&id)?;
-        let Role::Run { pieces, wraps, .. } = &member.role else {
+        let Role::Run { pieces, .. } = &member.role else {
             return None;
         };
         let list = self.drawn(member.svg)?;
         Some((
             list,
-            run_commands(list, pieces, wraps),
+            run_commands(list, pieces),
             [member.frame.x, member.frame.y],
         ))
+    }
+
+    pub fn svg_clip(&self, id: NodeId) -> Option<(&vector::DisplayList, &[(usize, usize)])> {
+        let member = self.members.get(&id)?;
+        let Role::Group { clips, .. } = &member.role else {
+            return None;
+        };
+        Some((self.drawn(member.svg)?, clips))
+    }
+
+    pub fn svg_mask(&self, id: NodeId) -> Option<&vector::MaskImage> {
+        let member = self.members.get(&id)?;
+        let Role::Group {
+            mask: Some(mask), ..
+        } = &member.role
+        else {
+            return None;
+        };
+        self.drawn(member.svg)?.masks.get(*mask)
     }
 
     fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {
@@ -2777,13 +2791,10 @@ impl Core {
             return None;
         }
         let root = self.tree.svg_root(id)?;
-        let list = self.drawn(root)?;
+        let drawing = self.drawings.get(&root)?;
         let mut found: Option<Frame> = None;
-        for command in &list.commands {
-            let vector::Command::Text { node, run, .. } = command else {
-                continue;
-            };
-            let mut current = Some(*node);
+        for run in drawing.markup.runs.values() {
+            let mut current = Some(run.owner);
             while let Some(ancestor) =
                 current.filter(|&ancestor| ancestor != id && ancestor != root)
             {
@@ -2792,7 +2803,7 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let [x, y, width, height] = list.runs[*run].bounds();
+            let [x, y, width, height] = run.bounds();
             let frame = Frame {
                 x,
                 y,
@@ -3884,13 +3895,15 @@ impl Core {
                 node.id != node.style_of
                     || Self::within_rounded(style, [lx, ly], [width, height], false)
             });
+        let member = self.members.get(&node.id);
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
-            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height));
-        let member = self.members.get(&node.id);
+            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height))
+            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
+                if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
         if let Some(Member {
-            role: Role::Run { pieces, wraps, .. },
+            role: Role::Run { pieces, .. },
             svg,
             frame,
             ..
@@ -3901,7 +3914,7 @@ impl Core {
             }
             let list = self.drawn(*svg)?;
             return list.hit(
-                &run_commands(list, pieces, wraps),
+                &run_commands(list, pieces),
                 lx + frame.x,
                 ly + frame.y,
                 |shape| self.hit_rule(shape),

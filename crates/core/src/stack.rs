@@ -971,11 +971,19 @@ impl Core {
 
     fn svg_layers(&self, id: NodeId, layer: u32, out: &mut Vec<(NodeId, u32)>) {
         for child in self.tree().element_children(id) {
-            if self
-                .tree()
-                .element(child)
-                .is_none_or(|element| !element.svg || element.tag == "foreignObject")
-            {
+            if self.tree().element(child).is_none_or(|element| {
+                !element.svg
+                    || matches!(
+                        element.tag.as_str(),
+                        "foreignObject"
+                            | "stop"
+                            | "title"
+                            | "desc"
+                            | "metadata"
+                            | "style"
+                            | "script"
+                    )
+            }) {
                 continue;
             }
             if self.render_position(child).is_none() {

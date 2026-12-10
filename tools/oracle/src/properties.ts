@@ -349,6 +349,8 @@ export const PAINT_FIXTURES = [
   "IntersectingPlanes",
   "SvgForeignOrder",
   "SvgPointerEvents",
+  "SvgForeignClip",
+  "SvgForeignMask",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
   SvgGeometry: "broken",
