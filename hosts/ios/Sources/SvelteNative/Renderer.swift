@@ -12,6 +12,7 @@ final class Entry {
   var proxies: Array<ClipProxy> = []
   var stamp = 0
   var effects = Effects.none
+  var cuts: (key: UInt64, path: CGPath?) = (0, nil)
 
   init(_ node: Node) {
     self.node = node
@@ -304,6 +305,9 @@ final class Renderer {
 
   private func refresh(_ entry: Entry) {
     let node = entry.node
+    if node.cuts != entry.cuts.key {
+      entry.cuts = (node.cuts, node.cuts == 0 ? nil : owner.cuts(node.id))
+    }
     guard node.effectsKey != entry.effects.key else { return }
     entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
   }
@@ -471,6 +475,7 @@ final class Renderer {
     for (index, background) in effects.backgrounds.enumerated() where background.kind == 1 {
       effects.backgrounds[index].place(backgroundImage(background.url, for: node.id))
     }
+    view.cuts = entry.cuts.path
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)

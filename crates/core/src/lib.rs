@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+mod bsp;
 pub mod canvas;
 pub mod compositor;
 pub mod computed;

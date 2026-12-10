@@ -332,6 +332,7 @@ export const PAINT_FIXTURES = [
   "ContainmentPaint",
   "TopLayer",
   "ClipProxies",
+  "IntersectingPlanes",
 ];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

@@ -168,6 +168,7 @@ pub struct SnNode {
     pub layer_parent: u32,
     pub chain: u32,
     pub proxies: u8,
+    pub cuts: u64,
 }
 
 #[repr(C)]
@@ -326,6 +327,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.layer_parent,
         node.chain,
         node.proxies,
+        node.cuts,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -601,6 +603,26 @@ pub struct SnBytes {
 }
 
 #[repr(C)]
+pub struct SnFloats {
+    pub ptr: *const f32,
+    pub len: usize,
+}
+
+/// # Safety
+/// `core` must be live. The result lists the parts of the node that a later plane in its 3D
+/// rendering context covers, as polygons in the node's own coordinates: each polygon is its
+/// point count followed by that many x and y pairs. It stays valid until the next frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_cuts(core: *mut SnCore, id: u32) -> SnFloats {
+    let core = unsafe { &*core };
+    let cuts = core.frames.cuts.get(&id).map_or(&[][..], Vec::as_slice);
+    SnFloats {
+        ptr: cuts.as_ptr(),
+        len: cuts.len(),
+    }
+}
+
+#[repr(C)]
 pub struct SnIds {
     pub ptr: *const u32,
     pub len: usize,
@@ -737,6 +759,7 @@ fn node_of(
         layer_parent: slot.target.unwrap_or(u32::MAX),
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
+        cuts: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -1082,6 +1105,7 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
 pub struct Frames {
     pub nodes: Vec<SnNode>,
     pub removed: Vec<u32>,
+    pub cuts: HashMap<u32, Vec<f32>>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1102,6 +1126,7 @@ impl Frames {
         let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
+        self.cuts.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
@@ -1141,6 +1166,15 @@ impl Frames {
             let slot = tree.slot(core, position);
             let mut converted = node_of(core, node, style, position, slot);
             converted.index = ordinals[position];
+            let cuts = tree.cuts(position);
+            if !cuts.is_empty() {
+                let mut hasher = rustc_hash::FxHasher::default();
+                for value in cuts {
+                    value.to_bits().hash(&mut hasher);
+                }
+                converted.cuts = hasher.finish().max(1);
+                self.cuts.insert(node.id, cuts.to_vec());
+            }
             let print = fingerprint(&converted);
             if previous.get(&converted.id).map(|sent| sent.print) != Some(print)
                 || forced.contains(&converted.id)

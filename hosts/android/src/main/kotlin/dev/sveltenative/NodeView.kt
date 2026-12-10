@@ -38,6 +38,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var proxies = 0
     private set
+  private var cutsKey = 0
+  var cuts: Path? = null
+    private set
   var index = 0
     private set
   var absoluteX = Float.NaN
@@ -199,6 +202,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
     proxies = frame[at + 93]
+    if (frame[at + 94] != cutsKey) {
+      cutsKey = frame[at + 94]
+      cuts = if (cutsKey == 0) null else cutPath(root.cuts(nodeId))
+    }
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
@@ -286,6 +293,23 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     place(parent)
     updateImage()
     invalidate()
+  }
+
+  private fun cutPath(values: FloatArray): Path {
+    val d = root.density
+    val path = Path()
+    var at = 0
+    while (at < values.size) {
+      val count = values[at].toInt()
+      for (point in 0 until count) {
+        val x = values[at + 1 + point * 2] * d
+        val y = values[at + 2 + point * 2] * d
+        if (point == 0) path.moveTo(x, y) else path.lineTo(x, y)
+      }
+      path.close()
+      at += 1 + count * 2
+    }
+    return path
   }
 
   fun placedTransform(): Matrix? {
@@ -979,7 +1003,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 94
+    const val STRIDE = 95
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

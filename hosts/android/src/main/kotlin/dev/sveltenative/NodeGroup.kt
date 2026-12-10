@@ -41,13 +41,19 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     val node = child as? NodeView ?: return super.drawChild(canvas, child, drawingTime)
     val matrix = node.placedTransform()
-    if (matrix == null && node.proxies == 0) return super.drawChild(canvas, child, drawingTime)
+    val cuts = node.cuts
+    if (matrix == null && node.proxies == 0 && cuts == null) return super.drawChild(canvas, child, drawingTime)
     val count = canvas.save()
     if (node.proxies > 0 && !node.clipProxies(canvas, this)) {
       canvas.restoreToCount(count)
       return false
     }
     matrix?.let(canvas::concat)
+    if (cuts != null) {
+      canvas.translate(node.left.toFloat(), node.top.toFloat())
+      canvas.clipOutPath(cuts)
+      canvas.translate(-node.left.toFloat(), -node.top.toFloat())
+    }
     val more = super.drawChild(canvas, child, drawingTime)
     canvas.restoreToCount(count)
     return more

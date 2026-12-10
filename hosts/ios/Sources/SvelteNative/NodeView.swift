@@ -60,6 +60,7 @@ struct Node {
   var layerParent: UInt32
   var chain: UInt32
   var proxies: Int
+  var cuts: UInt64
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -136,6 +137,7 @@ struct Node {
     layerParent = node.layer_parent
     chain = node.chain
     proxies = Int(node.proxies)
+    cuts = node.cuts
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -330,6 +332,7 @@ final class NodeView: UIView {
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
+  var cuts: CGPath?
   private var filterImage: CALayer?
   private let blank = CALayer()
   private var face: NodeLayer?
@@ -718,6 +721,18 @@ final class NodeView: UIView {
     displayAlpha = node.opacity * effects.opacity
     filterSteps = node.visible ? effects.filters : []
     applyFilter()
+    applyCuts()
+  }
+
+  private func applyCuts() {
+    let target = filterLayer ?? layer
+    guard let cuts else {
+      if target !== layer { target.mask = nil }
+      return
+    }
+    let mask = CAShapeLayer()
+    mask.path = cuts
+    target.mask = mask
   }
 
   private func applyFilter() {

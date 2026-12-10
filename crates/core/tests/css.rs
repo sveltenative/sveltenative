@@ -1926,3 +1926,36 @@ fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
     let mut core = b.core();
     assert_eq!(core.hit_test(10.0, 50.0), Some(after));
 }
+
+#[test]
+fn crossing_planes_cut_the_later_plane_where_the_earlier_one_is_in_front() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".scene { width: 240px; height: 160px; perspective: 500px; }
+         .stage { position: relative; width: 240px; height: 160px; transform-style: preserve-3d; }
+         .plane { position: absolute; left: 40px; top: 20px; width: 160px; height: 120px; }
+         .first { background: crimson; transform: rotateY(40deg); }
+         .second { background: royalblue; transform: rotateY(-40deg); }",
+    );
+    let scene = b.element(BODY, "div", &[("class", "scene")]);
+    let stage = b.element(scene, "div", &[("class", "stage")]);
+    let first = b.element(stage, "div", &[("class", "plane first")]);
+    let second = b.element(stage, "div", &[("class", "plane second")]);
+    let mut core = b.core();
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    assert!(!frames.cuts.contains_key(&stage));
+    let cut: Vec<&Vec<f32>> = [first, second]
+        .iter()
+        .filter_map(|id| frames.cuts.get(id))
+        .collect();
+    assert_eq!(cut.len(), 1);
+    let xs: Vec<f32> = cut[0][1..].iter().step_by(2).copied().collect();
+    let low = xs.iter().copied().fold(f32::MAX, f32::min);
+    let high = xs.iter().copied().fold(f32::MIN, f32::max);
+    assert!(
+        (low < 0.0 && (high - 80.0).abs() < 0.5) || ((low - 80.0).abs() < 0.5 && high > 160.0),
+        "{:?}",
+        cut[0]
+    );
+}
