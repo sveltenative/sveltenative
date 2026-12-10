@@ -932,7 +932,16 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     drawBackground(context, layer, clip: path, area: area)
   }
   drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
+  context.saveGState()
+  if !decoration.holes.isEmpty {
+    context.addRect(rect.insetBy(dx: -100, dy: -100))
+    for hole in decoration.holes {
+      context.addRect(hole.offsetBy(dx: -decoration.origin.x, dy: -decoration.origin.y))
+    }
+    context.clip(using: .evenOdd)
+  }
   drawBorders(context, rect, radii: decoration.radii, decoration.edges)
+  context.restoreGState()
 }
 
 final class ClipTextLayer: CALayer {

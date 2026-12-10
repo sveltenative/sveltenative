@@ -491,9 +491,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
 - When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
-- `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
-- An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
-- A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
 - A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
 - Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.

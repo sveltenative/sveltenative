@@ -1,4 +1,6 @@
+mod fieldset;
 mod inline;
+mod limits;
 mod table;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -240,15 +242,6 @@ pub(crate) fn lp(len: Len) -> LengthPercentage {
 }
 
 fn sized(style: &ComputedStyle, name: &str, value: Option<Len>) -> Dimension {
-    let capped = name == "width"
-        && value.is_none()
-        && matches!(
-            style.content_size("max-width"),
-            Some(ContentSize::MaxContent | ContentSize::FitContent)
-        );
-    if capped && style.content_size(name).is_none() {
-        return Dimension::fit_content();
-    }
     match style.content_size(name) {
         Some(ContentSize::MinContent) => Dimension::min_content(),
         Some(ContentSize::MaxContent) => Dimension::max_content(),
@@ -1981,6 +1974,17 @@ impl<'a> Layout<'a> {
         inputs: LayoutInput,
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        self.resolve_child_limits(b, &inputs);
+        let inputs = self.resolve_own_height_limits(b, inputs);
+        self.algorithm_inner(b, inputs, block)
+    }
+
+    fn algorithm_inner(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
         let display = self.state.boxes[b].style.display;
         let inputs = self.contain(b, inputs);
@@ -2001,6 +2005,9 @@ impl<'a> Layout<'a> {
                         height: known.height.unwrap_or(natural.1),
                     },
                 )
+            }
+            Content::Flow if let Some(legend) = self.rendered_legend(b) => {
+                self.compute_fieldset(b, legend, inputs)
             }
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),

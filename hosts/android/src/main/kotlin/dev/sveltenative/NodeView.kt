@@ -749,7 +749,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       drawLayers(canvas, w, h, border, outer)
     }
     if (effects.layers.any { it.clip == CLIP_TEXT }) drawClippedText(canvas, w, h, outer)
+    val clipped = canvas.save()
+    if (effects.holes.isNotEmpty()) {
+      val density = root.density
+      val dx = if (effects.hasArea) effects.area[0] else 0f
+      val dy = if (effects.hasArea) effects.area[1] else 0f
+      for (hole in effects.holes) {
+        canvas.clipOutRect((hole[0] - dx) * density, (hole[1] - dy) * density, (hole[0] - dx + hole[2]) * density, (hole[1] - dy + hole[3]) * density)
+      }
+    }
     canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+    canvas.restoreToCount(clipped)
   }
 
   private fun drawClippedText(canvas: Canvas, w: Float, h: Float, outer: FloatArray) {

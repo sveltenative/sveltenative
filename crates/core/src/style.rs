@@ -4669,6 +4669,24 @@ impl Styler {
                 }
             }
         }
+        if !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(|element| element.tag == "textarea")
+        {
+            for axis in 0..2 {
+                let overflow = if axis == 0 {
+                    &mut style.overflow_x
+                } else {
+                    &mut style.overflow_y
+                };
+                if *overflow == Overflow::Visible {
+                    *overflow = Overflow::Scroll;
+                    style.overflow_auto[axis] = true;
+                }
+            }
+        }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
         let container = if is_pseudo {
             parent.display

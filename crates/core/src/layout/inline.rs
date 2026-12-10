@@ -1454,7 +1454,8 @@ impl Layout<'_> {
             Content::Image | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
-                Control::TextField | Control::TextArea => centered(),
+                Control::TextArea => bottom,
+                Control::TextField => centered(),
             },
             _ => {
                 let flex_like = matches!(
