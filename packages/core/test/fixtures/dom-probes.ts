@@ -4220,6 +4220,324 @@ export const probes: Record<string, () => unknown> = {
     box.remove();
     return out;
   },
+  focusEventSequence() {
+    const box = document.createElement("div");
+    box.innerHTML = '<input id="x"><input id="y">';
+    document.body.append(box);
+    const log: Array<string> = [];
+    const controller = new AbortController();
+    for (const type of [
+      "blur",
+      "focusout",
+      "DOMFocusOut",
+      "focus",
+      "focusin",
+      "DOMFocusIn",
+    ])
+      document.addEventListener(
+        type,
+        (event) => {
+          const focus = event as FocusEvent;
+          const target = event.target as Element;
+          const related = focus.relatedTarget as Element | null;
+          log.push(
+            `${type} ${target.id} ${event.constructor.name} ${event.bubbles} ${event.cancelable} ${event.composed} ${related?.id ?? null} ${(focus.view as unknown) === globalThis} ${focus.detail} ${event.isTrusted}`,
+          );
+        },
+        { capture: true, signal: controller.signal },
+      );
+    box.querySelector<HTMLElement>("#x")?.focus();
+    box.querySelector<HTMLElement>("#y")?.focus();
+    box.querySelector<HTMLElement>("#y")?.blur();
+    controller.abort();
+    box.remove();
+    return log;
+  },
+  async focusFixup() {
+    const scenarios: Record<string, [string, (a: HTMLElement) => void]> = {
+      hidden: [
+        "input",
+        (a) => {
+          a.hidden = true;
+        },
+      ],
+      hiddenParent: [
+        "input",
+        (a) => {
+          a.parentElement!.hidden = true;
+        },
+      ],
+      display: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+        },
+      ],
+      visibility: [
+        "input",
+        (a) => {
+          a.style.visibility = "hidden";
+        },
+      ],
+      inert: [
+        "input",
+        (a) => {
+          a.parentElement!.inert = true;
+        },
+      ],
+      disabled: [
+        "button",
+        (a) => {
+          (a as HTMLButtonElement).disabled = true;
+        },
+      ],
+      tabindex: [
+        "div",
+        (a) => {
+          a.removeAttribute("tabindex");
+        },
+      ],
+      className: [
+        "input",
+        (a) => {
+          a.className = "gone";
+        },
+      ],
+      layoutRead: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          void a.offsetWidth;
+        },
+      ],
+      restored: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          setTimeout(() => {
+            a.style.display = "";
+          }, 0);
+        },
+      ],
+    };
+    const out: Record<string, Array<string>> = {};
+    for (const [name, [tag, act]] of Object.entries(scenarios)) {
+      const box = document.createElement("div");
+      box.innerHTML = `<style>.gone { display: none }</style><div><${tag} id="a" tabindex="0"></${tag}></div>`;
+      document.body.append(box);
+      const a = box.querySelector<HTMLElement>("#a") ?? box;
+      a.focus();
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const active = (): string => {
+        const element = document.activeElement;
+        return element?.id === "" ? element.localName : (element?.id ?? "");
+      };
+      for (const type of [
+        "blur",
+        "focusout",
+        "DOMFocusOut",
+        "focus",
+        "focusin",
+      ])
+        document.addEventListener(
+          type,
+          (event) => {
+            log.push(
+              `${type} ${(event.target as Element).id} ${active()} ${event.isTrusted}`,
+            );
+          },
+          { capture: true, signal: controller.signal },
+        );
+      log.push(`start ${active()}`);
+      act(a);
+      log.push(`sync ${active()}`);
+      await Promise.resolve();
+      log.push(`microtask ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      log.push(`task ${active()}`);
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      log.push(`frame ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      log.push(`later ${active()}`);
+      controller.abort();
+      box.remove();
+      out[name] = log;
+    }
+    return out;
+  },
+  foreignDocumentCallbacks() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    class ForeignProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(
+          `connected ${this.id} ${this.ownerDocument === document ? "main" : "other"}`,
+        );
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(): void {
+        log.push(`adopted ${this.id}`);
+      }
+    }
+    customElements.define("foreign-probe", ForeignProbe);
+    const a = document.createElement("foreign-probe");
+    a.id = "a";
+    const root = a.attachShadow({ mode: "open" });
+    const inner = document.createElement("span");
+    root.append(inner);
+    other.body.append(a);
+    log.push(
+      `in other ${a.isConnected} ${inner.isConnected} ${root.isConnected}`,
+    );
+    a.remove();
+    log.push(`removed ${a.isConnected} ${inner.isConnected}`);
+    other.body.append(a);
+    other.body.textContent = "";
+    const made = other.createElement("foreign-probe");
+    made.id = "made";
+    log.push(
+      `made ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.append(made);
+    log.push(
+      `made connected ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.innerHTML = '<foreign-probe id="parsed"></foreign-probe>';
+    const parsed = other.body.firstElementChild as HTMLElement;
+    log.push(`parsed ${parsed instanceof ForeignProbe}`);
+    document.body.append(parsed);
+    log.push(
+      `parsed in main ${parsed instanceof ForeignProbe} ${parsed.matches(":defined")}`,
+    );
+    parsed.remove();
+    const source = document.createElement("foreign-probe");
+    source.id = "source";
+    const imported = other.importNode(source);
+    const mainImport = document.importNode(source);
+    const cloned = source.cloneNode();
+    log.push(
+      `clones ${imported instanceof ForeignProbe} ${imported.matches(":defined")} ${mainImport instanceof ForeignProbe} ${cloned instanceof ForeignProbe}`,
+    );
+    document.body.append(imported);
+    log.push(`imported in main ${imported instanceof ForeignProbe}`);
+    imported.remove();
+    return log;
+  },
+  templateContentDocument() {
+    const log: Array<string> = [];
+    const documents: { inert: Document | null } = { inert: null };
+    class TemplateProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        const name = (value: unknown): string =>
+          value === document
+            ? "main"
+            : value === documents.inert
+              ? "inert"
+              : "?";
+        log.push(`adopted ${this.id} ${name(args[0])} ${name(args[1])}`);
+      }
+    }
+    customElements.define("template-probe", TemplateProbe);
+    const template = document.createElement("template");
+    const second = document.createElement("template");
+    const inertDocument = template.content.ownerDocument;
+    documents.inert = inertDocument;
+    log.push(
+      `documents ${inertDocument === document} ${inertDocument === second.content.ownerDocument} ${inertDocument.defaultView === null} ${inertDocument instanceof Document} ${inertDocument.constructor.name} ${inertDocument.contentType} ${inertDocument.childNodes.length} ${template.ownerDocument === document}`,
+    );
+    template.innerHTML =
+      '<template-probe id="parsed"></template-probe><p>x</p>';
+    const parsed = template.content.firstElementChild as HTMLElement;
+    log.push(
+      `parsed ${parsed instanceof TemplateProbe} ${parsed.ownerDocument === inertDocument}`,
+    );
+    const live = document.createElement("template-probe");
+    live.id = "live";
+    document.body.append(live);
+    template.content.append(live);
+    log.push(`moved in ${live.ownerDocument === inertDocument}`);
+    document.body.append(live);
+    log.push(`moved out ${live.ownerDocument === document}`);
+    live.remove();
+    const copy = document.importNode(template.content, true);
+    const copied = copy.firstElementChild as HTMLElement;
+    log.push(
+      `imported ${copied instanceof TemplateProbe} ${copied.ownerDocument === document}`,
+    );
+    const cloned = template.content.cloneNode(true) as DocumentFragment;
+    log.push(
+      `cloned ${(cloned.firstElementChild as HTMLElement) instanceof TemplateProbe} ${cloned.ownerDocument === inertDocument}`,
+    );
+    const shell = document.createElement("div");
+    shell.innerHTML = "<template><b>y</b></template>";
+    const nested = shell.firstElementChild as HTMLTemplateElement;
+    log.push(
+      `nested ${nested.content.ownerDocument === inertDocument} ${(nested.content.firstChild as Element).ownerDocument === inertDocument}`,
+    );
+    return log;
+  },
+  optionFactory() {
+    const out: Record<string, unknown> = {};
+    try {
+      Reflect.apply(Option as unknown as () => unknown, undefined, []);
+      out.call = "no throw";
+    } catch (error) {
+      out.call = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    const option = Reflect.construct(Option, [
+      "a",
+      "b",
+      "yes",
+      0,
+    ]) as HTMLOptionElement;
+    out.made = [
+      option.text,
+      option.value,
+      option.defaultSelected,
+      option.selected,
+      option instanceof Option,
+      option instanceof HTMLOptionElement,
+      Object.getPrototypeOf(option) === HTMLOptionElement.prototype,
+    ];
+    out.shape = [
+      Option.name,
+      Option.length,
+      Option.prototype === HTMLOptionElement.prototype,
+      Reflect.get(Option.prototype, "constructor") === HTMLOptionElement,
+      Object.getPrototypeOf(Option) === Function.prototype,
+      Object.getOwnPropertyNames(Option).toSorted(),
+      ...[
+        Object.getOwnPropertyDescriptor(Option, "prototype"),
+        Object.getOwnPropertyDescriptor(globalThis, "Option"),
+      ].map((descriptor) => [
+        descriptor?.writable,
+        descriptor?.enumerable,
+        descriptor?.configurable,
+      ]),
+    ];
+    const empty = new Option();
+    out.empty = [empty.text, empty.value, empty.hasAttribute("value")];
+    return out;
+  },
   formCollections() {
     const form = document.createElement("form");
     form.innerHTML =
