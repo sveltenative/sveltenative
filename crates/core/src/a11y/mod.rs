@@ -602,7 +602,6 @@ fn positioned(style: Option<&ComputedStyle>) -> bool {
 }
 
 fn inline_content(core: &Core, id: NodeId) -> bool {
-    let tree = core.tree();
     if !core.style(id).is_some_and(|style| {
         matches!(
             style.display,
@@ -615,6 +614,11 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     }) {
         return false;
     }
+    inline_children(core, id) == Some(true)
+}
+
+fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
+    let tree = core.tree();
     let mut found = false;
     for child in tree.children(id) {
         match &tree.node(child).kind {
@@ -635,15 +639,19 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                     found = true;
                     continue;
                 }
-                if !style.display.is_inline_level() && style.display != Display::Contents {
-                    return false;
+                if style.display == Display::Contents {
+                    found |= inline_children(core, child)?;
+                    continue;
+                }
+                if !style.display.is_inline_level() {
+                    return None;
                 }
                 found = true;
             }
             _ => {}
         }
     }
-    found
+    Some(found)
 }
 
 fn shown(style: Option<&ComputedStyle>) -> bool {
@@ -1568,7 +1576,7 @@ impl Accessibility {
                         .iter()
                         .any(|(name, _)| name.starts_with("aria-"))
                     || has_text(element.attr("title"))
-                    || element.id.is_some() && tag != "optgroup"
+                    || element.id.is_some() && tag != "optgroup" && tree.scope_of(id).is_none()
                     || tag == "a" && element.attr("name").is_some()
                     || tag == "label" && !redundant_label(names, id)
                     || tag != "svg"
@@ -1597,9 +1605,10 @@ impl Accessibility {
                 || matches!(tag, "article" | "aside" | "main" | "nav" | "section"),
             sectioning_content: ctx.sectioning_content
                 || matches!(tag, "article" | "aside" | "nav" | "section"),
-            list_parent: matches!(tag, "ul" | "ol" | "menu"),
+            list_parent: matches!(tag, "ul" | "ol" | "menu") || tag == "slot" && ctx.list_parent,
             presentational_parent: presentational && matches!(tag, "ul" | "ol" | "menu" | "table")
-                || ctx.presentational_parent && matches!(tag, "thead" | "tbody" | "tfoot" | "tr"),
+                || ctx.presentational_parent
+                    && matches!(tag, "thead" | "tbody" | "tfoot" | "tr" | "slot"),
             table: ctx.table || tag == "table",
             layout_table: if tag == "table" {
                 role == Some(Role::LayoutTable)
@@ -1670,7 +1679,7 @@ impl Accessibility {
     }
 
     fn description(names: &Names, id: NodeId, element: &Element, source: NameSource) -> String {
-        let described = names.refs(element, "aria-describedby");
+        let described = names.refs(id, element, "aria-describedby");
         if !described.is_empty() {
             let text = names.reference_text(&described);
             if !text.is_empty() {
@@ -1784,7 +1793,7 @@ impl Accessibility {
             "aria-controls",
             "aria-actions",
         ] {
-            targets.extend(names.refs(element, attr));
+            targets.extend(names.refs(id, element, attr));
         }
         if name::is_labelable(element) {
             targets.extend(names.labels_of(id));
@@ -1999,7 +2008,7 @@ impl Accessibility {
             node.set_has_popup(popup);
         }
         let controls: Vec<AxId> = names
-            .refs(element, "aria-controls")
+            .refs(id, element, "aria-controls")
             .into_iter()
             .map(|id| AxId(id.into()))
             .collect();
@@ -2097,7 +2106,7 @@ impl Accessibility {
             if element.state.has(State::CONTEXT_MENU) {
                 node.add_action(Action::ShowContextMenu);
             }
-            for target in names.refs(element, "aria-actions") {
+            for target in names.refs(id, element, "aria-actions") {
                 let Some(action) = tree.element(target) else {
                     continue;
                 };
