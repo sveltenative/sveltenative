@@ -417,6 +417,9 @@ importers:
       '@formatjs/intl-displaynames':
         specifier: 8.0.6
         version: 8.0.6
+      '@formatjs/intl-durationformat':
+        specifier: 0.13.3
+        version: 0.13.3
       '@formatjs/intl-enumerator':
         specifier: 2.1.2
         version: 2.1.2
@@ -780,6 +783,9 @@ packages:
 
   '@formatjs/intl-displaynames@8.0.6':
     resolution: {integrity: sha512-okGzo7BpIJpTWwM2FduTAxW/R8MkGMjsBIDLCRJNqV8sTpnF7AidHlOGBqZE2vXKlxT1oMEeZhmSAM2V+9lGuw==}
+
+  '@formatjs/intl-durationformat@0.13.3':
+    resolution: {integrity: sha512-eer9mCYlwayKWQYWBhaTibexwiIiie8RqOC4l3YVpewpct6IbYxG3CSNVedjmNfYlP2dbJMyd495skBZWwz/vQ==}
 
   '@formatjs/intl-enumerator@2.1.2':
     resolution: {integrity: sha512-QdOPrYbS5gmJKyl9/khUl/Ey3K+hvN1pXkc6XY6OXE/oaZQd2yWe1CP0TMX3LI8Xej7nWJksj/BGiCvm0rinxQ==}
@@ -3266,6 +3272,11 @@ snapshots:
 
   '@formatjs/intl-displaynames@8.0.6':
     dependencies:
+      '@formatjs/intl-localematcher': 0.10.4
+
+  '@formatjs/intl-durationformat@0.13.3':
+    dependencies:
+      '@formatjs/bigdecimal': 0.2.12
       '@formatjs/intl-localematcher': 0.10.4
 
   '@formatjs/intl-enumerator@2.1.2':

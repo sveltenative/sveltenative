@@ -84,6 +84,13 @@ const SPECS: Array<Spec> = [
     hasData: false,
   },
   {
+    name: "DurationFormat",
+    scope: "constructor",
+    pkg: "intl-durationformat",
+    after: ["Locale", "PluralRules", "NumberFormat", "ListFormat"],
+    hasData: false,
+  },
+  {
     name: "supportedValuesOf",
     scope: "function",
     pkg: "intl-enumerator",
