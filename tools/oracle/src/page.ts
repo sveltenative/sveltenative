@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import type { Geometry, Measured } from "./properties.ts";
 import { fixtures } from "./fixtures.ts";
+import { deepElementFromPoint, probes, shadowIncluding } from "./walk.ts";
 
 type Box = [number, number, number, number];
 
@@ -67,14 +68,14 @@ function measure(
   shapes: ReadonlyArray<string>,
 ): Array<Measured> {
   const out: Array<Measured> = [];
-  const all = [...document.body.querySelectorAll("*")];
+  const all = shadowIncluding();
   for (const element of all) {
     const { x, y, width, height } = element.getBoundingClientRect();
     const computed = getComputedStyle(element);
     const styles: Record<string, string> = {};
     for (const property of properties)
       styles[property] = computed.getPropertyValue(property);
-    let target = document.elementFromPoint(x + width / 2, y + height / 2);
+    let target = deepElementFromPoint(x + width / 2, y + height / 2);
     while (target instanceof SVGElement && target.ownerSVGElement != null)
       target = target.ownerSVGElement;
     out.push({
@@ -91,7 +92,7 @@ function measure(
   return out;
 }
 
-Object.assign(globalThis, { measure });
+Object.assign(globalThis, { measure, ...probes });
 
 const name = new URLSearchParams(location.search).get("fixture") ?? "";
 const component = fixtures.get(name);
