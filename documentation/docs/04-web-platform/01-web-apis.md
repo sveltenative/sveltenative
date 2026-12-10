@@ -34,7 +34,9 @@ Elements have their attributes and properties (`id`, `classList`, `dataset`, `st
 
 The document has `getElementById`, `querySelector`, `activeElement`, `title`, `cookie`, `elementFromPoint`, and `visibilityState`, which changes (with `visibilitychange`, `pagehide`, and `pageshow`) when the app goes to the background and comes back. `document.cookie` reads and writes the cookie store that `fetch` uses, except for `HttpOnly` cookies.
 
-On `window`, you'll find `matchMedia` (which answers from the device and fires `change`), `getComputedStyle`, `innerWidth` and `innerHeight`, `scrollTo` and `scrollY`, `visualViewport` (which shrinks by the keyboard's height and fires `resize`), `requestAnimationFrame` on the display link, `IntersectionObserver`, and `ResizeObserver`. `window.open` hands its URL to the system, and so does a link (or a `location` change) to another origin.
+On `window`, you'll find `matchMedia` (which answers from the device and fires `change`), `getComputedStyle`, the `innerWidth` and `innerHeight` pair (which fires `resize` on `window` when the screen size changes), `scrollTo` and `scrollY`, `visualViewport` (which shrinks by the keyboard's height and fires `resize`), `requestAnimationFrame` on the display link, `IntersectionObserver`, and `ResizeObserver`. `window.open` hands its URL to the system, as does a link (or a change to `location`) that goes to another origin.
+
+`navigator.share` opens the platform's share sheet with the `title`, `text`, and `url` you pass. Files can't be shared, so `navigator.canShare` returns `false` for data with `files`. On iOS, the promise settles when the sheet closes and rejects with an `AbortError` if the user cancels, while on Android it resolves once the sheet opens. `navigator.clipboard.readText` and `writeText` read and write the system clipboard.
 
 Some of it is thinner than a browser's:
 

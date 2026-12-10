@@ -36,6 +36,7 @@ import {
   TouchList,
   UIEvent,
 } from "#web/events";
+import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
 import { computedStyle } from "./style.ts";
@@ -622,6 +623,7 @@ export function installWindow(): void {
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
+    ...installSharing(host, () => location.href),
   });
   define("screen", {
     get width() {

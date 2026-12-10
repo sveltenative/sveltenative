@@ -158,6 +158,13 @@ export class Headless {
   private viewport: Viewport;
   private time: number;
   readonly core = shared;
+  readonly shares: Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }> = [];
+  clipboard = "";
   readonly natives: HeadlessNatives;
 
   constructor(
@@ -198,6 +205,13 @@ export class Headless {
       },
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
+      share: (id, title, text, url) => {
+        this.shares.push({ id, title, text, url });
+      },
+      readClipboard: () => this.clipboard,
+      writeClipboard: (text) => {
+        this.clipboard = text;
+      },
     };
     connect(host);
     this.natives.connect(host);
@@ -507,6 +521,11 @@ export class Headless {
     const isDone = didTabFocus(isBackward);
     this.settle();
     return isDone;
+  }
+
+  finishShare(isDone: boolean): void {
+    const share = this.shares.shift();
+    if (share != null) nativeHost()?.shared?.(share.id, isDone);
   }
 
   resize(viewport: Viewport): void {

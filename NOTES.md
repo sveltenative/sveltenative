@@ -11,6 +11,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A full restyle on each flush costs more on large pages. If that shows up in a profile, the next step is the invalidation Blink uses for `:has()`, which marks only the anchors whose subjects a change can reach.
 - Prior art checked: Blink's `:has()` invalidation design, WebKit's `:has()` style invalidation, and Stylo's relative selector invalidation.
 
+### 2026-12-09: Web Share and the clipboard
+
+- `navigator.share` and `navigator.canShare` take `title`, `text`, and `url`, and the url resolves against the page the way Chromium does it. A share with no fields, a bad url, or `files` rejects with a `TypeError`, and a second share while one is open rejects with an `InvalidStateError`. Neither checks for user activation.
+- iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser reports nothing back without an `IntentSender`, so the promise resolves once it opens.
+- `navigator.clipboard` has `readText` and `writeText` over UIPasteboard and ClipboardManager, without Chromium's focus and permission checks.
+- Because `navigator.share` and `navigator.clipboard` exist only when the host implements them, feature detection works on the headless host too.
+- Prior art checked: the Web Share and Clipboard API specs, React Native's `Share` module (UIActivityViewController, and `ACTION_SEND` through a chooser), and Expo's `expo-clipboard`.
+
 ### 2026-12-09: Tier 3 native views and modules
 
 - An app's own native view is an attachment on a plain element: `{@attach slider(() => ({ value, onchange }))}`, from `nativeView<Props, Events>(name, { web })` on `/native`. CSS sizes the element and the core lays it out. The native view fills its content box below the element's children, like an `<iframe>`. The attachment takes props from a getter and sends only the ones that changed. An `on<event>` prop receives the event detail, and its return value goes back to the native side synchronously. For `bind:value`, the app writes a small wrapper component with `$bindable`, because a generic component can't forward `bind:`.

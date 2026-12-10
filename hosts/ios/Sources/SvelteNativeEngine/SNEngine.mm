@@ -472,6 +472,20 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
   });
+  method(host, "share", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineShare:args[0].asNumber()
+                             title:string(rt, args[1])
+                              text:string(rt, args[2])
+                               url:string(rt, args[3])];
+    return jsi::Value::undefined();
+  });
+  method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));
+  });
+  method(host, "writeClipboard", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineWriteClipboard:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineFocus:target(rt, args[0])];
     return jsi::Value::undefined();
@@ -699,6 +713,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)keyboard:(double)inset {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
+}
+
+- (void)shared:(double)identifier done:(BOOL)done {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "shared", identifier, static_cast<bool>(done)); });
 }
 
 - (void)visibility:(BOOL)hidden {
