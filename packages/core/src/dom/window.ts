@@ -48,6 +48,7 @@ import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
+import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
@@ -718,6 +719,7 @@ export function installWindow(): void {
   history.load(initialURL());
   installFrames();
   installCanvas();
+  installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {
     Object.defineProperty(globalThis, name, {
@@ -848,6 +850,7 @@ export function installWindow(): void {
     EventTarget,
     UserActivation,
     ...canvasWindowGlobals,
+    ...mediaWindowGlobals,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),

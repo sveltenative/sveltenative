@@ -1,6 +1,7 @@
 import type { Host } from "./host.ts";
 import { FRAME_VIEW } from "./dom/frame-wire.ts";
 import { HeadlessFrame } from "./headless-frames.ts";
+import { HeadlessMedia, MEDIA_VIEW } from "./headless-media.ts";
 
 type Phase = "idle" | "presenting" | "presented" | "dismissing";
 type Props = Record<string, unknown>;
@@ -85,6 +86,7 @@ export class HeadlessNatives {
   readonly views = new Map<number, HeadlessNative>();
   readonly custom = new Map<number, HeadlessView>();
   readonly frames = new Map<number, HeadlessFrame>();
+  readonly media = new Map<number, HeadlessMedia>();
   readonly log: Array<HeadlessCall> = [];
 
   constructor(
@@ -239,6 +241,41 @@ export class HeadlessNatives {
     return "";
   }
 
+  private mediaCall(handle: number, method: string, props: Props): string {
+    switch (method) {
+      case "create": {
+        this.media.set(
+          handle,
+          new HeadlessMedia(
+            handle,
+            Number(props.node),
+            (props.props ?? {}) as Props,
+            (type, detail) => this.send(handle, type, detail),
+          ),
+        );
+        break;
+      }
+      case "update": {
+        this.media.get(handle)?.update(props);
+        break;
+      }
+      case "call": {
+        const args: Array<unknown> = Array.isArray(props.args)
+          ? props.args
+          : [];
+        this.media.get(handle)?.call(String(props.fn), args);
+        return JSON.stringify({ value: null });
+      }
+      case "destroy": {
+        this.media.get(handle)?.close();
+        this.media.delete(handle);
+        break;
+      }
+      default:
+    }
+    return "";
+  }
+
   private create(handle: number, name: string, props: Props): void {
     const created: HeadlessNative = {
       handle,
@@ -377,6 +414,7 @@ export class HeadlessNatives {
     if (method === "has" || method === "hasModule") return "true";
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
     if (name === FRAME_VIEW) return this.frameCall(handle, method, props);
+    if (name === MEDIA_VIEW) return this.mediaCall(handle, method, props);
     if (method === "module" || this.modules.has(handle))
       return this.moduleCall(handle, name, method, props);
     if (this.custom.has(handle) || (method === "create" && !KINDS.has(name)))
