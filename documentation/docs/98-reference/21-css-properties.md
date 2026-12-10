@@ -622,7 +622,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`text-combine-upright`, `text-orientation`, `writing-mode`
+`text-combine-upright`
 
 ## Filter Effects
 

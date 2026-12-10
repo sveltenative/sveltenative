@@ -27,6 +27,8 @@ export const PROPERTIES = [
   "caret-color",
   "direction",
   "unicode-bidi",
+  "-webkit-writing-mode",
+  "-webkit-text-orientation",
   "vertical-align",
   "text-indent",
   "word-spacing",

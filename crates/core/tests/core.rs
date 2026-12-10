@@ -1131,6 +1131,102 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
 }
 
 #[test]
+fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "100")]);
+    let spaced = b.element(
+        svg,
+        "text",
+        &[("x", "10"), ("y", "20"), ("textLength", "300")],
+    );
+    b.text(spaced, "AB");
+    let inner = b.element(spaced, "tspan", &[("textLength", "100")]);
+    b.text(inner, "CD");
+    b.text(spaced, "EF");
+    let stretched = b.element(
+        svg,
+        "text",
+        &[
+            ("x", "10"),
+            ("y", "60"),
+            ("textLength", "200"),
+            ("lengthAdjust", "spacingAndGlyphs"),
+        ],
+    );
+    b.text(stretched, "ABCD");
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let runs: Vec<(String, f32, f32, Option<[f32; 6]>)> = list
+        .runs
+        .iter()
+        .map(|run| (run.text.clone(), run.x, run.letter_spacing, run.local))
+        .collect();
+    let texts: Vec<&str> = runs.iter().map(|run| run.0.as_str()).collect();
+    assert_eq!(texts, ["AB", "C", "D", "EF", "ABCD"]);
+    let starts: Vec<f32> = runs.iter().map(|run| run.1).collect();
+    assert_eq!(starts, [10.0, 76.0, 177.0, 261.0, 10.0]);
+    assert_eq!(runs[0].2, 17.0);
+    assert_eq!(runs[3].2, 17.0);
+    assert_eq!(runs[4].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
+    assert_eq!(list.runs[4].bounds()[2], 200.0);
+}
+
+#[test]
+fn svg_vertical_text_turns_sideways_runs_and_stands_upright_ones() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "400")]);
+    let mixed = b.element(
+        svg,
+        "text",
+        &[("x", "50"), ("y", "20"), ("writing-mode", "tb")],
+    );
+    b.text(mixed, "AB\u{4e00}");
+    let upward = b.element(
+        svg,
+        "text",
+        &[("x", "100"), ("y", "200"), ("writing-mode", "sideways-lr")],
+    );
+    b.text(upward, "AB");
+    let standing = b.element(
+        svg,
+        "text",
+        &[
+            ("x", "150"),
+            ("y", "20"),
+            (
+                "style",
+                "writing-mode: vertical-rl; text-orientation: upright",
+            ),
+        ],
+    );
+    b.text(standing, "AB");
+    let mut core = b.core();
+    core.update();
+    assert_eq!(
+        core.css_value(mixed, "writing-mode").as_deref(),
+        Some("vertical-rl")
+    );
+    assert_eq!(
+        core.css_value(standing, "-webkit-text-orientation")
+            .as_deref(),
+        Some("upright")
+    );
+    let list = core.drawing(svg).expect("drawing").clone();
+    let runs = &list.runs;
+    let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["AB", "\u{4e00}", "AB", "A", "B"]);
+    assert_eq!(runs[0].local, Some([0.0, 1.0, -1.0, 0.0, 45.0, 20.0]));
+    assert_eq!(runs[0].bounds(), [42.0, 20.0, 16.0, 32.0]);
+    assert_eq!(runs[1].local, None);
+    assert_eq!(runs[1].features, "vert=1");
+    assert_eq!(runs[1].bounds(), [42.0, 52.0, 16.0, 16.0]);
+    assert_eq!(runs[2].local, Some([0.0, -1.0, 1.0, 0.0, 100.0, 200.0]));
+    assert_eq!(runs[2].bounds(), [87.0, 168.0, 16.0, 32.0]);
+    assert_eq!(runs[4].bounds(), [142.0, 36.0, 16.0, 16.0]);
+}
+
+#[test]
 fn user_agent_svg_rules_match_only_svg_elements() {
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[]);
