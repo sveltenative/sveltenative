@@ -4538,6 +4538,448 @@ export const probes: Record<string, () => unknown> = {
     out.empty = [empty.text, empty.value, empty.hasAttribute("value")];
     return out;
   },
+  styleValueSerialization() {
+    const cases: Array<[string, string]> = [
+      ["color", "undefined"],
+      ["color", "RED"],
+      ["color", "#FFF"],
+      ["color", "#ff000080"],
+      ["color", "#abcd"],
+      ["color", "rgb(255 0 0)"],
+      ["color", "rgba(0,0,0,0.5)"],
+      ["color", "rgb(10%, 20%, 30%)"],
+      ["color", "hsl(120 100% 50%)"],
+      ["color", "hsla(120, 100%, 50%, .25)"],
+      ["color", "transparent"],
+      ["color", "currentColor"],
+      ["color", "Canvas"],
+      ["color", "oklch(0.5 0.1 30)"],
+      ["color", "lab(50% 20 30)"],
+      ["color", "color(display-p3 1 0 0)"],
+      ["color", "inherit"],
+      ["color", "INITIAL"],
+      ["color", "red blue"],
+      ["color", "  red  "],
+      ["color", "rgb(300, -5, 0)"],
+      ["color", "light-dark(red, blue)"],
+      ["color", "color-mix(in srgb, red 50%, blue)"],
+      ["color", "var(--x)"],
+      ["color", "rgb(var(--x))"],
+      ["width", "0"],
+      ["width", "1.50PX"],
+      ["width", "10%"],
+      ["width", "-1px"],
+      ["width", "abc"],
+      ["width", "auto"],
+      ["width", "1e2px"],
+      ["width", ".5em"],
+      ["width", "calc(1px + 2px)"],
+      ["width", "calc(10% + 5px)"],
+      ["width", "calc(2 * 3px)"],
+      ["width", "fit-content"],
+      ["width", "10"],
+      ["width", "100vw"],
+      ["width", "1Q"],
+      ["width", "+5px"],
+      ["width", "0.0001px"],
+      ["width", "1234567.891px"],
+      ["height", "calc(100% - 2*10px)"],
+      ["min-width", "0"],
+      ["max-width", "none"],
+      ["margin", "1px"],
+      ["margin", "1px 2px"],
+      ["margin", "1px 2px 3px"],
+      ["margin", "1px 2px 1px 2px"],
+      ["margin", "1px 1px 1px 1px"],
+      ["margin", "auto"],
+      ["margin", "1px 2px 3px 4px 5px"],
+      ["margin", "-1px"],
+      ["margin-top", "-2px"],
+      ["padding", "-1px"],
+      ["padding", "0 0"],
+      ["inset", "0"],
+      ["gap", "1px 2px"],
+      ["gap", "3px"],
+      ["border", "1px solid red"],
+      ["border", "solid"],
+      ["border", "red 2px dashed"],
+      ["border-top", "thin dotted"],
+      ["border-width", "1px 2px"],
+      ["border-radius", "4px"],
+      ["border-radius", "1px 2px 3px 4px / 5px"],
+      ["border-color", "red green"],
+      ["outline", "1px solid"],
+      ["font-family", "Arial, 'Helvetica Neue', sans-serif"],
+      ["font-family", '"Times"'],
+      ["font", "bold 12px/1.5 Arial"],
+      ["font", "12px serif"],
+      ["font-weight", "BOLD"],
+      ["font-weight", "700"],
+      ["font-weight", "1001"],
+      ["font-size", "LARGE"],
+      ["line-height", "1.5"],
+      ["line-height", "normal"],
+      ["line-height", "150%"],
+      ["background", "red"],
+      ["background", "url(a.png) no-repeat"],
+      ["background-color", "blue"],
+      ["background-image", 'url("a b.png")'],
+      ["background-image", "linear-gradient(red, blue)"],
+      ["background-position", "center"],
+      ["background-size", "cover"],
+      ["transform", "translateX(10px) rotate(45deg)"],
+      ["transform", "scale(1.5)"],
+      ["transform", "rotate(0.5turn)"],
+      ["transform", "matrix(1,0,0,1,0,0)"],
+      ["transform", "none"],
+      ["transform", "translate(10px)"],
+      ["transform-origin", "center"],
+      ["transform-origin", "left top"],
+      ["opacity", ".5"],
+      ["opacity", "50%"],
+      ["opacity", "2"],
+      ["opacity", "-1"],
+      ["z-index", "10"],
+      ["z-index", "1.5"],
+      ["z-index", "AUTO"],
+      ["display", "BLOCK"],
+      ["display", "inline flex"],
+      ["display", "flex"],
+      ["display", "foo"],
+      ["display", "block flow"],
+      ["flex", "1"],
+      ["flex", "auto"],
+      ["flex", "none"],
+      ["flex", "1 1 0"],
+      ["flex", "2 3 10px"],
+      ["flex-direction", "row-reverse"],
+      ["flex-flow", "column wrap"],
+      ["flex-basis", "0"],
+      ["flex-grow", "2"],
+      ["order", "-1"],
+      ["transition", "opacity 0.3s"],
+      ["transition", "all 300ms ease-in-out 1s"],
+      ["transition-duration", ".5s"],
+      ["animation", "spin 1s linear infinite"],
+      ["box-shadow", "0 0 10px rgba(0,0,0,.5)"],
+      ["box-shadow", "inset 1px 2px red"],
+      ["text-shadow", "1px 1px 2px black"],
+      ["content", "'a'"],
+      ["content", '"b"'],
+      ["content", "none"],
+      ["quotes", "auto"],
+      ["grid-template-columns", "repeat(2, 1fr)"],
+      ["grid-template-columns", "100px 1fr"],
+      ["grid-area", "1 / 2"],
+      ["grid-column", "1 / -1"],
+      ["position", "Absolute"],
+      ["top", "0"],
+      ["left", "auto"],
+      ["cursor", "pointer"],
+      ["overflow", "hidden"],
+      ["overflow", "hidden auto"],
+      ["text-align", "center"],
+      ["text-decoration", "underline"],
+      ["white-space", "nowrap"],
+      ["visibility", "hidden"],
+      ["pointer-events", "none"],
+      ["user-select", "none"],
+      ["box-sizing", "border-box"],
+      ["filter", "blur(2px)"],
+      ["aspect-ratio", "16/9"],
+      ["aspect-ratio", "1"],
+      ["object-fit", "cover"],
+      ["will-change", "transform"],
+      ["--x", "  foo  "],
+      ["--Y", "1px"],
+      ["--z", ""],
+      ["float", "left"],
+      ["clip-path", "circle(50%)"],
+      ["fill", "red"],
+      ["stroke-width", "2"],
+      ["list-style", "none"],
+      ["vertical-align", "middle"],
+      ["letter-spacing", "0.1em"],
+      ["unknown-prop", "1px"],
+      ["-webkit-line-clamp", "2"],
+      ["writing-mode", "vertical-rl"],
+    ];
+    const texts: Array<string> = [
+      "color: red; width: abc; height: 10px",
+      "margin: 1px; margin-left: 2px",
+      "margin-top: 1px; margin-right: 1px; margin-bottom: 1px; margin-left: 1px",
+      "padding-top: 1px; padding-right: 2px",
+      "color: red !important; color: blue",
+      "color: blue; color: red !important",
+      "color: red !IMPORTANT",
+      "color: red ! important",
+      "border: 1px solid red",
+      "border-top: 1px solid red; border-right: 1px solid red; border-bottom: 1px solid red; border-left: 1px solid red",
+      "background: red",
+      "font: 12px Arial",
+      "COLOR: red; Width: 10PX",
+      "color:red;;;width:1px",
+      "color: red; garbage; width: 1px",
+      "color: red; {width: 1px}; height: 2px",
+      "flex: 1",
+      "--a: 1; --a: 2",
+      "transition: opacity 1s",
+      "inset: 1px 2px",
+      "gap: 4px",
+      "overflow: hidden",
+      "border-radius: 4px",
+      "outline: none",
+      "list-style: none",
+      "text-decoration: underline red",
+      "grid-area: a",
+      "place-items: center",
+      "color: red /* c */; width: 1px",
+    ];
+    const out: Array<unknown> = [];
+    for (const [name, value] of cases) {
+      const element = document.createElement("div");
+      element.style.setProperty(name, value);
+      out.push([
+        name,
+        value,
+        element.style.getPropertyValue(name),
+        element.style.cssText,
+      ]);
+    }
+    for (const text of texts) {
+      const element = document.createElement("div");
+      element.style.cssText = text;
+      out.push([text, element.style.cssText, element.style.length]);
+    }
+    return out;
+  },
+  styleMutations() {
+    const out: Array<unknown> = [];
+    const run = (
+      text: string,
+      change: (style: CSSStyleDeclaration, element: HTMLElement) => void,
+    ): void => {
+      const element = document.createElement("div");
+      element.style.cssText = text;
+      change(element.style, element);
+      out.push([
+        element.style.cssText,
+        [...element.style].join(","),
+        element.getAttribute("style"),
+      ]);
+    };
+    run("color: red; width: 1px", (style) => {
+      style.setProperty("color", "blue");
+    });
+    run("margin-top: 1px; color: red", (style) => {
+      style.setProperty("margin", "2px");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.setProperty("margin-top", "2px");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.removeProperty("margin-left");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.removeProperty("margin");
+    });
+    run("color: red !important", (style) => {
+      style.setProperty("color", "blue");
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", "blue", "IMPORTANT");
+    });
+    run("color: red", (style) => {
+      const priorities = ["bogus"];
+      for (const priority of priorities)
+        style.setProperty("color", "blue", priority);
+    });
+    run("color: red", (style) => {
+      style.color = "undefined";
+    });
+    run("color: red", (style) => {
+      style.color = "";
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", null);
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", null);
+    });
+    run("", (style) => {
+      style.setProperty("COLOR", "red");
+    });
+    run("", (style) => {
+      style.setProperty("--X", "1");
+      style.setProperty("--x", "2");
+    });
+    run("", (style) => {
+      style.setProperty("--a", "  {a}  ");
+    });
+    run("", (style, element) => {
+      element.setAttribute("style", "color: RED; width: abc");
+    });
+    run("", (style) => {
+      style.border = "1px solid red";
+      style.borderTopColor = "blue";
+    });
+    run("", (style) => {
+      style.border = "1px solid red";
+      style.borderImage = "none";
+    });
+    run("", (style) => {
+      style.borderTopWidth = "medium";
+      style.borderTopStyle = "none";
+      style.borderTopColor = "currentcolor";
+    });
+    run("", (style) => {
+      style.border = "medium none currentcolor";
+    });
+    run("", (style) => {
+      style.outline = "initial";
+    });
+    run("", (style) => {
+      style.margin = "inherit";
+      style.marginTop = "1px";
+    });
+    run("", (style) => {
+      style.transform = "translate(0) rotate(0)";
+    });
+    run("", (style) => {
+      style.transform = "translate(0, 0) scale(1)";
+    });
+    run("", (style) => {
+      style.objectPosition = "center";
+    });
+    run("", (style) => {
+      style.perspectiveOrigin = "top";
+    });
+    run("", (style) => {
+      style.transformOrigin = "top left";
+    });
+    run("", (style) => {
+      style.transformOrigin = "10px";
+    });
+    run("", (style) => {
+      style.backgroundRepeat = "no-repeat no-repeat";
+    });
+    run("", (style) => {
+      style.backgroundRepeat = "repeat no-repeat";
+    });
+    run("", (style) => {
+      style.width = "calc(1in + 1px)";
+    });
+    run("", (style) => {
+      style.width = "calc(10px - 10px)";
+    });
+    run("", (style) => {
+      style.width = "calc(5px + 10%)";
+    });
+    run("", (style) => {
+      style.width = "calc(-5px + 10%)";
+    });
+    run("", (style) => {
+      style.width = "calc(1em + 1px + 1rem)";
+    });
+    run("", (style) => {
+      style.width = "calc(100%/3)";
+    });
+    run("", (style) => {
+      style.width = "calc(100% / 3 - 2 * 1em - 2 * 1px)";
+    });
+    run("", (style) => {
+      style.width = "max(1px, 2px)";
+    });
+    run("", (style) => {
+      style.opacity = "calc(0.5)";
+    });
+    run("", (style) => {
+      style.color = "rgb(0 0 0 / 50%)";
+    });
+    run("", (style) => {
+      style.color = "#00000000";
+    });
+    run("", (style) => {
+      style.color = "rgba(0,0,0,0.1234)";
+    });
+    run("", (style) => {
+      style.width = "0.00001px";
+    });
+    run("", (style) => {
+      style.lineHeight = "0";
+    });
+    run("", (style) => {
+      style.flexGrow = "0";
+    });
+    run("", (style) => {
+      style.gridTemplateAreas = "'a b' 'c d'";
+    });
+    run("", (style) => {
+      style.animationName = "SPIN";
+    });
+    run("", (style) => {
+      style.transitionProperty = "Opacity, TRANSFORM";
+    });
+    run("", (style) => {
+      style.content = String.raw`'a\'b"c'`;
+    });
+    run("", (style) => {
+      style.backgroundImage = String.raw`url(a\ b.png)`;
+    });
+    run("", (style) => {
+      style.listStyleType = "Disc";
+    });
+    run("", (style) => {
+      style.counterReset = "Foo 2";
+    });
+    run("", (style) => {
+      style.willChange = "Transform";
+    });
+    run("", (style) => {
+      style.display = "inline flow-root";
+    });
+    run("", (style) => {
+      style.display = "flex inline";
+    });
+    run("", (style) => {
+      style.textShadow = "red 0 0";
+    });
+    run("", (style) => {
+      style.boxShadow = "none";
+    });
+    run("", (style) => {
+      style.boxShadow = "1px 1px red, inset 0 0 0 1px blue";
+    });
+    run("", (style) => {
+      style.zIndex = "-0";
+    });
+    run("", (style) => {
+      style.width = "-0px";
+    });
+    run("", (style) => {
+      style.width = "1E3PX";
+    });
+    run("", (style) => {
+      style.fontWeight = "550.5";
+    });
+    run("", (style) => {
+      style.aspectRatio = "auto 4/3";
+    });
+    run("", (style) => {
+      style.gridTemplateColumns = "repeat(auto-fill, minmax(100px, 1fr))";
+    });
+    run("", (style) => {
+      style.filter = "drop-shadow(0 0 2px red)";
+    });
+    run("", (style) => {
+      style.color = "RGB(1,2,3)";
+    });
+    run("", (style) => {
+      style.backgroundImage =
+        "linear-gradient(to right, #fff 0%, rgba(0,0,0,.5) 100%)";
+    });
+    return out;
+  },
   formCollections() {
     const form = document.createElement("form");
     form.innerHTML =

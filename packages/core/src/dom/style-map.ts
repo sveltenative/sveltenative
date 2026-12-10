@@ -4,6 +4,7 @@ import type { Property } from "./css-properties.ts";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
 import { KEYWORD_SETS, resolve } from "./css-properties.ts";
+import { setTyped, sourceValue } from "./style.ts";
 import {
   baseOf,
   categoryOf,
@@ -630,7 +631,7 @@ function entriesOf(
   for (const name of style) {
     const property = resolve(name);
     if (property != null && !out.has(property.name))
-      out.set(property.name, reify(property, style.getPropertyValue(name)));
+      out.set(property.name, reify(property, sourceValue(style, name)));
   }
   return [...out];
 }
@@ -643,7 +644,7 @@ function current(
   style: CSSStyleDeclaration,
   property: Property,
 ): Array<CSSStyleValue> {
-  const text = style.getPropertyValue(property.name);
+  const text = sourceValue(style, property.name);
   return text === "" ? [] : reify(property, text);
 }
 
@@ -784,7 +785,7 @@ export class StylePropertyMap extends StylePropertyMapReadOnly {
     const property = named(context, args[0]);
     const text = textFor(property, args.slice(1));
     if (text == null) throw failure(context, "Invalid type for property");
-    style.setProperty(property.name, text);
+    setTyped(style, property.name, text);
   }
 
   append(...args: Array<unknown>): void {
@@ -802,7 +803,7 @@ export class StylePropertyMap extends StylePropertyMapReadOnly {
         ? null
         : textsFor(property, [...existing, ...items]);
     if (text == null) throw failure(context, "Invalid type for property");
-    style.setProperty(property.name, text);
+    setTyped(style, property.name, text);
   }
 
   delete(...args: Array<unknown>): void {

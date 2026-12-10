@@ -368,9 +368,13 @@ export function resolve(name: string): Property | null {
     return name.length > 2
       ? { name, custom: true, shorthand: false, flags: "", keywords: new Set() }
       : null;
-  let found = CATALOG.get(name.toLowerCase());
-  while (typeof found === "string") found = CATALOG.get(found);
-  return found ?? null;
+  let key = name.toLowerCase();
+  let found = CATALOG.get(key);
+  while (typeof found === "string" && found !== key) {
+    key = found;
+    found = CATALOG.get(found);
+  }
+  return typeof found === "object" ? found : null;
 }
 
 function camelCase(name: string): string {

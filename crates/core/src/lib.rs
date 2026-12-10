@@ -6,6 +6,7 @@ pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
+pub mod cssom;
 pub mod device;
 pub mod ffi;
 pub mod font;
@@ -581,8 +582,11 @@ impl Core {
     }
 
     pub fn animation_request(&mut self, request: &str) -> String {
-        self.update();
         let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
+        if let Some(answer) = cssom::request(&parsed) {
+            return answer.to_string();
+        }
+        self.update();
         let ops: Vec<serde_json::Value> = match parsed {
             serde_json::Value::Array(list) => list,
             single => vec![single],
