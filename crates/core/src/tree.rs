@@ -868,6 +868,7 @@ impl Tree {
             stack.extend(self.dom_children(current));
             stack.extend(self.children(current).filter(|&child| is_pseudo(child)));
             self.unassign(current);
+            self.unlink_flat(current);
             if let Some(element) = self.element(current) {
                 stack.extend(element.shadow);
                 let assigned = element.assigned.clone();
