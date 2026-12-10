@@ -1444,6 +1444,7 @@ impl Core {
             self.pins = pins;
         }
         let mut moved = false;
+        self.pins.retain(|&id, _| self.tree.get(id).is_some());
         let ids: Vec<NodeId> = self.pins.keys().copied().collect();
         for id in ids {
             let pin = self
@@ -1518,7 +1519,7 @@ impl Core {
             };
             [x + sx, y + sy]
         };
-        let Some(parent) = self.tree.node(node.id).parent else {
+        let Some(parent) = self.tree.get(node.id).and_then(|node| node.parent) else {
             return [0.0, 0.0];
         };
         let (Some(block), Some(parent_node)) = (self.padding_box(parent), self.render_node(parent))
@@ -2341,7 +2342,7 @@ impl Core {
 
     fn scroll_container(&self, id: NodeId) -> NodeId {
         let viewport = self.viewport_overflow();
-        let mut current = self.tree.node(id).parent;
+        let mut current = self.tree.get(id).and_then(|node| node.parent);
         while let Some(node) = current {
             if node == HTML {
                 break;
