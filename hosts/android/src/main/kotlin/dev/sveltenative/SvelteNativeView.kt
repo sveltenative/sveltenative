@@ -59,6 +59,12 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+
+  init {
+    CanvasBridge.typesetter = typesetter
+    CanvasBridge.install()
+  }
+
   internal val overlays = Overlays(this)
   internal val natives = Natives(this)
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)

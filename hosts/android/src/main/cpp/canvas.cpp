@@ -1,0 +1,103 @@
+#include <jni.h>
+#include <sveltenative.h>
+
+#include <vector>
+
+namespace {
+
+JavaVM* vm = nullptr;
+jclass bridge = nullptr;
+jmethodID pathMethod = nullptr;
+
+JNIEnv* currentEnv() {
+  JNIEnv* env = nullptr;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
+  vm->AttachCurrentThread(&env, nullptr);
+  return env;
+}
+
+jbyteArray bytes(JNIEnv* env, SnStr text) {
+  jbyteArray array = env->NewByteArray(static_cast<jsize>(text.len));
+  if (text.len > 0) env->SetByteArrayRegion(array, 0, static_cast<jsize>(text.len), reinterpret_cast<const jbyte*>(text.ptr));
+  return array;
+}
+
+SnMeasured textPath(void*, SnStr text, const SnFont* font, bool, SnPathSink* sink) {
+  JNIEnv* env = currentEnv();
+  if (env == nullptr || font == nullptr) return {};
+  jbyteArray content = bytes(env, text);
+  jbyteArray family = bytes(env, font->family);
+  jbyteArray features = bytes(env, font->features);
+  jfloatArray metrics = env->NewFloatArray(5);
+  auto commands = static_cast<jfloatArray>(env->CallStaticObjectMethod(
+      bridge, pathMethod, content, family, font->size, static_cast<jint>(font->weight),
+      static_cast<jboolean>(font->italic), font->letter_spacing, features, metrics));
+  float out[5] = {0, 0, 0, 0, 0};
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  } else {
+    env->GetFloatArrayRegion(metrics, 0, 5, out);
+  }
+  if (commands != nullptr && sink != nullptr) {
+    jsize length = env->GetArrayLength(commands);
+    std::vector<float> values(static_cast<size_t>(length));
+    env->GetFloatArrayRegion(commands, 0, length, values.data());
+    size_t index = 0;
+    while (index < values.size()) {
+      int verb = static_cast<int>(values[index++]);
+      const float* p = values.data() + index;
+      size_t remaining = values.size() - index;
+      if (verb == 0 && remaining >= 2) {
+        sn_path_move(sink, p[0], p[1]);
+        index += 2;
+      } else if (verb == 1 && remaining >= 2) {
+        sn_path_line(sink, p[0], p[1]);
+        index += 2;
+      } else if (verb == 2 && remaining >= 4) {
+        sn_path_quad(sink, p[0], p[1], p[2], p[3]);
+        index += 4;
+      } else if (verb == 3 && remaining >= 6) {
+        sn_path_cubic(sink, p[0], p[1], p[2], p[3], p[4], p[5]);
+        index += 6;
+      } else if (verb == 4) {
+        sn_path_close(sink);
+      } else {
+        break;
+      }
+    }
+  }
+  env->DeleteLocalRef(content);
+  env->DeleteLocalRef(family);
+  env->DeleteLocalRef(features);
+  env->DeleteLocalRef(metrics);
+  if (commands != nullptr) env->DeleteLocalRef(commands);
+  return {out[0], out[1], out[2], out[3], out[4]};
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_CanvasBridge_install(JNIEnv* env, jclass type) {
+  if (bridge != nullptr) return;
+  env->GetJavaVM(&vm);
+  bridge = static_cast<jclass>(env->NewGlobalRef(type));
+  pathMethod = env->GetStaticMethodID(bridge, "path", "([B[BFIZF[B[F)[F");
+  sn_canvas_set_text(textPath, nullptr);
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_CanvasBridge_info(JNIEnv* env, jclass, jint id, jlongArray out) {
+  SnCanvasInfo info{};
+  if (!sn_canvas_info(static_cast<uint32_t>(id), &info)) return JNI_FALSE;
+  jlong values[3] = {static_cast<jlong>(info.width), static_cast<jlong>(info.height), static_cast<jlong>(info.version)};
+  env->SetLongArrayRegion(out, 0, 3, values);
+  return JNI_TRUE;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_sveltenative_CanvasBridge_read(JNIEnv* env, jclass, jint id, jobject target) {
+  auto* address = static_cast<uint8_t*>(env->GetDirectBufferAddress(target));
+  jlong capacity = env->GetDirectBufferCapacity(target);
+  if (address == nullptr || capacity <= 0) return 0;
+  return static_cast<jlong>(sn_canvas_read(static_cast<uint32_t>(id), address, static_cast<size_t>(capacity)));
+}
+}

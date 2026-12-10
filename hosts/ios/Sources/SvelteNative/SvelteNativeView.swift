@@ -71,6 +71,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url in self?.bundled(url) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }

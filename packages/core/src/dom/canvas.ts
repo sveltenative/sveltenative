@@ -1,4 +1,4 @@
-import { NativeView } from "#native-bridge";
+import { CustomView } from "#native-bridge";
 import {
   document,
   flush,
@@ -35,9 +35,10 @@ type Decoded = {
 const byId = new Map<number, CanvasElement>();
 
 class CanvasElement {
+  private sent = "";
   readonly element: SNElement;
   readonly surface: Surface;
-  view: NativeView | null = null;
+  view: CustomView | null = null;
   isTransferred = false;
 
   constructor(element: SNElement) {
@@ -69,17 +70,25 @@ class CanvasElement {
       this.view = null;
       return;
     }
-    if (this.view != null) return;
+    const look = presentation(element);
+    const key = JSON.stringify(look);
+    if (this.view != null) {
+      if (key !== this.sent) this.view.update(look);
+      this.sent = key;
+      return;
+    }
     byId.set(id, this);
-    this.view = new NativeView(
+    this.sent = key;
+    this.view = new CustomView(
       CANVAS_VIEW,
-      { node: element.nodeId, props: { canvas: id, live: this.isTransferred } },
+      element.nodeId,
+      { canvas: id, live: this.isTransferred, ...look },
       () => null,
     );
   }
 
   draw(): void {
-    this.view?.call("draw");
+    this.view?.invoke("draw", []);
   }
 }
 
@@ -92,6 +101,27 @@ function computed(element: SNElement, property: string): string {
   if (!element.isConnected) return "";
   flush();
   return nativeHost()?.computed?.(element.nodeId, property) ?? "";
+}
+
+function fraction(token: string | undefined): number {
+  if (token == null) return 0.5;
+  if (token.endsWith("%")) return Number(token.slice(0, -1)) / 100;
+  if (token === "left" || token === "top") return 0;
+  if (token === "right" || token === "bottom") return 1;
+  return Number(/^-?[\d.]+/.exec(token)?.[0] ?? 0) === 0 ? 0 : 0.5;
+}
+
+export function presentation(element: SNElement): {
+  fit: string;
+  position: Array<number>;
+  rendering: string;
+} {
+  const [x, y] = computed(element, "object-position").split(/\s+/, 2);
+  return {
+    fit: computed(element, "object-fit") || "fill",
+    position: [fraction(x), fraction(y)],
+    rendering: computed(element, "image-rendering") || "auto",
+  };
 }
 
 function dimension(element: SNElement, name: "width" | "height"): number {
