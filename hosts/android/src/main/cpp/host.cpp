@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 91;
+constexpr int STRIDE = 95;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -1038,6 +1038,10 @@ struct Host {
       out[84] = argb(node.outline_shades[0]);
       out[85] = argb(node.outline_shades[1]);
       out[86] = node.blend;
+      out[91] = static_cast<int32_t>(node.layer_parent);
+      out[92] = static_cast<int32_t>(node.chain);
+      out[93] = node.proxies;
+      out[94] = node.cuts == 0 ? 0 : static_cast<int32_t>(node.cuts ^ (node.cuts >> 32)) | 1;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -2286,6 +2290,13 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JN
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
   return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeCuts(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnFloats cuts = sn_core_cuts(from(handle)->core, static_cast<uint32_t>(id));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(cuts.len));
+  if (cuts.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(cuts.len), cuts.ptr);
+  return out;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,

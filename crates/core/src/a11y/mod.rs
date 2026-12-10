@@ -591,9 +591,8 @@ fn contains(tree: &Tree, ancestor: NodeId, id: NodeId) -> bool {
 
 fn overflows(core: &Core, id: NodeId) -> bool {
     core.render_node(id).is_some_and(|node| {
-        node.id == id
-            && (node.content[0] > node.frame.width + 0.5
-                || node.content[1] > node.frame.height + 0.5)
+        let [width, height] = core.client_size(node);
+        node.id == id && (node.content[0] > width + 0.5 || node.content[1] > height + 0.5)
     })
 }
 

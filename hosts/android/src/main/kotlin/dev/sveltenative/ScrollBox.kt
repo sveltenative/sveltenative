@@ -68,10 +68,6 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
       for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
     }
-
-    override fun childrenChanged() {
-      (this@ScrollBox.parent as? NodeView)?.syncHoist()
-    }
   }
 
   private val horizontal = Horizontal(context)
@@ -145,6 +141,11 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     } finally {
       silent = false
     }
+  }
+
+  fun advance() {
+    computeScroll()
+    horizontal.computeScroll()
   }
 
   fun scrollByOffset(dx: Int, dy: Int) {

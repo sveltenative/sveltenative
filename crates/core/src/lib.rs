@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+mod bsp;
 pub mod canvas;
 pub mod compositor;
 pub mod computed;
@@ -2497,7 +2498,7 @@ impl Core {
         })
     }
 
-    fn client_size(&self, node: &RenderNode) -> [f32; 2] {
+    pub(crate) fn client_size(&self, node: &RenderNode) -> [f32; 2] {
         if node.id == HTML {
             return [self.env.width, self.env.height];
         }
