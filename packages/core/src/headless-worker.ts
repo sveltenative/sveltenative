@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
+import { canvasRun } from "./headless-canvas.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
 
@@ -21,6 +22,7 @@ const { runtime, options, source } = workerData as {
 };
 const settings = JSON.parse(options) as { runtime: string };
 const keepAlive = setInterval(() => {}, 1 << 30);
+const state = { isClosed: false };
 
 process.on("unhandledRejection", () => {});
 
@@ -37,7 +39,12 @@ function text(url: string): string | null {
   }
 }
 
-const host: Host = { apply: () => {}, worker: options, platform: "headless" };
+const host: Host = {
+  apply: () => {},
+  worker: options,
+  platform: "headless",
+  canvas: canvasRun,
+};
 const report = (error: unknown): void => {
   host.uncaught?.(error);
 };
@@ -49,7 +56,7 @@ const workers = new HeadlessWorkers({
 });
 const context = vm.createContext({
   __sveltenative: host,
-  ...hermesGlobals(report),
+  ...hermesGlobals(report, () => state.isClosed),
 });
 
 Object.assign(host, workers.host(), {
@@ -67,6 +74,7 @@ Object.assign(host, workers.host(), {
     return true;
   },
   close: () => {
+    state.isClosed = true;
     setImmediate(() => {
       clearInterval(keepAlive);
       workers.close();

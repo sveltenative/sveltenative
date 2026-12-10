@@ -1726,3 +1726,19 @@ fn text_controls_size_from_the_average_character_width() {
     assert_eq!(value(&mut core, odd, "width"), "50px");
     assert_eq!(value(&mut core, listed_area, "width"), "60px");
 }
+
+#[test]
+fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .scroller { position: relative; height: 40px; overflow-y: auto; }
+         .scroller > div { height: 100px; }
+         .after { height: 20px; }",
+    );
+    let scroller = b.element(BODY, "div", &[("class", "scroller")]);
+    b.element(scroller, "div", &[]);
+    let after = b.element(BODY, "div", &[("class", "after")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(10.0, 50.0), Some(after));
+}

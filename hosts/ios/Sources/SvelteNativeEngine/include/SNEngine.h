@@ -84,6 +84,7 @@ NS_SWIFT_UI_ACTOR
 - (void)visibility:(BOOL)hidden;
 - (void)keyboard:(double)inset;
 - (void)shared:(double)identifier done:(BOOL)done NS_SWIFT_NAME(shared(_:done:));
+@property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));

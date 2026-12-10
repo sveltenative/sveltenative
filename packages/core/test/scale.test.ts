@@ -15,7 +15,7 @@ it("reports the screen scale and updates it with resolution queries", () => {
   });
   expect([devicePixelRatio, twice.matches]).toEqual([2, true]);
   expect(matchMedia("(min-resolution: 3dppx)").matches).toBe(false);
-  view.setScale(3);
+  view.prefer({ scale: 3 });
   expect(devicePixelRatio).toBe(3);
   expect(twice.matches).toBe(false);
   expect(changes).toEqual([false]);

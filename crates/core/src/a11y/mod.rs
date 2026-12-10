@@ -704,7 +704,7 @@ pub fn rendered_text(core: &Core, id: NodeId) -> String {
 struct Placement {
     bounds: Option<Rect>,
     transform: Option<Affine>,
-    scroll: Option<[f64; 4]>,
+    scroll: Option<[f64; 6]>,
 }
 
 fn frame_of(core: &Core, id: NodeId, exact: Option<&[crate::Exact]>) -> Option<(Rect, bool)> {
@@ -731,25 +731,14 @@ fn frame_of(core: &Core, id: NodeId, exact: Option<&[crate::Exact]>) -> Option<(
         })
 }
 
-fn scroll_of(core: &Core, id: NodeId) -> Option<[f64; 4]> {
+fn scroll_of(core: &Core, id: NodeId) -> Option<[f64; 6]> {
     let node = core.render_node(id)?;
-    let axes = core.scroll_axes(node);
-    if axes == 0 {
+    if core.scroll_axes(node) == 0 {
         return None;
     }
-    let env = core.env();
-    let (width, height) = if id == HTML {
-        (env.width, env.height)
-    } else {
-        (node.frame.width, node.frame.height)
-    };
     let (x, y) = core.scroll_offset(id);
-    Some([
-        f64::from(x),
-        f64::from(y),
-        f64::from((node.content[0] - width).max(0.0)),
-        f64::from((node.content[1] - height).max(0.0)),
-    ])
+    let [min_x, min_y, max_x, max_y] = core.scroll_range(node);
+    Some([x, y, min_x, min_y, max_x, max_y].map(f64::from))
 }
 
 fn stored(node: &Node) -> Placement {
@@ -760,6 +749,8 @@ fn stored(node: &Node) -> Placement {
             [
                 x,
                 node.scroll_y().unwrap_or(0.0),
+                node.scroll_x_min().unwrap_or(0.0),
+                node.scroll_y_min().unwrap_or(0.0),
                 node.scroll_x_max().unwrap_or(0.0),
                 node.scroll_y_max().unwrap_or(0.0),
             ]
@@ -794,18 +785,18 @@ fn place(node: &mut Node, placement: &Placement) {
         node.remove_action(action);
     }
     match placement.scroll {
-        Some([x, y, max_x, max_y]) => {
+        Some([x, y, min_x, min_y, max_x, max_y]) => {
             node.set_scroll_x(x);
             node.set_scroll_y(y);
-            node.set_scroll_x_min(0.0);
-            node.set_scroll_y_min(0.0);
+            node.set_scroll_x_min(min_x);
+            node.set_scroll_y_min(min_y);
             node.set_scroll_x_max(max_x);
             node.set_scroll_y_max(max_y);
             node.set_clips_children();
             for (action, possible) in [
-                (Action::ScrollUp, y > 0.0),
+                (Action::ScrollUp, y > min_y),
                 (Action::ScrollDown, y < max_y),
-                (Action::ScrollLeft, x > 0.0),
+                (Action::ScrollLeft, x > min_x),
                 (Action::ScrollRight, x < max_x),
             ] {
                 if possible {
@@ -829,9 +820,11 @@ fn placed(node: &Node, placement: &Placement) -> bool {
     node.bounds() == placement.bounds
         && node.transform().copied() == placement.transform
         && match placement.scroll {
-            Some([x, y, max_x, max_y]) => {
+            Some([x, y, min_x, min_y, max_x, max_y]) => {
                 node.scroll_x() == Some(x)
                     && node.scroll_y() == Some(y)
+                    && node.scroll_x_min() == Some(min_x)
+                    && node.scroll_y_min() == Some(min_y)
                     && node.scroll_x_max() == Some(max_x)
                     && node.scroll_y_max() == Some(max_y)
             }

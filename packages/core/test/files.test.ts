@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { AXNode } from "#a11y";
+import { dom, internals } from "#headless-internals";
 import { document } from "#renderer";
 import { userActivation } from "#web/events";
 import { FormData } from "#web/form-data";
@@ -20,16 +21,16 @@ it("picks files through the native picker and submits them with the form", async
     input.addEventListener(type, () => {
       events.push(type);
     });
-  app.click(input);
-  expect(app.web.pick).toEqual({
+  app.tap(dom(input));
+  expect(internals(app).web.pick).toEqual({
     id: input.nodeId,
     accept: "image/*",
     isMultiple: true,
   });
-  app.web.cancelPick();
+  internals(app).web.cancelPick();
   expect(events).toEqual(["cancel"]);
-  app.click(input);
-  app.web.choose([
+  app.tap(dom(input));
+  internals(app).web.choose([
     { name: "a.png", type: "image/png", lastModified: 5, data: "first" },
     { name: "b.jpg", type: "image/jpeg", data: new Uint8Array([1, 2]) },
   ]);
@@ -90,24 +91,43 @@ it("opens the picker from script only with transient user activation", async () 
   document.body.append(input, trigger);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   input.click();
-  expect(app.web.pick).toBeNull();
+  expect(internals(app).web.pick).toBeNull();
   expect(warn).toHaveBeenCalledWith(
     "File chooser dialog can only be shown with a user activation.",
   );
   expect(userActivation.isActive).toBe(false);
-  app.click(trigger);
+  app.tap(dom(trigger));
   expect(userActivation).toMatchObject({ hasBeenActive: true, isActive: true });
-  expect(app.web.pick?.id).toBe(input.nodeId);
-  app.web.cancelPick();
+  expect(internals(app).web.pick?.id).toBe(input.nodeId);
+  internals(app).web.cancelPick();
   vi.spyOn(performance, "now").mockReturnValue(performance.now() + 5001);
   expect(userActivation).toMatchObject({
     hasBeenActive: true,
     isActive: false,
   });
   input.click();
-  expect(app.web.pick).toBeNull();
+  expect(internals(app).web.pick).toBeNull();
   vi.restoreAllMocks();
   input.remove();
   trigger.remove();
+  await app.destroy();
+});
+
+it("opens the picker from a label whose htmlFor a script set", async () => {
+  const app = render(Counter);
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "file";
+  input.id = "documents";
+  label.htmlFor = "documents";
+  label.append("Pick documents");
+  document.body.append(label, input);
+  expect(label.getAttribute("for")).toBe("documents");
+  expect(label.control).toBe(input);
+  app.tap(dom(label));
+  expect(internals(app).web.pick?.id).toBe(input.nodeId);
+  internals(app).web.cancelPick();
+  label.remove();
+  input.remove();
   await app.destroy();
 });

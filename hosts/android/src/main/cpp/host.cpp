@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 89;
+constexpr int STRIDE = 91;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -953,9 +953,11 @@ struct Host {
       out[38] = decorations[0].lines | decorations[0].style << 8 | decorations[1].lines << 16 | decorations[1].style << 24;
       out[39] = decorations[2].lines | decorations[2].style << 8;
       out[40] = argb(decorations[0].color);
-      out[87] = argb(decorations[1].color);
-      out[88] = argb(decorations[2].color);
+      out[89] = argb(decorations[1].color);
+      out[90] = argb(decorations[2].color);
       out[41] = static_cast<int32_t>(node.index);
+      out[87] = bits(node.scroll_origin[0]);
+      out[88] = bits(node.scroll_origin[1]);
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
@@ -1084,10 +1086,10 @@ struct Host {
   }
 
   jsi::Value scrollSize(jsi::Runtime& rt, uint32_t id) {
-    float values[2];
+    float values[4];
     if (!sn_core_scroll_size(core, id, values)) return jsi::Value::null();
-    jsi::Array out(rt, 2);
-    for (size_t i = 0; i < 2; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+    jsi::Array out(rt, 4);
+    for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
     return out;
   }
 
@@ -1112,8 +1114,9 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
-    sn_core_set_scroll(core, id, x, y);
-    sync(false);
+    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick(core, now()) : 0;
+    if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    sync(flags & TICK_CHANGED);
     wake();
   }
 
@@ -1153,6 +1156,12 @@ struct Host {
     jsi::Array out(rt, ids.len);
     for (size_t i = 0; i < ids.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(ids.ptr[i]));
     return out;
+  }
+
+  jsi::Value matches(uint32_t id, const std::string& selector) {
+    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
+    if (result < 0) return jsi::Value::null();
+    return jsi::Value(result == 1);
   }
 
   void startRequest(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
@@ -1314,6 +1323,10 @@ struct Host {
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
+    }));
+    bridge.setProperty(rt, "matches", function("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::null();
+      return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
     bridge.setProperty(rt, "query", function("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
@@ -2242,6 +2255,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEn
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
+  return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,

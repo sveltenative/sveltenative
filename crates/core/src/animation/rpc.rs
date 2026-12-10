@@ -3,6 +3,7 @@ use serde_json::{Map, Value as Json, json};
 use super::easing::Easing;
 use super::timing::{Composite, Direction, Fill, Timing};
 use super::{Animation, Engine, Event, Frame, Kind, PlayState};
+use crate::timeline::{self, Axis, Edge, Scroller, Source};
 use crate::tree::{HTML, NodeId, Tree};
 
 fn number(value: f64) -> Json {
@@ -139,6 +140,70 @@ fn timing_json(timing: &Timing) -> Json {
     })
 }
 
+fn specified_json(a: &Animation) -> Json {
+    match a
+        .scroll
+        .as_ref()
+        .and_then(|scroll| scroll.specified.as_ref())
+    {
+        Some((timing, is_auto)) => {
+            let mut out = timing_json(timing);
+            if *is_auto {
+                out["duration"] = json!("auto");
+            }
+            out
+        }
+        None => timing_json(&a.timing),
+    }
+}
+
+fn parse_axis(json: &Json) -> Result<Axis, &'static str> {
+    match json.as_str() {
+        None => Ok(Axis::Block),
+        Some(word) => Axis::parse(word).ok_or("TypeError"),
+    }
+}
+
+fn parse_timeline(json: &Json, tree: &Tree) -> Result<Option<Source>, &'static str> {
+    let Some(map) = json.as_object() else {
+        return Ok(None);
+    };
+    let node = |key: &str| {
+        map.get(key)
+            .and_then(Json::as_u64)
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|&id| tree.element(id).is_some())
+    };
+    let axis = parse_axis(&map["axis"])?;
+    match map.get("type").and_then(Json::as_str) {
+        Some("scroll") => {
+            Ok(Some(node("source").map_or(Source::None, |id| {
+                Source::Scroll(Scroller::Node(id), axis)
+            })))
+        }
+        Some("view") => {
+            let inset = match map.get("inset").and_then(Json::as_str) {
+                None => [None, None],
+                Some(text) => timeline::read_inset(text).ok_or("TypeError")?,
+            };
+            Ok(Some(node("subject").map_or(Source::None, |id| {
+                Source::ViewOf(id, axis, inset)
+            })))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn parse_range(json: &Json) -> Result<Edge, &'static str> {
+    match json.as_str() {
+        None => Ok(Edge {
+            range: None,
+            offset: None,
+        }),
+        Some(text) => timeline::parse_edge(text).ok_or("TypeError"),
+    }
+}
+
 fn kind_name(a: &Animation) -> &'static str {
     match a.kind {
         Kind::Script => "script",
@@ -163,9 +228,12 @@ impl Engine {
             "startTime": optional(a.start_time),
             "playbackRate": number(a.rate),
             "replaceState": if a.removed { "removed" } else if a.persisted { "persisted" } else { "active" },
-            "timing": timing_json(&a.timing),
+            "timing": specified_json(a),
             "composite": a.composite.css(),
+            "timeline": if a.scroll.is_some() { "scroll" } else { "document" },
+            "range": a.scroll.as_ref().and_then(|scroll| scroll.progress).map_or(Json::Null, |progress| json!([progress.start, progress.span])),
             "computed": {
+                "duration": number(a.timing.duration),
                 "activeDuration": number(a.timing.active_duration()),
                 "endTime": number(a.end()),
                 "localTime": optional(a.current_time(now)),
@@ -295,10 +363,30 @@ impl Engine {
                         None => return json!({"error": "TypeError"}),
                     },
                 };
+                let source = match parse_timeline(&request["timeline"], tree) {
+                    Ok(source) => source,
+                    Err(error) => return json!({"error": error}),
+                };
+                let (start, end) = match (
+                    parse_range(&request["rangeStart"]),
+                    parse_range(&request["rangeEnd"]),
+                ) {
+                    (Ok(start), Ok(end)) => (start, end),
+                    _ => return json!({"error": "TypeError"}),
+                };
                 let play = request.get("play").and_then(Json::as_bool).unwrap_or(true);
-                let id = self.animate(target, timing, frames, play);
+                let id = self.animate(target, timing.clone(), frames, false);
                 let i = self.index(id).expect("created");
                 self.set_composite(i, composite);
+                if let Some(source) = source {
+                    let is_auto = request["timing"]
+                        .get("duration")
+                        .is_none_or(|duration| duration.as_str() == Some("auto"));
+                    self.attach_timeline(i, source, start, end, timing, is_auto);
+                }
+                if play {
+                    let _ = self.play(i, true);
+                }
                 self.state(&self.animations[i])
             }
             "list" => self.list(
@@ -354,8 +442,20 @@ impl Engine {
                         self.update_rate(i, read_number(value).unwrap_or(1.0));
                         Ok(())
                     }
-                    "timing" => parse_timing(value, self.animations[i].timing.clone())
-                        .map(|timing| self.set_timing(i, timing)),
+                    "timing" => {
+                        let scroll = self.animations[i].scroll.as_mut();
+                        let specified = scroll.and_then(|scroll| scroll.specified.as_mut());
+                        let base = match specified {
+                            Some((timing, is_auto)) => {
+                                if let Some(duration) = value.get("duration") {
+                                    *is_auto = duration.as_str() == Some("auto");
+                                }
+                                timing.clone()
+                            }
+                            None => self.animations[i].timing.clone(),
+                        };
+                        parse_timing(value, base).map(|timing| self.set_timing(i, timing))
+                    }
                     "frames" => parse_frames(value).map(|frames| self.set_frames(i, frames)),
                     "composite" => value
                         .as_str()

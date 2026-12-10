@@ -63,6 +63,34 @@ impl PaintTree {
     }
 }
 
+pub fn placed(
+    local: &paint::Matrix,
+    offset: [f32; 2],
+    perspective: Option<&paint::Matrix>,
+) -> Projective {
+    let full = paint::multiply(
+        &paint::translation(f64::from(offset[0]), f64::from(offset[1]), 0.0),
+        local,
+    );
+    paint::flatten(&perspective.map_or(full, |perspective| paint::multiply(perspective, &full)))
+}
+
+pub fn creates_stacking(name: &str) -> bool {
+    matches!(
+        name,
+        "transform"
+            | "translate"
+            | "scale"
+            | "rotate"
+            | "opacity"
+            | "filter"
+            | "backdrop-filter"
+            | "mix-blend-mode"
+            | "perspective"
+            | "isolation"
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Slot {
     pub parent: Option<NodeId>,
@@ -91,22 +119,9 @@ impl Core {
             });
         let z = style.z_index.filter(|_| positioned || item);
         let paint = &style.paint;
-        let promised = &*paint.will_change != "auto"
-            && paint.will_change.split(", ").any(|name| {
-                matches!(
-                    name,
-                    "transform"
-                        | "translate"
-                        | "scale"
-                        | "rotate"
-                        | "opacity"
-                        | "filter"
-                        | "backdrop-filter"
-                        | "mix-blend-mode"
-                        | "perspective"
-                        | "isolation"
-                )
-            });
+        let promised = paint.animated
+            || (&*paint.will_change != "auto"
+                && paint.will_change.split(", ").any(creates_stacking));
         let stacking = node.id == HTML
             || z.is_some()
             || matches!(style.position, Position::Fixed | Position::Sticky)
@@ -312,14 +327,7 @@ impl Core {
         let Some(local) = self.local_transform(node) else {
             return paint::shift(offset[0], offset[1]);
         };
-        let mut full = paint::multiply(
-            &paint::translation(f64::from(offset[0]), f64::from(offset[1]), 0.0),
-            &local,
-        );
-        if let Some(perspective) = self.perspective_of(index) {
-            full = paint::multiply(&perspective, &full);
-        }
-        paint::flatten(&full)
+        placed(&local, offset, self.perspective_of(index).as_ref())
     }
 
     pub fn host_transform(&self, index: usize) -> Projective {

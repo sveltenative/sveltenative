@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { NativeView } from "@sveltenative/core/native";
+  import { NativeView } from "@sveltenative/core/internal/native";
   import { untrack } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";
   import { nodeId } from "#shared";

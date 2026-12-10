@@ -632,9 +632,9 @@ These properties are not supported:
 
 ## Pointer Events
 
-These properties are not supported:
-
-`touch-action`
+| Property       | Values                                                         | Not supported                                 |
+| -------------- | -------------------------------------------------------------- | --------------------------------------------- |
+| `touch-action` | `auto`, `none`, `pan-x`, `pan-y`, `pinch-zoom`, `manipulation` | `pan-left`, `pan-right`, `pan-up`, `pan-down` |
 
 ## Scalable Vector Graphics
 

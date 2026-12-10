@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::{Buffer, Function, Result, Uint32Array};
+use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
 use sveltenative_core::ports;
@@ -295,6 +295,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn matches(&self, id: u32, selector: String) -> Option<bool> {
+        self.inner.matches(id, &selector)
+    }
+
+    #[napi]
     pub fn media_matches(&self, query: String) -> bool {
         self.inner.media_matches(&query)
     }
@@ -338,21 +343,18 @@ impl Core {
             .clone();
         let axes = self.inner.scroll_axes(&node);
         let (x, y) = self.inner.scroll_offset(id);
-        let env = self.inner.env();
-        let (width, height) = if id == sveltenative_core::tree::HTML {
-            (env.width, env.height)
-        } else {
-            (node.frame.width, node.frame.height)
-        };
+        let [min_x, min_y, max_x, max_y] = self.inner.scroll_range(&node);
         Some(
             [
                 f32::from(axes),
                 node.content[0],
                 node.content[1],
-                width,
-                height,
                 x,
                 y,
+                min_x,
+                min_y,
+                max_x,
+                max_y,
             ]
             .map(f64::from)
             .to_vec(),
@@ -593,4 +595,19 @@ pub fn ports_next(runtime: u32) -> Option<Delivery> {
         data: (!message.data.is_empty()).then(|| Buffer::from(message.data)),
         ports: message.ports,
     })
+}
+
+#[napi]
+pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buffer>) -> Buffer {
+    let borrowed: Vec<&str> = strings.iter().map(String::as_str).collect();
+    let data = data.as_deref().unwrap_or(&[]);
+    Buffer::from(sveltenative_core::canvas::run(&commands, &borrowed, data))
+}
+
+#[napi]
+pub fn canvas_read(id: u32) -> Option<Buffer> {
+    let info = sveltenative_core::canvas::info(id)?;
+    let mut target = vec![0_u8; info.width as usize * info.height as usize * 4];
+    sveltenative_core::canvas::read(id, &mut target)?;
+    Some(Buffer::from(target))
 }

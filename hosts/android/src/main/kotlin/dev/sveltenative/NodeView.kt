@@ -57,6 +57,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var contentHeight = 0f
     private set
+  var scrollOriginX = 0f
+    private set
+  var scrollOriginY = 0f
+    private set
   var paintOrder = 0
     private set
   private val transform = FloatArray(9)
@@ -67,7 +71,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineColor = 0
   private var outlineOffset = 0f
   private val outlineShades = IntArray(2)
-  private var blend = 0
+  var blend = 0
+    private set
   private var groupAlpha = 1f
   private var backgroundJobs = emptyList<Disposable>()
   private var rendering = false
@@ -221,11 +226,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     scrollAxes = frame[at + 35]
     contentWidth = Float.fromBits(frame[at + 36])
     contentHeight = Float.fromBits(frame[at + 37])
+    scrollOriginX = Float.fromBits(frame[at + 87])
+    scrollOriginY = Float.fromBits(frame[at + 88])
     for (entry in 0 until 3) {
       val packed = if (entry < 2) frame[at + 38] ushr (entry * 16) else frame[at + 39]
       decorations[entry * 3] = packed and 0xff
       decorations[entry * 3 + 1] = (packed ushr 8) and 0xff
-      decorations[entry * 3 + 2] = frame[at + if (entry == 0) 40 else 86 + entry]
+      decorations[entry * 3 + 2] = frame[at + if (entry == 0) 40 else 88 + entry]
     }
     index = frame[at + 41]
     restoreX = Float.fromBits(frame[at + 46])
@@ -242,7 +249,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       transform[k] = value
     }
     transformed = !transform.contentEquals(IDENTITY)
-    if (moved || wasTransformed != transformed) (parent as? View)?.invalidate()
+    if (moved || wasTransformed != transformed) (this.parent as? View)?.invalidate()
     outlineWidth = Float.fromBits(frame[at + 61])
     outlineStyle = frame[at + 62]
     outlineColor = frame[at + 63]
@@ -480,6 +487,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       scrollRect.bottom,
       if (scrollAxes and HORIZONTAL != 0) max(width, ceil(contentWidth * root.density).toInt()) else width,
       if (scrollAxes and VERTICAL != 0) max(height, ceil(contentHeight * root.density).toInt()) else height,
+      (scrollOriginX * root.density).roundToInt(),
+      (scrollOriginY * root.density).roundToInt(),
     )
     if (fresh || box.reportedX.isNaN()) {
       box.restore((restoreX * root.density).roundToInt(), (restoreY * root.density).roundToInt())
@@ -976,7 +985,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private val hoisting: MutableSet<NodeView> = Collections.newSetFromMap(WeakHashMap())
 
     const val NONE = -1
-    const val STRIDE = 89
+    const val STRIDE = 91
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

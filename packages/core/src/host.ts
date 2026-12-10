@@ -46,6 +46,12 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  canvas?: (
+    commands: ArrayBuffer,
+    count: number,
+    strings: Array<string>,
+    data: ArrayBuffer | null,
+  ) => ArrayBuffer | null;
   focus?: (id: number) => void;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;
@@ -103,6 +109,7 @@ export type Host = Backend & {
   stats?: () => CoreStats;
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
+  matches?: (id: number, selector: string) => boolean | null;
   mediaMatches?: (query: string) => boolean;
   screenshot?: () => string | Promise<string>;
   sweep?: (

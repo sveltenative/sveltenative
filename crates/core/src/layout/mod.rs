@@ -81,6 +81,7 @@ pub struct RenderNode {
     pub margin: [f32; 4],
     pub padding: [f32; 4],
     pub content: [f32; 2],
+    pub origin: [f32; 2],
     pub paint: Paint,
     pub hidden: bool,
 }
@@ -978,10 +979,11 @@ impl<'a> Layout<'a> {
         } else if let Some(sizing) = self.sizing(id) {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
-        } else if let Some(element) = element.filter(|element| element.tag == "img") {
-            let image = element
-                .natural
-                .filter(|&(width, height)| width > 0.0 && height > 0.0);
+        } else if let Some(element) = element.filter(|element| {
+            !element.svg && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
+        }) {
+            let image =
+                replaced_natural(element).filter(|&(width, height)| width > 0.0 && height > 0.0);
             natural = Some(image.unwrap_or((0.0, 0.0)));
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
@@ -2707,13 +2709,26 @@ impl<'a> Layout<'a> {
         element: NodeId,
         x: f32,
         y: f32,
-        viewport_content: [f32; 2],
+        viewport: [f32; 3],
     ) -> RenderNode {
         let used = self.state.boxes[b].layout;
         let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
         let (w, h) = (used.size.width, used.size.height);
+        let reversed = used.scrollable_overflow_rect.is_reversed();
+        let origin = if element == HTML {
+            [viewport[2], 0.0]
+        } else {
+            [
+                if reversed.x { used.scroll_width() } else { 0.0 },
+                if reversed.y {
+                    used.scroll_height()
+                } else {
+                    0.0
+                },
+            ]
+        };
         let content = if element == HTML {
-            [viewport_content[0].max(w), viewport_content[1].max(h)]
+            [viewport[0].max(w), viewport[1].max(h)]
         } else {
             let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
             [
@@ -2747,17 +2762,21 @@ impl<'a> Layout<'a> {
             margin: sides(used.margin),
             padding: sides(used.padding),
             content,
+            origin,
             paint: Paint::Box,
             hidden: self.state.boxes[b].hidden,
         }
     }
 
-    fn viewport_content(&self, root: usize, [width, height]: [f32; 2]) -> [f32; 2] {
+    fn viewport_content(&self, root: usize, [width, height]: [f32; 2]) -> [f32; 3] {
         let viewport = self.state.boxes[root].layout;
-        [
-            width + viewport.scroll_width(),
-            height + viewport.scroll_height(),
-        ]
+        let start = (-viewport.scrollable_overflow_rect.left()).max(0.0);
+        let (reach, origin) = if self.style(HTML).is_some_and(|style| style.rtl) {
+            (start, start)
+        } else {
+            (viewport.scroll_width(), 0.0)
+        };
+        [width + reach, height + viewport.scroll_height(), origin]
     }
 
     fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
@@ -2922,6 +2941,7 @@ fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32, hidden: bool) -> R
         margin: fragment.margin,
         padding: fragment.padding,
         content: [fragment.width, fragment.height],
+        origin: [0.0, 0.0],
         paint: fragment.paint.clone(),
         hidden: hidden || fragment.hidden,
     }
@@ -2938,6 +2958,31 @@ fn replaced(natural: (f32, f32), known: Size<Option<f32>>) -> Size<f32> {
         (None, None) => (natural_width, natural_height),
     };
     Size { width, height }
+}
+
+fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
+    let attribute = |name: &str, fallback: f32| {
+        element
+            .attr(name)
+            .and_then(|value| {
+                let digits: String = value
+                    .trim_start()
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                digits.parse::<u32>().ok()
+            })
+            .map_or(fallback, |value| value as f32)
+    };
+    let loaded = element
+        .natural
+        .filter(|&(width, height)| width > 0.0 && height > 0.0);
+    match element.tag.as_str() {
+        "canvas" => Some((attribute("width", 300.0), attribute("height", 150.0))),
+        "video" => loaded.or(Some((300.0, 150.0))),
+        "audio" => Some((300.0, 54.0)),
+        _ => element.natural,
+    }
 }
 
 fn vector(ratio: Option<f32>, known: Size<Option<f32>>, available: AvailableSpace) -> Size<f32> {

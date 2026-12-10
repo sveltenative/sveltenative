@@ -1,0 +1,265 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+type Send = (type: string, detail: Record<string, unknown>) => void;
+type Props = Record<string, unknown>;
+type Probe = { duration: number; width: number; height: number };
+
+export const MEDIA_VIEW = "#media";
+const SPEED = 8;
+const TICK = 30;
+const MP3_RATES = [
+  0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
+const MP3_LOW_RATES = [
+  0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160,
+];
+const MP3_SAMPLES = [44_100, 48_000, 32_000];
+
+function isMatch(
+  bytes: Uint8Array,
+  pattern: Array<number>,
+  index: number,
+): boolean {
+  for (const [offset, value] of pattern.entries())
+    if (bytes[index + offset] !== value) return false;
+  return true;
+}
+
+function find(bytes: Uint8Array, pattern: Array<number>, from = 0): number {
+  for (let index = from; index <= bytes.length - pattern.length; index += 1)
+    if (isMatch(bytes, pattern, index)) return index;
+  return -1;
+}
+
+function ascii(text: string): Array<number> {
+  return [...text].map((character) => character.codePointAt(0) ?? 0);
+}
+
+function probeMp4(bytes: Uint8Array, view: DataView): Probe | null {
+  const header = find(bytes, ascii("mvhd"));
+  if (header < 0) return null;
+  const isLong = bytes[header + 4] === 1;
+  const timescale = view.getUint32(header + (isLong ? 24 : 16));
+  const duration = isLong
+    ? Number(view.getBigUint64(header + 28))
+    : view.getUint32(header + 20);
+  let width = 0;
+  let height = 0;
+  for (
+    let at = find(bytes, ascii("tkhd"));
+    at >= 0;
+    at = find(bytes, ascii("tkhd"), at + 4)
+  ) {
+    const end = at - 4 + view.getUint32(at - 4);
+    width = view.getUint32(end - 8) / 65_536;
+    height = view.getUint32(end - 4) / 65_536;
+    if (width > 0) break;
+  }
+  return { duration: duration / timescale, width, height };
+}
+
+function ebmlNumber(
+  bytes: Uint8Array,
+  view: DataView,
+  id: Array<number>,
+  from = 0,
+): number {
+  const at = find(bytes, id, from);
+  if (at < 0) return NaN;
+  const size = bytes[at + id.length] ?? 0;
+  const start = at + id.length + 1;
+  const isFloat = id.length === 2 && id[0] === 0x44;
+  if (size === 0x88 && isFloat) return view.getFloat64(start);
+  if (size === 0x84 && isFloat) return view.getFloat32(start);
+  let value = 0;
+  for (let index = 0; index < (size & 0x0f); index += 1)
+    value = value * 256 + (bytes[start + index] ?? 0);
+  return value;
+}
+
+function probeWebm(bytes: Uint8Array, view: DataView): Probe {
+  const scale = ebmlNumber(bytes, view, [0x2a, 0xd7, 0xb1]);
+  const duration = ebmlNumber(bytes, view, [0x44, 0x89]);
+  const video = find(bytes, [0xe0]);
+  const width = ebmlNumber(bytes, view, [0xb0], video);
+  const height = ebmlNumber(bytes, view, [0xba], video);
+  return {
+    duration: (duration * (Number.isNaN(scale) ? 1_000_000 : scale)) / 1e9,
+    width: Number.isNaN(width) ? 0 : width,
+    height: Number.isNaN(height) ? 0 : height,
+  };
+}
+
+function probeMp3(bytes: Uint8Array, view: DataView): Probe | null {
+  let start = 0;
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+    start =
+      10 +
+      (((bytes[6] ?? 0) << 21) |
+        ((bytes[7] ?? 0) << 14) |
+        ((bytes[8] ?? 0) << 7) |
+        (bytes[9] ?? 0));
+  if (bytes[start] !== 0xff || ((bytes[start + 1] ?? 0) & 0xe0) !== 0xe0)
+    return null;
+  const header = view.getUint32(start);
+  const isMpeg1 = ((header >> 19) & 3) === 3;
+  const rate = (isMpeg1 ? MP3_RATES : MP3_LOW_RATES)[(header >> 12) & 15] ?? 0;
+  const sampleRate =
+    (MP3_SAMPLES[(header >> 10) & 3] ?? 44_100) / (isMpeg1 ? 1 : 2);
+  const info = Math.max(
+    find(bytes, ascii("Info"), start),
+    find(bytes, ascii("Xing"), start),
+  );
+  if (info > 0 && info < start + 64 && (view.getUint32(info + 4) & 1) === 1) {
+    const frames = view.getUint32(info + 8);
+    return {
+      duration: (frames * (isMpeg1 ? 1152 : 576)) / sampleRate,
+      width: 0,
+      height: 0,
+    };
+  }
+  if (rate === 0) return null;
+  return {
+    duration: ((bytes.length - start) * 8) / (rate * 1000),
+    width: 0,
+    height: 0,
+  };
+}
+
+export function probeMedia(bytes: Uint8Array): Probe | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (find(bytes.subarray(0, 64), ascii("ftyp")) >= 0)
+    return probeMp4(bytes, view);
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  )
+    return probeWebm(bytes, view);
+  return probeMp3(bytes, view);
+}
+
+async function bytesOf(src: string): Promise<Uint8Array> {
+  if (src.startsWith("file:"))
+    return new Uint8Array(await readFile(fileURLToPath(src)));
+  const response = await fetch(src);
+  if (!response.ok) throw new Error(String(response.status));
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+export class HeadlessMedia {
+  private readonly send: Send;
+  private src = "";
+  private probe: Probe | null = null;
+  private time = 0;
+  private rate = 1;
+  private isPlaying = false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private generation = 0;
+  readonly handle: number;
+  readonly node: number;
+  props: Props = {};
+
+  constructor(handle: number, node: number, props: Props, send: Send) {
+    this.handle = handle;
+    this.node = node;
+    this.send = send;
+    this.update(props);
+  }
+
+  private async load(src: string): Promise<void> {
+    this.generation += 1;
+    const generation = this.generation;
+    this.probe = null;
+    this.time = 0;
+    this.stop();
+    if (src === "") return;
+    let found: Probe | null = null;
+    try {
+      found = probeMedia(await bytesOf(src));
+    } catch {
+      found = null;
+    }
+    if (generation !== this.generation) return;
+    if (found == null || !Number.isFinite(found.duration)) {
+      this.send("error", {
+        code: 4,
+        message: "MEDIA_ELEMENT_ERROR: Format error",
+      });
+      return;
+    }
+    this.probe = found;
+    this.send("metadata", { ...found });
+    this.send("buffered", {
+      buffered: [[0, found.duration]],
+      seekable: [[0, found.duration]],
+      done: "true",
+    });
+    this.send("ready", { level: 4 });
+    this.run();
+  }
+
+  private run(): void {
+    const shouldRun = this.isPlaying && this.probe != null;
+    if (!shouldRun) {
+      this.stop();
+      return;
+    }
+    this.timer ??= setInterval(() => {
+      this.tick();
+    }, TICK);
+  }
+
+  private tick(): void {
+    const { probe } = this;
+    if (probe == null) return;
+    this.time = Math.min(
+      probe.duration,
+      this.time + (TICK / 1000) * SPEED * this.rate,
+    );
+    this.send("time", { time: this.time });
+    if (this.time < probe.duration) return;
+    this.stop();
+    this.send("ended", {});
+  }
+
+  private stop(): void {
+    if (this.timer != null) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  update(props: Props): void {
+    this.props = { ...this.props, ...props };
+    if (typeof props.rate === "number") this.rate = props.rate;
+    if (typeof props.playing === "boolean") this.isPlaying = props.playing;
+    if (typeof props.src === "string" && props.src !== this.src) {
+      this.src = props.src;
+      void this.load(props.src);
+      return;
+    }
+    this.run();
+  }
+
+  call(fn: string, args: Array<unknown>): void {
+    const [value] = args;
+    if (fn === "seek") {
+      this.stop();
+      this.time = Number(value);
+      setTimeout(() => {
+        this.send("seeked", { time: this.time });
+        this.send("ready", { level: 4 });
+        this.run();
+      }, 5);
+    } else if (fn === "fullscreen")
+      setTimeout(() => {
+        this.send("fullscreen", { active: String(value === true) });
+      }, 0);
+  }
+
+  close(): void {
+    this.generation += 1;
+    this.stop();
+  }
+}

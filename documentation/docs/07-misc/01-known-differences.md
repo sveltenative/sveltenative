@@ -8,7 +8,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
 - 3D transforms are flattened to 2D, with `perspective()` dropped as well
-- a horizontal scroller with `direction: rtl` keeps its scroll origin on the left, so `scrollLeft` starts at 0 and never goes negative. Content that overflows to the left can't be scrolled into view
 
 ## Inline SVG
 
@@ -20,18 +19,15 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Animations
 
-- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
-- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces)
+- animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
 ## DOM and web APIs
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- when a FormatJS polyfill stands in for an `Intl` API, its default locale is the first of the device's preferred languages that you bundled, or `en` (if you need a specific one, pass a locale every time you format)
 - a selection over text that isn't editable exists only in JavaScript, so nothing on screen highlights it and the user can't select that text with a touch
-- a selection the user makes in a text field reports its `selectionDirection` as `"none"`
 - `XMLHttpRequest` doesn't support synchronous requests
-- IndexedDB keeps each open database in memory and loads all of it on the first `open()` after the app starts, which makes it a poor fit for data that doesn't fit comfortably in RAM
-- there are no shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
+- there are no shadow DOM or custom elements
+- `<canvas>`, `<video>`, and `<audio>` have a few gaps, which the [canvas and media](canvas-and-media) guide lists
 - an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame. A frame's cookies are separate from the ones `fetch` uses
 - `document.styleSheets` doesn't exist, so a script that counts or reads the page's style sheets fails

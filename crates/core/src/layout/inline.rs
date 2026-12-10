@@ -180,6 +180,7 @@ pub(super) struct Cached {
     height: f32,
     first: Option<f32>,
     last: Option<f32>,
+    left: f32,
     right: f32,
     origin: Option<(f32, f32)>,
 }
@@ -276,6 +277,7 @@ pub(super) struct Arranged {
     pub height: f32,
     pub first: Option<f32>,
     pub last: Option<f32>,
+    pub left: f32,
     pub right: f32,
     pub oof: OofCandidates,
 }
@@ -969,6 +971,7 @@ fn shift(
 struct Placed {
     height: f32,
     baseline: f32,
+    left: f32,
     right: f32,
     content: bool,
 }
@@ -1510,6 +1513,7 @@ impl Layout<'_> {
                 height: cached.height,
                 first: cached.first,
                 last: cached.last,
+                left: cached.left,
                 right: cached.right,
                 oof: OofCandidates::new(),
             };
@@ -1546,6 +1550,7 @@ impl Layout<'_> {
             height: 0.0,
             first: None,
             last: None,
+            left: 0.0,
             right: 0.0,
             oof: OofCandidates::new(),
         };
@@ -1583,6 +1588,7 @@ impl Layout<'_> {
                 }
                 arranged.last = Some(top + placed.baseline);
             }
+            arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
             top += placed.height;
             if !hidden {
@@ -1595,6 +1601,7 @@ impl Layout<'_> {
             height: arranged.height,
             first: arranged.first,
             last: arranged.last,
+            left: arranged.left,
             right: arranged.right,
             origin: emit.then_some(origin),
         });
@@ -2268,6 +2275,7 @@ impl Layout<'_> {
         Placed {
             height,
             baseline,
+            left: offset + hang_left,
             right: right_edge,
             content,
         }
@@ -2359,14 +2367,22 @@ impl Layout<'_> {
             };
             let scrolls =
                 style.overflow.x.is_scroll_container() || style.overflow.y.is_scroll_container();
+            let reversed = scrolls && style.direction == taffy::Direction::Rtl;
             output.scrollable_overflow_rect = ScrollableOverflow::new(
                 taffy::Rect {
-                    left: 0.0,
+                    left: if reversed {
+                        arranged.left.min(0.0)
+                    } else {
+                        0.0
+                    },
                     right: padding[3] + arranged.right + if scrolls { padding[1] } else { 0.0 },
                     top: 0.0,
                     bottom: padding[0] + arranged.height + if scrolls { padding[2] } else { 0.0 },
                 },
-                Point { x: false, y: false },
+                Point {
+                    x: reversed,
+                    y: false,
+                },
             );
             output.oof_candidates = arranged.oof;
             output.oof_positioning_area = Some(OofPositioningArea {

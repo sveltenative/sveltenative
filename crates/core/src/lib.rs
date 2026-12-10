@@ -1,5 +1,7 @@
 pub mod a11y;
 pub mod animation;
+pub mod canvas;
+pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
@@ -158,6 +160,7 @@ pub struct Core {
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
 }
@@ -200,6 +203,7 @@ impl Core {
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
         }
@@ -288,6 +292,21 @@ impl Core {
         let is_batch = ops.len() != 1;
         let mut results = Vec::with_capacity(ops.len());
         for op in &ops {
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("supports") {
+                let text = |key: &str| op.get(key).and_then(serde_json::Value::as_str);
+                results.push(serde_json::json!(match (text("name"), text("value")) {
+                    (Some(name), Some(value)) => style::supports_declaration(name, value),
+                    _ => css::supports_text(
+                        text("condition").unwrap_or(""),
+                        &style::supports_declaration
+                    ),
+                }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("timeline") {
+                results.push(self.timeline_state(op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
                 let time = op
                     .get("time")
@@ -1999,9 +2018,10 @@ impl Core {
         self.dirty = true;
     }
 
-    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
+    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        if self.animation.has_timelines() && self.scroll_offset(id) != (x, y) {
+        let moves = self.animation.has_timelines() && self.scroll_offset(id) != (x, y);
+        if moves {
             self.dirty = true;
         }
         if x == 0.0 && y == 0.0 {
@@ -2009,6 +2029,7 @@ impl Core {
         } else {
             self.scroll.insert(id, (x, y));
         }
+        moves
     }
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
@@ -2054,28 +2075,35 @@ impl Core {
     fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
         let axis = usize::from(vertical);
         let node = self.fragments(scroller).first()?;
-        let size = if scroller == HTML {
-            if vertical {
-                self.env.height
-            } else {
-                self.env.width
-            }
-        } else {
-            let style = self.style(scroller)?;
-            let frame = if vertical {
-                node.frame.height
-            } else {
-                node.frame.width
-            };
-            let (a, b) = if vertical { (0, 2) } else { (3, 1) };
-            frame - style.border(a) - style.border(b)
-        };
+        let size = self.client_size(node)[axis];
         let (x, y) = self.scroll_offset(scroller);
         Some(timeline::Port {
-            offset: if vertical { y } else { x },
+            offset: if vertical { y } else { x }.abs(),
             max: (node.content[axis] - size).max(0.0),
             size,
         })
+    }
+
+    fn client_size(&self, node: &RenderNode) -> [f32; 2] {
+        if node.id == HTML {
+            return [self.env.width, self.env.height];
+        }
+        let border = |side| self.style(node.id).map_or(0.0, |style| style.border(side));
+        [
+            node.frame.width - border(3) - border(1),
+            node.frame.height - border(0) - border(2),
+        ]
+    }
+
+    pub fn scroll_range(&self, node: &RenderNode) -> [f32; 4] {
+        let [width, height] = self.client_size(node);
+        let [x, y] = node.origin;
+        [
+            0.0 - x,
+            0.0 - y,
+            (node.content[0] - width).max(0.0) - x,
+            (node.content[1] - height).max(0.0) - y,
+        ]
     }
 
     fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {
@@ -2085,6 +2113,7 @@ impl Core {
         loop {
             let node = &self.render[index];
             if node.node == scroller {
+                start += node.origin[usize::from(vertical)];
                 break;
             }
             start += if vertical { node.frame.y } else { node.frame.x };
@@ -2104,13 +2133,62 @@ impl Core {
         })
     }
 
+    fn timeline_state(&self, request: &serde_json::Value) -> serde_json::Value {
+        let node = |key: &str| {
+            request
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|id| u32::try_from(id).ok())
+                .filter(|&id| self.tree.element(id).is_some())
+        };
+        let axis = request
+            .get("axis")
+            .and_then(serde_json::Value::as_str)
+            .and_then(timeline::Axis::parse)
+            .unwrap_or(timeline::Axis::Block);
+        let vertical = axis.vertical();
+        let percent = |port: &timeline::Port, range: [f32; 2]| {
+            let length = f64::from(range[1] - range[0]);
+            (length > 0.0).then(|| f64::from(port.offset - range[0]) / length * 100.0)
+        };
+        if request.get("type").and_then(serde_json::Value::as_str) == Some("view") {
+            let Some(subject_id) = node("subject") else {
+                return serde_json::json!({"time": null, "source": null, "start": 0, "end": 0});
+            };
+            let inset = request
+                .get("inset")
+                .and_then(serde_json::Value::as_str)
+                .and_then(timeline::read_inset)
+                .unwrap_or([None, None]);
+            let scroller = self.scroll_container(subject_id);
+            let port = self.port(scroller, vertical);
+            let subject = self.subject(subject_id, scroller, vertical);
+            let range = port
+                .as_ref()
+                .zip(subject.as_ref())
+                .and_then(|(port, subject)| timeline::full_range(port, Some((subject, inset))));
+            return serde_json::json!({
+                "time": port.as_ref().zip(range).and_then(|(port, range)| percent(port, range)),
+                "source": scroller,
+                "start": range.map_or(0.0, |range| range[0]),
+                "end": range.map_or(0.0, |range| range[1]),
+            });
+        }
+        let time = node("source")
+            .and_then(|scroller| self.port(scroller, vertical))
+            .and_then(|port| {
+                timeline::full_range(&port, None).and_then(|range| percent(&port, range))
+            });
+        serde_json::json!({"time": time})
+    }
+
     fn timeline_time(
         &self,
         target: NodeId,
         source: &timeline::Source,
         start: timeline::Edge,
         end: timeline::Edge,
-    ) -> Option<f64> {
+    ) -> Option<timeline::Progress> {
         let view = |subject_id: NodeId, axis: timeline::Axis, inset| {
             let scroller = self.scroll_container(subject_id);
             let port = self.port(scroller, axis.vertical())?;
@@ -2128,10 +2206,12 @@ impl Core {
                     timeline::Scroller::Nearest => self.scroll_container(target),
                     timeline::Scroller::Root => HTML,
                     timeline::Scroller::Own => target,
+                    timeline::Scroller::Node(node) => *node,
                 },
                 *axis,
             ),
             timeline::Source::View(axis, inset) => view(target, *axis, *inset),
+            timeline::Source::ViewOf(subject, axis, inset) => view(*subject, *axis, *inset),
             timeline::Source::Named(name) => {
                 let mut current = Some(target);
                 while let Some(node) = current {
@@ -2359,6 +2439,11 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
+    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+        self.tree.get(id)?;
+        select::matches(&self.tree, id, selector)
+    }
+
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<&str> {
         self.tree.element(id)?.attr(name)
     }
@@ -2434,6 +2519,26 @@ impl Core {
         self.hit_test_in(HTML, x, y).or(Some(HTML))
     }
 
+    pub fn touch_action(&mut self, id: NodeId) -> u8 {
+        self.update();
+        let mut action = style::TOUCH_AUTO;
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if let Some(style) = self.style(node) {
+                action &= style.touch_action;
+                if node != HTML
+                    && node != tree::BODY
+                    && (style.overflow_x == Overflow::Scroll
+                        || style.overflow_y == Overflow::Scroll)
+                {
+                    break;
+                }
+            }
+            current = self.tree.get(node).and_then(|node| node.parent);
+        }
+        action
+    }
+
     pub fn hit_test_surface(&mut self, surface: NodeId, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         self.hit_test_in(surface, x, y)
@@ -2488,7 +2593,7 @@ impl Core {
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| {
-                if style.overflow_x == Overflow::Visible {
+                if style.overflow_x == Overflow::Visible && style.overflow_y == Overflow::Visible {
                     return container::clips(style) && !inside;
                 }
                 !(lx >= style.border(3)
@@ -2580,9 +2685,13 @@ impl Core {
         })
     }
 
-    pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 2]> {
+    pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 4]> {
         self.update();
-        self.fragments(id).first().map(|node| node.content)
+        self.fragments(id).first().map(|node| {
+            let [width, height] = node.content;
+            let [x, y] = node.origin;
+            [width, height, x, y]
+        })
     }
 
     pub(crate) fn exact_offsets(&self) -> Vec<Exact> {

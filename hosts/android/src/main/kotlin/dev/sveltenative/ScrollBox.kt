@@ -5,12 +5,28 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.MotionEvent
+import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import kotlin.math.max
 import kotlin.math.min
 
+internal const val TOUCH_AUTO = 15
+private const val TOUCH_PAN_X = 1
+private const val TOUCH_PAN_Y = 2
+
+private fun View.allowsPan(axis: Int): Boolean {
+  var current = parent
+  while (current != null && current !is SvelteNativeView) current = current.parent
+  return ((current as? SvelteNativeView)?.touchAction ?: TOUCH_AUTO) and axis != 0
+}
+
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
+  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(TOUCH_PAN_X) && super.onInterceptTouchEvent(event)
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
+
   override fun fling(velocityX: Int) {
     val focusability = descendantFocusability
     descendantFocusability = FOCUS_BLOCK_DESCENDANTS
@@ -69,10 +85,21 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     horizontal.isNestedScrollingEnabled = x == AUTO
   }
 
-  val offsetX get() = horizontal.scrollX
-  val offsetY get() = scrollY
+  private var originX = 0
+  private var originY = 0
+  val offsetX get() = horizontal.scrollX - originX
+  val offsetY get() = scrollY - originY
 
-  fun place(left: Int, top: Int, right: Int, bottom: Int, contentWidth: Int, contentHeight: Int) {
+  fun place(
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    contentWidth: Int,
+    contentHeight: Int,
+    originX: Int,
+    originY: Int,
+  ) {
     if (content.contentWidth != contentWidth || content.contentHeight != contentHeight) {
       content.contentWidth = contentWidth
       content.contentHeight = contentHeight
@@ -83,11 +110,18 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
       MeasureSpec.makeMeasureSpec(bottom - top, MeasureSpec.EXACTLY),
     )
     layout(left, top, right, bottom)
+    if (originX == this.originX && originY == this.originY) return
+    val x = offsetX
+    val y = offsetY
+    this.originX = originX
+    this.originY = originY
+    content.scrollTo(-originX, -originY)
+    restore(x, y)
   }
 
   fun scrollToOffset(x: Int, y: Int) {
-    horizontal.scrollTo(x, 0)
-    scrollTo(0, y)
+    horizontal.scrollTo(x + originX, 0)
+    scrollTo(0, y + originY)
   }
 
   fun restore(x: Int, y: Int) {
@@ -105,6 +139,11 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean = isTouchable && super.dispatchTouchEvent(event)
+
+  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(TOUCH_PAN_Y) && super.onInterceptTouchEvent(event)
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_Y) || super.onTouchEvent(event)
 
   override fun dispatchDraw(canvas: Canvas) {
     canvas.save()

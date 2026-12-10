@@ -9,6 +9,8 @@ typedef struct Applied Applied;
 
 typedef struct SnCore SnCore;
 
+typedef struct SnPathSink SnPathSink;
+
 typedef struct {
   float width;
   float ascent;
@@ -105,6 +107,7 @@ typedef struct {
   uint8_t scroll;
   float content_width;
   float content_height;
+  float scroll_origin[2];
   SnStr image;
   float image_rect[4];
   float transform[6];
@@ -142,6 +145,25 @@ typedef struct {
   uint32_t accessible;
   uint32_t sent;
 } SnStats;
+
+typedef struct {
+  uint32_t node;
+  uint8_t property;
+  uint32_t count;
+  const float *times;
+  const float *values;
+  bool has_after;
+  float before[9];
+  float after[9];
+  double begin;
+  double period;
+  double repeat;
+} SnTrack;
+
+typedef struct {
+  const SnTrack *tracks;
+  size_t count;
+} SnTracks;
 
 typedef struct {
   const uint32_t *ptr;
@@ -309,6 +331,18 @@ typedef struct {
   size_t count;
 } SnDelivery;
 
+typedef SnMeasured (*SnTextPath)(void *context,
+                                 SnStr text,
+                                 const SnFont *font,
+                                 bool rtl,
+                                 SnPathSink *sink);
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  uint64_t version;
+} SnCanvasInfo;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -343,6 +377,8 @@ bool sn_core_scroll_size(SnCore *core, uint32_t id, float *size);
 
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 
+uint8_t sn_core_touch_action(SnCore *core, uint32_t id);
+
 uint32_t sn_core_hit_test_surface(SnCore *core, uint32_t surface, float x, float y);
 
 void sn_core_set_surface(SnCore *core, uint32_t id, float width, const float *insets);
@@ -353,17 +389,21 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 uint32_t sn_core_tick(SnCore *core, double now);
 
+SnTracks sn_core_tracks(SnCore *core);
+
 bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
+int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
+
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
-void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
+bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 bool sn_core_media_matches(SnCore *core, SnStr query);
 
@@ -419,6 +459,34 @@ void sn_ports_close(uint32_t runtime, uint32_t port);
 bool sn_ports_transfer(uint32_t from, uint32_t port, uint32_t to);
 
 bool sn_ports_next(uint32_t runtime, SnDelivery *out);
+
+void sn_canvas_set_text(SnTextPath callback, void *context);
+
+SnBytes sn_canvas_run(const double *commands,
+                      size_t count,
+                      const SnStr *strings,
+                      size_t string_count,
+                      SnBytes data);
+
+bool sn_canvas_info(uint32_t id, SnCanvasInfo *out);
+
+uint64_t sn_canvas_read(uint32_t id, uint8_t *target, size_t len);
+
+uint32_t sn_canvas_put_image(uint32_t id,
+                             uint32_t width,
+                             uint32_t height,
+                             const uint8_t *pixels,
+                             size_t stride);
+
+void sn_path_move(SnPathSink *sink, float x, float y);
+
+void sn_path_line(SnPathSink *sink, float x, float y);
+
+void sn_path_quad(SnPathSink *sink, float cx, float cy, float x, float y);
+
+void sn_path_cubic(SnPathSink *sink, float c1x, float c1y, float c2x, float c2y, float x, float y);
+
+void sn_path_close(SnPathSink *sink);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -79,6 +79,7 @@ export const PROPERTIES = [
   "mix-blend-mode",
   ...RADII,
   "pointer-events",
+  "touch-action",
   "z-index",
   "will-change",
   "overscroll-behavior-x",

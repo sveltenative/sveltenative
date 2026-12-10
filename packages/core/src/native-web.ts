@@ -1,10 +1,8 @@
 import type { Attachment } from "svelte/attachments";
 import { mount, unmount } from "svelte";
 import type {
-  NativeDetail,
   NativeEvents,
   NativeFunctions,
-  NativeListener,
   NativeModule,
   NativeModuleOptions,
   NativeProps,
@@ -15,7 +13,20 @@ import type {
 } from "./native-types.ts";
 import { bindRef, createRef } from "./native-types.ts";
 
-export type * from "./native-types.ts";
+export type {
+  NativeEmitter,
+  NativeEvents,
+  NativeFunctions,
+  NativeHandlers,
+  NativeModule,
+  NativeModuleOptions,
+  NativeProps,
+  NativeViewFactory,
+  NativeViewOptions,
+  NativeViewProps,
+  NativeViewRef,
+  NativeWebModule,
+} from "./native-types.ts";
 
 export function hasNativeView(_name: string): boolean {
   return false;
@@ -23,33 +34,6 @@ export function hasNativeView(_name: string): boolean {
 
 export function hasNativeModule(_name: string): boolean {
   return false;
-}
-
-export function nativeViews(): Array<NativeView> {
-  return [];
-}
-
-export class NativeView {
-  readonly handle = 0;
-  readonly created = null;
-  readonly name: string;
-  props: NativeDetail;
-
-  constructor(name: string, props: NativeDetail, _listener: NativeListener) {
-    this.name = name;
-    this.props = props;
-  }
-
-  call(_method: string, _props: NativeDetail = {}): unknown {
-    return null;
-  }
-
-  update(props: NativeDetail): unknown {
-    this.props = { ...this.props, ...props };
-    return null;
-  }
-
-  destroy(): void {}
 }
 
 function live<Props extends object>(props: () => Props): Props {

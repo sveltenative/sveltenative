@@ -659,22 +659,41 @@ impl selectors::Element for El<'_> {
     }
 }
 
-pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
-    let list = SelectorList::parse(
+fn parse_list(selector: &str) -> Option<SelectorList<Impl>> {
+    SelectorList::parse(
         &SelectorParser::default(),
         &mut Parser::new(selector),
         ParseRelative::No,
     )
-    .ok()?;
-    let mut caches = SelectorCaches::default();
-    let mut context = MatchingContext::new(
+    .ok()
+}
+
+fn matching_context(caches: &mut SelectorCaches) -> MatchingContext<'_, Impl> {
+    MatchingContext::new(
         MatchingMode::Normal,
         None,
-        &mut caches,
+        caches,
         QuirksMode::NoQuirks,
         NeedsSelectorFlags::No,
         MatchingForInvalidation::No,
-    );
+    )
+}
+
+pub fn matches(tree: &Tree, id: NodeId, selector: &str) -> Option<bool> {
+    let list = parse_list(selector)?;
+    let mut caches = SelectorCaches::default();
+    let mut context = matching_context(&mut caches);
+    Some(matches_selector_list(
+        &list,
+        El::new(tree, id),
+        &mut context,
+    ))
+}
+
+pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
+    let list = parse_list(selector)?;
+    let mut caches = SelectorCaches::default();
+    let mut context = matching_context(&mut caches);
     let mut found = Vec::new();
     let mut stack: Vec<NodeId> = tree.element_children(scope).collect();
     stack.reverse();

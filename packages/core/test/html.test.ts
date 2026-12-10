@@ -1,12 +1,11 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
 import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Html from "./fixtures/Html.svelte";
 
-function byClass(app: ReturnType<typeof render>, name: string): SNElement {
+function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -17,11 +16,11 @@ it("renders {@html} between its neighbors and replaces it when the markup change
     'before <b class="bold">bold</b> &amp; <i>it</i><!----> after',
   );
   expect(byClass(app, "icon").firstElementChild?.tagName).toBe("circle");
-  app.click(byClass(app, "swap"));
+  app.tap(byClass(app, "swap"));
   expect(host.getHTML()).toBe(
     'before <span class="swapped">x</span><!--c--><!----> after',
   );
-  app.click(byClass(app, "clear"));
+  app.tap(byClass(app, "clear"));
   expect(host.textContent).toBe("before  after");
   await app.destroy();
 });
@@ -42,7 +41,9 @@ it("parses markup like a browser for innerHTML, outerHTML, and insertAdjacentHTM
   ).toBe(true);
   first!.outerHTML = '<div class="swapped">&lt;ok&gt;</div>';
   expect(host.querySelector(".swapped")?.textContent).toBe("<ok>");
-  expect(() => first!.insertAdjacentHTML("middle", "x")).toThrow();
+  expect(() =>
+    first!.insertAdjacentHTML("middle" as InsertPosition, "x"),
+  ).toThrow();
   const detached = document.createElement("div");
   detached.innerHTML = "<li>one<li>two";
   expect(detached.children.length).toBe(2);

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
-import { preferredLocale } from "#intl";
+import { defaultLocale } from "#intl";
 import { intlSource } from "#vite-intl";
 
 const MISSING = [
@@ -90,12 +90,12 @@ function deficientOf<T extends object>(
   );
 }
 
-it("matches the preferred languages against the bundled locales", () => {
-  expect(preferredLocale(["tr-TR"], ["tr", "en"])).toBe("tr-TR");
-  expect(preferredLocale(["fr-FR", "en-GB"], ["tr", "en"])).toBe("en-GB");
-  expect(preferredLocale(["de-DE"], ["tr", "en"])).toBe("en");
-  expect(preferredLocale(["zh-Hant-TW"], ["zh-Hant", "en"])).toBe("zh-Hant-TW");
-  expect(preferredLocale([], ["tr"])).toBe("tr");
+it("takes navigator.language as the default locale when a bundled locale covers it", () => {
+  expect(defaultLocale("tr-TR", ["tr", "en"])).toBe("tr-TR");
+  expect(defaultLocale("en-GB", ["tr", "en"])).toBe("en-GB");
+  expect(defaultLocale("fr-FR", ["tr", "en"])).toBe("en-US");
+  expect(defaultLocale("zh-Hant-TW", ["zh-Hant", "en"])).toBe("zh-Hant-TW");
+  expect(defaultLocale(undefined, ["tr", "en"])).toBe("en-US");
 });
 
 it("installs the missing Intl APIs lazily, with the app's locale data", async () => {
@@ -125,6 +125,10 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
     dateStyle: "long",
     timeZone: "UTC",
   }).format(DATE);
+  const expectedDefault = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(DATE);
   const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const NativeLocale = Intl.Locale;
   const hostDefault = Symbol.for("@formatjs/intlHostDefaultLocale");
@@ -137,7 +141,7 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
         configurable: true,
       });
     Object.defineProperty(globalThis, "navigator", {
-      value: { languages: ["fr-FR", "tr-TR"] },
+      value: { language: "fr-FR", languages: ["fr-FR", "tr-TR"] },
       configurable: true,
     });
     await import(pathToFileURL(file).href);
@@ -163,13 +167,13 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
     expect(sample()).toEqual(expected);
     expect(Intl.Locale).toBe(NativeLocale);
     expect(Intl.ListFormat).not.toBe(stubs.get("ListFormat"));
-    expect(new Intl.PluralRules().resolvedOptions().locale).toBe("tr-TR");
+    expect(new Intl.PluralRules().resolvedOptions().locale).toBe("en-US");
     expect(
       new Intl.DateTimeFormat(undefined, {
         dateStyle: "long",
         timeZone: "UTC",
       }).format(DATE),
-    ).toBe(expectedDate);
+    ).toBe(expectedDefault);
   } finally {
     Reflect.deleteProperty(Intl, hostDefault);
     if (navigator == null) Reflect.deleteProperty(globalThis, "navigator");

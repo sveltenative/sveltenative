@@ -1,3 +1,4 @@
+pub mod compositor;
 pub mod easing;
 pub mod rpc;
 pub mod timing;
@@ -8,7 +9,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use crate::motion::{self, Keyframes};
 use crate::style::{self, ComputedStyle, Display};
-use crate::timeline::{self, Edge, Source};
+use crate::timeline::{self, Edge, Progress, Source};
 use crate::tree::NodeId;
 use crate::values::Units;
 use easing::Easing;
@@ -69,7 +70,36 @@ pub struct Scroll {
     pub source: Source,
     pub start: Edge,
     pub end: Edge,
-    pub time: Option<f64>,
+    pub progress: Option<Progress>,
+    pub specified: Option<(Timing, bool)>,
+}
+
+pub fn progress_timing(specified: &Timing, is_auto: bool) -> Timing {
+    if is_auto {
+        let iterations = if specified.iterations.is_finite() && specified.iterations > 0.0 {
+            specified.iterations
+        } else {
+            1.0
+        };
+        return Timing {
+            delay: 0.0,
+            end_delay: 0.0,
+            duration: 100.0 / iterations,
+            ..specified.clone()
+        };
+    }
+    let total = specified.delay + specified.duration * specified.iterations + specified.end_delay;
+    let scale = if total.is_finite() && total > 0.0 {
+        100.0 / total
+    } else {
+        0.0
+    };
+    Timing {
+        delay: specified.delay * scale,
+        end_delay: specified.end_delay * scale,
+        duration: specified.duration * scale,
+        ..specified.clone()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +134,7 @@ pub struct Animation {
     pub scroll: Option<Scroll>,
     tracks: Vec<Track>,
     resolved: bool,
+    revision: u32,
     pub start_time: Option<f64>,
     pub hold_time: Option<f64>,
     pub rate: f64,
@@ -306,6 +337,7 @@ impl Animation {
             scroll: None,
             tracks: Vec::new(),
             resolved: false,
+            revision: 0,
             start_time: None,
             hold_time: None,
             rate: 1.0,
@@ -328,15 +360,17 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        self.hold_time.or_else(|| self.unheld_time(now))
+    }
+
+    fn unheld_time(&self, now: f64) -> Option<f64> {
         if let Some(scroll) = &self.scroll {
-            return self.hold_time.or_else(|| {
-                self.start_time
-                    .and(scroll.time)
-                    .map(|time| if self.rate < 0.0 { 100.0 - time } else { time })
-            });
+            return self
+                .start_time
+                .and(scroll.progress.map(Progress::local))
+                .map(|time| if self.rate < 0.0 { 100.0 - time } else { time });
         }
-        self.hold_time
-            .or_else(|| self.start_time.map(|start| (now - start) * self.rate))
+        self.start_time.map(|start| (now - start) * self.rate)
     }
 
     pub fn end(&self) -> f64 {
@@ -389,6 +423,7 @@ impl Animation {
         registry: &HashMap<String, String>,
     ) {
         self.resolved = true;
+        self.revision = self.revision.wrapping_add(1);
         if let Some(transition) = self.transition() {
             self.tracks = vec![Track {
                 name: transition.property.clone(),
@@ -693,7 +728,7 @@ impl Engine {
         let unconstrained = if did_seek {
             a.current_time(now)
         } else {
-            a.start_time.map(|start| (now - start) * a.rate)
+            a.unheld_time(now)
         };
         if let (Some(time), Some(_)) = (unconstrained, a.start_time)
             && a.pending == Pending::None
@@ -977,7 +1012,17 @@ impl Engine {
         if matches!(a.kind, Kind::Css { .. }) {
             a.overridden = true;
         }
-        a.timing = timing;
+        a.timing = match a
+            .scroll
+            .as_mut()
+            .and_then(|scroll| scroll.specified.as_mut())
+        {
+            Some((specified, is_auto)) => {
+                *specified = timing;
+                progress_timing(specified, *is_auto)
+            }
+            None => timing,
+        };
         self.update_finished(i, false);
     }
 
@@ -1050,8 +1095,8 @@ impl Engine {
         base: &Base,
         parent: &ComputedStyle,
         transitions: bool,
+        now: f64,
     ) {
-        let now = self.time();
         for i in self.order_for(id, transitions) {
             if !self.animations[i].resolved {
                 self.animations[i].resolve(&base.style, parent, &base.units, &self.registry);
@@ -1125,7 +1170,8 @@ impl Engine {
                             range: None,
                             offset: None,
                         }),
-                    time: None,
+                    progress: None,
+                    specified: None,
                 });
             let timing = if scroll.is_some() {
                 let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
@@ -1379,6 +1425,7 @@ impl Engine {
             self.bases.remove(&id);
             return base;
         }
+        let now = self.time();
         let before = previous
             .filter(|style| style.display != Display::None)
             .cloned();
@@ -1397,10 +1444,10 @@ impl Engine {
             units,
         };
         let mut after = stored.style.clone();
-        self.apply(id, &mut after, &stored, parent, false);
+        self.apply(id, &mut after, &stored, parent, false, now);
         self.update_transitions(id, before.as_ref(), &after, parent_hidden);
         let mut out = after;
-        self.apply(id, &mut out, &stored, parent, true);
+        self.apply(id, &mut out, &stored, parent, true, now);
         if parent_hidden || out.display == Display::None {
             let doomed: Vec<usize> = self
                 .animations
@@ -1415,7 +1462,7 @@ impl Engine {
                     self.animations.remove(i);
                 }
                 out = stored.style.clone();
-                self.apply(id, &mut out, &stored, parent, false);
+                self.apply(id, &mut out, &stored, parent, false, now);
             }
         }
         if self.animates_custom(id) {
@@ -1427,9 +1474,13 @@ impl Engine {
                 .collect();
             if !overrides.is_empty() {
                 out = recompute(&overrides);
-                self.apply(id, &mut out, &stored, parent, false);
-                self.apply(id, &mut out, &stored, parent, true);
+                self.apply(id, &mut out, &stored, parent, false, now);
+                self.apply(id, &mut out, &stored, parent, true, now);
             }
+        }
+        let stacks = self.stacks(id, now);
+        if out.paint.animated != stacks {
+            std::rc::Rc::make_mut(&mut out.paint).animated = stacks;
         }
         if self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.insert(id, stored);
@@ -1460,16 +1511,38 @@ impl Engine {
             .collect()
     }
 
-    pub fn set_scroll_time(&mut self, i: usize, time: Option<f64>) -> bool {
+    pub fn set_scroll_time(&mut self, i: usize, progress: Option<Progress>) -> bool {
         let Some(scroll) = self.animations[i].scroll.as_mut() else {
             return false;
         };
-        if scroll.time == time {
+        if scroll.progress == progress {
             return false;
         }
-        scroll.time = time;
+        scroll.progress = progress;
         self.touch(i);
         true
+    }
+
+    pub fn attach_timeline(
+        &mut self,
+        i: usize,
+        source: Source,
+        start: Edge,
+        end: Edge,
+        specified: Timing,
+        is_auto: bool,
+    ) {
+        let a = &mut self.animations[i];
+        a.timing = progress_timing(&specified, is_auto);
+        a.scroll = Some(Scroll {
+            source,
+            start,
+            end,
+            progress: None,
+            specified: Some((specified, is_auto)),
+        });
+        self.touch(i);
+        self.update_finished(i, false);
     }
 
     pub fn register(&mut self, registered: &HashMap<String, crate::css::Registration>) {
@@ -1496,14 +1569,32 @@ impl Engine {
         if self.animates_custom(id) {
             return None;
         }
+        let now = self.time();
         let base = self.bases.get(&id)?.clone();
         let mut out = base.style.clone();
-        self.apply(id, &mut out, &base, parent, false);
-        self.apply(id, &mut out, &base, parent, true);
+        self.apply(id, &mut out, &base, parent, false, now);
+        self.apply(id, &mut out, &base, parent, true, now);
+        let stacks = self.stacks(id, now);
+        if out.paint.animated != stacks {
+            std::rc::Rc::make_mut(&mut out.paint).animated = stacks;
+        }
         if !self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.remove(&id);
         }
         Some(out)
+    }
+
+    fn stacks(&self, id: NodeId, now: f64) -> bool {
+        self.animations
+            .iter()
+            .filter(|a| a.target == Some(id) && !a.removed)
+            .filter(|a| {
+                a.sample(now).is_some_and(|sample| {
+                    sample.transformed.is_some()
+                        || matches!(sample.phase, Phase::Before | Phase::Active)
+                })
+            })
+            .any(|a| a.properties().any(crate::stack::creates_stacking))
     }
 
     pub fn inherits(&self, id: NodeId) -> bool {

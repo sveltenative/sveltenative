@@ -12,7 +12,7 @@ private let measure: SnMeasure = { context, text, font in
 }
 
 @MainActor
-public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
+@_spi(Dev) public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
@@ -58,6 +58,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
+  private var wanted: Array<WebFace> = []
 
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
@@ -70,7 +71,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
-    textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    textEngine.want = { [weak self] face in self?.want(face) }
+    CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url in self?.bundled(url) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
@@ -181,7 +183,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     pendingFocus = nil
     script = nil
     isEvaluated = false
-    root.contentOffset = .zero
+    root.contentOffset = root.offset(for: .zero)
     syncEnv()
   }
 
@@ -292,12 +294,28 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sn_core_invalidate_fonts(core)
   }
 
+  private func want(_ face: WebFace) {
+    if wanted.isEmpty { scheduleRender() }
+    wanted.append(face)
+  }
+
+  private func loadWanted() -> Bool {
+    guard !wanted.isEmpty else { return false }
+    let faces = wanted
+    wanted = []
+    for face in faces { fonts.load(face) }
+    return true
+  }
+
   private func render() {
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
     let applied = CACurrentMediaTime()
+    CATransaction.begin()
     let canvas = renderer.apply(changes)
+    renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
+    CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
       let body = renderer.node(1)
@@ -309,7 +327,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       pendingFocus = nil
       programmatic { _ = control.becomeFirstResponder() }
     }
-    if overlays.didRender() { render() }
+    if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
   }
 
@@ -379,6 +397,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     surface == noNode
       ? sn_core_hit_test(core, Float(point.x), Float(point.y))
       : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
+  }
+
+  func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
+    let id = hit(at: point, surface: noNode)
+    guard id != noNode else { return true }
+    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
@@ -546,7 +570,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
-    let offset = scroller.contentOffset
+    let offset = scroller.position
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
     accessibility.scrolled()
@@ -562,7 +586,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let limit = CGPoint(
       x: max(0, scroller.contentSize.width - scroller.bounds.width),
       y: max(0, scroller.contentSize.height - scroller.bounds.height))
-    return CGPoint(x: min(max(0, offset.x), limit.x), y: min(max(0, offset.y), limit.y))
+    return CGPoint(
+      x: min(max(0, offset.x), limit.x) - scroller.origin.x, y: min(max(0, offset.y), limit.y) - scroller.origin.y)
   }
 
   public func engineDidApply() {
@@ -824,7 +849,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else { return }
-    let next = scroller.clamp(CGPoint(x: x, y: y))
+    let next = scroller.offset(for: CGPoint(x: x, y: y))
     if next != scroller.contentOffset { scroller.setContentOffset(next, animated: false) }
   }
 
@@ -835,7 +860,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     if next != current { scroller.setContentOffset(next, animated: false) }
     let position = reportable(scroller)
     reported[target] = position
-    engine?.setScroll(target, x: next.x, y: next.y)
+    engine?.setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
     engine?.scrolledNow(target, x: position.x, y: position.y)
   }
 
@@ -952,7 +977,8 @@ private final class Drag {
     self.steps = steps
     self.surface = surface
     window = SNTouches.isAvailable && surface == noNode ? view.window : nil
-    scroller = view.scroller(at: from, along: CGPoint(x: to.x - from.x, y: to.y - from.y))
+    let delta = CGPoint(x: to.x - from.x, y: to.y - from.y)
+    scroller = view.allowsPan(at: from, along: delta) ? view.scroller(at: from, along: delta) : nil
     offset = scroller?.contentOffset ?? .zero
   }
 

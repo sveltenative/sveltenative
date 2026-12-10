@@ -65,7 +65,8 @@ internal class WebBridge(
       "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
       "session.set" -> storeSession(detail)
       "session.clear" -> sessions.remove(detail.optString("origin"))
-      "store.read" -> readStore(id, data ?: ByteArray(0))
+      "store.read" ->
+        readStore(id, data ?: ByteArray(0), if (detail.has("limit")) detail.getInt("limit") else null, detail.optBoolean("reverse"))
       "store.write" -> writeStore(id, data ?: ByteArray(0))
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
@@ -90,8 +91,8 @@ internal class WebBridge(
     if (isKnown) emit("scale", 0.0, JSONObject().put("scale", next.toDouble()))
   }
 
-  fun selectionChanged(id: Int, start: Int, end: Int) =
-    emit("selection", id.toDouble(), JSONObject().put("start", start).put("end", end).put("direction", "none"))
+  fun selectionChanged(id: Int, anchor: Int, focus: Int) =
+    emit("selection", id.toDouble(), JSONObject().put("anchor", anchor).put("focus", focus))
 
   fun reset() {
     generation++
@@ -103,9 +104,9 @@ internal class WebBridge(
     hideBubble()
   }
 
-  private fun readStore(id: Double, range: ByteArray) {
+  private fun readStore(id: Double, range: ByteArray, limit: Int?, isReverse: Boolean) {
     val current = generation
-    view.data.read(range) { bytes, failure ->
+    view.data.read(range, limit, isReverse) { bytes, failure ->
       main.post { if (current == generation) storeDone(id, failure, bytes) }
     }
   }
@@ -133,7 +134,8 @@ internal class WebBridge(
 
   private fun select(id: Int, detail: JSONObject) {
     val start = detail.optInt("start")
-    view.field(id)?.select(start, detail.optInt("end", start))
+    val end = detail.optInt("end", start)
+    if (detail.optString("direction") == "backward") view.field(id)?.select(end, start) else view.field(id)?.select(start, end)
   }
 
   private fun showBubble(detail: JSONObject) {
@@ -312,8 +314,16 @@ internal class WebBridge(
 
         override fun contentLength(): Long = -1
 
+        override fun isOneShot(): Boolean = true
+
         override fun writeTo(sink: BufferedSink) {
-          pipe.fold(sink)
+          val chunk = Buffer()
+          pipe.source.use { source ->
+            while (source.read(chunk, PIPE_BYTES) != -1L) {
+              sink.write(chunk, chunk.size)
+              sink.flush()
+            }
+          }
         }
       }
     }
