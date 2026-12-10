@@ -2443,6 +2443,85 @@ impl Core {
         self.drawings.get(&id).map_or(0, |drawing| drawing.key)
     }
 
+    pub fn svg_chars(&mut self, id: NodeId) -> Vec<Option<[f32; 11]>> {
+        self.update();
+        let mut root = id;
+        while let Some(element) = self.tree.element(root).filter(|element| element.svg) {
+            match element.tag.as_str() {
+                "text" => break,
+                "tspan" | "textPath" | "a" => {}
+                _ => return Vec::new(),
+            }
+            let Some(parent) = self.tree.node(root).parent else {
+                return Vec::new();
+            };
+            root = parent;
+        }
+        let (chars, ranges) = svg_text::addressable(&self.tree, &self.styles, root);
+        let Some(&(_, start, end)) = ranges.iter().find(|(node, ..)| *node == id) else {
+            return Vec::new();
+        };
+        let mut slots: Vec<Option<[f32; 11]>> = vec![None; chars.len()];
+        let drawing = self
+            .tree
+            .svg_root(root)
+            .and_then(|svg| self.drawings.get(&svg));
+        let runs = drawing
+            .into_iter()
+            .flat_map(|drawing| drawing.markup.runs.values())
+            .filter(|run| ranges.iter().any(|(node, ..)| *node == run.owner));
+        for run in runs {
+            let frame = &run.frame;
+            let text: Vec<char> = run.text.chars().collect();
+            let mut offsets = vec![0.0; text.len() + 1];
+            offsets[text.len()] = frame.advance;
+            if let Some(style) = self.style(run.owner).filter(|_| text.len() > 1) {
+                let extra = run.letter_spacing - frame.letter_spacing;
+                let mut prefix = String::new();
+                for index in 1..text.len() {
+                    prefix.push(text[index - 1]);
+                    offsets[index] =
+                        self.measurer.measure(&prefix, style).width + extra * index as f32;
+                }
+            }
+            for (index, &ch) in text.iter().enumerate() {
+                let Some(slot) = slots.get_mut(frame.start + index) else {
+                    continue;
+                };
+                let [a, b, c, d, e, f] = frame.transform;
+                let turn = if svg_text::is_upright(ch) {
+                    0.0
+                } else {
+                    frame.sideways
+                };
+                *slot = Some([
+                    a,
+                    b,
+                    c,
+                    d,
+                    e,
+                    f,
+                    offsets[index],
+                    offsets[index + 1],
+                    frame.cell[0],
+                    frame.cell[1],
+                    frame.angle + turn,
+                ]);
+            }
+        }
+        let mut out = Vec::new();
+        for (ch, slot) in chars[start..end].iter().zip(&slots[start..end]) {
+            out.push(*slot);
+            if ch.len_utf16() > 1 {
+                out.push(slot.map(|mut slot| {
+                    slot[6] = slot[7];
+                    slot
+                }));
+            }
+        }
+        out
+    }
+
     pub fn svg_image(&mut self, id: NodeId, size: [f32; 2]) -> Option<vector::DisplayList> {
         self.update();
         self.tree
@@ -2784,6 +2863,10 @@ impl Core {
                 Some("stop" | "title" | "desc" | "metadata" | "style" | "script")
             )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
+            && std::iter::successors(Some(id), |&node| self.tree.node(node).parent).all(|node| {
+                self.style(node)
+                    .is_none_or(|style| style.display != Display::None)
+            })
         {
             let size = self.svg_layout_size(id).unwrap_or_default();
             return Some(paint::perspective_origin_css(&style.paint, size));
@@ -4390,7 +4473,7 @@ impl Core {
                     node,
                     run,
                     transform,
-                } => (node, Some(list.runs[*run].bounds()), transform),
+                } => (node, Some(list.runs[*run].cells()), transform),
                 _ => continue,
             };
             let mut current = Some(*node);

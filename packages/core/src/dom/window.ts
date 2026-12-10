@@ -83,6 +83,7 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { installSvgText } from "./svg-text.ts";
 import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -692,6 +693,7 @@ export function installWindow(): void {
   history.load(initialURL());
   installFrames();
   installCanvas();
+  installSvgText();
   installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {

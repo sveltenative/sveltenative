@@ -349,6 +349,7 @@ export const PAINT_FIXTURES = [
   "IntersectingPlanes",
   "SvgForeignOrder",
   "SvgPointerEvents",
+  "SvgTextHits",
   "SvgForeignClip",
   "SvgForeignMask",
 ];

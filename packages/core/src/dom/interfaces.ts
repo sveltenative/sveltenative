@@ -162,6 +162,8 @@ const MEMBERS: Record<string, string> = {
   SVGScriptElement: "href type",
   SVGStyleElement: "disabled media sheet title type",
   SVGSVGElement: "getElementById",
+  SVGTextContentElement:
+    "getCharNumAtPosition getComputedTextLength getEndPositionOfChar getExtentOfChar getNumberOfChars getRotationOfChar getStartPositionOfChar getSubStringLength",
   SVGTextPathElement: "href",
   SVGUseElement: "href",
 };
