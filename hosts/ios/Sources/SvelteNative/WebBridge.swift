@@ -82,6 +82,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private static var sessions: Dictionary<String, Dictionary<String, String>> = [:]
   private unowned let host: UIView
   private let transport: Transport
+  private let store: DataStore
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
   private var uploads: Dictionary<UInt32, Upload> = [:]
@@ -93,13 +94,15 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private var picking: Double?
   private var scale: Float = 0
   private var isSelecting = false
+  private var generation = 0
 
   init(
-    host: UIView, transport: Transport, engine: @escaping () -> SNEngine?,
+    host: UIView, transport: Transport, store: DataStore, engine: @escaping () -> SNEngine?,
     control: @escaping (UInt32) -> (any TextControl)?
   ) {
     self.host = host
     self.transport = transport
+    self.store = store
     self.engine = engine
     self.control = control
   }
@@ -111,6 +114,9 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
     case "session.set": storeSession(detail)
     case "session.clear": Self.sessions[origin(detail)] = nil
+    case "store.read": readStore(id, data ?? Data())
+    case "store.write": writeStore(id, data ?? Data())
+    case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
@@ -141,6 +147,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   }
 
   func reset() {
+    generation += 1
     for task in sockets.values { task.cancel(with: .goingAway, reason: nil) }
     sockets.removeAll()
     socketIDs.removeAll()
@@ -152,6 +159,33 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
 
   private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {
     _ = engine()?.webEvent(op, id: id, json: encode(detail), data: data)
+  }
+
+  private func readStore(_ id: Double, _ range: Data) {
+    let generation = generation
+    store.read(range) { [weak self] result in
+      Task { @MainActor [weak self] in
+        guard let self, self.generation == generation else { return }
+        switch result {
+        case .success(let data): emit("store.done", id, data: data)
+        case .failure(let failure): emit("store.done", id, ["error": failure.message, "quota": failure.isQuota])
+        }
+      }
+    }
+  }
+
+  private func writeStore(_ id: Double, _ ops: Data) {
+    let generation = generation
+    store.write(ops) { [weak self] failure in
+      Task { @MainActor [weak self] in
+        guard let self, self.generation == generation else { return }
+        if let failure {
+          emit("store.done", id, ["error": failure.message, "quota": failure.isQuota])
+        } else {
+          emit("store.done", id)
+        }
+      }
+    }
   }
 
   private func encode(_ value: Any) -> String {
