@@ -23,7 +23,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Inline SVG
 
-- masks, filters, patterns, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
+- `<text>` and `<foreignObject>` inside an `<svg>` are ignored
 
 ## Text and fonts
 

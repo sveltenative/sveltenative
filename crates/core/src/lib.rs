@@ -282,6 +282,9 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
+        if old.scale != env.scale {
+            self.drawings.clear();
+        }
         let resized = Env {
             width: old.width,
             height: old.height,
@@ -1200,6 +1203,7 @@ impl Core {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&markup.text, &mut hasher);
             std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
+            std::hash::Hash::hash(&self.env.scale.to_bits(), &mut hasher);
             let key = std::hash::Hasher::finish(&hasher).max(1);
             self.drawings.insert(
                 id,
@@ -1227,6 +1231,7 @@ impl Core {
         Some(vector::build(
             &vector::markup(&self.tree, &self.styles, id, size),
             [0.0, 0.0],
+            self.env.scale,
         ))
     }
 
@@ -1234,7 +1239,11 @@ impl Core {
         self.update();
         let drawing = self.drawings.get_mut(&id)?;
         if drawing.list.is_none() {
-            drawing.list = Some(vector::build(&drawing.markup, drawing.offset));
+            drawing.list = Some(vector::build(
+                &drawing.markup,
+                drawing.offset,
+                self.env.scale,
+            ));
         }
         drawing.list.as_ref()
     }
@@ -2142,16 +2151,25 @@ impl Core {
         let list = match &drawing.list {
             Some(list) => list,
             None => {
-                built = vector::build(&drawing.markup, drawing.offset);
+                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
                 &built
             }
         };
         let mut found: Option<Frame> = None;
         for command in &list.commands {
-            let (vector::Command::Fill { node, shape, .. }
-            | vector::Command::Stroke { node, shape, .. }) = command
-            else {
-                continue;
+            let (node, bounds, transform) = match command {
+                vector::Command::Fill { node, shape, .. }
+                | vector::Command::Stroke { node, shape, .. }
+                | vector::Command::Shape { node, shape } => {
+                    (node, list.bounds(shape), &shape.transform)
+                }
+                vector::Command::Picture {
+                    node,
+                    rect,
+                    transform,
+                    ..
+                } => (node, Some(*rect), transform),
+                _ => continue,
             };
             let mut current = Some(*node);
             while let Some(ancestor) =
@@ -2162,7 +2180,7 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let Some([x, y, width, height]) = list.bounds(shape) else {
+            let Some([x, y, width, height]) = bounds else {
                 continue;
             };
             let corners = [
@@ -2171,7 +2189,7 @@ impl Core {
                 (x, y + height),
                 (x + width, y + height),
             ]
-            .map(|(x, y)| paint::apply(&shape.transform, x, y));
+            .map(|(x, y)| paint::apply(transform, x, y));
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for (x, y) in corners {
                 x0 = x0.min(x);

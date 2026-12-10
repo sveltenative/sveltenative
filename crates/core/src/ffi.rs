@@ -457,6 +457,8 @@ pub const SN_SVG_FILL: u8 = 0;
 pub const SN_SVG_STROKE: u8 = 1;
 pub const SN_SVG_PUSH: u8 = 2;
 pub const SN_SVG_POP: u8 = 3;
+pub const SN_SVG_IMAGE: u8 = 4;
+pub const SN_SVG_PICTURE: u8 = 5;
 
 pub const SN_SVG_PAINT_NONE: u8 = 0;
 pub const SN_SVG_PAINT_COLOR: u8 = 1;
@@ -506,6 +508,14 @@ pub struct SnSvgCommand {
     pub opacity: f32,
     pub clips: *const SnSvgPath,
     pub clip_count: usize,
+    pub rect: [f32; 4],
+    pub pixels: *const u8,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub text: *const u8,
+    pub text_len: usize,
+    pub align: u8,
+    pub slice: bool,
 }
 
 #[repr(C)]
@@ -1865,7 +1875,11 @@ pub unsafe extern "C" fn sn_border_dash(
 
 /// # Safety
 /// `core` must be live. The result stays valid until the next call on `core`. Commands are in
-/// paint order; every path transform maps path coordinates into the node's border box. `key`
+/// paint order; every path transform maps path coordinates into the node's border box. An image
+/// command draws `pixels`, premultiplied RGBA rows of `pixel_width` by `pixel_height`, into `rect`
+/// (x, y, width, height in the border box). A picture command draws the image at the URL in `text`
+/// into `rect` through `path.transform`, fitted by `align` (0 for `none`, then `xMinYMin` through
+/// `xMaxYMax` row by row) and `slice`. `key`
 /// matches the node's `svg` field, and is 0 when the node draws no SVG.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
@@ -1953,6 +1967,14 @@ fn export_svg(
             opacity: 1.0,
             clips: svg_clips.as_ptr(),
             clip_count: 0,
+            rect: [0.0; 4],
+            pixels: std::ptr::null(),
+            pixel_width: 0,
+            pixel_height: 0,
+            text: std::ptr::null(),
+            text_len: 0,
+            align: 0,
+            slice: false,
         };
         match command {
             Command::Fill { node, shape, paint } => {
@@ -1987,6 +2009,32 @@ fn export_svg(
                 out.clip_count = clips.1;
             }
             Command::Pop => {}
+            Command::Image { node, rect, bitmap } => {
+                let bitmap = &list.bitmaps[*bitmap];
+                out.kind = SN_SVG_IMAGE;
+                out.node = *node;
+                out.rect = *rect;
+                out.pixels = bitmap.pixels.as_ptr();
+                out.pixel_width = bitmap.width;
+                out.pixel_height = bitmap.height;
+            }
+            Command::Shape { .. } => continue,
+            Command::Picture {
+                node,
+                rect,
+                transform,
+                picture,
+            } => {
+                let picture = &list.pictures[*picture];
+                out.kind = SN_SVG_PICTURE;
+                out.node = *node;
+                out.rect = *rect;
+                out.path.transform = *transform;
+                out.text = picture.href.as_ptr();
+                out.text_len = picture.href.len();
+                out.align = picture.align;
+                out.slice = picture.slice;
+            }
         }
         svg_commands.push(out);
     }

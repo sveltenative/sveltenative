@@ -254,6 +254,14 @@ typedef struct {
   float opacity;
   const SnSvgPath *clips;
   size_t clip_count;
+  float rect[4];
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+  const uint8_t *text;
+  size_t text_len;
+  uint8_t align;
+  bool slice;
 } SnSvgCommand;
 
 typedef struct {

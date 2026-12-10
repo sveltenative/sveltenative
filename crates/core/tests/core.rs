@@ -844,3 +844,54 @@ fn svg_clip_paths_and_geometry_apply_from_css() {
     assert_eq!(bounds, Some([5.0, 5.0, 10.0, 10.0]));
     assert_eq!(core.css_value(dot, "clip-rule").as_deref(), Some("evenodd"));
 }
+
+#[test]
+fn svg_filters_from_attributes_and_css_draw_as_bitmaps() {
+    let mut b = Builder::new();
+    b.sheet(".soft { filter: blur(2px); }");
+    let svg = b.element(BODY, "svg", &[("width", "60"), ("height", "20")]);
+    let defs = b.element(svg, "defs", &[]);
+    let filter = b.element(defs, "filter", &[("id", "shadow")]);
+    b.element(
+        filter,
+        "feDropShadow",
+        &[
+            ("dx", "2"),
+            ("dy", "2"),
+            ("stdDeviation", "1"),
+            ("flood-color", "blue"),
+        ],
+    );
+    b.element(
+        svg,
+        "rect",
+        &[
+            ("width", "10"),
+            ("height", "10"),
+            ("filter", "url(#shadow)"),
+        ],
+    );
+    b.element(
+        svg,
+        "rect",
+        &[
+            ("x", "30"),
+            ("width", "10"),
+            ("height", "10"),
+            ("class", "soft"),
+        ],
+    );
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let rects: Vec<[f32; 4]> = list
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            sveltenative_core::vector::Command::Image { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects.len(), 2);
+    assert!(rects[0][2] > 10.0 && rects[1][2] > 10.0, "{rects:?}");
+}

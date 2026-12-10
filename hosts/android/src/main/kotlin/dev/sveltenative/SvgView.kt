@@ -10,15 +10,17 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-internal class SvgDrawing(values: FloatArray) {
+internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   private sealed interface Command
 
   private class Draw(val path: Path, val transform: Matrix, val paint: Paint) : Command
@@ -27,12 +29,24 @@ internal class SvgDrawing(values: FloatArray) {
 
   private data object Pop : Command
 
+  private class Picture(val bitmap: Bitmap, val rect: RectF) : Command
+
+  private class Href(val href: String, val rect: RectF, val transform: Matrix, val align: Int, val slice: Boolean) :
+    Command
+
+  val pictures = HashMap<String, Bitmap>()
+
+  val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
+
+  private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
   private val commands = ArrayList<Command>()
 
   val isEmpty get() = commands.isEmpty()
 
   init {
     val reader = Reader(values)
+    var offset = 0
     repeat(reader.int()) {
       when (val kind = reader.int()) {
         FILL, STROKE -> {
@@ -61,6 +75,30 @@ internal class SvgDrawing(values: FloatArray) {
           }
           commands.add(Push(opacity, clip))
         }
+        IMAGE -> {
+          val x = reader.float()
+          val y = reader.float()
+          val rect = RectF(x, y, x + reader.float(), y + reader.float())
+          val width = reader.int()
+          val height = reader.int()
+          val size = width * height * 4
+          if (pixels != null && width > 0 && height > 0 && offset + size <= pixels.size) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels, offset, size))
+            commands.add(Picture(bitmap, rect))
+          }
+          offset += size
+        }
+        PICTURE -> {
+          val x = reader.float()
+          val y = reader.float()
+          val rect = RectF(x, y, x + reader.float(), y + reader.float())
+          val transform = reader.matrix()
+          val align = reader.int()
+          val slice = reader.int() == 1
+          val href = String(CharArray(reader.int()) { reader.int().toChar() })
+          commands.add(Href(href, rect, transform, align, slice))
+        }
         else -> commands.add(Pop)
       }
     }
@@ -83,8 +121,32 @@ internal class SvgDrawing(values: FloatArray) {
           stack.add(count)
         }
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
+        is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
+        is Href -> pictures[command.href]?.let { drawHref(canvas, command, it) }
       }
     }
+  }
+
+  private fun drawHref(canvas: Canvas, command: Href, bitmap: Bitmap) {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return
+    val count = canvas.save()
+    canvas.concat(command.transform)
+    val rect = command.rect
+    var target = rect
+    if (command.align != 0) {
+      val width = bitmap.width.toFloat()
+      val height = bitmap.height.toFloat()
+      val scale =
+        if (command.slice) max(rect.width() / width, rect.height() / height) else min(rect.width() / width, rect.height() / height)
+      val column = (command.align - 1) % 3
+      val row = (command.align - 1) / 3
+      val left = rect.left + (rect.width() - width * scale) * column / 2f
+      val top = rect.top + (rect.height() - height * scale) * row / 2f
+      target = RectF(left, top, left + width * scale, top + height * scale)
+      if (command.slice) canvas.clipRect(rect)
+    }
+    canvas.drawBitmap(bitmap, null, target, bitmapPaint)
+    canvas.restoreToCount(count)
   }
 
   class Reader(private val values: FloatArray) {
@@ -170,6 +232,8 @@ internal class SvgDrawing(values: FloatArray) {
     const val FILL = 0
     const val STROKE = 1
     const val PUSH = 2
+    const val IMAGE = 4
+    const val PICTURE = 5
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3

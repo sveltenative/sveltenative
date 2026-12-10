@@ -65,11 +65,21 @@ enum SvgCommand {
   case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat)
   case push(opacity: CGFloat, clip: CGPath?)
   case pop
+  case image(CGImage?, CGRect)
+  case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool)
 }
 
 struct SvgDrawing {
   var key: UInt64
   var commands: Array<SvgCommand>
+
+  var hrefs: Set<String> {
+    var out: Set<String> = []
+    for command in commands {
+      if case .picture(let href, _, _, _, _) = command { out.insert(href) }
+    }
+    return out
+  }
 
   init(_ svg: SnSvg) {
     key = svg.key
@@ -144,12 +154,40 @@ struct SvgDrawing {
         width: CGFloat(command.width), cap: [.butt, .round, .square][Int(min(command.cap, 2))],
         join: [.miter, .round, .bevel][Int(min(command.join, 2))], miter: CGFloat(command.miter), dashes: dashes,
         phase: CGFloat(command.dash_offset))
+    case 5:
+      let rect = CGRect(
+        x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
+        height: CGFloat(command.rect.3))
+      let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
+      return .picture(
+        String(decoding: bytes, as: UTF8.self), rect, affine(command.path.transform), align: command.align,
+        slice: command.slice)
+    case 4:
+      let rect = CGRect(
+        x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
+        height: CGFloat(command.rect.3))
+      return .image(bitmap(command), rect)
     case 2:
       let shapes = UnsafeBufferPointer(start: command.clips, count: command.clip_count)
       let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
       return .push(opacity: CGFloat(command.opacity), clip: clip)
     default: return .pop
     }
+  }
+}
+
+extension SvgDrawing {
+  fileprivate static func bitmap(_ command: SnSvgCommand) -> CGImage? {
+    let width = Int(command.pixel_width)
+    let height = Int(command.pixel_height)
+    guard width > 0, height > 0, let pixels = command.pixels,
+      let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let provider = CGDataProvider(data: Data(bytes: pixels, count: width * height * 4) as CFData)
+    else { return nil }
+    return CGImage(
+      width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+      decode: nil, shouldInterpolate: true, intent: .defaultIntent)
   }
 }
 
@@ -166,6 +204,9 @@ extension UnsafeBufferPointer<SnSvgPath> {
 
 final class SvgLayer: CALayer {
   var drawing: SvgDrawing? {
+    didSet { setNeedsDisplay() }
+  }
+  var pictures: Dictionary<String, CGImage> = [:] {
     didSet { setNeedsDisplay() }
   }
   var origin = CGPoint.zero
@@ -187,12 +228,12 @@ final class SvgLayer: CALayer {
   override func draw(in context: CGContext) {
     guard let drawing else { return }
     context.translateBy(x: -origin.x, y: -origin.y)
-    drawing.draw(in: context)
+    drawing.draw(in: context, pictures: pictures)
   }
 }
 
 extension SvgDrawing {
-  func draw(in context: CGContext) {
+  func draw(in context: CGContext, pictures: Dictionary<String, CGImage> = [:]) {
     var layers: Array<Bool> = []
     for command in commands {
       switch command {
@@ -236,6 +277,31 @@ extension SvgDrawing {
       case .pop:
         if layers.popLast() == true { context.endTransparencyLayer() }
         context.restoreGState()
+      case .image(let image, let rect):
+        guard let image else { continue }
+        context.saveGState()
+        Self.drawImage(image, in: rect, context)
+        context.restoreGState()
+      case .picture(let href, let rect, let transform, let align, let slice):
+        guard let image = pictures[href], image.width > 0, image.height > 0 else { continue }
+        context.saveGState()
+        context.concatenate(transform)
+        var target = rect
+        if align != 0 {
+          let width = CGFloat(image.width)
+          let height = CGFloat(image.height)
+          let scale =
+            slice ? max(rect.width / width, rect.height / height) : min(rect.width / width, rect.height / height)
+          let size = CGSize(width: width * scale, height: height * scale)
+          let column = CGFloat((Int(align) - 1) % 3)
+          let row = CGFloat((Int(align) - 1) / 3)
+          target = CGRect(
+            x: rect.minX + (rect.width - size.width) * column / 2,
+            y: rect.minY + (rect.height - size.height) * row / 2, width: size.width, height: size.height)
+          if slice { context.clip(to: rect) }
+        }
+        Self.drawImage(image, in: target, context)
+        context.restoreGState()
       }
     }
   }
@@ -244,6 +310,13 @@ extension SvgDrawing {
     guard !commands.isEmpty, size.width > 0, size.height > 0 else { return nil }
     let image = UIGraphicsImageRenderer(size: size).image { draw(in: $0.cgContext) }
     return image.withRenderingMode(.alwaysTemplate)
+  }
+
+  private static func drawImage(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
+    context.translateBy(x: rect.minX, y: rect.maxY)
+    context.scaleBy(x: 1, y: -1)
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(origin: .zero, size: rect.size))
   }
 
   private static func fill(_ context: CGContext, _ paint: SvgPaint, rule: CGPathFillRule) {
@@ -283,7 +356,7 @@ extension SvgDrawing {
 }
 
 extension NodeView {
-  func showSvg(_ node: Node, scale: CGFloat, load: () -> SvgDrawing) {
+  func showSvg(_ node: Node, scale: CGFloat, load: () -> SvgDrawing, picture: (String) -> CGImage?) {
     guard node.visible, node.svg != 0 else {
       vector?.removeFromSuperlayer()
       vector = nil
@@ -301,5 +374,10 @@ extension NodeView {
     Self.round(drawn, radii: node.clips ? contentRadii : [])
     drawn.origin = content.origin
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
+    var found: Dictionary<String, CGImage> = [:]
+    for href in drawn.drawing?.hrefs ?? [] {
+      if let image = picture(href) { found[href] = image }
+    }
+    if Set(found.keys) != Set(drawn.pictures.keys) { drawn.pictures = found }
   }
 }

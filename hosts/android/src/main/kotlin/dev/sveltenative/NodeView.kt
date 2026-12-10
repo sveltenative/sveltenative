@@ -165,7 +165,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     image = null
     bitmap = null
     svgKey = 0L
-    svg = null
+    showSvg(null)
     text = null
     absoluteX = Float.NaN
     absoluteY = Float.NaN
@@ -260,7 +260,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     groupAlpha = opacity * effects.opacity
     alpha = if (groupAlpha < 1f && overflow() > 0f) 1f else groupAlpha
     val key = (frame[at + 51].toLong() and 0xffffffffL) or (frame[at + 52].toLong() shl 32)
-    if (key != svgKey) svg = if (key == 0L) null else SvgDrawing(root.svg(nodeId))
+    if (key != svgKey) showSvg(if (key == 0L) null else SvgDrawing(root.svg(nodeId), root.svgPixels(nodeId)))
     svgKey = key
     this.text = text
     this.family = family ?: ""
@@ -281,6 +281,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     placed.preTranslate(-frameLeft.toFloat(), -frameTop.toFloat())
     placed.postTranslate(frameLeft.toFloat(), frameTop.toFloat())
     return placed
+  }
+
+  private var svgJobs: List<Disposable> = emptyList()
+
+  private fun showSvg(drawing: SvgDrawing?) {
+    for (job in svgJobs) job.dispose()
+    svg = drawing
+    svgJobs =
+      drawing?.hrefs?.map { href ->
+        root.images.background(href) { bitmap ->
+          drawing.pictures[href] = bitmap
+          invalidate()
+        }
+      } ?: emptyList()
   }
 
   private fun applyEffects(next: Effects) {
