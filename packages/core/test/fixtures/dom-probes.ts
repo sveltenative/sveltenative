@@ -1504,6 +1504,11 @@ export const probes: Record<string, () => unknown> = {
       [input.validity.valueMissing, input.validationMessage],
       entries,
       [input.selectionStart, input.type],
+      (() => {
+        input.accept = "image/*,.pdf";
+        input.multiple = true;
+        return [input.getAttribute("accept"), input.hasAttribute("multiple")];
+      })(),
     ];
     form.remove();
     return result;

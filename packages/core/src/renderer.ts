@@ -1706,6 +1706,8 @@ reflect(SNElement.prototype, {
   max: "string",
   step: "string",
   pattern: "string",
+  accept: "string",
+  capture: "string",
   hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",

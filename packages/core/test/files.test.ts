@@ -10,8 +10,7 @@ it("picks files through the native picker and submits them with the form", async
   const input = document.createElement("input");
   input.type = "file";
   input.setAttribute("name", "photos");
-  input.setAttribute("accept", "image/*");
-  input.toggleAttribute("multiple", true);
+  Object.assign(input, { accept: "image/*", multiple: true });
   form.append(input);
   document.body.append(form);
   const events: Array<string> = [];
