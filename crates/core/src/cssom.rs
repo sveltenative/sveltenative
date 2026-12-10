@@ -2880,6 +2880,137 @@ fn state(items: &[Item]) -> serde_json::Value {
     serde_json::json!({ "text": serialize(items), "items": items_json(items) })
 }
 
+fn unicode_range(part: &str) -> Option<String> {
+    let rest = part
+        .strip_prefix("U+")
+        .or_else(|| part.strip_prefix("u+"))?;
+    let hex = |text: &str| {
+        u32::from_str_radix(text, 16)
+            .ok()
+            .filter(|_| !text.is_empty() && text.len() <= 6)
+    };
+    let (low, high) = if let Some((low, high)) = rest.split_once('-') {
+        (hex(low)?, hex(high)?)
+    } else if rest.contains('?') {
+        let digits = rest.trim_end_matches('?');
+        if digits.contains('?') || rest.len() > 6 {
+            return None;
+        }
+        let pad = rest.len() - digits.len();
+        let base = if digits.is_empty() { 0 } else { hex(digits)? };
+        (base << (4 * pad), ((base + 1) << (4 * pad)) - 1)
+    } else {
+        let value = hex(rest)?;
+        (value, value)
+    };
+    if low > high || high > 0x10_ffff {
+        return None;
+    }
+    Some(if low == high {
+        format!("U+{low:X}")
+    } else {
+        format!("U+{low:X}-{high:X}")
+    })
+}
+
+fn family_name(nodes: &[Node]) -> Option<String> {
+    match strip(nodes).as_slice() {
+        [Node::Str(name)] => Some(quoted(name)),
+        words if !words.is_empty() => {
+            let mut parts = Vec::new();
+            for word in words {
+                let Node::Ident(name) = word else {
+                    return None;
+                };
+                parts.push(name.clone());
+            }
+            Some(if parts.len() == 1 {
+                identifier(&parts[0])
+            } else {
+                quoted(&parts.join(" "))
+            })
+        }
+        _ => None,
+    }
+}
+
+fn font_source(nodes: &[Node]) -> Option<String> {
+    let parts = strip(nodes);
+    let (first, rest) = parts.split_first()?;
+    let mut out = match first {
+        Node::Url(url) => format!("url({})", quoted(url)),
+        Node::Func(name, inner) if name == "url" => match strip(inner).as_slice() {
+            [Node::Str(url)] => format!("url({})", quoted(url)),
+            _ => return None,
+        },
+        Node::Func(name, inner) if name == "local" && rest.is_empty() => {
+            return Some(format!("local({})", family_name(inner)?));
+        }
+        _ => return None,
+    };
+    for node in rest {
+        let Node::Func(name, inner) = node else {
+            return None;
+        };
+        let args: Vec<String> = split(inner, &Node::Comma)
+            .iter()
+            .map(|arg| match strip(arg).as_slice() {
+                [Node::Str(text) | Node::Ident(text)] if name == "format" => {
+                    Some(quoted(&text.to_ascii_lowercase()))
+                }
+                [Node::Ident(text)] => Some(text.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        if name != "format" && name != "tech" {
+            return None;
+        }
+        out.push_str(&format!(" {name}({})", args.join(", ")));
+    }
+    Some(out)
+}
+
+fn descriptor(name: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    let nodes = parse(value);
+    if value.is_empty() || has_variable(&nodes) {
+        return None;
+    }
+    match name {
+        "src" => split(&nodes, &Node::Comma)
+            .iter()
+            .map(|part| font_source(part))
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join(", ")),
+        "font-family" => family_name(&nodes),
+        "unicode-range" => value
+            .split(',')
+            .map(|part| unicode_range(part.trim()))
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join(", ")),
+        "font-weight" => {
+            let words = strip(&nodes);
+            let valid = (1..=2).contains(&words.len())
+                && words.iter().all(|word| match word {
+                    Node::Number(weight) => (1.0..=1000.0).contains(weight),
+                    Node::Ident(keyword) => {
+                        words.len() == 1
+                            && matches!(keyword.to_ascii_lowercase().as_str(), "normal" | "bold")
+                    }
+                    _ => false,
+                });
+            valid.then(|| {
+                words
+                    .iter()
+                    .map(|word| item(word, Style { keep_case: false }))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        }
+        _ => Some(write(&nodes, Style { keep_case: false }).trim().to_owned()),
+    }
+}
+
 pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
     if op.get("op").and_then(serde_json::Value::as_str) != Some("cssom") {
         return None;
@@ -2909,6 +3040,7 @@ pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
         None => parse_block(text("text")),
     };
     Some(match text("action") {
+        "descriptor" => serde_json::json!({ "value": descriptor(text("name"), text("value")) }),
         "set" => {
             let important = op.get("important").and_then(serde_json::Value::as_bool) == Some(true);
             let verbatim = op.get("verbatim").and_then(serde_json::Value::as_bool) == Some(true);
@@ -3029,6 +3161,36 @@ mod tests {
             assert!(set(&mut items, name, value, false), "{name}: {value}");
             assert_eq!(value_of(&items, name), expected, "{name}: {value}");
         }
+    }
+
+    #[test]
+    fn font_face_descriptors_serialize_as_in_chromium() {
+        assert_eq!(
+            descriptor("src", "url(/a.woff2)").as_deref(),
+            Some("url(\"/a.woff2\")")
+        );
+        assert_eq!(
+            descriptor("src", "url(a.woff2) format('woff2'), local(Foo Bar)").as_deref(),
+            Some("url(\"a.woff2\") format(\"woff2\"), local(\"Foo Bar\")")
+        );
+        assert_eq!(
+            descriptor("font-family", "Probe   Sans").as_deref(),
+            Some("\"Probe Sans\"")
+        );
+        assert_eq!(
+            descriptor("unicode-range", "U+0000-00FF, u+0131").as_deref(),
+            Some("U+0-FF, U+131")
+        );
+        assert_eq!(
+            descriptor("unicode-range", "U+4??").as_deref(),
+            Some("U+400-4FF")
+        );
+        assert_eq!(
+            descriptor("font-weight", "300 700").as_deref(),
+            Some("300 700")
+        );
+        assert_eq!(descriptor("font-weight", "1001"), None);
+        assert_eq!(descriptor("src", "bogus"), None);
     }
 
     #[test]
