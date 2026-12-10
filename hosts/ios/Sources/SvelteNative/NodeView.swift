@@ -177,6 +177,7 @@ struct Node {
 }
 
 struct Decoration {
+  var origin: CGPoint = .zero
   var size: CGSize
   var background: CGColor?
   var edges: Edges
@@ -184,6 +185,8 @@ struct Decoration {
   var padding: Array<CGFloat> = [0, 0, 0, 0]
   var backgrounds: Array<Background> = []
   var inset: Array<Shadow> = []
+  var tableEdges: Array<TableEdge> = []
+  var holes: Array<CGRect> = []
 }
 
 final class Scroller: UIScrollView {
@@ -444,6 +447,8 @@ final class NodeView: UIView {
     let boxBackgrounds = backgrounds.filter { $0.clip < 3 }
     let textBackgrounds = backgrounds.filter { $0.clip == 3 }
     let insetShadows = node.visible ? effects.inset : []
+    let area = effects.area ?? CGRect(origin: .zero, size: size)
+    let tableEdges = node.visible ? effects.edges : []
     let edges = Edges(widths: widths, colors: colors, inner: inner, styles: borderStyles)
 
     backdropSteps = node.visible ? effects.backdrop : []
@@ -475,7 +480,7 @@ final class NodeView: UIView {
     let uniform =
       Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
-      && backgrounds.isEmpty && insetShadows.isEmpty
+      && backgrounds.isEmpty && insetShadows.isEmpty && effects.area == nil && tableEdges.isEmpty
     let target = face ?? (layer as! NodeLayer)
     if let face {
       (layer as! NodeLayer).decoration = nil
@@ -496,8 +501,9 @@ final class NodeView: UIView {
       target.cornerRadius = 0
       target.borderWidth = 0
       target.decoration = Decoration(
-        size: size, background: colorClipsText ? nil : background, edges: edges, radii: radii,
-        padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows)
+        origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
+        radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
+        tableEdges: tableEdges, holes: effects.holes)
     }
     target.cornerCurve = .circular
     clipsToBounds = false
@@ -522,7 +528,7 @@ final class NodeView: UIView {
       clip.contentsScale = scale
       clip.frame = CGRect(origin: .zero, size: size)
       clip.decoration = Decoration(
-        size: size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
+        origin: area.origin, size: area.size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
         padding: node.padding, backgrounds: textBackgrounds)
     }
 
@@ -537,7 +543,7 @@ final class NodeView: UIView {
         shadowLayer = shadows
       }
       shadows.contentsScale = scale
-      shadows.show(outer, size: size, radii: radii)
+      shadows.show(outer, area: area, radii: radii)
     }
 
     if node.visible, let drop = effects.dropShadow, let color = drop.color.cgColor {
@@ -864,6 +870,16 @@ final class NodeLayer: CALayer {
 }
 
 func drawDecoration(_ context: CGContext, _ decoration: Decoration) {
+  context.saveGState()
+  context.translateBy(x: decoration.origin.x, y: decoration.origin.y)
+  drawBox(context, decoration)
+  context.restoreGState()
+  drawTableEdges(
+    context, decoration.tableEdges,
+    bounds: CGRect(origin: decoration.origin, size: decoration.size), holes: decoration.holes)
+}
+
+private func drawBox(_ context: CGContext, _ decoration: Decoration) {
   let rect = CGRect(origin: .zero, size: decoration.size)
   let w = decoration.edges.widths
   let (inner, innerRadii) = insetBox(rect, decoration.radii, w)
@@ -904,6 +920,7 @@ final class ClipTextLayer: CALayer {
     context.translateBy(x: 0, y: -height)
     decoration.edges.widths = [0, 0, 0, 0]
     decoration.inset = []
+    decoration.tableEdges = []
     drawDecoration(context, decoration)
   }
 

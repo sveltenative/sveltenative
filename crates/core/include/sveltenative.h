@@ -207,6 +207,14 @@ typedef struct {
 } SnFilter;
 
 typedef struct {
+  uint8_t kind;
+  float rect[4];
+  float width;
+  float intervals[2];
+  SnColor color;
+} SnEdge;
+
+typedef struct {
   const SnShadow *shadows;
   size_t shadow_count;
   const SnLayer *layers;
@@ -215,6 +223,11 @@ typedef struct {
   size_t filter_count;
   const SnFilter *backdrop;
   size_t backdrop_count;
+  float area[4];
+  const SnEdge *edges;
+  size_t edge_count;
+  const float (*holes)[4];
+  size_t hole_count;
 } SnPaint;
 
 typedef struct {

@@ -492,11 +492,8 @@ These properties are not supported:
 | `border-collapse` | `separate`, `collapse` |               |
 | `border-spacing`  | `<length>`             |               |
 | `caption-side`    | `top`, `bottom`        |               |
+| `empty-cells`     | `show`, `hide`         |               |
 | `table-layout`    | `auto`, `fixed`        |               |
-
-These properties are not supported:
-
-`empty-cells`
 
 ## CSS Text
 

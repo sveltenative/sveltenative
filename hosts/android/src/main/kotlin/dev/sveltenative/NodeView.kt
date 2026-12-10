@@ -635,13 +635,19 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (isLowered) drawLowered(canvas, w, h)
     if (flags and VISIBLE == 0) return
     backdrop?.let { drawBackdrop(canvas, it, w, h) }
-    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, w, h, outerRadii(), root.density, fill)
+    val density = root.density
+    val area = if (effects.hasArea) FloatArray(4) { effects.area[it] * density } else floatArrayOf(0f, 0f, w, h)
+    val decorated = canvas.save()
+    canvas.translate(area[0], area[1])
+    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, area[2], area[3], outerRadii(), density, fill)
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
       native && field != null -> drawField(canvas, w, h)
-      else -> drawBox(canvas, w, h)
+      else -> drawBox(canvas, area[2], area[3])
     }
+    canvas.restoreToCount(decorated)
+    canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
     text?.let { drawText(canvas, it) }

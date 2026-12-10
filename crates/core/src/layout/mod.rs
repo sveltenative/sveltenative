@@ -437,6 +437,7 @@ struct BoxNode {
     adopted: Vec<usize>,
     slot: usize,
     queued: u32,
+    hidden: bool,
 }
 
 impl BoxNode {
@@ -473,6 +474,7 @@ impl BoxNode {
             adopted: Vec::new(),
             slot: usize::MAX,
             queued: 0,
+            hidden: false,
         }
     }
 }
@@ -493,6 +495,22 @@ pub struct Stats {
     pub accessible: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgePaint {
+    pub kind: u8,
+    pub rect: [f32; 4],
+    pub width: f32,
+    pub intervals: [f32; 2],
+    pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TablePaint {
+    pub area: Option<[f32; 4]>,
+    pub edges: Vec<EdgePaint>,
+    pub holes: Vec<[f32; 4]>,
+}
+
 #[derive(Default)]
 pub struct LayoutState {
     pub stats: Stats,
@@ -507,6 +525,7 @@ pub struct LayoutState {
     next_synthetic: u32,
     pass: u32,
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
+    tables: HashMap<NodeId, TablePaint>,
     pub surfaces: HashSet<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
     performed: Vec<usize>,
@@ -611,6 +630,13 @@ impl LayoutState {
 
     fn flags(&self, id: NodeId) -> u8 {
         self.flags.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn table_paint(&self, id: NodeId) -> Option<&TablePaint> {
+        if self.tables.is_empty() {
+            return None;
+        }
+        self.tables.get(&id)
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
@@ -804,6 +830,9 @@ impl<'a> Layout<'a> {
         self.state.of[id] = VACANT;
         if !self.state.borders.is_empty() {
             self.state.borders.remove(&id);
+        }
+        if !self.state.tables.is_empty() {
+            self.state.tables.remove(&id);
         }
     }
 
@@ -2273,7 +2302,7 @@ impl<'a> Layout<'a> {
                     {
                         return false;
                     }
-                    fresh.push((fragment.node, b, fragment_node(fragment, x, y)));
+                    fresh.push((fragment.node, b, fragment_node(fragment, x, y, node.hidden)));
                 }
                 fresh[from..].sort_by_key(|&(node, _, _)| node);
             }
@@ -2547,7 +2576,8 @@ impl<'a> Layout<'a> {
                     .map_or(0, |inline| inline.fragments.len() as u32);
             node.inline_nodes = inline_nodes(node.inline.as_deref());
             if let Some(element) = node.element
-                && self.state.borders.contains_key(&element)
+                && (self.state.borders.contains_key(&element)
+                    || self.state.tables.contains_key(&element))
             {
                 laid.touched.push(element);
             }
@@ -2602,7 +2632,7 @@ impl<'a> Layout<'a> {
             padding: sides(used.padding),
             content,
             paint: Paint::Box,
-            hidden: false,
+            hidden: self.state.boxes[b].hidden,
         }
     }
 
@@ -2636,7 +2666,7 @@ impl<'a> Layout<'a> {
             }
             if let Some(inline) = &node.inline {
                 for fragment in &inline.fragments {
-                    out.push(fragment_node(fragment, x, y));
+                    out.push(fragment_node(fragment, x, y, node.hidden));
                 }
             }
             let emitted = (out.len() - before) as u32;
@@ -2761,7 +2791,7 @@ fn inline_nodes(inline: Option<&Inline>) -> Vec<NodeId> {
     out
 }
 
-fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
+fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32, hidden: bool) -> RenderNode {
     RenderNode {
         id: fragment.node,
         node: fragment.node,
@@ -2777,7 +2807,7 @@ fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
         padding: fragment.padding,
         content: [fragment.width, fragment.height],
         paint: fragment.paint.clone(),
-        hidden: fragment.hidden,
+        hidden: hidden || fragment.hidden,
     }
 }
 

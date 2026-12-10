@@ -313,6 +313,34 @@
         </div>
       </article>
     {/each}
+  {:else if page === "tables"}
+    <table class="captioned">
+      <caption>Caption</caption>
+      <tbody>
+        <tr><td>A</td><td>B</td></tr>
+        <tr><td>C</td><td>D</td></tr>
+      </tbody>
+    </table>
+    <table class="separated">
+      <tbody class="group">
+        <tr class="line"><td>A</td><td>B</td></tr>
+        <tr class="line"><td>C</td><td>D</td></tr>
+      </tbody>
+    </table>
+    <table class="collapsed">
+      <tbody>
+        <tr>
+          <td class="double">Double</td>
+          <td class="dotted">Dotted</td>
+          <td class="dashed">Dashed</td>
+        </tr>
+        <tr>
+          <td class="dashed">Dashed</td>
+          <td class="double">Double</td>
+          <td class="dotted">Dotted</td>
+        </tr>
+      </tbody>
+    </table>
   {/if}
 </main>
 
@@ -821,5 +849,63 @@
 
   .row-shadow {
     filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4));
+  }
+
+  .captioned {
+    margin-bottom: 16px;
+    border: 4px solid #7c3aed;
+    background: #fde68a;
+    box-shadow: 0 4px 8px rgb(0 0 0 / 0.3);
+  }
+
+  .captioned caption {
+    padding: 4px;
+    background: #e5e7eb;
+  }
+
+  .captioned td {
+    padding: 6px 12px;
+    background: #ffffff;
+  }
+
+  .separated {
+    margin-bottom: 16px;
+    border-spacing: 6px;
+  }
+
+  .separated .group {
+    border: 4px solid #dc2626;
+    background: #dbeafe;
+  }
+
+  .separated .line {
+    border: 3px solid #16a34a;
+  }
+
+  .separated td {
+    padding: 6px 12px;
+    border: 1px solid #111827;
+  }
+
+  .collapsed {
+    border-collapse: collapse;
+    border: 2px solid #111827;
+  }
+
+  .collapsed td {
+    padding: 8px 10px;
+    background: #f3f4f6;
+  }
+
+  .collapsed .double {
+    border: 7px double #dc2626;
+  }
+
+  .collapsed .dotted {
+    border: 4px dotted #2563eb;
+  }
+
+  .collapsed .dashed {
+    border: 3px dashed #16a34a;
   }
 </style>

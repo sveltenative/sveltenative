@@ -118,11 +118,22 @@ internal class Filter(reader: SvgDrawing.Reader) {
       }
 }
 
+internal class TableEdge(reader: SvgDrawing.Reader) {
+  val kind = reader.int()
+  val rect = FloatArray(4) { reader.float() }
+  val width = reader.float()
+  val intervals = FloatArray(2) { reader.float() }
+  val color = reader.color()
+}
+
 internal class Effects(val key: Long, values: FloatArray) {
   val shadows: List<Shadow>
   val layers: List<Layer>
   val filters: List<Filter>
   val backdrop: List<Filter>
+  val area: FloatArray
+  val edges: List<TableEdge>
+  val holes: List<FloatArray>
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -130,7 +141,12 @@ internal class Effects(val key: Long, values: FloatArray) {
     layers = List(reader.int()) { Layer(reader) }
     filters = List(reader.int()) { Filter(reader) }
     backdrop = List(reader.int()) { Filter(reader) }
+    area = FloatArray(4) { reader.float() }
+    edges = List(reader.int()) { TableEdge(reader) }
+    holes = List(reader.int()) { FloatArray(4) { reader.float() } }
   }
+
+  val hasArea: Boolean get() = area[2] > 0f || area[3] > 0f
 
   val opacity: Float get() = filters.filter { it.kind == OPACITY }.fold(1f) { alpha, filter -> alpha * min(1f, filter.amount) }
 
@@ -433,6 +449,30 @@ private fun skiaStartPhase(t: Float, b: Float, outer: FloatArray, border: FloatA
 }
 
 internal class Edges(val widths: FloatArray, val colors: IntArray, val inner: IntArray, val styles: IntArray)
+
+internal fun Canvas.drawTableEdges(edges: List<TableEdge>, holes: List<FloatArray>, density: Float, fill: Paint) {
+  if (edges.isEmpty()) return
+  val count = save()
+  for (hole in holes) clipOutRect(hole[0] * density, hole[1] * density, (hole[0] + hole[2]) * density, (hole[1] + hole[3]) * density)
+  for (edge in edges) {
+    val r = edge.rect.map { it * density }
+    if (edge.kind == 0) {
+      fill.color = edge.color
+      drawRect(r[0], r[1], r[0] + r[2], r[1] + r[3], fill)
+      continue
+    }
+    val pen =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = edge.width * density
+        color = edge.color
+        strokeCap = if (edge.kind == 2) Paint.Cap.ROUND else Paint.Cap.BUTT
+        pathEffect = DashPathEffect(floatArrayOf(edge.intervals[0] * density, edge.intervals[1] * density), 0f)
+      }
+    drawLine(r[0], r[1], r[2], r[3], pen)
+  }
+  restoreToCount(count)
+}
 
 internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: FloatArray, edges: Edges, fill: Paint) {
   val border = edges.widths
