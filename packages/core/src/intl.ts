@@ -5,6 +5,7 @@ import type {
   LocaleEntry,
   Tables,
 } from "./intl-data.ts";
+import type { Call } from "./intl-hosted.ts";
 import {
   assemble,
   calendarKey,
@@ -20,6 +21,7 @@ import {
   requestOf,
   SYNTHESIZED,
 } from "./intl-data.ts";
+import { assembleHosted, gapLoader } from "./intl-hosted.ts";
 
 type IntlPolyfill = {
   name: string;
@@ -34,7 +36,12 @@ type Payload = {
   tables: Tables;
 };
 
-type IntlHost = { languages?: Array<string>; intlData?: Call };
+type IntlHost = {
+  platform?: string;
+  languages?: Array<string>;
+  intlData?: Call;
+  load?: (url: string) => boolean;
+};
 
 type CalendarDay = {
   era: number;
@@ -47,8 +54,6 @@ type CalendarDay = {
   relatedYear?: number;
   yearName?: number;
 };
-
-type Call = (kind: string, locale: string, request: string) => string;
 
 type Part = { type: string; value: string };
 
@@ -103,6 +108,8 @@ function replace(
 function placeholder(): void {}
 
 const HOST_DEFAULT_LOCALE = Symbol.for("@formatjs/intlHostDefaultLocale");
+
+const GAP = "__sveltenativeIntlGap";
 
 Object.defineProperty(Intl, HOST_DEFAULT_LOCALE, {
   value: undefined,
@@ -239,6 +246,61 @@ function unmarkDates(): void {
   }
 }
 
+const RTL_SCRIPTS = new Set([
+  "Adlm",
+  "Arab",
+  "Hebr",
+  "Mand",
+  "Mend",
+  "Nkoo",
+  "Rohg",
+  "Samr",
+  "Syrc",
+  "Thaa",
+  "Yezi",
+]);
+
+function isRightToLeft(locale: string): boolean {
+  try {
+    return RTL_SCRIPTS.has(new Intl.Locale(locale).maximize().script ?? "");
+  } catch {
+    return false;
+  }
+}
+
+function isolateLists(installed: object): void {
+  const prototype = Reflect.get(installed, "prototype") as object;
+  const directions = new WeakMap<object, boolean>();
+  for (const key of ["format", "formatToParts"]) {
+    const method = Reflect.get(prototype, key) as unknown;
+    if (typeof method !== "function") continue;
+    Object.defineProperty(prototype, key, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value(this: object, list: unknown): unknown {
+        let isRtl = directions.get(this);
+        if (isRtl == null) {
+          const { locale } = (
+            Reflect.get(prototype, "resolvedOptions") as (this: object) => {
+              locale: string;
+            }
+          ).call(this);
+          isRtl = isRightToLeft(locale);
+          directions.set(this, isRtl);
+        }
+        if (!isRtl || list == null) return Reflect.apply(method, this, [list]);
+        const items: Array<unknown> = Array.from(
+          list as Iterable<unknown>,
+          (item) =>
+            typeof item === "string" ? `\u{2068}${item}\u{2069}` : item,
+        );
+        return Reflect.apply(method, this, [items]);
+      },
+    });
+  }
+}
+
 type ZoneRow = [
   start: number,
   name: string,
@@ -361,9 +423,28 @@ export function installIntl(
     return text === "" ? null : (JSON.parse(text) as unknown);
   };
 
+  let gaps: ((tag: string) => Record<string, unknown>) | undefined;
+  const gapFor = (tag: string): Record<string, unknown> => {
+    gaps ??= gapLoader(loaded().tables.gaps, (locale) => {
+      Reflect.deleteProperty(globalThis, GAP);
+      host()?.load?.(new URL(`/intl/${locale}.js`, location.href).href);
+      return Reflect.get(globalThis, GAP) as unknown;
+    });
+    return gaps(tag);
+  };
+
   const fromHost = (name: string, tag: string): unknown => {
     const call = host()?.intlData;
     if (call == null || !HOSTED.has(name)) return null;
+    if (name !== "DateTimeFormat")
+      return (
+        assembleHosted(name, {
+          call,
+          tables: loaded().tables,
+          tag,
+          gap: () => gapFor(tag),
+        }) ?? null
+      );
     const base = hostFacts(call, name, tag);
     if (base == null) return null;
     return assemble(name, base, {
@@ -676,6 +757,8 @@ export function installIntl(
     for (const run of rest) run();
     if (typeof add === "function") installed.__addLocaleData = add;
     if (name === "DateTimeFormat") hostZones(installed);
+    if (name === "ListFormat" && host()?.platform === "ios")
+      isolateLists(installed);
     if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
     if (name === "DateTimeFormat") unmarkDates();
     wrap(name);

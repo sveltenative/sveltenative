@@ -1,3 +1,4 @@
+import { once } from "#once";
 export type Property = {
   name: string;
   custom: boolean;
@@ -330,11 +331,6 @@ visible hidden collapse|collapse preserve preserve-breaks break-spaces|
 normal break-word break-all keep-all auto-phrase|
 horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr
 `;
-
-export function once<T>(create: () => T): () => T {
-  let value: { current: T } | null = null;
-  return () => (value ??= { current: create() }).current;
-}
 
 export const keywordSets = once(() =>
   KEYWORDS.replaceAll("\n", "")

@@ -25,6 +25,8 @@ internal object IntlData {
     ULocale.getAvailableLocales().mapTo(HashSet()) { it.language }
   }
 
+  private val cached = setOf("DateTimeFormat", "ListFormat", "RelativeTimeFormat", "NumberFormat")
+
   private val universal = setOf("UTC", "UCT", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "Universal", "Zulu")
 
   fun data(context: Context, kind: String, tag: String, request: String): String {
@@ -36,19 +38,22 @@ internal object IntlData {
       if (calendar.type != calendarName) return ""
       return dateOf(calendar, parsed.optLong("time")).toString()
     }
-    val isCached = kind == "DateTimeFormat"
+    val isCached = kind in cached
     val file = cacheFile(context, kind, tag, request)
     if (isCached && file.exists()) runCatching { return file.readText() }
     val requested = ULocale.forLanguageTag(tag)
     if (requested.language.isEmpty() || requested.language !in languages) return ""
-    val locale = requested.setKeywordValue("calendar", calendarName)
-    if (calendarOf(locale).type != calendarName) return ""
-    val facts = when (kind) {
-      "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", Calendar.getInstance(requested).type)
-      "zone" -> zoneFacts(locale, parsed)
-      else -> null
-    } ?: return ""
-    val text = facts.toString()
+    val text = if (kind in IntlFacts.KINDS) {
+      IntlFacts.data(kind, requested, parsed) ?: return ""
+    } else {
+      val locale = requested.setKeywordValue("calendar", calendarName)
+      if (calendarOf(locale).type != calendarName) return ""
+      when (kind) {
+        "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", Calendar.getInstance(requested).type)
+        "zone" -> zoneFacts(locale, parsed)
+        else -> null
+      }?.toString() ?: return ""
+    }
     if (isCached) runCatching {
       val directory = file.parentFile
       if (directory != null && !directory.exists()) directory.parentFile?.deleteRecursively()

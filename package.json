@@ -23,7 +23,8 @@
     "lint:fix": "eslint --fix .",
     "format": "oxfmt --check && cargo fmt --check",
     "format:fix": "oxfmt && cargo fmt",
-    "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation"
+    "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
+    "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"
@@ -31,9 +32,9 @@
   "lint-staged": {
     "*.{js,ts,svelte,json,yaml}": [
       "eslint --fix",
-      "oxfmt"
+      "oxfmt --no-error-on-unmatched-pattern"
     ],
-    "*.{md,css}": "oxfmt",
+    "*.{md,css}": "oxfmt --no-error-on-unmatched-pattern",
     "*.rs": "rustfmt --edition 2024"
   },
   "devDependencies": {

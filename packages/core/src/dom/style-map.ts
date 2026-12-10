@@ -1,9 +1,10 @@
+import { once } from "#once";
 import { interfaces, SNElement } from "#renderer";
 import { DOMMatrix } from "#web/geometry";
 import type { Property } from "./css-properties.ts";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
-import { keywordSets, once, resolve } from "./css-properties.ts";
+import { keywordSets, resolve } from "./css-properties.ts";
 import { setTyped, sourceValue } from "./style.ts";
 import {
   baseOf,
