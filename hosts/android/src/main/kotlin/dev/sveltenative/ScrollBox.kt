@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.view.MotionEvent
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import kotlin.math.max
@@ -43,6 +44,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   val content = Content(context)
   var reportedX = 0f
   var reportedY = 0f
+  var isTouchable = true
   private var silent = false
 
   init {
@@ -97,6 +99,8 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     horizontal.scrollBy(dx, 0)
     scrollBy(0, dy)
   }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean = isTouchable && super.dispatchTouchEvent(event)
 
   override fun dispatchDraw(canvas: Canvas) {
     canvas.save()

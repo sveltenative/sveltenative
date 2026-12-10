@@ -1,7 +1,7 @@
 <script lang="ts">
   import { afterNavigate, onNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { navigating, page } from "$app/state";
+  import { navigating, page, updated } from "$app/state";
   import { journal } from "#lib/journal.svelte.ts";
   import "#lib/app.css";
 
@@ -30,6 +30,7 @@
   <p class="status">{page.status}</p>
   <p class="path">{page.url.pathname}</p>
   <p class="navigating">{navigating.to?.url.pathname ?? ""}</p>
+  <p class="updated">{updated.current}</p>
   <ol class="journal">
     {#each journal.slice(-3) as entry, index (index)}
       <li>{entry}</li>

@@ -13,8 +13,18 @@ const MISSING = [
   "ListFormat",
   "DisplayNames",
   "Segmenter",
+  "DurationFormat",
   "supportedValuesOf",
 ] as const;
+
+type DurationFormat = new (
+  locale: string,
+  options: { style: string },
+) => { format: (duration: Record<string, number>) => string };
+
+function durationFormat(): DurationFormat {
+  return Reflect.get(Intl, "DurationFormat") as DurationFormat;
+}
 
 function sample(): Array<unknown> {
   return [
@@ -26,6 +36,16 @@ function sample(): Array<unknown> {
     [...new Intl.Segmenter("tr", { granularity: "grapheme" }).segment("çğ")]
       .length,
     Intl.supportedValuesOf("currency").includes("TRY"),
+    new (durationFormat())("tr", { style: "long" }).format({
+      hours: 1,
+      minutes: 46,
+      seconds: 40,
+    }),
+    new (durationFormat())("en", { style: "digital" }).format({
+      hours: 1,
+      minutes: 5,
+      seconds: 7,
+    }),
     new Intl.NumberFormat("tr")
       .formatToParts(1234.5)
       .map((part) => part.type)

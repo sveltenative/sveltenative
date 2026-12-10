@@ -7,6 +7,7 @@ import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
+import { HeadlessWeb, transfer } from "#headless-web";
 import { imageSize } from "#image-size";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
@@ -124,10 +125,15 @@ export class HeadlessHost {
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
   private readonly storage: HostStorage;
+  private readonly cache: HostStorage;
+  private readonly session = new Map<string, Map<string, string>>();
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
+  private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  private clipboard = "";
+  web: HeadlessWeb | null = null;
 
   latency = 0;
 
@@ -136,11 +142,13 @@ export class HeadlessHost {
     {
       name = "headless",
       storage = ":memory:",
+      cache = ":memory:",
       script = null,
       ...env
     }: HostEnv & {
       name?: string;
       storage?: string;
+      cache?: string;
       script?: string | null;
     } = {},
   ) {
@@ -149,6 +157,7 @@ export class HeadlessHost {
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
+    this.cache = sqliteStorage(cache);
   }
 
   private wake(core: NativeCore, host: Host): void {
@@ -232,6 +241,9 @@ export class HeadlessHost {
       }
     };
     const natives = new HeadlessNatives(core, () => this.env);
+    const web = new HeadlessWeb(this.session);
+    web.scale = this.env.scale ?? 3;
+    this.web = web;
     let isStepping = false;
     const step = (): void => {
       if (isStepping) return;
@@ -276,44 +288,18 @@ export class HeadlessHost {
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
         requests.set(id, controller);
-        void (async () => {
-          try {
-            const response = await fetch(url, {
-              method,
-              headers,
-              body,
-              signal: controller.signal,
-            });
-            host.responded?.(
-              id,
-              response.status,
-              response.statusText,
-              response.url,
-              [...response.headers.entries()],
-            );
-            const chunks = response.body ?? [];
-            for await (const chunk of chunks)
-              host.received?.(
-                id,
-                chunk.buffer.slice(
-                  chunk.byteOffset,
-                  chunk.byteOffset + chunk.byteLength,
-                ),
-              );
-            host.completed?.(id, null);
-          } catch (error) {
-            if (!controller.signal.aborted)
-              host.completed?.(
-                id,
-                error instanceof Error ? error.message : String(error),
-              );
-          } finally {
-            requests.delete(id);
-          }
-        })();
+        void transfer(
+          host,
+          id,
+          url,
+          { method, headers, body },
+          controller.signal,
+        ).finally(() => requests.delete(id));
       },
+      web: (op, id, json, data) => web.call(op, id, json, data),
       cancelRequest: (id) => {
         requests.get(id)?.abort();
+        web.cancel(id);
       },
       rect: (id) => core.rect(id),
       scrollSize: (id) => core.scrollSize(id),
@@ -362,6 +348,7 @@ export class HeadlessHost {
         host.dispatch?.(id, "click", x, y);
       },
       storage: this.storage,
+      cache: this.cache,
       randomBytes: (length) => {
         const bytes = randomBytes(length);
         return bytes.buffer.slice(
@@ -385,6 +372,13 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket?.send(text),
+      share: (id) => {
+        setTimeout(() => host.shared?.(id, true), 0);
+      },
+      readClipboard: () => this.clipboard,
+      writeClipboard: (text) => {
+        this.clipboard = text;
+      },
       reload: (url) => {
         if (!isCurrent()) return;
         this.page = url ?? this.page;
@@ -392,6 +386,7 @@ export class HeadlessHost {
       },
     };
     natives.connect(host);
+    web.connect(host);
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => {
         if (isCurrent()) host.receive?.(event.data);
@@ -408,9 +403,11 @@ export class HeadlessHost {
       "Promise",
       context,
     ) as PromiseConstructor;
+    this.realms.add(ContextPromise);
     this.onRejection = (reason, promise) => {
-      if (!(promise instanceof ContextPromise)) throw reason;
-      report(reason);
+      if (promise instanceof ContextPromise) report(reason);
+      else if (!this.realms.has((promise as Promise<unknown>).constructor))
+        throw reason;
     };
     process.on("unhandledRejection", this.onRejection);
     this.context = context;

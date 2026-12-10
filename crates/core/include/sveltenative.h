@@ -42,6 +42,7 @@ typedef struct {
   bool coarse_pointer;
   bool reduced_motion;
   float safe_area[4];
+  float scale;
 } SnEnv;
 
 typedef struct {
@@ -96,6 +97,7 @@ typedef struct {
   SnStr image;
   float image_rect[4];
   float transform[6];
+  float perspective[3];
   int32_t paint_order;
   bool stacking;
   bool pointer_events;
@@ -260,6 +262,8 @@ typedef struct {
 typedef double Matrix[16];
 
 typedef float Affine[6];
+
+typedef float Projective[9];
 
 typedef float ColorMatrix[20];
 

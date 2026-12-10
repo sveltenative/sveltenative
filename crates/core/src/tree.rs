@@ -226,7 +226,11 @@ pub struct Node {
     pub last_child: Option<NodeId>,
     pub prev: Option<NodeId>,
     pub next: Option<NodeId>,
+    pub anchors: std::cell::Cell<u8>,
 }
+
+pub const ANCHORS_HAS: u8 = 1;
+pub const ANCHORS_HAS_NON_SUBJECT: u8 = 2;
 
 impl Node {
     fn new(kind: Kind) -> Self {
@@ -237,6 +241,7 @@ impl Node {
             last_child: None,
             prev: None,
             next: None,
+            anchors: std::cell::Cell::new(0),
         }
     }
 

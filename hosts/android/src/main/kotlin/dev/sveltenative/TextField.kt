@@ -52,6 +52,8 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
   )
 
   private var hintStyle: Pair<Typeface, Float>? = null
+  private var isConstructed = true
+  var isSelecting = false
 
   var multiline = false
     private set
@@ -224,6 +226,11 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
       connection.commitText(text.substring(index, next), 1)
       index = next
     }
+  }
+
+  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    super.onSelectionChanged(selStart, selEnd)
+    if (isConstructed && !isSelecting && !applying) root.web.selectionChanged(nodeId, selStart, selEnd)
   }
 
   override fun onBeginBatchEdit() {

@@ -229,6 +229,7 @@ fn incremental_updates_match_a_full_update() {
         ".c + .c { border-top: 1px solid } li:first-child { height: 11px } li:last-child { height: 14px }",
         ".a ~ .d { width: 50px } li:nth-child(2n) { height: 12px } div:nth-last-child(3n) { padding-top: 2px }",
         ".b + .d .c { margin-right: 6px } li:first-child .c { width: 9px }",
+        "div:has(> .x) { padding-left: 7px } .a:has(.e) .c { width: 13px } li:has(+ .b) { height: 15px } :has(> input:last-child) ~ p { margin-left: 3px } p:has(span:empty) { padding-top: 5px }",
     ];
     let mut patched = 0;
     let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);
@@ -273,11 +274,19 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         .box { padding: 0 3px; border: 1px solid; margin: 0 2px }
         .pct { width: 60%; text-indent: 5% }
         .vw { width: 30vw }
+        .rel { position: relative; left: 2px }
+        .z { position: relative; z-index: 2 }
+        .neg { position: relative; z-index: -1; top: 3px }
+        .fade { opacity: 0.5 }
+        .turn { transform: rotate(3deg) }
+        .deep { perspective: 100px }
+        .tilt { transform: rotateY(20deg) }
         @media (width < 360px) { .d { padding-left: 11px } }
     ";
     let classes = [
         "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
-        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "pct", "vw", "",
+        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "pct", "vw", "rel", "z",
+        "neg", "fade", "turn", "deep", "tilt", "rel a", "z c", "",
     ];
     let tags = ["div", "li", "p", "span", "input"];
     let mut seed = seed;

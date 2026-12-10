@@ -35,6 +35,7 @@ pub struct Env {
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
     pub safe_area: [f32; 4],
+    pub scale: f32,
 }
 
 impl Default for Env {
@@ -48,6 +49,7 @@ impl Default for Env {
             coarse_pointer: true,
             reduced_motion: false,
             safe_area: [0.0; 4],
+            scale: 1.0,
         }
     }
 }
@@ -2161,18 +2163,14 @@ pub(crate) fn substitute(
         }
         let end = end?;
         let inner = &rest[inner_start..end];
-        let (name, fallback) = match values::split_top_level(inner, ',').as_slice() {
-            [] => return None,
-            [name] => ((*name).to_owned(), None),
-            _ => {
-                let comma = inner.find(',')?;
-                (
-                    inner[..comma].trim().to_owned(),
-                    Some(inner[comma + 1..].trim()),
-                )
-            }
+        let (name, fallback) = match inner.split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
         };
-        let resolved = match vars.get(&name) {
+        if name.is_empty() {
+            return None;
+        }
+        let resolved = match vars.get(name) {
             Some(v) => Some(v.clone()),
             None => fallback.map(str::to_owned),
         }?;
@@ -2233,6 +2231,24 @@ fn substitute_env(value: &str, env: &Env) -> String {
     out
 }
 
+fn media_resolution(token: &Token) -> Option<f32> {
+    let Token::Dimension { value, unit, .. } = token else {
+        return None;
+    };
+    match unit.to_ascii_lowercase().as_str() {
+        "dppx" | "x" => Some(*value),
+        "dpi" => Some(value / 96.0),
+        "dpcm" => Some(value * 2.54 / 96.0),
+        _ => None,
+    }
+}
+
+fn media_value(token: &Token, env: &Env) -> Option<(f32, bool)> {
+    media_resolution(token)
+        .map(|value| (value, true))
+        .or_else(|| media_length(token, env).map(|value| (value, false)))
+}
+
 fn media_length(token: &Token, env: &Env) -> Option<f32> {
     match token {
         Token::Dimension { value, unit, .. } => {
@@ -2261,7 +2277,20 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 _ => String::new(),
             };
             let length = media_length(&token, env);
+            let resolution = media_resolution(&token);
+            let ratio = match token {
+                Token::Number { value, .. } => Some(value),
+                _ => None,
+            };
             return Ok(match name.as_str() {
+                "min-resolution" => resolution.is_some_and(|r| env.scale >= r - 0.001),
+                "max-resolution" => resolution.is_some_and(|r| env.scale <= r + 0.001),
+                "resolution" => resolution.is_some_and(|r| (env.scale - r).abs() < 0.001),
+                "-webkit-min-device-pixel-ratio" => ratio.is_some_and(|r| env.scale >= r - 0.001),
+                "-webkit-max-device-pixel-ratio" => ratio.is_some_and(|r| env.scale <= r + 0.001),
+                "-webkit-device-pixel-ratio" => {
+                    ratio.is_some_and(|r| (env.scale - r).abs() < 0.001)
+                }
                 "min-width" => length.is_some_and(|l| env.width >= l),
                 "max-width" => length.is_some_and(|l| env.width <= l),
                 "min-height" => length.is_some_and(|l| env.height >= l),
@@ -2282,17 +2311,17 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
         }
         let op = media_op(input)?;
         let length =
-            media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
         return Ok(compare_feature(&name, op, length, env, false));
     }
     input.reset(&state);
-    let length = media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+    let length = media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
     let op = media_op(input)?;
     let name = input.expect_ident()?.to_ascii_lowercase();
     let mut result = compare_feature(&name, op, length, env, true);
     if let Ok(second) = input.try_parse(media_op) {
         let other =
-            media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
         result = result && compare_feature(&name, second, other, env, false);
     }
     Ok(result)
@@ -2313,10 +2342,17 @@ fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
     Ok(first)
 }
 
-fn compare_feature(name: &str, op: &str, length: f32, env: &Env, reversed: bool) -> bool {
-    let actual = match name {
-        "width" => env.width,
-        "height" => env.height,
+fn compare_feature(
+    name: &str,
+    op: &str,
+    (length, is_resolution): (f32, bool),
+    env: &Env,
+    reversed: bool,
+) -> bool {
+    let actual = match (name, is_resolution) {
+        ("width", false) => env.width,
+        ("height", false) => env.height,
+        ("resolution", true) => env.scale,
         _ => return false,
     };
     let (a, b) = if reversed {
@@ -2477,6 +2513,8 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
+    by_class: HashMap<String, Vec<usize>>,
+    unkeyed: Vec<usize>,
     content_rules: [Vec<(usize, usize)>; 3],
     font_generation: u32,
 }
@@ -2718,7 +2756,7 @@ fn matching_context(
         None,
         caches,
         QuirksMode::NoQuirks,
-        NeedsSelectorFlags::No,
+        NeedsSelectorFlags::Yes,
         MatchingForInvalidation::No,
     )
 }
@@ -2731,6 +2769,8 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::default(),
             active: Vec::new(),
+            by_class: HashMap::default(),
+            unkeyed: Vec::new(),
             content_rules: Default::default(),
             font_generation: 0,
         };
@@ -2918,13 +2958,26 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
+        self.by_class.clear();
+        self.unkeyed.clear();
         self.content_rules = Default::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if !rule.media.iter().all(|query| media_matches(query, env)) {
                     continue;
                 }
+                let index = self.active.len();
                 self.active.push((e, r));
+                if rule.classes.iter().all(Option::is_some) {
+                    let mut keys: Vec<&String> = rule.classes.iter().flatten().collect();
+                    keys.sort();
+                    keys.dedup();
+                    for key in keys {
+                        self.by_class.entry(key.clone()).or_default().push(index);
+                    }
+                } else {
+                    self.unkeyed.push(index);
+                }
                 if !rule
                     .declarations
                     .iter()
@@ -3044,17 +3097,28 @@ impl Styler {
         if wanted.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
-        let tag = lookup
-            .tree
-            .element(id)
-            .map_or("", |element| element.tag.as_str());
-        for &(e, r) in &self.active {
+        let data = lookup.tree.element(id);
+        let tag = data.map_or("", |element| element.tag.as_str());
+        let classes = data.map_or(&[][..], |element| element.classes.as_slice());
+        let mut candidates = self.unkeyed.clone();
+        for class in classes {
+            if let Some(indices) = self.by_class.get(class) {
+                candidates.extend_from_slice(indices);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        for index in candidates {
+            let (e, r) = self.active[index];
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
-            for (selector, required) in rule.selectors.iter().zip(&rule.tags) {
+            for ((selector, required), class) in
+                rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
+            {
                 if required
                     .as_ref()
                     .is_some_and(|names| names[0] != tag && names[1] != tag)
+                    || class.as_ref().is_some_and(|class| !classes.contains(class))
                     || selector.pseudo_element().copied() != wanted
                 {
                     continue;

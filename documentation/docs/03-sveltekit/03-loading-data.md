@@ -32,15 +32,39 @@ The page gets the combined `data` prop, as usual.
 
 Because there's no server-side rendering on a device, every navigation, including the first one, is a client-side navigation. For a route with a server `load`, SvelteKit's router fetches `__data.json` for that route from the server, the same request a browser makes when you click a link after the page has loaded.
 
-The server is the dev server in development, and the origin you set with `app.origin` in a [release build](building-for-release). The one exception is a [prerendered](https://svelte.dev/docs/kit/page-options#prerender) route, whose `__data.json` the build copies into the app, so it loads without the network.
+The server is the dev server in development, and the origin you set with `app.origin` in a [release build](building-for-release). The one exception is a [prerendered](https://svelte.dev/docs/kit/page-options#prerender) route, whose `__data.json` the build copies into the app, so it loads without the network. Other routes can opt in to [offline data](#offline-data).
 
 Because the request goes through the platform's networking (`URLSession` on iOS and OkHttp on Android) and its cookie store, a session cookie that your server sets reaches `load` through `cookies`, as it would in a browser.
 
-The first frame of the app waits for the first route's `__data.json`, since nothing renders on the server.
+## Offline data
+
+The first frame of a route waits for its `__data.json`, just as a page in the browser waits for the server to render it. When the device is offline, the request fails the way it would in a browser. The route then renders its `+error.svelte`.
+
+A route opts in to working offline from its server `load`. The app stores a route's `__data.json` response when a [service worker](https://svelte.dev/docs/kit/service-workers) written as in SvelteKit's guide would cache it: when its status is 200 and its `cache-control` header doesn't contain `no-store`. Because SvelteKit sends `private, no-store` by default, a `load` opts in by setting its own header:
+
+```ts
+/// file: src/routes/todos/+page.server.ts
+import type { PageServerLoad } from "./$types";
+import { db } from "$lib/server/db";
+
+export const load: PageServerLoad = async ({ setHeaders }) => {
+  setHeaders({
+    "cache-control": "private, max-age=0, stale-while-revalidate=86400",
+  });
+  return { todos: await db.todos.list() };
+};
+```
+
+The app treats that route's data the way the service worker would:
+
+- every request goes to the network first, including the ones `invalidate` and `invalidateAll` make. When the request fails, the app answers it with the stored response so that the route opens offline
+- if the stored response allows `stale-while-revalidate` and its window hasn't run out, the first frame after the app starts renders from it right away. The app fetches the data again in the background and applies the new response the way `invalidateAll()` would, redirects and errors included. If that request fails, the page keeps the stored data
+
+The app keeps the 50 most recent responses on the device between launches. It drops all of them when its `version.name` changes. Because a stored response outlives the session that fetched it, keep `no-store` on data that a signed-out user shouldn't see.
 
 ## `fetch` in universal `load`
 
-The `fetch` that a universal `load` gets is SvelteKit's, wrapped around the device's own `fetch`. Relative URLs resolve against the app's origin, which means they reach the same server as `__data.json`. Each call is a real request (there's no server-rendered response to reuse, as there is during hydration in a browser).
+A universal `load` gets SvelteKit's `fetch`, wrapped around the device's own `fetch`. Relative URLs resolve against the app's origin, which means they reach the same server as `__data.json`. Each call is a real request (there's no server-rendered response to reuse, as there is during hydration in a browser).
 
 ## Streaming
 

@@ -53,6 +53,31 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.resume()
   }
 
+  func startStream(_ id: UInt32, method: String, url: String, headers: Array<Array<String>>) -> OutputStream? {
+    guard let target = URL(string: url) else {
+      engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
+      return nil
+    }
+    var input: InputStream?
+    var output: OutputStream?
+    Stream.getBoundStreams(withBufferSize: 65536, inputStream: &input, outputStream: &output)
+    guard let input, let output else { return nil }
+    var request = URLRequest(url: target)
+    request.httpMethod = method
+    request.httpBodyStream = input
+    for pair in headers where pair.count == 2 {
+      request.addValue(pair[1], forHTTPHeaderField: pair[0])
+    }
+    let session =
+      self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
+    self.session = session
+    let task = session.dataTask(with: request)
+    requests[task.taskIdentifier] = id
+    tasks[id] = task
+    task.resume()
+    return output
+  }
+
   static func cookie(for url: String) -> String {
     guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "" }
     return cookies.filter { !$0.isHTTPOnly }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")

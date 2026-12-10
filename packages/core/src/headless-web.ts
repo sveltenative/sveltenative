@@ -1,0 +1,314 @@
+import type { Host } from "./host.ts";
+
+export type HeadlessBubble = { id: number; message: string };
+export type HeadlessFile = {
+  name: string;
+  type?: string;
+  lastModified?: number;
+  data: Uint8Array | string;
+};
+export type HeadlessPick = { id: number; accept: string; isMultiple: boolean };
+type Detail = Record<string, unknown>;
+type Upload = {
+  controller: ReadableStreamDefaultController<Uint8Array>;
+  abort: AbortController;
+};
+
+const NodeWebSocket = WebSocket;
+const nodeFetch = fetch;
+const encoder = new TextEncoder();
+
+function slice(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+}
+
+export async function transfer(
+  host: Host,
+  id: number,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    const response = await nodeFetch(url, { ...init, signal });
+    host.responded?.(id, response.status, response.statusText, response.url, [
+      ...response.headers.entries(),
+    ]);
+    const chunks = response.body ?? [];
+    for await (const chunk of chunks) host.received?.(id, slice(chunk));
+    host.completed?.(id, null);
+  } catch (error) {
+    if (!signal.aborted)
+      host.completed?.(
+        id,
+        error instanceof Error ? error.message : String(error),
+      );
+  }
+}
+
+export class HeadlessWeb {
+  private host: Host | null = null;
+  private readonly uploads = new Map<number, Upload>();
+  private readonly sockets = new Map<number, WebSocket>();
+  private readonly session: Map<string, Map<string, string>>;
+  readonly selections = new Map<
+    number,
+    { start: number; end: number; direction: string }
+  >();
+
+  readonly bubbles: Array<HeadlessBubble> = [];
+  bubble: HeadlessBubble | null = null;
+  pick: HeadlessPick | null = null;
+  scale = 3;
+
+  constructor(session = new Map<string, Map<string, string>>()) {
+    this.session = session;
+  }
+
+  private store(detail: Detail): Map<string, string> {
+    const origin = String(detail.origin);
+    const items = this.session.get(origin) ?? new Map<string, string>();
+    this.session.set(origin, items);
+    return items;
+  }
+
+  private handle(
+    op: string,
+    id: number,
+    detail: Detail,
+    data: ArrayBuffer | null,
+  ): unknown {
+    switch (op) {
+      case "scale": {
+        return this.scale;
+      }
+      case "session.load": {
+        return Object.fromEntries(this.store(detail));
+      }
+      case "session.set": {
+        const items = this.store(detail);
+        if (typeof detail.value === "string")
+          items.set(String(detail.key), detail.value);
+        else items.delete(String(detail.key));
+        return undefined;
+      }
+      case "session.clear": {
+        this.store(detail).clear();
+        return undefined;
+      }
+      case "selection.set": {
+        this.selections.set(id, {
+          start: Number(detail.start),
+          end: Number(detail.end),
+          direction: String(detail.direction),
+        });
+        return undefined;
+      }
+      case "bubble.show": {
+        this.bubble = { id, message: String(detail.message) };
+        this.bubbles.push(this.bubble);
+        return undefined;
+      }
+      case "bubble.hide": {
+        this.bubble = null;
+        return undefined;
+      }
+      case "file.pick": {
+        this.pick = {
+          id,
+          accept: String(detail.accept ?? ""),
+          isMultiple: detail.multiple === true,
+        };
+        return undefined;
+      }
+      default: {
+        return this.network(op, id, detail, data);
+      }
+    }
+  }
+
+  private network(
+    op: string,
+    id: number,
+    detail: Detail,
+    data: ArrayBuffer | null,
+  ): unknown {
+    switch (op) {
+      case "upload.start": {
+        this.startUpload(id, detail);
+        return undefined;
+      }
+      case "upload.chunk": {
+        if (data != null)
+          this.uploads.get(id)?.controller.enqueue(new Uint8Array(data));
+        return undefined;
+      }
+      case "upload.end": {
+        this.uploads.get(id)?.controller.close();
+        this.uploads.delete(id);
+        return undefined;
+      }
+      case "ws.open": {
+        this.openSocket(id, detail);
+        return undefined;
+      }
+      case "ws.send": {
+        this.sockets
+          .get(id)
+          ?.send(data == null ? String(detail.text) : new Uint8Array(data));
+        const size =
+          data == null
+            ? encoder.encode(String(detail.text)).byteLength
+            : data.byteLength;
+        setTimeout(() => this.emit("ws.sent", id, { size }), 0);
+        return undefined;
+      }
+      case "ws.close": {
+        const socket = this.sockets.get(id);
+        const { code, reason } = detail;
+        setTimeout(() => {
+          if (typeof code === "number") socket?.close(code, String(reason));
+          else socket?.close();
+        }, 0);
+        return undefined;
+      }
+      default: {
+        return undefined;
+      }
+    }
+  }
+
+  private startUpload(id: number, detail: Detail): void {
+    const host = this.host;
+    if (host == null) return;
+    const abort = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.uploads.set(id, { controller, abort });
+      },
+    });
+    void transfer(
+      host,
+      id,
+      String(detail.url),
+      {
+        method: String(detail.method),
+        headers: detail.headers as Array<[string, string]>,
+        body,
+        duplex: "half",
+      } as RequestInit,
+      abort.signal,
+    );
+  }
+
+  private openSocket(id: number, detail: Detail): void {
+    const protocols = detail.protocols as Array<string>;
+    const socket = new NodeWebSocket(String(detail.url), protocols);
+    socket.binaryType = "arraybuffer";
+    this.sockets.set(id, socket);
+    socket.addEventListener("open", () => {
+      this.emit("ws.open", id, {
+        protocol: socket.protocol,
+        extensions: socket.extensions,
+      });
+    });
+    socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+      if (typeof event.data === "string")
+        this.emit("ws.message", id, { text: event.data });
+      else this.emit("ws.message", id, {}, event.data as ArrayBuffer);
+    });
+    socket.addEventListener("error", () => {
+      this.emit("ws.error", id);
+    });
+    socket.addEventListener("close", (event) => {
+      this.sockets.delete(id);
+      this.emit("ws.close", id, {
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean,
+      });
+    });
+  }
+
+  connect(host: Host): void {
+    this.host = host;
+  }
+
+  emit(
+    op: string,
+    id: number,
+    detail: Detail = {},
+    data: ArrayBuffer | null = null,
+  ): unknown {
+    const result = this.host?.webEvent?.(op, id, JSON.stringify(detail), data);
+    return result == null || result === ""
+      ? null
+      : (JSON.parse(result) as unknown);
+  }
+
+  setScale(scale: number): void {
+    this.scale = scale;
+    this.emit("scale", 0, { scale });
+  }
+
+  selectRange(
+    id: number,
+    start: number,
+    end: number,
+    direction = "none",
+  ): void {
+    this.selections.set(id, { start, end, direction });
+    this.emit("selection", id, { start, end, direction });
+  }
+
+  choose(files: Array<HeadlessFile>): void {
+    const pick = this.pick;
+    if (pick == null) throw new Error("no file picker is open");
+    this.pick = null;
+    const parts = files.map((file) =>
+      typeof file.data === "string" ? encoder.encode(file.data) : file.data,
+    );
+    let length = 0;
+    for (const part of parts) length += part.byteLength;
+    const data = new Uint8Array(length);
+    let offset = 0;
+    for (const part of parts) {
+      data.set(part, offset);
+      offset += part.byteLength;
+    }
+    this.emit(
+      "file.picked",
+      pick.id,
+      {
+        files: files.map((file, index) => ({
+          name: file.name,
+          type: file.type ?? "",
+          lastModified: file.lastModified ?? 0,
+          size: parts[index]?.byteLength ?? 0,
+        })),
+      },
+      slice(data),
+    );
+  }
+
+  cancelPick(): void {
+    const pick = this.pick;
+    if (pick == null) throw new Error("no file picker is open");
+    this.pick = null;
+    this.emit("file.picked", pick.id, { files: null });
+  }
+
+  cancel(id: number): void {
+    this.uploads.get(id)?.abort.abort();
+    this.uploads.delete(id);
+  }
+
+  call(op: string, id: number, json: string, data: ArrayBuffer | null): string {
+    const detail = (json === "" ? {} : JSON.parse(json)) as Detail;
+    const result = this.handle(op, id, detail, data);
+    return result === undefined ? "" : JSON.stringify(result);
+  }
+}

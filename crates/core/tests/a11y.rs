@@ -448,11 +448,14 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
         (bounds.x0, bounds.y0, bounds.width(), bounds.height()),
         (0.0, 0.0, 200.0, 100.0)
     );
-    let bounds = a11y.node(button).and_then(|node| node.bounds());
-    assert_eq!(
-        bounds.map(|bounds| (bounds.x0, bounds.y0)),
-        Some((10.0, 40.0))
-    );
+    let placed = a11y.node(button).and_then(|node| {
+        let bounds = node.bounds()?;
+        let shift = node
+            .transform()
+            .map_or([0.0; 6], |transform| transform.as_coeffs());
+        Some((bounds.x0 + shift[4], bounds.y0 + shift[5]))
+    });
+    assert_eq!(placed, Some((10.0, 40.0)));
     assert!(a11y.is_surface(sheet));
     assert_eq!(line(&mut core, sheet), "GenericContainer");
     assert_eq!(children(&mut core, sheet), vec![inside]);

@@ -41,6 +41,7 @@ pub struct Viewport {
     pub dark: Option<bool>,
     pub safe_area: Option<Vec<f64>>,
     pub reduced_motion: Option<bool>,
+    pub scale: Option<f64>,
 }
 
 #[napi(object)]
@@ -165,6 +166,7 @@ impl Core {
             font_scale: viewport.font_scale.unwrap_or(1.0) as f32,
             dark: viewport.dark.unwrap_or(false),
             reduced_motion: viewport.reduced_motion.unwrap_or(false),
+            scale: viewport.scale.unwrap_or(3.0) as f32,
             safe_area: viewport.safe_area.map_or([0.0; 4], |sides| {
                 std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
             }),
@@ -424,6 +426,15 @@ impl Core {
     #[napi]
     pub fn scroll_size(&mut self, id: u32) -> Option<Vec<f64>> {
         Some(self.inner.scroll_size(id)?.map(f64::from).to_vec())
+    }
+
+    #[napi(js_name = "paintLayers")]
+    pub fn paint_layers(&mut self) -> Vec<u32> {
+        self.inner
+            .paint_layers()
+            .into_iter()
+            .flat_map(|(id, layer)| [id, layer])
+            .collect()
     }
 
     #[napi]

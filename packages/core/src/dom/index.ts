@@ -14,6 +14,7 @@ import {
   hostScrolled,
   shouldInsertKey,
 } from "#renderer";
+import { settleAfterHostEvents } from "#web/channel";
 import { IntersectionObserver } from "#web/intersection";
 import { installWindow } from "./window.ts";
 
@@ -24,6 +25,7 @@ export function settle(): void {
 
 const native = host();
 connect(native);
+settleAfterHostEvents(settle);
 native.dispatch = (id, type, x, y) => {
   const target = elementById(id);
   if (target == null) return false;

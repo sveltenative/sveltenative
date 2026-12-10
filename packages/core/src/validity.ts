@@ -1,3 +1,12 @@
+import type { TemporalRange } from "./temporal.ts";
+import {
+  formatTemporal,
+  isTemporal,
+  parseTemporal,
+  sanitizeTemporal,
+  temporalRange,
+} from "./temporal.ts";
+
 type ValidityFlag =
   | "valueMissing"
   | "typeMismatch"
@@ -36,7 +45,6 @@ const LENGTH_TYPES = new Set([
   "email",
   "password",
 ]);
-const DATE_TYPES = new Set(["date", "month", "week", "time", "datetime-local"]);
 const MAX_SAFE_STEP = 2 ** 53;
 
 function parseNumber(text: string | undefined): number | null {
@@ -95,7 +103,7 @@ export function sanitizeValue(
         : stripped;
     }
     default: {
-      return value;
+      return isTemporal(type) ? sanitizeTemporal(type, value) : value;
     }
   }
 }
@@ -222,7 +230,11 @@ function isStepMismatch(value: number, range: Range): boolean {
   return remainder > range.step / 2 ** 24;
 }
 
-function stepMessage(value: number, range: Range): string {
+function stepMessage(
+  value: number,
+  range: Range,
+  format: (value: number) => string = String,
+): string {
   const step = range.step ?? 1;
   const clamped = Math.max(range.min, Math.min(value, range.max));
   const rounded = range.base + Math.round((clamped - range.base) / step) * step;
@@ -235,9 +247,9 @@ function stepMessage(value: number, range: Range): string {
   );
   const second = tidy(first < value ? first + step : first - step);
   if (second < range.min || second > range.max)
-    return `Please enter a valid value. The nearest valid value is ${first}.`;
+    return `Please enter a valid value. The nearest valid value is ${format(first)}.`;
   const [low, high] = first < second ? [first, second] : [second, first];
-  return `Please enter a valid value. The two nearest valid values are ${low} and ${high}.`;
+  return `Please enter a valid value. The two nearest valid values are ${format(low)} and ${format(high)}.`;
 }
 
 function missingMessage(constraints: Constraints): string {
@@ -312,6 +324,85 @@ function numberChecks(
     add("stepMismatch", stepMessage(value, range));
 }
 
+function wrappedLimits(
+  isUnder: boolean,
+  isOver: boolean,
+  [later = "", earlier = "", between = ""]: Array<string>,
+  add: (flag: ValidityFlag | null, message: string) => void,
+): void {
+  if (isUnder && isOver) {
+    add("rangeUnderflow", between);
+    add("rangeOverflow", "");
+  } else if (isUnder) add(null, later);
+  else if (isOver) add(null, earlier);
+}
+
+function temporalLimits(
+  type: string,
+  value: number,
+  range: TemporalRange,
+  add: (flag: ValidityFlag | null, message: string) => void,
+): void {
+  const { min, max } = range;
+  const text = (limit: number | null): string =>
+    limit == null ? "" : formatTemporal(type, limit);
+  const isUnder = min != null && value < min;
+  const isOver = max != null && value > max;
+  const isReversed = min != null && max != null && min > max;
+  const later = `Value must be ${text(min)} or later.`;
+  const earlier = `Value must be ${text(max)} or earlier.`;
+  if (isReversed && type === "time") {
+    wrappedLimits(
+      isUnder,
+      isOver,
+      [later, earlier, `Value must be between ${text(min)} and ${text(max)}.`],
+      add,
+    );
+    return;
+  }
+  const reversed = `Minimum date (${text(min)}) must come before Maximum date (${text(max)}).`;
+  if (isUnder) add("rangeUnderflow", isReversed ? reversed : later);
+  if (isOver) add("rangeOverflow", isReversed ? reversed : earlier);
+}
+
+function temporalChecks(
+  constraints: Constraints,
+  add: (flag: ValidityFlag | null, message: string) => void,
+): void {
+  const { type } = constraints;
+  const value = parseTemporal(type, constraints.value);
+  if (value == null) return;
+  const range = temporalRange(
+    type,
+    constraints.attributes,
+    constraints.defaultValue,
+  );
+  temporalLimits(type, value, range, add);
+  const steps: Range = {
+    min: range.min ?? -Infinity,
+    max: range.max ?? Infinity,
+    step: range.step,
+    base: range.base,
+    hasLimits: false,
+  };
+  if (range.min != null && range.max != null && range.min > range.max) {
+    steps.min = -Infinity;
+    steps.max = Infinity;
+  }
+  if (!isStepMismatch(value, steps)) return;
+  const isSecondShown =
+    type !== "date" &&
+    type !== "month" &&
+    type !== "week" &&
+    (range.step ?? 0) % 60_000 !== 0;
+  add(
+    "stepMismatch",
+    stepMessage(value, steps, (each) =>
+      formatTemporal(type, each, isSecondShown),
+    ),
+  );
+}
+
 function formatChecks(
   { attributes, type, value }: Constraints,
   add: (flag: ValidityFlag, message: string) => void,
@@ -332,9 +423,9 @@ function formatChecks(
 export function validate(constraints: Constraints): Validity {
   const flags = new Set<ValidityFlag>();
   const messages: Array<string> = [];
-  const add = (flag: ValidityFlag, message: string): void => {
-    flags.add(flag);
-    messages.push(message);
+  const add = (flag: ValidityFlag | null, message: string): void => {
+    if (flag != null) flags.add(flag);
+    if (message !== "") messages.push(message);
   };
   const isInput = constraints.tag === "input";
   if (
@@ -349,11 +440,33 @@ export function validate(constraints: Constraints): Validity {
   if (isInput && constraints.value !== "") formatChecks(constraints, add);
   lengthChecks(constraints, add);
   if (isInput) numberChecks(constraints, add);
+  if (isInput && isTemporal(constraints.type)) temporalChecks(constraints, add);
   if (constraints.customMessage !== "") {
     flags.add("customError");
     messages.unshift(constraints.customMessage);
   }
   return { flags, message: messages[0] ?? "" };
+}
+
+function temporalState(
+  type: string,
+  value: string,
+  attributes: ReadonlyMap<string, string>,
+): "in" | "out" | null {
+  const number = parseTemporal(type, value);
+  if (number == null) return "in";
+  const { min, max } = temporalRange(type, attributes, null);
+  if (min == null && max == null) return null;
+  const isUnder = min != null && number < min;
+  const isOver = max != null && number > max;
+  if (type === "time" && min != null && max != null && min > max)
+    return isUnder && isOver ? "out" : "in";
+  return isUnder || isOver ? "out" : "in";
+}
+
+export function valueAsNumber(type: string, value: string): number {
+  if (type === "number" || type === "range") return parseNumber(value) ?? NaN;
+  return parseTemporal(type, value) ?? NaN;
 }
 
 export function rangeState(
@@ -363,10 +476,7 @@ export function rangeState(
   defaultValue: string | null,
 ): "in" | "out" | null {
   if (type === "range") return "in";
-  if (DATE_TYPES.has(type))
-    return value === "" || attributes.has("min") || attributes.has("max")
-      ? "in"
-      : null;
+  if (isTemporal(type)) return temporalState(type, value, attributes);
   if (type !== "number") return null;
   const number = parseNumber(value);
   if (number == null) return "in";
