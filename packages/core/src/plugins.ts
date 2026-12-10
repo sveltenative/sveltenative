@@ -365,6 +365,19 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
+const RUNTIME_SHIMS: Array<[string, string, string]> = [
+  [
+    "/svelte/src/internal/client/dom/operations.js",
+    "current_renderer.createElement(tag)",
+    "current_renderer.createElement(tag, namespace)",
+  ],
+  [
+    "/svelte/src/internal/client/dom/template.js",
+    "node_name(element) === 'foreignObject'",
+    "name === 'foreignObject'",
+  ],
+];
+
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
   let isBuild = false;
@@ -380,6 +393,11 @@ function nativeSource(entry: string): Plugin {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
+      const shim = RUNTIME_SHIMS.find(
+        ([suffix, from]) => file.endsWith(suffix) && code.includes(from),
+      );
+      if (shim != null)
+        return { code: code.replace(shim[1], () => shim[2]), map: null };
       if (hasDriver && id === `\0${entry}`)
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)

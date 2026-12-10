@@ -14,6 +14,7 @@ import {
   SNNode,
   SNShadowRoot,
   SNText,
+  SVGAnimatedString,
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
@@ -583,6 +584,84 @@ export function getComputedStyle(
 }
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
+
+const SVG_INTERFACES: Record<string, string> = {
+  a: "SVGAElement SVGGraphicsElement",
+  animate: "SVGAnimateElement SVGAnimationElement",
+  animateMotion: "SVGAnimateMotionElement SVGAnimationElement",
+  animateTransform: "SVGAnimateTransformElement SVGAnimationElement",
+  circle: "SVGCircleElement SVGGeometryElement SVGGraphicsElement",
+  clipPath: "SVGClipPathElement",
+  defs: "SVGDefsElement SVGGraphicsElement",
+  desc: "SVGDescElement",
+  ellipse: "SVGEllipseElement SVGGeometryElement SVGGraphicsElement",
+  feBlend: "SVGFEBlendElement",
+  feColorMatrix: "SVGFEColorMatrixElement",
+  feComponentTransfer: "SVGFEComponentTransferElement",
+  feComposite: "SVGFECompositeElement",
+  feConvolveMatrix: "SVGFEConvolveMatrixElement",
+  feDiffuseLighting: "SVGFEDiffuseLightingElement",
+  feDisplacementMap: "SVGFEDisplacementMapElement",
+  feDistantLight: "SVGFEDistantLightElement",
+  feDropShadow: "SVGFEDropShadowElement",
+  feFlood: "SVGFEFloodElement",
+  feFuncA: "SVGFEFuncAElement SVGComponentTransferFunctionElement",
+  feFuncB: "SVGFEFuncBElement SVGComponentTransferFunctionElement",
+  feFuncG: "SVGFEFuncGElement SVGComponentTransferFunctionElement",
+  feFuncR: "SVGFEFuncRElement SVGComponentTransferFunctionElement",
+  feGaussianBlur: "SVGFEGaussianBlurElement",
+  feImage: "SVGFEImageElement",
+  feMerge: "SVGFEMergeElement",
+  feMergeNode: "SVGFEMergeNodeElement",
+  feMorphology: "SVGFEMorphologyElement",
+  feOffset: "SVGFEOffsetElement",
+  fePointLight: "SVGFEPointLightElement",
+  feSpecularLighting: "SVGFESpecularLightingElement",
+  feSpotLight: "SVGFESpotLightElement",
+  feTile: "SVGFETileElement",
+  feTurbulence: "SVGFETurbulenceElement",
+  filter: "SVGFilterElement",
+  foreignObject: "SVGForeignObjectElement SVGGraphicsElement",
+  g: "SVGGElement SVGGraphicsElement",
+  image: "SVGImageElement SVGGraphicsElement",
+  line: "SVGLineElement SVGGeometryElement SVGGraphicsElement",
+  linearGradient: "SVGLinearGradientElement SVGGradientElement",
+  marker: "SVGMarkerElement",
+  mask: "SVGMaskElement",
+  metadata: "SVGMetadataElement",
+  mpath: "SVGMPathElement",
+  path: "SVGPathElement SVGGeometryElement SVGGraphicsElement",
+  pattern: "SVGPatternElement",
+  polygon: "SVGPolygonElement SVGGeometryElement SVGGraphicsElement",
+  polyline: "SVGPolylineElement SVGGeometryElement SVGGraphicsElement",
+  radialGradient: "SVGRadialGradientElement SVGGradientElement",
+  rect: "SVGRectElement SVGGeometryElement SVGGraphicsElement",
+  script: "SVGScriptElement",
+  set: "SVGSetElement SVGAnimationElement",
+  stop: "SVGStopElement",
+  style: "SVGStyleElement",
+  svg: "SVGSVGElement SVGGraphicsElement",
+  switch: "SVGSwitchElement SVGGraphicsElement",
+  symbol: "SVGSymbolElement SVGGraphicsElement",
+  text: "SVGTextElement SVGTextPositioningElement SVGTextContentElement SVGGraphicsElement",
+  textPath: "SVGTextPathElement SVGTextContentElement SVGGraphicsElement",
+  title: "SVGTitleElement",
+  tspan:
+    "SVGTSpanElement SVGTextPositioningElement SVGTextContentElement SVGGraphicsElement",
+  use: "SVGUseElement SVGGraphicsElement",
+  view: "SVGViewElement",
+};
+
+function svgChain(element: SNElement): Array<string> {
+  if (element.namespaceURI !== SVG_NAMESPACE) return [];
+  return [...(SVG_INTERFACES[element.tag]?.split(" ") ?? []), "SVGElement"];
+}
+
+const SVG_NAMES = new Set(
+  Object.values(SVG_INTERFACES).flatMap((chain) => chain.split(" ")),
+);
 
 const INTERFACES: Record<string, Array<string>> = {
   HTMLAnchorElement: ["a"],
@@ -718,7 +797,9 @@ const UNSUPPORTED_ELEMENTS = new Set(["embed", "frame", "object"]);
 
 function interfaceNameOf(element: SNElement): string {
   if (element.namespaceURI === SVG_NAMESPACE)
-    return element.tag === "svg" ? "SVGSVGElement" : "SVGElement";
+    return svgChain(element)[0] ?? "SVGElement";
+  if (element.namespaceURI === MATHML_NAMESPACE) return "MathMLElement";
+  if (element.namespaceURI !== HTML_NAMESPACE) return "Element";
   const found = INTERFACE_OF.get(element.tag);
   if (found != null) return found;
   if (UNSUPPORTED_ELEMENTS.has(element.tag)) return "HTMLUnknownElement";
@@ -742,7 +823,7 @@ function interfaces(): Record<string, unknown> {
     Document: SNDocument,
     HTMLDocument: SNDocument,
     HTMLElement: elementInterface(
-      (element) => element.namespaceURI !== SVG_NAMESPACE,
+      (element) => element.namespaceURI === HTML_NAMESPACE,
       HTMLElement,
     ),
     HTMLUnknownElement: elementInterface(
@@ -751,8 +832,10 @@ function interfaces(): Record<string, unknown> {
     SVGElement: elementInterface(
       (element) => element.namespaceURI === SVG_NAMESPACE,
     ),
-    SVGSVGElement: elementInterface((element) => element.tag === "svg"),
-    SVGAElement: neverInstance(),
+    MathMLElement: elementInterface(
+      (element) => element.namespaceURI === MATHML_NAMESPACE,
+    ),
+    SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
     HTMLObjectElement: neverInstance(),
     HTMLEmbedElement: neverInstance(),
@@ -761,7 +844,11 @@ function interfaces(): Record<string, unknown> {
   for (const [name, tags] of Object.entries(INTERFACES))
     found[name] = elementInterface(
       (element) =>
-        element.namespaceURI !== SVG_NAMESPACE && tags.includes(element.tag),
+        element.namespaceURI === HTML_NAMESPACE && tags.includes(element.tag),
+    );
+  for (const name of SVG_NAMES)
+    found[name] = elementInterface((element) =>
+      svgChain(element).includes(name),
     );
   return found;
 }

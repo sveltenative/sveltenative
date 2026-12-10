@@ -1,4 +1,67 @@
 export const probes: Record<string, () => unknown> = {
+  foreignNamespaces() {
+    const SVG = "http://www.w3.org/2000/svg";
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<svg viewBox="0 0 10 10"><a href="#x" id="sa" class="k"><title>T</title><text>hi</text></a><style>.c{}</style><script>void 0</script><linearGradient id="lg"></linearGradient><foreignObject><a href="#y" id="ha">h</a><title>ht</title><svg><a id="inner"></a></svg></foreignObject><div id="breakout"></div></svg><a id="after" href="#z"></a>';
+    document.body.append(box);
+    const describe = (element: Element): Array<unknown> => [
+      element.tagName,
+      element.localName,
+      element.namespaceURI,
+      Object.prototype.toString.call(element),
+      element instanceof HTMLElement,
+      element instanceof SVGElement,
+      element instanceof HTMLAnchorElement,
+      element instanceof SVGAElement,
+      element instanceof HTMLTitleElement,
+      element instanceof HTMLStyleElement,
+      element instanceof HTMLScriptElement,
+      typeof Reflect.get(element, "href"),
+      typeof Reflect.get(element, "className"),
+      element.parentElement?.localName,
+    ];
+    const all = [...box.querySelectorAll("*")].map((element) =>
+      describe(element),
+    );
+    const selectors = [
+      "a",
+      "svg a",
+      "svg > a",
+      "foreignObject a",
+      "foreignobject a",
+      "linearGradient",
+      "lineargradient",
+      "title",
+      "[viewBox]",
+      "[viewbox]",
+      "A",
+    ].map((selector) => [selector, box.querySelectorAll(selector).length]);
+    const created = [
+      document.createElementNS(SVG, "a"),
+      document.createElementNS(SVG, "title"),
+      document.createElementNS(SVG, "foreignObject"),
+      document.createElement("path"),
+      document.createElement("svg"),
+      document.createElementNS("http://www.w3.org/1999/xhtml", "a"),
+    ].map((element) => describe(element));
+    const svgAnchor = box.querySelector("#sa");
+    const clone = svgAnchor?.cloneNode(true) as Element;
+    const viewBox = box.querySelector("svg")?.getAttribute("viewBox");
+    const links = [...document.links].map((link) => link.id);
+    const outer = svgAnchor?.outerHTML;
+    box.remove();
+    return {
+      all,
+      selectors,
+      created,
+      clone: describe(clone),
+      cloneChild: clone.firstElementChild?.namespaceURI,
+      viewBox,
+      links,
+      outer,
+    };
+  },
   documentCollections() {
     const names = [
       "images",
