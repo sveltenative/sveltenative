@@ -4,6 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type Wake = Box<dyn Fn() + Send>;
 
+pub const DISENTANGLED: &str = "5";
+
 pub struct Message {
     pub port: u32,
     pub json: String,
@@ -249,8 +251,19 @@ impl Router {
         let Some(port) = self.ports.remove(&id) else {
             return;
         };
-        if let Some(peer) = port.peer.and_then(|peer| self.ports.get_mut(&peer)) {
+        if let Some(peer_id) = port.peer
+            && let Some(peer) = self.ports.get_mut(&peer_id)
+        {
             peer.peer = None;
+            self.seq += 1;
+            peer.queue.push_back(Message {
+                port: peer_id,
+                json: DISENTANGLED.to_owned(),
+                data: Vec::new(),
+                ports: Vec::new(),
+                seq: self.seq,
+            });
+            self.notify(peer_id);
         }
         if let Some(name) = &port.group
             && let Some(members) = self.groups.get_mut(name)
@@ -448,6 +461,23 @@ mod tests {
         assert!(router.blob("blob:http://a.test/2").is_none());
         router.revoke_blob("blob:http://a.test/1#other");
         assert!(router.blob("blob:http://a.test/1").is_none());
+    }
+
+    #[test]
+    fn closing_a_port_tells_its_started_peer() {
+        let mut router = Router::default();
+        let (wakes, wake) = counter();
+        let main = router.attach(wake, None);
+        let (a, b) = router.channel(main);
+        router.start(main, b);
+        router.post(main, a, "last".into(), Vec::new(), Vec::new());
+        router.close(main, a);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(text(&router.next(main).unwrap()), "last");
+        let notice = router.next(main).unwrap();
+        assert_eq!((notice.port, text(&notice)), (b, DISENTANGLED));
+        assert!(router.post(main, b, "lost".into(), Vec::new(), Vec::new()));
+        assert!(router.next(main).is_none());
     }
 
     #[test]
