@@ -248,9 +248,8 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
   }
 
   override fun onTextContextMenuItem(id: Int): Boolean {
-    val isPaste = id == android.R.id.paste || id == android.R.id.pasteAsPlainText
-    if (isPaste && !root.paste(nodeId, Clipboard.pasteValue(context))) return true
-    return super.onTextContextMenuItem(id)
+    if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
+    return !root.paste(nodeId, Clipboard.pasteValue(context)) || super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
