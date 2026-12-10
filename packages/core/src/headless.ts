@@ -83,6 +83,7 @@ type NativeCore = {
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  paintLayers: () => Array<number>;
   setSurface: (
     id: number,
     width?: number | null,

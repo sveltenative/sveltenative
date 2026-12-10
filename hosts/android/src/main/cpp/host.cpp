@@ -27,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 73;
+constexpr int STRIDE = 76;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -279,8 +279,11 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   return out;
 }
 
-bool identity(const float* t) {
-  return t[0] == 1 && t[1] == 0 && t[2] == 0 && t[3] == 1 && t[4] == 0 && t[5] == 0;
+bool identity(const SnNode& node) {
+  const float* t = node.transform;
+  const float* p = node.perspective;
+  return t[0] == 1 && t[1] == 0 && t[2] == 0 && t[3] == 1 && t[4] == 0 && t[5] == 0 && p[0] == 0 && p[1] == 0 &&
+         p[2] == 1;
 }
 
 std::string encodeFaces(const SnFontFace& face) {
@@ -613,13 +616,19 @@ struct Host {
   Area placed(Node& child) {
     Area inner = bounds(child);
     const float* t = child.data.transform;
-    if (!identity(t)) {
+    const float* p = child.data.perspective;
+    if (!identity(child.data)) {
       float xs[4] = {inner.left, inner.right, inner.left, inner.right};
       float ys[4] = {inner.top, inner.top, inner.bottom, inner.bottom};
       Area mapped{INFINITY, INFINITY, -INFINITY, -INFINITY};
       for (int i = 0; i < 4; ++i) {
-        float x = t[0] * xs[i] + t[2] * ys[i] + t[4];
-        float y = t[1] * xs[i] + t[3] * ys[i] + t[5];
+        float w = p[0] * xs[i] + p[1] * ys[i] + p[2];
+        if (w <= 1e-6f) {
+          mapped = {-INFINITY, -INFINITY, INFINITY, INFINITY};
+          break;
+        }
+        float x = (t[0] * xs[i] + t[2] * ys[i] + t[4]) / w;
+        float y = (t[1] * xs[i] + t[3] * ys[i] + t[5]) / w;
         mapped = {std::fmin(mapped.left, x), std::fmin(mapped.top, y), std::fmax(mapped.right, x),
                   std::fmax(mapped.bottom, y)};
       }
@@ -661,7 +670,7 @@ struct Host {
       x = -left;
       y = -top;
     }
-    if (!identity(node.data.transform)) {
+    if (!identity(node.data)) {
       nextEnter = nextKeep = {-INFINITY, -INFINITY, INFINITY, INFINITY};
     }
     for (uint32_t id : node.children) {
@@ -812,6 +821,7 @@ struct Host {
       out[70] = node.placeholder_font.weight | (node.placeholder_font.italic ? 1 << 16 : 0);
       out[71] = bits(node.placeholder_font.letter_spacing);
       out[72] = node.border_style[0] | node.border_style[1] << 8 | node.border_style[2] << 16 | node.border_style[3] << 24;
+      for (int k = 0; k < 3; ++k) out[73 + k] = bits(node.perspective[k]);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);

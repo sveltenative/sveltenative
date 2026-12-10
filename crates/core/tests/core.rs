@@ -273,11 +273,19 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         .box { padding: 0 3px; border: 1px solid; margin: 0 2px }
         .pct { width: 60%; text-indent: 5% }
         .vw { width: 30vw }
+        .rel { position: relative; left: 2px }
+        .z { position: relative; z-index: 2 }
+        .neg { position: relative; z-index: -1; top: 3px }
+        .fade { opacity: 0.5 }
+        .turn { transform: rotate(3deg) }
+        .deep { perspective: 100px }
+        .tilt { transform: rotateY(20deg) }
         @media (width < 360px) { .d { padding-left: 11px } }
     ";
     let classes = [
         "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
-        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "pct", "vw", "",
+        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "pct", "vw", "rel", "z",
+        "neg", "fade", "turn", "deep", "tilt", "rel a", "z c", "",
     ];
     let tags = ["div", "li", "p", "span", "input"];
     let mut seed = seed;
