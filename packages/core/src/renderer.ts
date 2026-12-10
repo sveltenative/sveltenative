@@ -2057,15 +2057,18 @@ export class SNElement extends SNContainer {
     }
   }
 
-  focus(): void {
-    const { shadow } = this;
-    if (shadow?.delegatesFocus !== true) {
-      focusElement(this, false);
+  focus({ preventScroll = false }: { preventScroll?: boolean } = {}): void {
+    const isDelegating = this.shadow?.delegatesFocus === true;
+    if (
+      isDelegating &&
+      focus.element != null &&
+      isShadowIncluding(this, focus.element)
+    )
       return;
-    }
-    if (focus.element != null && isShadowIncluding(this, focus.element)) return;
-    const delegate = focusDelegate(this);
-    if (delegate != null) focusElement(delegate, false);
+    const target = isDelegating ? focusDelegate(this) : this;
+    if (target == null || focus.element === target) return;
+    focusElement(target, false);
+    if (!preventScroll && focus.element === target) scrollToFocus(target);
   }
 
   blur(): void {
@@ -3209,6 +3212,35 @@ function alignment(
       if (end > portEnd) return isLarger ? alignStart : alignEnd;
       return 0;
     }
+  }
+}
+
+function centerIfNeeded(
+  start: number,
+  end: number,
+  portStart: number,
+  portEnd: number,
+): number {
+  if (start >= portStart && end <= portEnd) return 0;
+  if (end <= portStart || start >= portEnd)
+    return alignment(start, end, portStart, portEnd, "center");
+  return alignment(start, end, portStart, portEnd, "nearest");
+}
+
+function scrollToFocus(element: SNElement): void {
+  let { left, top, right, bottom } = element.getBoundingClientRect();
+  for (const [scroller, port] of scrollports(element)) {
+    const { scrollLeft, scrollTop } = scroller;
+    const dx = centerIfNeeded(left, right, port.left, port.right);
+    const dy = centerIfNeeded(top, bottom, port.top, port.bottom);
+    if (dx !== 0 || dy !== 0)
+      scroller.scrollTo(scrollLeft + dx, scrollTop + dy);
+    const movedX = scroller.scrollLeft - scrollLeft;
+    const movedY = scroller.scrollTop - scrollTop;
+    left = Math.max(left - movedX, port.left);
+    right = Math.min(right - movedX, port.right);
+    top = Math.max(top - movedY, port.top);
+    bottom = Math.min(bottom - movedY, port.bottom);
   }
 }
 
@@ -5235,9 +5267,7 @@ function didMoveTabFocus(isBackward: boolean): boolean {
       : order.at((index + step) % order.length);
   if (next == null) return false;
   focusElement(next, false, true);
-  const rect = next.getBoundingClientRect();
-  const height = nativeHost()?.viewport?.()[1] ?? 0;
-  if (rect.top < 0 || rect.bottom > height) next.scrollIntoView();
+  scrollToFocus(next);
   return true;
 }
 

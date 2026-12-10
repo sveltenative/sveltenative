@@ -817,7 +817,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private fun revealFocused() {
     val node = (findFocus() as? TextField)?.parent as? NodeView ?: return
-    scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    isRevealing = true
+    try {
+      scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    } finally {
+      isRevealing = false
+    }
   }
 
   override fun onAttachedToWindow() {
