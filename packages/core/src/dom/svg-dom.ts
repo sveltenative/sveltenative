@@ -99,6 +99,8 @@ const OP = {
   stroke: 5,
   bounds: 6,
   viewport: 7,
+  instance: 8,
+  screen: 9,
 };
 
 const UNITS = "userSpaceOnUse,objectBoundingBox";
@@ -1175,7 +1177,7 @@ function charAtPoint(list: Array<Char>, x: number, y: number): number {
 function objectBox(element: SNElement): Box | null {
   const tag = element.localName;
   if (SHAPES.has(tag))
-    return (query(element, OP.bounds, pathText(element)) ?? [
+    return (query(element, OP.bounds, pathText(element))?.slice(0, 4) ?? [
       0, 0, 0, 0,
     ]) as Box;
   if (tag === "image" || tag === "foreignObject")
@@ -1190,6 +1192,11 @@ function objectBox(element: SNElement): Box | null {
     for (const char of chars(element)) box = union(box, char.box);
     return box ?? [0, 0, 0, 0];
   }
+  if (tag === "use") return useBox(element);
+  return childrenBox(element);
+}
+
+function childrenBox(element: SNElement): Box | null {
   let box: Box | null = null;
   for (const child of element.children) {
     if (
@@ -1198,10 +1205,76 @@ function objectBox(element: SNElement): Box | null {
       computed(child, "display") === "none"
     )
       continue;
-    const inner = objectBox(child);
+    const inner = validBox(child);
     if (inner != null) box = union(box, mapBox(localTransform(child), inner));
   }
   return box;
+}
+
+function validBox(element: SNElement): Box | null {
+  const tag = element.localName;
+  if (SHAPES.has(tag) && !["rect", "circle", "ellipse"].includes(tag)) {
+    const result = query(element, OP.bounds, pathText(element));
+    return result == null || result[4] === 1
+      ? null
+      : (result.slice(0, 4) as Box);
+  }
+  if (TEXT.has(tag) && chars(element).length === 0) return null;
+  const box = objectBox(element);
+  if (box == null) return null;
+  const isEmpty = box[2] <= 0 || box[3] <= 0;
+  return isEmpty &&
+    (tag === "image" || tag === "foreignObject" || SHAPES.has(tag))
+    ? null
+    : box;
+}
+
+const instancing = new Set<SNElement>();
+
+function useBox(element: SNElement): Box | null {
+  const href =
+    element.getAttribute("href") ?? element.getAttribute("xlink:href");
+  if (href?.startsWith("#") !== true || !element.isConnected) return null;
+  const root = element.getRootNode() as {
+    getElementById?: (id: string) => unknown;
+  };
+  const target = root.getElementById?.(href.slice(1));
+  if (
+    !isSvg(target) ||
+    instancing.has(target) ||
+    computed(target, "display") === "none"
+  )
+    return null;
+  instancing.add(target);
+  try {
+    let inner: Box | null;
+    if (target.localName === "symbol" || target.localName === "svg") {
+      const side = (name: string): number =>
+        element.hasAttribute(name) ? lengthOf(element, name) : -1;
+      const view = query(target, OP.instance, String(slots(element).nodeId), [
+        side("width"),
+        side("height"),
+      ]);
+      const content = childrenBox(target);
+      inner =
+        view == null || content == null
+          ? null
+          : mapBox(view as Matrix, content);
+    } else {
+      const content = RENDERED.has(target.localName) ? validBox(target) : null;
+      inner = content == null ? null : mapBox(localTransform(target), content);
+    }
+    if (inner == null) return null;
+    const [x, y, width, height] = inner;
+    return [
+      x + lengthOf(element, "x"),
+      y + lengthOf(element, "y"),
+      width,
+      height,
+    ];
+  } finally {
+    instancing.delete(target);
+  }
 }
 
 function ctm(element: SNElement, from: SNElement | null): Matrix {
@@ -1550,14 +1623,14 @@ const GRAPHICS: PropertyDescriptorMap = {
     const root = outermost(element);
     if (root == null || !element.isConnected) return matrix(IDENTITY);
     const result = query(element, OP.transform);
-    if (result == null) return matrix(IDENTITY);
+    const page = query(root, OP.screen);
+    if (result == null || page == null) return matrix(IDENTITY);
     const [ox = 0, oy = 0] = result.slice(6);
-    const box = root.getBoundingClientRect();
     const scale = currentScale(root);
     const [tx, ty] = translateOf(root);
     return matrix(
       multiply(
-        [scale, 0, 0, scale, box.left + ox + tx, box.top + oy + ty],
+        multiply(page as Matrix, [scale, 0, 0, scale, ox + tx, oy + ty]),
         result.slice(0, 6) as Matrix,
       ),
     );

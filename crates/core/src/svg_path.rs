@@ -930,8 +930,9 @@ impl Traversal {
         if let Some(desired) = self.desired
             && self.total >= desired
         {
-            let slope =
-                (self.current[1] - self.previous[1]).atan2(self.current[0] - self.previous[0]);
+            let slope = f64::from(self.current[1] - self.previous[1])
+                .atan2(f64::from(self.current[0] - self.previous[0]))
+                as f32;
             let offset = desired - self.total;
             self.current = [
                 self.current[0] + offset * slope.cos(),
@@ -959,4 +960,496 @@ pub fn traverse(verbs: &[Verb], desired: Option<f32>) -> (f32, P) {
         }
     }
     (state.total, state.current)
+}
+
+#[derive(Clone, Copy)]
+enum Piece {
+    Line([P; 2]),
+    Conic([P; 3], f32),
+    Cubic([P; 4]),
+}
+
+const NEARLY_ZERO: f32 = 1.0 / 4096.0;
+
+fn nearly_equal(a: f32, b: f32) -> bool {
+    (a - b).abs() <= NEARLY_ZERO
+}
+
+fn between(a: f32, b: f32, c: f32) -> bool {
+    (a - b) * (c - b) <= 0.0
+}
+
+fn sign(value: f32) -> i32 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+fn pieces(verbs: &[Verb]) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let (mut start, mut last, mut open) = ([0.0f32; 2], [0.0f32; 2], false);
+    let close = |out: &mut Vec<Piece>, last: P, start: P| {
+        if last != start {
+            out.push(Piece::Line([last, start]));
+        }
+    };
+    for &verb in verbs {
+        match verb {
+            Verb::Move(to) => {
+                if open {
+                    close(&mut out, last, start);
+                }
+                (start, last, open) = (to, to, false);
+            }
+            Verb::Line(to) => {
+                out.push(Piece::Line([last, to]));
+                (last, open) = (to, true);
+            }
+            Verb::Conic(control, to, weight) => {
+                out.push(Piece::Conic([last, control, to], weight));
+                (last, open) = (to, true);
+            }
+            Verb::Cubic(one, two, to) => {
+                out.push(Piece::Cubic([last, one, two, to]));
+                (last, open) = (to, true);
+            }
+            Verb::Close => {
+                if open {
+                    close(&mut out, last, start);
+                }
+                (last, open) = (start, false);
+            }
+        }
+    }
+    if open {
+        close(&mut out, last, start);
+    }
+    out
+}
+
+fn on_curve(x: f32, y: f32, start: P, end: P) -> bool {
+    if start[1] == end[1] {
+        between(start[0], x, end[0]) && x != end[0]
+    } else {
+        x == start[0] && y == start[1]
+    }
+}
+
+fn winding_line([from, to]: [P; 2], x: f32, y: f32, count: &mut i32) -> i32 {
+    let dy = to[1] - from[1];
+    let (low, high, dir) = if from[1] > to[1] {
+        (to[1], from[1], -1)
+    } else {
+        (from[1], to[1], 1)
+    };
+    if y < low || y > high {
+        return 0;
+    }
+    if on_curve(x, y, from, to) {
+        *count += 1;
+        return 0;
+    }
+    if y == high {
+        return 0;
+    }
+    let cross = (to[0] - from[0]) * (y - from[1]) - dy * (x - from[0]);
+    if cross == 0.0 {
+        if x != to[0] || y != to[1] {
+            *count += 1;
+        }
+        0
+    } else if sign(cross) == dir {
+        0
+    } else {
+        dir
+    }
+}
+
+fn chop_cubic(c: [P; 4], t: f32) -> [P; 7] {
+    let ab = lerp(c[0], c[1], t);
+    let bc = lerp(c[1], c[2], t);
+    let cd = lerp(c[2], c[3], t);
+    let abc = lerp(ab, bc, t);
+    let bcd = lerp(bc, cd, t);
+    let mid = lerp(abc, bcd, t);
+    [c[0], ab, abc, mid, bcd, cd, c[3]]
+}
+
+fn cubic_y_monotone(c: [P; 4]) -> Vec<[P; 4]> {
+    let [a, b, cc, d] = c.map(|p| p[1]);
+    let roots = unit_roots(d - a + 3.0 * (b - cc), 2.0 * (a - b - b + cc), b - a);
+    let mut points = vec![c[0]];
+    let mut rest = c;
+    let mut previous = 0.0;
+    for (index, &t) in roots.iter().enumerate() {
+        let local = if index == 0 {
+            Some(t)
+        } else {
+            unit_divide(t - previous, 1.0 - previous)
+        };
+        let Some(local) = local else {
+            rest = [rest[0], rest[3], rest[3], rest[3]];
+            break;
+        };
+        let chopped = chop_cubic(rest, local);
+        points.extend_from_slice(&chopped[1..4]);
+        rest = [chopped[3], chopped[4], chopped[5], chopped[6]];
+        previous = t;
+    }
+    points.extend_from_slice(&rest[1..4]);
+    for k in 1..=roots.len() {
+        let index = 3 * k;
+        if index + 1 < points.len() {
+            let flat = points[index][1];
+            points[index - 1][1] = flat;
+            points[index + 1][1] = flat;
+        }
+    }
+    (0..(points.len() - 1) / 3)
+        .map(|k| {
+            [
+                points[3 * k],
+                points[3 * k + 1],
+                points[3 * k + 2],
+                points[3 * k + 3],
+            ]
+        })
+        .collect()
+}
+
+fn cubic_t_at_y(c: [P; 4], y: f32) -> Option<f32> {
+    let curve = c.map(|p| p[1] - y);
+    let (mut negative, mut positive) = if curve[0] < 0.0 {
+        if curve[3] < 0.0 {
+            return None;
+        }
+        (0.0f32, 1.0f32)
+    } else if curve[0] > 0.0 {
+        if curve[3] > 0.0 {
+            return None;
+        }
+        (1.0, 0.0)
+    } else {
+        return Some(0.0);
+    };
+    let interp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    loop {
+        let mid = (positive + negative) / 2.0;
+        let y01 = interp(curve[0], curve[1], mid);
+        let y12 = interp(curve[1], curve[2], mid);
+        let y23 = interp(curve[2], curve[3], mid);
+        let value = interp(interp(y01, y12, mid), interp(y12, y23, mid), mid);
+        if value == 0.0 {
+            return Some(mid);
+        }
+        if value < 0.0 {
+            negative = mid;
+        } else {
+            positive = mid;
+        }
+        if (positive - negative).abs() <= 1.0 / 65536.0 {
+            return Some((negative + positive) / 2.0);
+        }
+    }
+}
+
+fn winding_mono_cubic(c: [P; 4], x: f32, y: f32, count: &mut i32) -> i32 {
+    let (low, high, dir) = if c[0][1] > c[3][1] {
+        (c[3][1], c[0][1], -1)
+    } else {
+        (c[0][1], c[3][1], 1)
+    };
+    if y < low || y > high {
+        return 0;
+    }
+    if on_curve(x, y, c[0], c[3]) {
+        *count += 1;
+        return 0;
+    }
+    if y == high {
+        return 0;
+    }
+    let min = c.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    let max = c.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+    if x < min {
+        return 0;
+    }
+    if x > max {
+        return dir;
+    }
+    let Some(t) = cubic_t_at_y(c, y) else {
+        return 0;
+    };
+    let xt = cubic_at(c, t)[0];
+    if nearly_equal(xt, x) && (x != c[3][0] || y != c[3][1]) {
+        *count += 1;
+        return 0;
+    }
+    if xt < x { dir } else { 0 }
+}
+
+fn conic_t_at_y(c: [P; 3], weight: f32, y: f32) -> Vec<f32> {
+    let mut a = c[2][1];
+    let mut b = c[1][1] * weight - y * weight + y;
+    let mut constant = c[0][1];
+    a += constant - 2.0 * b;
+    b -= constant;
+    constant -= y;
+    unit_roots(a, 2.0 * b, constant)
+}
+
+fn chop_conic(c: [P; 3], weight: f32, t: f32) -> ([P; 3], f32, [P; 3], f32) {
+    let lift = [
+        [c[0][0], c[0][1], 1.0],
+        [c[1][0] * weight, c[1][1] * weight, weight],
+        [c[2][0], c[2][1], 1.0],
+    ];
+    let interp = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    let ab = interp(lift[0], lift[1]);
+    let bc = interp(lift[1], lift[2]);
+    let mid = interp(ab, bc);
+    let down = |p: [f32; 3]| [p[0] / p[2], p[1] / p[2]];
+    let root = mid[2].sqrt();
+    (
+        [c[0], down(ab), down(mid)],
+        ab[2] / root,
+        [down(mid), down(bc), c[2]],
+        bc[2] / root,
+    )
+}
+
+fn conic_y_monotone(c: [P; 3], weight: f32) -> Vec<([P; 3], f32)> {
+    let [y0, y1, y2] = c.map(|p| p[1]);
+    let is_mono = y0 == y1 || if y0 < y1 { y1 <= y2 } else { y1 >= y2 };
+    if is_mono {
+        return vec![(c, weight)];
+    }
+    let p20 = y2 - y0;
+    let wp10 = weight * (y1 - y0);
+    let roots = unit_roots(weight * p20 - p20, p20 - 2.0 * wp10, wp10);
+    let [t] = roots.as_slice() else {
+        return vec![(c, weight)];
+    };
+    let (mut first, first_weight, mut second, second_weight) = chop_conic(c, weight, *t);
+    let flat = first[2][1];
+    first[1][1] = flat;
+    second[0][1] = flat;
+    second[1][1] = flat;
+    vec![(first, first_weight), (second, second_weight)]
+}
+
+fn winding_mono_conic(c: [P; 3], weight: f32, x: f32, y: f32, count: &mut i32) -> i32 {
+    let (low, high, dir) = if c[0][1] > c[2][1] {
+        (c[2][1], c[0][1], -1)
+    } else {
+        (c[0][1], c[2][1], 1)
+    };
+    if y < low || y > high {
+        return 0;
+    }
+    if on_curve(x, y, c[0], c[2]) {
+        *count += 1;
+        return 0;
+    }
+    if y == high {
+        return 0;
+    }
+    let roots = conic_t_at_y(c, weight, y);
+    let xt = match roots.first() {
+        Some(&t) => conic_at(c, weight, t)[0],
+        None => c[if dir == 1 { 0 } else { 2 }][0],
+    };
+    if nearly_equal(xt, x) && (x != c[2][0] || y != c[2][1]) {
+        *count += 1;
+        return 0;
+    }
+    if xt < x { dir } else { 0 }
+}
+
+fn cubic_tangent(c: [P; 4], t: f32) -> P {
+    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1]];
+    if (t == 0.0 && c[0] == c[1]) || (t == 1.0 && c[2] == c[3]) {
+        let tangent = if t == 0.0 {
+            sub(c[2], c[0])
+        } else {
+            sub(c[3], c[1])
+        };
+        return if tangent == [0.0, 0.0] {
+            sub(c[3], c[0])
+        } else {
+            tangent
+        };
+    }
+    let axis = |i: usize| {
+        let a = c[3][i] + 3.0 * (c[1][i] - c[2][i]) - c[0][i];
+        let b = 2.0 * (c[2][i] - 2.0 * c[1][i] + c[0][i]);
+        let constant = c[1][i] - c[0][i];
+        (a * t + b) * t + constant
+    };
+    [axis(0), axis(1)]
+}
+
+fn conic_tangent(c: [P; 3], weight: f32, t: f32) -> P {
+    if (t == 0.0 && c[0] == c[1]) || (t == 1.0 && c[1] == c[2]) {
+        return [c[2][0] - c[0][0], c[2][1] - c[0][1]];
+    }
+    let axis = |i: usize| {
+        let p20 = c[2][i] - c[0][i];
+        let p10 = c[1][i] - c[0][i];
+        let constant = weight * p10;
+        let a = weight * p20 - p20;
+        let b = p20 - constant - constant;
+        (a * t + b) * t + constant
+    };
+    [axis(0), axis(1)]
+}
+
+fn tangents_at(piece: Piece, x: f32, y: f32) -> Vec<P> {
+    let near = |points: &[P], axis: usize, value: f32| {
+        points
+            .windows(2)
+            .any(|pair| between(pair[0][axis], value, pair[1][axis]))
+    };
+    match piece {
+        Piece::Line([from, to]) => {
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let hit = between(from[1], y, to[1])
+                && between(from[0], x, to[0])
+                && nearly_equal((x - from[0]) * dy, dx * (y - from[1]));
+            if hit { vec![[dx, dy]] } else { Vec::new() }
+        }
+        Piece::Cubic(c) => {
+            if !near(&c, 1, y) || !near(&c, 0, x) {
+                return Vec::new();
+            }
+            cubic_y_monotone(c)
+                .into_iter()
+                .filter_map(|mono| {
+                    let t = cubic_t_at_y(mono, y)?;
+                    nearly_equal(x, cubic_at(mono, t)[0]).then(|| cubic_tangent(mono, t))
+                })
+                .collect()
+        }
+        Piece::Conic(c, weight) => {
+            if !near(&c, 1, y) || !near(&c, 0, x) {
+                return Vec::new();
+            }
+            conic_t_at_y(c, weight, y)
+                .into_iter()
+                .filter(|&t| nearly_equal(x, conic_at(c, weight, t)[0]))
+                .map(|t| conic_tangent(c, weight, t))
+                .collect()
+        }
+    }
+}
+
+pub fn contains(verbs: &[Verb], x: f32, y: f32, even_odd: bool) -> bool {
+    if verbs.is_empty() || !x.is_finite() || !y.is_finite() {
+        return false;
+    }
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for verb in verbs {
+        let points: &[P] = match verb {
+            Verb::Move(p) | Verb::Line(p) => std::slice::from_ref(p),
+            Verb::Conic(a, b, _) => &[*a, *b],
+            Verb::Cubic(a, b, c) => &[*a, *b, *c],
+            Verb::Close => &[],
+        };
+        for point in points {
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+    }
+    if x < min[0] || x > max[0] || y < min[1] || y > max[1] {
+        return false;
+    }
+    let pieces = pieces(verbs);
+    let mut winding = 0;
+    let mut count = 0;
+    for &piece in &pieces {
+        winding += match piece {
+            Piece::Line(line) => winding_line(line, x, y, &mut count),
+            Piece::Cubic(c) => cubic_y_monotone(c)
+                .into_iter()
+                .map(|mono| winding_mono_cubic(mono, x, y, &mut count))
+                .sum(),
+            Piece::Conic(c, weight) => conic_y_monotone(c, weight)
+                .into_iter()
+                .map(|(mono, weight)| winding_mono_conic(mono, weight, x, y, &mut count))
+                .sum(),
+        };
+    }
+    if even_odd {
+        winding &= 1;
+    }
+    if winding != 0 {
+        return true;
+    }
+    if count <= 1 {
+        return count != 0;
+    }
+    if count & 1 != 0 || even_odd {
+        return count & 1 != 0;
+    }
+    let mut tangents: Vec<P> = Vec::new();
+    for &piece in &pieces {
+        for tangent in tangents_at(piece, x, y) {
+            if (tangent[0] * tangent[0] + tangent[1] * tangent[1]).abs() <= NEARLY_ZERO {
+                continue;
+            }
+            let opposite = tangents.iter().position(|test| {
+                (test[0] * tangent[1] - test[1] * tangent[0]).abs() <= NEARLY_ZERO
+                    && sign(tangent[0] * test[0]) <= 0
+                    && sign(tangent[1] * test[1]) <= 0
+            });
+            match opposite {
+                Some(index) => {
+                    tangents.swap_remove(index);
+                }
+                None => tangents.push(tangent),
+            }
+        }
+    }
+    !tangents.is_empty()
+}
+
+pub fn from_bezier(path: &BezPath) -> Vec<Verb> {
+    let point = |p: Point| [p.x as f32, p.y as f32];
+    path.elements()
+        .iter()
+        .map(|element| match *element {
+            kurbo::PathEl::MoveTo(p) => Verb::Move(point(p)),
+            kurbo::PathEl::LineTo(p) => Verb::Line(point(p)),
+            kurbo::PathEl::QuadTo(c, p) => Verb::Conic(point(c), point(p), 1.0),
+            kurbo::PathEl::CurveTo(a, b, p) => Verb::Cubic(point(a), point(b), point(p)),
+            kurbo::PathEl::ClosePath => Verb::Close,
+        })
+        .collect()
+}
+
+pub fn transformed(verbs: &[Verb], [a, b, c, d, e, f]: [f32; 6]) -> Vec<Verb> {
+    let map = |[x, y]: P| [a * x + c * y + e, b * x + d * y + f];
+    verbs
+        .iter()
+        .map(|&verb| match verb {
+            Verb::Move(p) => Verb::Move(map(p)),
+            Verb::Line(p) => Verb::Line(map(p)),
+            Verb::Conic(control, p, weight) => Verb::Conic(map(control), map(p), weight),
+            Verb::Cubic(one, two, p) => Verb::Cubic(map(one), map(two), map(p)),
+            Verb::Close => Verb::Close,
+        })
+        .collect()
 }

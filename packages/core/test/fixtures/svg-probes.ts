@@ -880,6 +880,196 @@ export const svgProbes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  svgGeometryEdges() {
+    scrollTo(0, 0);
+    const host = document.createElement("div");
+    host.style.cssText = "position:absolute;left:7px;top:11px";
+    host.innerHTML =
+      '<svg id="eo" width="300" height="200" viewBox="0 0 150 50" preserveAspectRatio="xMinYMax slice" style="display:block;transform:translate(3px,4px) scale(1.5);transform-origin:0 0"><defs><symbol id="esym" viewBox="0 0 10 10"><rect width="10" height="10"/></symbol><rect id="eref" x="2" y="3" width="4" height="5"/></defs><g id="eg" style="transform:rotate(30deg);transform-origin:10px 10px"><rect id="egr" x="5" y="5" width="10" height="20" style="translate:3px 4px;rotate:10deg;scale:1.5"/><rect id="egb" x="40" y="5" width="10" height="20" style="transform:rotate(45deg);transform-box:fill-box;transform-origin:center"/><g id="eempty"></g><g id="enested"><g></g><circle cx="0" cy="0" r="0"/></g><rect id="ehid" style="display:none" x="-50" y="-50" width="5" height="5"/></g><use id="eu" href="#eref" x="10" y="20"/><use id="eus" href="#esym" x="30" y="5" width="20" height="40"/><svg id="ein" x="60" y="5" width="40" height="30" viewBox="0 0 20 10" preserveAspectRatio="xMaxYMin slice"><rect id="einr" x="1" y="2" width="3" height="4" transform="skewX(20)"/><svg id="edeep" x="2" y="2" width="5" height="5" viewBox="0 0 1 1"><rect id="edeepr" width="1" height="1"/></svg></svg><foreignObject id="efo" x="5" y="30" width="50" height="20"><div style="padding:2px"><svg id="efs" width="20" height="10" viewBox="0 0 10 5" style="display:block"><rect id="efr" x="1" y="1" width="2" height="2"/></svg></div></foreignObject><image id="eim" x="100" y="2" width="12" height="7"/><path id="eq" d="M0 0 Q 50 80 100 0 T 150 20"/><path id="ec" d="M10 40 C 0 -20 90 90 60 10 S 140 0 120 40"/><path id="ea" d="M100 10 A 40 15 25 0 0 140 40"/><path id="esub" d="M0 0 L10 0 M20 0 L30 0 Z M40 0 h0 l0 0 v10"/><path id="epl" d="M0 0 L10 0" pathLength="100"/><circle id="ecir" cx="20" cy="20" r="100"/><ellipse id="eell" cx="20" cy="20" rx="100" ry="3"/><rect id="err" x="1" y="2" width="60" height="30" rx="8" ry="40"/><polyline id="epoly" points="0,0 3,4 3,4 10,4 0,0"/><path id="edash" d="M0 10 H100" stroke="black" stroke-width="6" stroke-dasharray="10 5" stroke-dashoffset="3" stroke-linecap="square"/><path id="ejoin" d="M0 0 L20 20 L40 0" fill="none" stroke="black" stroke-width="4" stroke-linejoin="miter" stroke-miterlimit="10"/><rect id="enss" x="0" y="0" width="10" height="10" fill="none" stroke="black" stroke-width="2" vector-effect="non-scaling-stroke" transform="scale(4)"/><path id="eeo" d="M0 0 H30 V30 H0 Z M10 10 H20 V20 H10 Z" fill-rule="evenodd"/><rect id="epct" width="10" height="10" fill="none" stroke="black" stroke-width="10%"/></svg>';
+    document.body.append(host);
+    scrollTo(0, 0);
+    const $ = (id: string): SVGGraphicsElement =>
+      document.querySelector(`#${id}`) as unknown as SVGGraphicsElement;
+    const round = (value: number): number => Math.round(value * 1000) / 1000;
+    const matrix = (value: DOMMatrix | null): unknown =>
+      value == null
+        ? null
+        : [value.a, value.b, value.c, value.d, value.e, value.f].map((part) =>
+            round(part),
+          );
+    const coarse = (value: DOMMatrix | null): unknown =>
+      value == null
+        ? null
+        : [value.a, value.b, value.c, value.d, value.e, value.f].map(
+            (part) => Math.round(part * 100) / 100,
+          );
+    const box = (value: DOMRect): Array<number> =>
+      [value.x, value.y, value.width, value.height].map((part) => round(part));
+    const out: Record<string, unknown> = {};
+    for (const id of [
+      "eo",
+      "eg",
+      "egr",
+      "egb",
+      "eempty",
+      "enested",
+      "ehid",
+      "eu",
+      "eus",
+      "ein",
+      "einr",
+      "edeep",
+      "edeepr",
+      "efo",
+      "efs",
+      "efr",
+      "eim",
+      "eq",
+      "ec",
+      "ea",
+      "esub",
+      "err",
+      "eell",
+      "ecir",
+    ]) {
+      const element = $(id);
+      out[id] = {
+        bbox: box(element.getBBox()),
+        ctm: matrix(element.getCTM()),
+        screen: coarse(element.getScreenCTM()),
+        nearest:
+          (Reflect.get(element, "nearestViewportElement") as Element | null)
+            ?.id ?? null,
+        farthest:
+          (Reflect.get(element, "farthestViewportElement") as Element | null)
+            ?.id ?? null,
+      };
+    }
+    const geometry = (id: string): SVGGeometryElement =>
+      $(id) as SVGGeometryElement;
+    const shapes = [
+      "eq",
+      "ec",
+      "ea",
+      "esub",
+      "epl",
+      "ecir",
+      "eell",
+      "err",
+      "epoly",
+    ];
+    out.lengths = shapes.map((id) => round(geometry(id).getTotalLength()));
+    out.points = shapes.map((id) => {
+      const total = geometry(id).getTotalLength();
+      return [0, 0.1, 0.25, 0.5, 0.75, 0.999, 1].map((part) => {
+        const point = geometry(id).getPointAtLength(total * part);
+        return [round(point.x), round(point.y)];
+      });
+    });
+    out.subpaths = [5, 10, 10.5, 15, 20, 25, 30, 40, 45, 50].map((distance) => {
+      const point = geometry("esub").getPointAtLength(distance);
+      return [round(point.x), round(point.y)];
+    });
+    out.strokes = [
+      [3, 10],
+      [-2.9, 10],
+      [-3.1, 10],
+      [8, 10],
+      [12.5, 10],
+      [14, 12.9],
+      [20, 13.1],
+      [102.9, 10],
+    ].map(([x = 0, y = 0]) => geometry("edash").isPointInStroke({ x, y }));
+    out.joins = [
+      [20, 22.8],
+      [20, 23.5],
+      [0, 0],
+      [40, 1],
+    ].map(([x = 0, y = 0]) => geometry("ejoin").isPointInStroke({ x, y }));
+    out.nonScaling = [
+      [0, 0],
+      [10.2, 5],
+      [10.3, 5],
+      [10.6, 5],
+      [5, 5],
+    ].map(([x = 0, y = 0]) => geometry("enss").isPointInStroke({ x, y }));
+    out.evenOdd = [
+      [5, 5],
+      [15, 15],
+      [30, 15],
+      [10, 15],
+    ].map(([x = 0, y = 0]) => geometry("eeo").isPointInFill({ x, y }));
+    out.percent = [
+      [0, 5],
+      [-5, 5],
+      [-6, 5],
+      [10, 15.5],
+    ].map(([x = 0, y = 0]) => geometry("epct").isPointInStroke({ x, y }));
+    out.circleFill = [
+      [119, 20],
+      [121, 20],
+      [20, 119.9],
+    ].map(([x = 0, y = 0]) => geometry("ecir").isPointInFill({ x, y }));
+    scrollTo(0, 30);
+    out.scrolled = coarse($("egr").getScreenCTM());
+    scrollTo(0, 0);
+    host.remove();
+    return out;
+  },
+  svgBoundingRules() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<svg width="300" height="200" viewBox="0 0 150 100" style="display:block;transform:scale(1.5);transform-origin:0 0"><defs><symbol id="bsym" viewBox="0 0 10 10"><rect width="10" height="10"/></symbol><symbol id="bsym2" viewBox="0 0 10 10" width="30" height="5"><rect width="10" height="10"/></symbol><g id="brefg" transform="translate(5 5)"><rect x="1" y="1" width="2" height="2"/></g></defs><g id="bg1"><rect x="50" y="50" width="10" height="0"/><rect width="1" height="1"/></g><g id="bg2"><ellipse cx="50" cy="50" rx="0" ry="3"/><rect width="1" height="1"/></g><g id="bg3"><path d="M50 50"/><rect width="1" height="1"/></g><g id="bg4"><line x1="50" y1="50" x2="60" y2="50"/><rect width="1" height="1"/></g><g id="bg5"><image x="50" y="50" width="0" height="5"/><rect width="1" height="1"/></g><g id="bg6"><text x="50" y="50"></text><rect width="1" height="1"/></g><g id="bg7"><use href="#bnothing" x="50" y="50"/><rect width="1" height="1"/></g><g id="bg8"><svg x="50" y="50" width="10" height="10"></svg><rect width="1" height="1"/></g><g id="bg9"><polyline points=""/><rect width="1" height="1"/></g><g id="bg10"><rect x="50" y="50" width="10" height="10" style="visibility:hidden"/><rect width="1" height="1"/></g><use id="bu1" href="#bsym" x="5" y="5"/><use id="bu2" href="#bsym2" x="5" y="5"/><use id="bu3" href="#brefg" x="5" y="5" transform="rotate(10)"/><use id="bu4" href="#bsym" width="40" height="20" transform="scale(2)"/><use id="bu5" href="#bnothing" x="3" y="4"/><g id="bg11"><use href="#brefg" x="20" y="30"/></g><rect id="bnss" x="0" y="0" width="10" height="10" fill="none" stroke="black" stroke-width="2" vector-effect="non-scaling-stroke" transform="scale(0.25)"/><path id="bnz" d="M0 0 H30 V30 H0 Z M0 0 H30 V30 H0 Z"/><path id="bcurve" d="M0 0 C 40 0 40 40 0 40 Z"/></svg>';
+    document.body.append(host);
+    const $ = (id: string): SVGGeometryElement =>
+      document.querySelector(`#${id}`) as unknown as SVGGeometryElement;
+    const round = (value: number): number => Math.round(value * 1000) / 1000;
+    const boxes: Record<string, Array<number>> = {};
+    for (const id of [
+      "bg1",
+      "bg2",
+      "bg3",
+      "bg4",
+      "bg5",
+      "bg6",
+      "bg7",
+      "bg8",
+      "bg9",
+      "bg10",
+      "bg11",
+      "bu1",
+      "bu2",
+      "bu3",
+      "bu4",
+      "bu5",
+    ]) {
+      const box = $(id).getBBox();
+      boxes[id] = [box.x, box.y, box.width, box.height].map((part) =>
+        round(part),
+      );
+    }
+    const nonScaling = [10.1, 10.5, 11, 12, 12.1, 13].map((x) =>
+      $("bnss").isPointInStroke({ x, y: 5 }),
+    );
+    const fills = [
+      [0, 0],
+      [30, 30],
+      [15, 0],
+      [30, 15],
+      [15, 15],
+      [31, 15],
+    ].map(([x = 0, y = 0]) => $("bnz").isPointInFill({ x, y }));
+    const curves = [
+      [0, 0],
+      [0, 40],
+      [30, 20],
+      [30.1, 20],
+      [0, 20],
+      [29.9, 20],
+    ].map(([x = 0, y = 0]) => $("bcurve").isPointInFill({ x, y }));
+    host.remove();
+    return { boxes, nonScaling, fills, curves };
+  },
   svgSvgElement() {
     scrollTo(0, 0);
     const host = document.createElement("div");

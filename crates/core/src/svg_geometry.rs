@@ -1,4 +1,4 @@
-use kurbo::{Cap, Join, Point, Shape, Stroke, StrokeOpts};
+use kurbo::{Cap, Join, Stroke, StrokeOpts};
 
 use crate::svg_path;
 
@@ -14,6 +14,8 @@ pub const FILL: u32 = 4;
 pub const STROKE: u32 = 5;
 pub const BOUNDS: u32 = 6;
 pub const VIEWPORT: u32 = 7;
+pub const INSTANCE: u32 = 8;
+pub const SCREEN: u32 = 9;
 
 impl Core {
     pub fn svg_query(&mut self, id: NodeId, op: u32, text: &str, args: &[f32]) -> Option<Vec<f32>> {
@@ -41,6 +43,44 @@ impl Core {
                 };
                 Some(size.to_vec())
             }
+            INSTANCE => {
+                self.update();
+                let root = self.tree.svg_root(id)?;
+                let drawing = self.drawings.get(&root)?;
+                let outer = text
+                    .parse()
+                    .ok()
+                    .and_then(|user: NodeId| drawing.markup.viewports.get(&user).copied())
+                    .unwrap_or(drawing.size);
+                let element = self.tree.element(id)?;
+                let own = crate::vector::viewport_size(element, outer);
+                let size = [0, 1].map(|axis| {
+                    args.get(axis)
+                        .copied()
+                        .filter(|&value| value >= 0.0)
+                        .unwrap_or(own[axis])
+                });
+                let (x, y) = if element.tag == "svg" {
+                    self.style(id).map_or((0.0, 0.0), |style| {
+                        (style.svg.x.resolve(outer[0]), style.svg.y.resolve(outer[1]))
+                    })
+                } else {
+                    (0.0, 0.0)
+                };
+                Some(
+                    concat(
+                        &[1.0, 0.0, 0.0, 1.0, x, y],
+                        &view_box_transform(element, size),
+                    )
+                    .to_vec(),
+                )
+            }
+            SCREEN => {
+                self.update();
+                let root = self.tree.svg_root(id)?;
+                let index = *self.render_index.get(&root)?;
+                Some(paint::affine_part(&self.matrix(index, true)?).to_vec())
+            }
             FILL | STROKE => {
                 self.update();
                 let root = self.tree.svg_root(id)?;
@@ -53,20 +93,22 @@ impl Core {
                     .copied()
                     .unwrap_or([0.0, 0.0]);
                 let svg = &self.style(id)?.svg;
-                let point = Point::new(
-                    f64::from(args.first().copied().unwrap_or(0.0)),
-                    f64::from(args.get(1).copied().unwrap_or(0.0)),
+                let (mut x, mut y) = (
+                    args.first().copied().unwrap_or(0.0),
+                    args.get(1).copied().unwrap_or(0.0),
                 );
-                let verbs = svg_path::build_drawn(text);
-                let path = svg_path::bezier(&verbs);
+                let mut verbs = svg_path::build_drawn(text);
                 let inside = if op == FILL {
-                    let winding = path.winding(point);
-                    if svg.fill_rule == 0 {
-                        winding != 0
-                    } else {
-                        winding % 2 != 0
-                    }
+                    svg_path::contains(&verbs, x, y, svg.fill_rule != 0)
                 } else {
+                    if svg.non_scaling_stroke
+                        && let Some((transform, _)) = self.svg_transform(id, None)
+                    {
+                        let [a, b, c, d, e, f] = transform;
+                        (x, y) = (a * x + c * y + e, b * x + d * y + f);
+                        verbs = svg_path::transformed(&verbs, transform);
+                    }
+                    let path = svg_path::bezier(&verbs);
                     let diagonal =
                         ((viewport[0] * viewport[0] + viewport[1] * viewport[1]) / 2.0).sqrt();
                     let width = f64::from(svg.stroke_width.resolve(diagonal));
@@ -97,8 +139,8 @@ impl Core {
                             style = style
                                 .with_dashes(f64::from(svg.dashoffset.resolve(diagonal)), dashes);
                         }
-                        kurbo::stroke(path, &style, &StrokeOpts::default(), 0.01).winding(point)
-                            != 0
+                        let outline = kurbo::stroke(path, &style, &StrokeOpts::default(), 0.01);
+                        svg_path::contains(&svg_path::from_bezier(&outline), x, y, false)
                     }
                 };
                 Some(vec![if inside { 1.0 } else { 0.0 }])
@@ -222,7 +264,12 @@ fn path_query(op: u32, text: &str, args: &[f32]) -> Option<Vec<f32>> {
             let desired = args.first().copied().unwrap_or(0.0).clamp(0.0, total);
             Some(svg_path::traverse(&verbs, Some(desired)).1.to_vec())
         }
-        BOUNDS => Some(svg_path::tight_bounds(&svg_path::build_drawn(text)).to_vec()),
+        BOUNDS => {
+            let verbs = svg_path::build_drawn(text);
+            let mut out = svg_path::tight_bounds(&verbs).to_vec();
+            out.push(if verbs.is_empty() { 1.0 } else { 0.0 });
+            Some(out)
+        }
         _ => None,
     }
 }
