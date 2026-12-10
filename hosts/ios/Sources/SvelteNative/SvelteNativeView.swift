@@ -297,7 +297,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
     let applied = CACurrentMediaTime()
+    CATransaction.begin()
     let canvas = renderer.apply(changes)
+    renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
+    CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
       let body = renderer.node(1)

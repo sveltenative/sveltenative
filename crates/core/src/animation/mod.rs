@@ -1,3 +1,4 @@
+pub mod compositor;
 pub mod easing;
 pub mod rpc;
 pub mod timing;
@@ -104,6 +105,7 @@ pub struct Animation {
     pub scroll: Option<Scroll>,
     tracks: Vec<Track>,
     resolved: bool,
+    revision: u32,
     pub start_time: Option<f64>,
     pub hold_time: Option<f64>,
     pub rate: f64,
@@ -306,6 +308,7 @@ impl Animation {
             scroll: None,
             tracks: Vec::new(),
             resolved: false,
+            revision: 0,
             start_time: None,
             hold_time: None,
             rate: 1.0,
@@ -389,6 +392,7 @@ impl Animation {
         registry: &HashMap<String, String>,
     ) {
         self.resolved = true;
+        self.revision = self.revision.wrapping_add(1);
         if let Some(transition) = self.transition() {
             self.tracks = vec![Track {
                 name: transition.property.clone(),
@@ -1050,8 +1054,8 @@ impl Engine {
         base: &Base,
         parent: &ComputedStyle,
         transitions: bool,
+        now: f64,
     ) {
-        let now = self.time();
         for i in self.order_for(id, transitions) {
             if !self.animations[i].resolved {
                 self.animations[i].resolve(&base.style, parent, &base.units, &self.registry);
@@ -1379,6 +1383,7 @@ impl Engine {
             self.bases.remove(&id);
             return base;
         }
+        let now = self.time();
         let before = previous
             .filter(|style| style.display != Display::None)
             .cloned();
@@ -1397,10 +1402,10 @@ impl Engine {
             units,
         };
         let mut after = stored.style.clone();
-        self.apply(id, &mut after, &stored, parent, false);
+        self.apply(id, &mut after, &stored, parent, false, now);
         self.update_transitions(id, before.as_ref(), &after, parent_hidden);
         let mut out = after;
-        self.apply(id, &mut out, &stored, parent, true);
+        self.apply(id, &mut out, &stored, parent, true, now);
         if parent_hidden || out.display == Display::None {
             let doomed: Vec<usize> = self
                 .animations
@@ -1415,7 +1420,7 @@ impl Engine {
                     self.animations.remove(i);
                 }
                 out = stored.style.clone();
-                self.apply(id, &mut out, &stored, parent, false);
+                self.apply(id, &mut out, &stored, parent, false, now);
             }
         }
         if self.animates_custom(id) {
@@ -1427,9 +1432,13 @@ impl Engine {
                 .collect();
             if !overrides.is_empty() {
                 out = recompute(&overrides);
-                self.apply(id, &mut out, &stored, parent, false);
-                self.apply(id, &mut out, &stored, parent, true);
+                self.apply(id, &mut out, &stored, parent, false, now);
+                self.apply(id, &mut out, &stored, parent, true, now);
             }
+        }
+        let stacks = self.stacks(id, now);
+        if out.paint.animated != stacks {
+            std::rc::Rc::make_mut(&mut out.paint).animated = stacks;
         }
         if self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.insert(id, stored);
@@ -1496,14 +1505,32 @@ impl Engine {
         if self.animates_custom(id) {
             return None;
         }
+        let now = self.time();
         let base = self.bases.get(&id)?.clone();
         let mut out = base.style.clone();
-        self.apply(id, &mut out, &base, parent, false);
-        self.apply(id, &mut out, &base, parent, true);
+        self.apply(id, &mut out, &base, parent, false, now);
+        self.apply(id, &mut out, &base, parent, true, now);
+        let stacks = self.stacks(id, now);
+        if out.paint.animated != stacks {
+            std::rc::Rc::make_mut(&mut out.paint).animated = stacks;
+        }
         if !self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.remove(&id);
         }
         Some(out)
+    }
+
+    fn stacks(&self, id: NodeId, now: f64) -> bool {
+        self.animations
+            .iter()
+            .filter(|a| a.target == Some(id) && !a.removed)
+            .filter(|a| {
+                a.sample(now).is_some_and(|sample| {
+                    sample.transformed.is_some()
+                        || matches!(sample.phase, Phase::Before | Phase::Active)
+                })
+            })
+            .any(|a| a.properties().any(crate::stack::creates_stacking))
     }
 
     pub fn inherits(&self, id: NodeId) -> bool {

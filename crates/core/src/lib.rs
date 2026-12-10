@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
@@ -138,6 +139,7 @@ pub struct Core {
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
 }
@@ -179,6 +181,7 @@ impl Core {
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
         }
@@ -1768,9 +1771,10 @@ impl Core {
         self.dirty = true;
     }
 
-    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
+    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        if self.animation.has_timelines() && self.scroll_offset(id) != (x, y) {
+        let moves = self.animation.has_timelines() && self.scroll_offset(id) != (x, y);
+        if moves {
             self.dirty = true;
         }
         if x == 0.0 && y == 0.0 {
@@ -1778,6 +1782,7 @@ impl Core {
         } else {
             self.scroll.insert(id, (x, y));
         }
+        moves
     }
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {

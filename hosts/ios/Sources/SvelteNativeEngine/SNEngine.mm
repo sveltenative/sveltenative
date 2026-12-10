@@ -200,6 +200,8 @@ static void wakePorts(void *context) {
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
+  double _frameLag;
+  bool _following;
   int _depth;
   bool _batching;
   bool _appliedInBatch;
@@ -738,11 +740,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _frames.clear();
   _cancelledFrames.clear();
   double now = link.timestamp * 1000;
-  uint32_t flags = sn_core_tick(_core, now);
-  if (flags & TickEvents) {
-    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
-  }
-  if (flags & TickChanged) applied(self);
+  _frameLag = link.targetTimestamp - link.timestamp;
+  [self advance:now];
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
@@ -753,6 +752,18 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
   if (_frames.empty() && _pendingScroll.empty() && !sn_core_animating(_core)) link.paused = YES;
+}
+
+- (void)advance:(double)now {
+  uint32_t flags = sn_core_tick(_core, now);
+  if (flags & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (flags & TickChanged) applied(self);
+}
+
+- (double)frameLag {
+  return _frameLag;
 }
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
@@ -852,9 +863,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
-  sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
+  bool follows = sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
   if (x == 0 && y == 0) _scroll.erase(target);
   else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
+  if (follows && !_following && _depth == 0) {
+    _following = true;
+    [self advance:CACurrentMediaTime() * 1000];
+    _following = false;
+  }
   if (sn_core_animating(_core)) [self wake];
 }
 

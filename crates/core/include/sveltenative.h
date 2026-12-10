@@ -136,6 +136,25 @@ typedef struct {
 } SnStats;
 
 typedef struct {
+  uint32_t node;
+  uint8_t property;
+  uint32_t count;
+  const float *times;
+  const float *values;
+  bool has_after;
+  float before[9];
+  float after[9];
+  double begin;
+  double period;
+  double repeat;
+} SnTrack;
+
+typedef struct {
+  const SnTrack *tracks;
+  size_t count;
+} SnTracks;
+
+typedef struct {
   const uint32_t *ptr;
   size_t len;
   bool valid;
@@ -322,6 +341,8 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 uint32_t sn_core_tick(SnCore *core, double now);
 
+SnTracks sn_core_tracks(SnCore *core);
+
 bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
@@ -332,7 +353,7 @@ SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
-void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
+bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 bool sn_core_media_matches(SnCore *core, SnStr query);
 

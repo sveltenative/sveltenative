@@ -1,0 +1,236 @@
+use serde_json::{Value, json};
+use sveltenative_core::compositor::Track;
+use sveltenative_core::style::Env;
+use sveltenative_core::text::Ahem;
+use sveltenative_core::tree::BODY;
+use sveltenative_core::{Core, op};
+
+fn core_with(css: &str) -> (Core, u32) {
+    let strings: Vec<String> = ["div", "class", "a", css].map(str::to_owned).to_vec();
+    let words = [
+        op::ADD_SHEET,
+        1,
+        3,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    (core, 2)
+}
+
+fn request(core: &mut Core, body: Value) -> Value {
+    serde_json::from_str(&core.animation_request(&body.to_string())).expect("json")
+}
+
+fn first_animation(core: &mut Core) -> u64 {
+    request(core, json!({"op": "list"}))[0]["id"]
+        .as_u64()
+        .expect("animation")
+}
+
+fn started(css: &str) -> (Core, u32) {
+    let (mut core, id) = core_with(css);
+    core.tick(1000.0);
+    core.tick(1000.0);
+    (core, id)
+}
+
+fn at(track: &Track, time: f64, component: usize) -> f32 {
+    let stride = track.stride();
+    let phase = ((time - track.begin) / track.period).rem_euclid(1.0) as f32;
+    let index = track
+        .times
+        .windows(2)
+        .position(|pair| pair[0] <= phase && phase <= pair[1])
+        .expect("inside the period");
+    let (a, b) = (track.times[index], track.times[index + 1]);
+    let from = track.values[index * stride + component];
+    let to = track.values[(index + 1) * stride + component];
+    if b == a {
+        to
+    } else {
+        from + (to - from) * (phase - a) / (b - a)
+    }
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.05
+}
+
+const SLIDE: &str = "@keyframes slide { from { transform: translateX(0px) } to { transform: translateX(100px) } } .a { width: 10px; height: 10px; animation: slide 1s linear infinite; }";
+
+#[test]
+fn transform_animations_export_one_period_on_the_host_clock() {
+    let (mut core, id) = started(SLIDE);
+    let tracks = core.compositor();
+    assert_eq!(tracks.len(), 1);
+    let track = &tracks[0];
+    assert_eq!((track.node, track.property), (id, 0));
+    assert_eq!(track.begin, 1000.0);
+    assert_eq!(track.period, 1000.0);
+    assert!(track.repeat.is_infinite());
+    assert!(track.after.is_empty());
+    assert!(close(at(track, 1250.0, 6), 25.0));
+    assert!(close(at(track, 3750.0, 6), 75.0));
+    assert!(close(*track.values.last().expect("values"), 1.0));
+    assert!(close(track.values[track.values.len() - 3], 100.0));
+    assert_eq!(core.compositor(), Vec::new());
+    core.tick(1400.0);
+    assert_eq!(core.compositor(), Vec::new());
+}
+
+#[test]
+fn only_transform_and_opacity_effects_composite() {
+    let (mut core, _) = started(
+        "@keyframes pop { to { transform: scale(2); opacity: 0 } } .a { animation: pop 1s; }",
+    );
+    let properties: Vec<u8> = core
+        .compositor()
+        .iter()
+        .map(|track| track.property)
+        .collect();
+    assert_eq!(properties, vec![0, 1]);
+    let (mut core, _) = started(
+        "@keyframes mixed { to { transform: scale(2); color: red } } .a { animation: mixed 1s; }",
+    );
+    assert_eq!(core.compositor(), Vec::new());
+    let (mut core, _) =
+        started("@keyframes grow { to { width: 50px } } .a { width: 10px; animation: grow 1s; }");
+    assert_eq!(core.compositor(), Vec::new());
+}
+
+#[test]
+fn finite_animations_carry_before_and_after_values() {
+    let (mut core, _) = started(
+        "@keyframes fade { from { opacity: 0.2 } to { opacity: 0.8 } } .a { opacity: 0.5; animation: fade 400ms linear 200ms 2 alternate; }",
+    );
+    let tracks = core.compositor();
+    let track = &tracks[0];
+    assert_eq!(track.property, 1);
+    assert_eq!(track.begin, 1200.0);
+    assert_eq!(track.period, 800.0);
+    assert_eq!(track.repeat, 1.0);
+    assert_eq!(track.before, vec![0.5]);
+    assert_eq!(track.after, vec![0.5]);
+    assert!(close(at(track, 1400.0, 0), 0.5));
+    assert!(close(at(track, 1700.0, 0), 0.65));
+}
+
+#[test]
+fn steps_keep_their_jumps() {
+    let (mut core, _) = started(
+        "@keyframes tick { to { opacity: 0 } } .a { animation: tick 1s steps(4) infinite; }",
+    );
+    let tracks = core.compositor();
+    let track = &tracks[0];
+    let mut jumps: Vec<f32> = Vec::new();
+    for pair in track.times.windows(2) {
+        if pair[0] == pair[1] && !jumps.contains(&pair[0]) {
+            jumps.push(pair[0]);
+        }
+    }
+    assert_eq!(jumps.len(), 3);
+    for (jump, expected) in jumps.iter().zip([0.25, 0.5, 0.75]) {
+        assert!((jump - expected).abs() < 1e-5);
+    }
+    assert!(close(at(track, 1100.0, 0), 1.0));
+    assert!(close(at(track, 1300.0, 0), 0.75));
+    assert!(close(at(track, 1999.0, 0), 0.25));
+}
+
+#[test]
+fn pausing_seeking_and_canceling_resync_the_host() {
+    let (mut core, id) = started(SLIDE);
+    core.compositor();
+    let animation = first_animation(&mut core);
+    request(&mut core, json!({"op": "pause", "id": animation}));
+    let removed = core.compositor();
+    assert_eq!(removed.len(), 1);
+    assert!(removed[0].is_removal());
+    core.tick(1300.0);
+    assert_eq!(core.compositor(), Vec::new());
+    request(&mut core, json!({"op": "play", "id": animation}));
+    core.tick(1500.0);
+    let resumed = core.compositor();
+    assert!(close(at(&resumed[0], 1500.0, 6), 30.0));
+    request(
+        &mut core,
+        json!({"op": "currentTime", "id": animation, "value": 900}),
+    );
+    let seeked = core.compositor();
+    assert!(close(at(&seeked[0], 1500.0, 6), 90.0));
+    request(
+        &mut core,
+        json!({"op": "playbackRate", "id": animation, "value": 2}),
+    );
+    let faster = core.compositor();
+    assert_eq!(faster[0].period, 500.0);
+    assert!(close(at(&faster[0], 1500.0, 6), 90.0));
+    assert!(close(at(&faster[0], 1525.0, 6), 95.0));
+    request(&mut core, json!({"op": "cancel", "id": animation}));
+    let canceled = core.compositor();
+    assert_eq!(canceled.len(), 1);
+    assert!(canceled[0].is_removal());
+    assert_eq!(canceled[0].node, id);
+}
+
+#[test]
+fn frozen_clocks_keep_animations_on_the_core() {
+    let (mut core, _) = started(SLIDE);
+    assert_eq!(core.compositor().len(), 1);
+    request(&mut core, json!({"op": "clock", "time": 1500}));
+    assert!(core.compositor()[0].is_removal());
+    request(&mut core, json!({"op": "clock", "offset": 250}));
+    core.tick(1600.0);
+    let track = &core.compositor()[0];
+    assert_eq!(track.begin, 750.0);
+}
+
+#[test]
+fn style_changes_mid_flight_resample_from_the_new_base() {
+    let (mut core, id) = started(
+        "@keyframes lift { to { transform: translateY(-40px) } } .a { animation: lift 1s linear; } .b { transform: translateY(10px); }",
+    );
+    let first = core.compositor();
+    assert!(close(at(&first[0], 1500.0, 7), -20.0));
+    let strings = vec!["class".to_owned(), "a b".to_owned()];
+    core.apply(&[op::SET_ATTR, id, 0, 1], &strings)
+        .expect("set class");
+    core.tick(1100.0);
+    let second = core.compositor();
+    assert!(close(at(&second[0], 1500.0, 7), -15.0));
+    assert_eq!(
+        second[0].before,
+        vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0, 1.0]
+    );
+}
+
+#[test]
+fn animated_opacity_and_transform_create_stacking_contexts() {
+    let (mut core, id) = started(
+        "@keyframes pulse { from { opacity: 1 } to { opacity: 1 } } .a { animation: pulse 1s; }",
+    );
+    core.update();
+    let node = core.render_node(id).expect("rendered").clone();
+    assert!(core.layer(&node).stacking);
+    core.tick(2500.0);
+    core.update();
+    let node = core.render_node(id).expect("rendered").clone();
+    assert!(!core.layer(&node).stacking);
+}

@@ -19,6 +19,7 @@ final class Entry {
 final class Renderer {
   let root: Scroller
   let images = Images()
+  let compositor = Compositor()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
   private unowned let owner: SvelteNativeView
@@ -199,6 +200,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
   }
@@ -219,6 +221,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
   }
@@ -258,6 +261,7 @@ final class Renderer {
       "nodes": NSNumber(value: entries.count),
       "realized": NSNumber(value: realized),
       "pooled": NSNumber(value: pooled),
+      "compositorTracks": NSNumber(value: compositor.count),
       "images": NSNumber(value: images.count),
       "imageCacheBytes": NSNumber(value: images.cacheBytes),
       "imageCacheLimit": NSNumber(value: images.cacheLimit),
