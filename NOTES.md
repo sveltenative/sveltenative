@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: memory budgets in heavy.ts
+
+- `scripts/heavy.ts` admits jobs by memory budget instead of three fixed slots. A job declares its budget in megabytes with `--mem=<MB>` (3000 when it declares none). Each admitted job writes its budget to a file named after its pid in `~/.cache/sveltenative/heavy`, and heavy.ts deletes the file of any holder whose process has died.
+- A job starts once the budgets of the live holders plus its own fit in the capacity while the memory level (`kern.memorystatus_level`) is at least 40. The capacity is half of physical memory (24 GB on a 48 GB Mac) unless `SN_HEAVY_MEMORY` sets it. If nothing else holds a budget, the job starts anyway, so that a budget larger than the capacity can't wait forever.
+- `pnpm fast` and `pnpm test` declare 14000 MB. The oracle step of the checkpoint at 2.625x declares 12000 MB. These are their measured peaks, rounded up: the sum of the resident memory of the whole process tree, sampled every half second, was 11.8 to 13.4 GB for `pnpm fast` and 11.8 GB for the scaled oracle. Most of it is the vitest workers (about 450 MB each) and Chromium.
+- With fixed slots, three `pnpm fast` runs could start together and need about 45 GB. That load grew swap by more than 1 GB in 10 s and set off memguard. With budgets, a second and a third run wait for the first. A single run still leaves room for a couple of builds next to it.
+- Vitest starts one Chromium for the whole run in a global setup (`scripts/test-chromium.ts`), and the browser test files connect to it instead of launching their own. Sharing one browser cut Chromium's memory in the browser tests from 6.3 GB to 4.4 GB. Some files still launch their own browser: the clipboard oracle (Chromium has one clipboard per browser and it brings its page to the front), the media oracle (real playback timed out when it shared the browser), and the oracle at a forced device scale. The selection oracle copies inside a lock (`withClipboard`) so that two shards never use the shared clipboard at once.
+- Capping vitest's workers was ruled out: 10 workers saved about 5 GB but doubled the vitest phase to 56 s.
+
 ### 2026-12-10: Intl date data from the platform
 
 - On both hosts, the device's first preferred language is the default `Intl` locale, as it is in Safari and Chrome. The runtime used to fall back to `en-US` when the app hadn't bundled data for that language.

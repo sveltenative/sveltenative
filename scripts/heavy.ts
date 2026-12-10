@@ -1,17 +1,33 @@
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
-const locks = path.join(os.homedir(), ".cache", "sveltenative", "heavy");
-const slots = Number(process.env.SN_HEAVY_SLOTS ?? 3);
-const [command, ...args] = process.argv.slice(2);
+const holders = path.join(os.homedir(), ".cache", "sveltenative", "heavy");
+const admission = path.join(holders, ".admit");
+const capacity = Number(
+  process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
+);
+const argv = process.argv.slice(2);
+const flag = argv[0]?.match(/^--mem=(\d+)$/);
+const [command, ...args] = flag == null ? argv : argv.slice(1);
 if (command == null) {
-  throw new Error("usage: node scripts/heavy.ts <command> [args...]");
+  throw new Error(
+    "usage: node scripts/heavy.ts [--mem=<MB>] <command> [args...]",
+  );
 }
+const budget = Number(flag?.[1] ?? 3000);
+const minimumLevel = 40;
 
 function isAlive(pid: number): boolean {
   try {
@@ -31,46 +47,69 @@ function memoryLevel(): number {
   );
 }
 
-function didClaim(slot: string): boolean {
+function heldBudget(): number {
+  let total = 0;
+  const entries = readdirSync(holders, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^\d+$/.test(entry.name)) continue;
+    const file = path.join(holders, entry.name);
+    if (!isAlive(Number(entry.name))) {
+      rmSync(file, { force: true });
+      continue;
+    }
+    const held = Number(readFileSync(file, "utf8"));
+    if (Number.isFinite(held)) total += held;
+  }
+  return total;
+}
+
+function didLock(): boolean {
   try {
-    mkdirSync(slot, { recursive: false });
-    writeFileSync(path.join(slot, "pid"), String(process.pid));
+    mkdirSync(admission);
+    writeFileSync(path.join(admission, "pid"), String(process.pid));
     return true;
   } catch {
-    const owner = Number(
-      readFileSync(path.join(slot, "pid"), { encoding: "utf8", flag: "a+" }),
-    );
-    if (!isAlive(owner)) rmSync(slot, { recursive: true, force: true });
+    let owner = NaN;
+    try {
+      owner = Number(readFileSync(path.join(admission, "pid"), "utf8"));
+    } catch {}
+    const stat = statSync(admission, { throwIfNoEntry: false });
+    const isStale = stat != null && Date.now() - stat.mtimeMs > 10_000;
+    if (isStale || (owner > 0 && !isAlive(owner)))
+      rmSync(admission, { recursive: true, force: true });
     return false;
   }
 }
 
-function freeSlot(): string | undefined {
-  for (let index = 0; index < slots; index++) {
-    const slot = path.join(locks, String(index));
-    if (didClaim(slot)) return slot;
+function didAdmit(): boolean {
+  if (memoryLevel() < minimumLevel || !didLock()) return false;
+  try {
+    const held = heldBudget();
+    if (held > 0 && held + budget > capacity) return false;
+    writeFileSync(path.join(holders, String(process.pid)), String(budget));
+    return true;
+  } finally {
+    rmSync(admission, { recursive: true, force: true });
   }
-  return undefined;
 }
 
 async function acquire(): Promise<string> {
-  mkdirSync(locks, { recursive: true });
+  mkdirSync(holders, { recursive: true });
   let isWaiting = false;
-  for (;;) {
-    const slot = memoryLevel() < 30 ? undefined : freeSlot();
-    if (slot != null) return slot;
+  while (!didAdmit()) {
     if (!isWaiting) {
       console.warn(
-        `heavy: waiting for one of ${slots} build slots and free memory (${locks})`,
+        `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${minimumLevel} (${holders})`,
       );
       isWaiting = true;
     }
     await delay(2000);
   }
+  return path.join(holders, String(process.pid));
 }
 
 const isHeld = process.env.SN_HEAVY_LOCK === "held";
-const slot = isHeld ? undefined : await acquire();
+const holder = isHeld ? undefined : await acquire();
 const child = spawn(command, args, {
   stdio: "inherit",
   env: {
@@ -86,6 +125,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 child.on("exit", (code, signal) => {
-  if (slot != null) rmSync(slot, { recursive: true, force: true });
+  if (holder != null) rmSync(holder, { force: true });
   process.exitCode = code ?? (signal == null ? 1 : 128);
 });

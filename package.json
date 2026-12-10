@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prepare": "simple-git-hooks",
-    "fast": "node scripts/heavy.ts node scripts/fast.ts",
+    "fast": "node scripts/heavy.ts --mem=14000 node scripts/fast.ts",
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore && pnpm --filter kit run check",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
@@ -18,7 +18,7 @@
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
     "checkpoint": "node scripts/checkpoint.ts",
-    "test": "pnpm run build:node && node scripts/heavy.ts vitest run",
+    "test": "pnpm run build:node && node scripts/heavy.ts --mem=14000 vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
     "format": "oxfmt --check && cargo fmt --check",
