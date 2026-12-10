@@ -704,8 +704,42 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   @objc private func tabKey(_ command: UIKeyCommand) {
-    _ = engine?.tab(command.modifierFlags.contains(.shift))
+    enginePress("Tab", shift: command.modifierFlags.contains(.shift))
+  }
+
+  public func enginePress(_ key: String, shift: Bool) {
+    let handled = engine?.hardwareKey(key, down: true, shift: shift, repeat: false) ?? false
+    _ = engine?.hardwareKey(key, down: false, shift: shift, repeat: false)
+    if !handled, let control = focusedControl {
+      if key == "Enter" { control.pressReturn() } else if key == " " { control.insert(" ") }
+    }
     if focusedControl == nil, !isFirstResponder { _ = becomeFirstResponder() }
+  }
+
+  private func hardwareKey(_ press: UIPress, down: Bool) -> Bool {
+    guard let key = press.key, key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else { return false }
+    let name: String
+    switch key.keyCode {
+    case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
+    case .keyboardSpacebar: name = " "
+    default: return false
+    }
+    return engine?.hardwareKey(name, down: down, shift: key.modifierFlags.contains(.shift), repeat: false) ?? false
+  }
+
+  override public func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = presses.filter { !hardwareKey($0, down: true) }
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override public func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = presses.filter { !hardwareKey($0, down: false) }
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override public func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = presses.filter { !hardwareKey($0, down: false) }
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
   public func engineScreenshot() -> String {

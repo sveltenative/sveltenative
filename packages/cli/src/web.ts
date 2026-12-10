@@ -492,6 +492,13 @@ export class WebDevice {
         }
         return page.evaluate(inPage, ["value", [selector]] as const);
       }
+      case "key": {
+        const [name = "", modifier] = args;
+        await page.keyboard.press(
+          modifier === "shift" ? `Shift+${name}` : name,
+        );
+        return { key: name };
+      }
       case "scroll": {
         const [selector = "html", dx = "0", dy = "0"] = args;
         return page.evaluate(inPage, ["scroll", [selector, dx, dy]] as const);

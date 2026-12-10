@@ -108,6 +108,10 @@ export interface Headless {
     value?: string,
   ): boolean;
   tab(isBackward?: boolean): boolean;
+  hardwareKey(
+    key: string,
+    options?: { shiftKey?: boolean | undefined },
+  ): boolean;
   prefer(changes: Partial<HeadlessViewport>): void;
   destroy(): Promise<void>;
 }
