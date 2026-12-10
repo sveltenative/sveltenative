@@ -463,9 +463,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
 - `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
 - On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
-- A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
-- `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
-- In a worker, IndexedDB errors that only the engine can detect arrive as request `error` events instead of synchronous throws (such as an in-line key path that yields an invalid key or a `continue()` key behind the cursor).
 - Cloudflare Turnstile renders nothing on native until shadow roots and `document.styleSheets` exist, because it puts its iframe in a closed shadow root and counts the page's style sheets before answering the frame.
 - The Android iframe view compiles but hasn't run on an emulator. Still untested there: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, and the iframe follow-ups (finger taps into the web view, typing, `evaluate`, `containerTitle`, and `shouldInterceptRequest`).
 - The iOS iframe follow-ups compile but haven't run on a simulator: the `sveltenative:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
@@ -507,8 +504,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
-- Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
-- `document.images` is missing on native, so code that reads it gets `undefined`.
 - Below Android 10 (API 29), `mix-blend-mode` supports only multiply, screen, overlay, darken, lighten, and plus-lighter; the other modes blend as normal.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.
