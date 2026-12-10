@@ -133,15 +133,14 @@ async function text(command: string, args: Array<string>): Promise<string> {
 export async function screenshot(
   controller: Controller,
   target: string | undefined,
+  args: Array<string> = [],
 ): Promise<Buffer> {
-  const native = await screen(
-    target,
-    await controller.devices(),
-    text,
-    capture,
-  );
+  const native =
+    args.length > 0
+      ? null
+      : await screen(target, await controller.devices(), text, capture);
   if (native != null) return native;
-  const shot = (await controller.drive("screenshot", [], target)) as {
+  const shot = (await controller.drive("screenshot", args, target)) as {
     png: string;
   };
   return Buffer.from(shot.png, "base64");
