@@ -6,6 +6,7 @@ import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import type { DOMRectList } from "./web/geometry.ts";
 import { AttributeMap } from "./dom/attributes.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import {
@@ -63,6 +64,7 @@ import {
   withEventHandlers,
 } from "./web/events.ts";
 import { File, FileList, FormData } from "./web/form-data.ts";
+import { DOMRect, rectList } from "./web/geometry.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -1909,27 +1911,18 @@ export class SNElement extends SNContainer {
     return 1;
   }
 
-  getBoundingClientRect(): DOMRectLike {
+  getBoundingClientRect(): DOMRect {
     bridge.flush();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(this.nodeId) ?? [];
-    return {
-      x,
-      y,
-      width,
-      height,
-      top: y,
-      left: x,
-      right: x + width,
-      bottom: y + height,
-    };
+    return new DOMRect(x, y, width, height);
   }
 
-  getClientRects(): Array<DOMRectLike> {
+  getClientRects(): DOMRectList {
     const rect = this.getBoundingClientRect();
-    return rect.width === 0 && rect.height === 0 && !this.isConnected
-      ? []
-      : [rect];
+    return rectList(
+      rect.width === 0 && rect.height === 0 && !this.isConnected ? [] : [rect],
+    );
   }
 
   get offsetWidth(): number {

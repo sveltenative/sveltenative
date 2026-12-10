@@ -864,4 +864,33 @@ export const errorProbes: Record<
     await settle(indexedDB.deleteDatabase(name));
     return out;
   },
+  async rectClones({
+    DOMRect,
+    DOMRectReadOnly,
+    structuredClone,
+  }: typeof globalThis) {
+    const describe = (value: unknown): string =>
+      `${Object.prototype.toString.call(value)} ${String(value instanceof DOMRect)} ${JSON.stringify(value)}`;
+    return [
+      describe(structuredClone(new DOMRect(1, 2, 3, 4))),
+      describe(structuredClone(new DOMRectReadOnly(5, 6, -7, 8))),
+      describe(structuredClone({ rect: new DOMRect(9) }).rect),
+    ];
+  },
+  async rectErrors({ DOMRectList, document }: typeof globalThis) {
+    const caught = (run: Run): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const list = document.createElement("div").getClientRects();
+    return [
+      caught(() => Reflect.construct(DOMRectList, [])),
+      caught(() => Reflect.apply(list.item, list, [])),
+    ];
+  },
 };

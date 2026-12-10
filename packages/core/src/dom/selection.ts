@@ -1,4 +1,6 @@
+import type { DOMRectList } from "#web/geometry";
 import { DOMException, Event } from "#web/events";
+import { DOMRect, rectList } from "#web/geometry";
 
 const TEXT = 3;
 const COMMENT = 8;
@@ -17,21 +19,11 @@ export type TreeNode = {
   removeChild: (child: TreeNode) => TreeNode;
   appendChild: (node: TreeNode) => TreeNode;
   dispatchEvent: (event: Event) => boolean;
-  getBoundingClientRect?: () => RectLike;
+  getBoundingClientRect?: () => DOMRect;
 };
 type TreeDocument = TreeNode & {
   createTextNode: (data: string) => TreeNode;
   createDocumentFragment: () => TreeNode;
-};
-type RectLike = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  top: number;
-  left: number;
-  right: number;
-  bottom: number;
 };
 type Point = [TreeNode, number];
 
@@ -565,37 +557,18 @@ export class Range {
     this.selectNode(parent);
   }
 
-  getBoundingClientRect(): RectLike {
-    const rects = this.getClientRects();
-    if (rects.length === 0)
-      return {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-      };
+  getBoundingClientRect(): DOMRect {
+    const rects = [...this.getClientRects()];
+    if (rects.length === 0) return new DOMRect();
     const left = Math.min(...rects.map((rect) => rect.left));
     const top = Math.min(...rects.map((rect) => rect.top));
     const right = Math.max(...rects.map((rect) => rect.right));
     const bottom = Math.max(...rects.map((rect) => rect.bottom));
-    return {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-      top,
-      left,
-      right,
-      bottom,
-    };
+    return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  getClientRects(): Array<RectLike> {
-    const out: Array<RectLike> = [];
+  getClientRects(): DOMRectList {
+    const out: Array<DOMRect> = [];
     for (const node of following(this.firstNode(), this.pastLastNode())) {
       if (
         !this.contains(node) &&
@@ -609,7 +582,7 @@ export class Range {
           : node.getBoundingClientRect?.();
       if (rect != null) out.push(rect);
     }
-    return out;
+    return rectList(out);
   }
 
   get [Symbol.toStringTag](): string {
