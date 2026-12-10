@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: MutationObserver
+
+- `MutationObserver` follows the DOM standard over the renderer's JS mirror: `childList`, `attributes` with `attributeFilter` and `attributeOldValue`, `characterData` with `characterDataOldValue`, `subtree` with transient observers on removed nodes, `takeRecords()`, and `disconnect()`. Records go out in one microtask, observers in creation order as in Chromium. Tree operations queue one record each as the standard says (`append` with several nodes, `replaceChildren`, `textContent`, `innerHTML`, `replaceWith`, and `replaceChild`), and a node moved from another parent queues its removal first. Setting `value`, `checked`, or `selected` through the property, or through Svelte, queues nothing, as in a browser, even though the facade keeps them in attributes. Option errors and their order match Chromium, which checks `attributeOldValue`, `attributeFilter`, and `characterDataOldValue` before the "at least one" rule. A counter skips all of this while no observer is registered. The `mutationObserver` DOM probe compares the records with Chromium.
+- Prior art checked: the DOM standard's mutation observer algorithms, Chromium's `MutationObserver` (delivery sorted by creation order), jsdom's implementation, and React Native and NativeScript (neither has one).
+
 ### 2026-12-09: Tier 3 native views and modules
 
 - An app's own native view is an attachment on a plain element: `{@attach slider(() => ({ value, onchange }))}`, from `nativeView<Props, Events>(name, { web })` on `/native`. CSS sizes the element and the core lays it out. The native view fills its content box below the element's children, like an `<iframe>`. The attachment takes props from a getter and sends only the ones that changed. An `on<event>` prop receives the event detail, and its return value goes back to the native side synchronously. For `bind:value`, the app writes a small wrapper component with `$bindable`, because a generic component can't forward `bind:`.
@@ -220,7 +225,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
-- `MutationObserver` is a stub that never reports a mutation.
 - Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
 - Constraint validation ignores `min`, `max`, and `step` on date and time inputs.
 - On native, `FormData` leaves out file inputs.

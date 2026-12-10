@@ -162,7 +162,7 @@ function listenersOf(target: object): Map<string, Array<Listener>> {
   return map;
 }
 
-function report(error: unknown): void {
+export function report(error: unknown): void {
   const handler: unknown = Reflect.get(globalThis, "reportError");
   if (typeof handler === "function") {
     Reflect.apply(handler, globalThis, [error]);

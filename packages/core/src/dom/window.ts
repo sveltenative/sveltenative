@@ -38,6 +38,7 @@ import {
 } from "#web/events";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
+import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { windowTarget } from "./window-target.ts";
@@ -392,16 +393,6 @@ class ResizeObserver {
   }
 }
 
-class MutationObserver {
-  observe(): void {}
-
-  disconnect(): void {}
-
-  takeRecords(): Array<unknown> {
-    return [];
-  }
-}
-
 const rendering = { isQueued: false };
 
 onLayout(() => {
@@ -640,6 +631,7 @@ export function installWindow(): void {
   define("getSelection", () => selection);
   define("ResizeObserver", ResizeObserver);
   define("MutationObserver", MutationObserver);
+  define("MutationRecord", MutationRecord);
   define("MediaQueryList", MediaQueryList);
   define("Location", Location);
   define("History", History);

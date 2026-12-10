@@ -6,6 +6,12 @@ import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import {
+  keepObserving,
+  queueAttribute,
+  queueCharacterData,
+  queueChildList,
+} from "./dom/mutation.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { DOMTokenList } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
@@ -320,6 +326,14 @@ function toNode(item: NodeLike): SNChild | SNFragment {
   return typeof item === "string" ? createText(item) : item;
 }
 
+function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
+  const nodes = items.map((item) => toNode(item));
+  if (nodes.length < 2) return nodes;
+  for (const node of nodes)
+    if (!(node instanceof SNFragment) && node.parent != null) removeNode(node);
+  return nodes;
+}
+
 function asChild(node: SNNode): SNChild {
   if (
     node instanceof SNElement ||
@@ -387,7 +401,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   get parentNode(): SNParent | SNDocument | null {
-    return asChild(this) === roots().html ? roots().document : this.parent;
+    return this === (roots().html as SNNode) ? roots().document : this.parent;
   }
 
   get parentElement(): SNElement | null {
@@ -420,10 +434,10 @@ export abstract class SNNode extends EventTarget {
       this.data = value ?? "";
       return;
     }
-    const parent = asParent(this, "textContent");
-    for (const child of parent.nodes()) removeNode(child);
-    if (value != null && value !== "")
-      insertNode(parent, createText(value), null);
+    replaceAll(
+      asParent(this, "textContent"),
+      value == null || value === "" ? [] : [createText(value)],
+    );
   }
 
   get nodeValue(): string | null {
@@ -516,9 +530,7 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
       );
-    const anchor = old.next === node ? node.next : old.next;
-    removeNode(old);
-    insertNode(asParent(this, "replaceChild"), node, anchor);
+    replaceNode(asParent(this, "replaceChild"), [node], old);
     return old;
   }
 
@@ -529,20 +541,19 @@ export abstract class SNNode extends EventTarget {
   before(...nodes: Array<NodeLike>): void {
     const { parent } = this;
     if (parent == null) return;
-    for (const node of nodes) insertNode(parent, toNode(node), asChild(this));
+    insertNodes(parent, convertNodes(nodes), asChild(this));
   }
 
   after(...nodes: Array<NodeLike>): void {
     const { parent, next } = this;
     if (parent == null) return;
-    for (const node of nodes) insertNode(parent, toNode(node), next);
+    insertNodes(parent, convertNodes(nodes), next);
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
-    const { parent, next } = this;
+    const { parent } = this;
     if (parent == null) return;
-    removeNode(asChild(this));
-    for (const node of nodes) insertNode(parent, toNode(node), next);
+    replaceNode(parent, convertNodes(nodes), asChild(this));
   }
 
   override eventParent(): EventTarget | null {
@@ -576,18 +587,15 @@ abstract class SNContainer extends SNNode {
   }
 
   append(...nodes: Array<NodeLike>): void {
-    for (const node of nodes) insertNode(this as SNParent, toNode(node), null);
+    insertNodes(this as SNParent, convertNodes(nodes), null);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
-    const anchor = this.first;
-    for (const node of nodes)
-      insertNode(this as SNParent, toNode(node), anchor);
+    insertNodes(this as SNParent, convertNodes(nodes), this.first);
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
-    for (const child of this.nodes()) removeNode(child);
-    this.append(...nodes);
+    replaceAll(this as SNParent, convertNodes(nodes));
   }
 
   querySelector(selector: string): SNElement | null {
@@ -880,9 +888,7 @@ export class SNElement extends SNContainer {
   }
 
   set innerHTML(value: string) {
-    const target = this.templateFragment() ?? this;
-    target.replaceChildren();
-    insertNode(target, parseHTML(this, value), null);
+    replaceAll(this.templateFragment() ?? this, [parseHTML(this, value)]);
   }
 
   getHTML(): string {
@@ -894,18 +900,17 @@ export class SNElement extends SNContainer {
   }
 
   set outerHTML(value: string) {
-    const { parent, next } = this;
+    const { parent } = this;
     if (parent == null)
       throw new DOMException(
         "This element has no parent.",
         "NoModificationAllowedError",
       );
-    const fragment = parseHTML(
-      parent instanceof SNElement ? parent : null,
-      value,
+    replaceNode(
+      parent,
+      [parseHTML(parent instanceof SNElement ? parent : null, value)],
+      this,
     );
-    removeNode(this);
-    insertNode(parent, fragment, next);
   }
 
   insertAdjacentHTML(position: string, value: string): void {
@@ -1177,7 +1182,12 @@ export class SNElement extends SNContainer {
     }
     this.isValueDirty = true;
     this.isUserEdited = false;
-    writeAttribute(this, "value", next);
+    writeAttribute(
+      this,
+      "value",
+      next,
+      this.tag !== "input" && this.tag !== "textarea",
+    );
   }
 
   get defaultValue(): string {
@@ -1211,7 +1221,7 @@ export class SNElement extends SNContainer {
   }
 
   set selected(next: boolean) {
-    writeAttribute(this, "selected", next ? "" : null);
+    writeAttribute(this, "selected", next ? "" : null, false);
   }
 
   get checked(): boolean {
@@ -1219,7 +1229,7 @@ export class SNElement extends SNContainer {
   }
 
   set checked(next: boolean) {
-    writeAttribute(this, "checked", next ? "" : null);
+    writeAttribute(this, "checked", next ? "" : null, false);
   }
 
   get defaultChecked(): boolean {
@@ -1527,6 +1537,7 @@ export class SNText extends SNNode {
 
   set data(text: string) {
     const next = text;
+    queueCharacterData(this, this.value);
     if (next === this.value) return;
     this.value = next;
     bridge.emit(OP.setText, this.nodeId, bridge.string(next));
@@ -1545,12 +1556,21 @@ export class SNText extends SNNode {
 }
 
 export class SNComment extends SNNode {
+  private value: string;
   readonly kind = "comment";
-  data: string;
 
   constructor(nodeId: number, data: string) {
     super(nodeId);
-    this.data = data;
+    this.value = data;
+  }
+
+  get data(): string {
+    return this.value;
+  }
+
+  set data(text: string) {
+    queueCharacterData(this, this.value);
+    this.value = text;
   }
 
   get length(): number {
@@ -2080,7 +2100,10 @@ function writeAttribute(
   element: SNElement,
   name: string,
   text: string | null,
+  isRecorded = true,
 ): void {
+  if (isRecorded && (text != null || element.attributes.has(name)))
+    queueAttribute(element, name, element.attributes.get(name) ?? null);
   if (text == null) {
     if (!element.attributes.has(name)) return;
     element.attributes.delete(name);
@@ -2108,6 +2131,13 @@ function writeAttribute(
     bridge.string(name),
     bridge.string(text),
   );
+}
+
+function isPropertyBacked(element: SNElement, name: string): boolean {
+  if (name === "value")
+    return element.tag === "input" || element.tag === "textarea";
+  if (name === "checked") return element.tag === "input";
+  return name === "selected" && element.tag === "option";
 }
 
 function detach(node: SNChild): void {
@@ -2139,21 +2169,23 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   else anchor.prev = node;
 }
 
-export function insertNode(
+function placeNode(
   parent: SNParent,
-  node: SNChild | SNFragment,
+  node: SNChild,
   anchor: SNChild | null,
+  isMoveRecorded: boolean,
 ): void {
-  if (node instanceof SNFragment) {
-    for (const child of node.nodes()) insertNode(parent, child, anchor);
-    return;
-  }
   if (node.contains(parent))
     throw new DOMException(
       "The new child element contains the parent.",
       "HierarchyRequestError",
     );
   const previous = node.parent;
+  if (previous != null) {
+    if (isMoveRecorded)
+      queueChildList(previous, [], [node], node.prev, node.next);
+    keepObserving(node, previous);
+  }
   attach(parent, node, anchor);
   bridge.emit(OP.insert, parent.nodeId, node.nodeId, anchor?.nodeId ?? NONE);
   markValidity();
@@ -2161,13 +2193,78 @@ export function insertNode(
   styleChanged(node);
 }
 
-export function removeNode(node: SNChild): void {
+function insertNodes(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  anchor: SNChild | null,
+  isRecorded = true,
+): Array<SNChild> {
+  const nodes: Array<SNChild> = [];
+  const emptied = new Set<SNParent>();
+  for (const item of items) {
+    if (!(item instanceof SNFragment)) {
+      nodes.push(item);
+      continue;
+    }
+    const children = [...item.nodes()];
+    queueChildList(item, [], children, null, null);
+    emptied.add(item);
+    nodes.push(...children);
+  }
+  for (const node of nodes)
+    placeNode(
+      parent,
+      node,
+      anchor,
+      node.parent == null || !emptied.has(node.parent),
+    );
+  if (isRecorded)
+    queueChildList(parent, nodes, [], nodes[0]?.prev ?? null, anchor);
+  return nodes;
+}
+
+export function insertNode(
+  parent: SNParent,
+  node: SNChild | SNFragment,
+  anchor: SNChild | null,
+): void {
+  insertNodes(parent, [node], anchor);
+}
+
+function replaceAll(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+): void {
+  const removed = [...parent.nodes()];
+  for (const child of removed) removeNode(child, false);
+  const added = insertNodes(parent, items, null, false);
+  queueChildList(parent, added, removed, null, null);
+}
+
+function replaceNode(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  old: SNChild,
+): void {
+  const { prev } = old;
+  let anchor = old.next;
+  while (anchor != null && items.includes(anchor)) anchor = anchor.next;
+  removeNode(old, false);
+  const added = insertNodes(parent, items, anchor, false);
+  queueChildList(parent, added, [old], prev, anchor);
+}
+
+export function removeNode(node: SNChild, isRecorded = true): void {
   if (focus.element != null && node.contains(focus.element)) {
     const lost = focus.element;
     focus.element = null;
     if (lost.isTextControl) nativeHost()?.blur?.(lost.nodeId);
   }
   const { parent } = node;
+  if (parent != null) {
+    if (isRecorded) queueChildList(parent, [], [node], node.prev, node.next);
+    keepObserving(node, parent);
+  }
   detach(node);
   bridge.removed(node);
   bridge.emit(OP.remove, node.nodeId);
@@ -3481,7 +3578,12 @@ export default createRenderer<{
     return element.attributes.get(name) ?? null;
   },
   setAttribute(element, name, value: unknown) {
-    writeAttribute(element, name, attributeText(name, value));
+    writeAttribute(
+      element,
+      name,
+      attributeText(name, value),
+      !isPropertyBacked(element, name),
+    );
   },
   removeAttribute(element, name) {
     writeAttribute(element, name, null);

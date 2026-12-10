@@ -885,6 +885,144 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  async mutationObserver() {
+    const name = (node: Node | null): string | null => {
+      if (node == null) return null;
+      if (node instanceof Element)
+        return node.id === "" ? node.tagName : `#${node.id}`;
+      return `${node.nodeName}:${node.textContent ?? ""}`;
+    };
+    const describe = (records: Array<MutationRecord>): Array<unknown> =>
+      records.map((record) => [
+        record.type,
+        name(record.target),
+        record.addedNodes.length === 0
+          ? null
+          : [...record.addedNodes].map((node) => name(node)),
+        record.removedNodes.length === 0
+          ? null
+          : [...record.removedNodes].map((node) => name(node)),
+        name(record.previousSibling),
+        name(record.nextSibling),
+        record.attributeName,
+        record.attributeNamespace,
+        record.oldValue,
+      ]);
+    const tick = async (): Promise<void> => {
+      await Promise.resolve();
+    };
+    const out: Array<unknown> = [];
+    const log: Array<unknown> = [];
+    const root = document.createElement("div");
+    root.id = "root";
+    root.innerHTML = '<p id="a">one</p><p id="b" class="x">two</p>';
+    document.body.append(root);
+    const first = new MutationObserver((records, observer) => {
+      log.push(["first", observer === first, describe(records)]);
+    });
+    const second = new MutationObserver((records) => {
+      log.push(["second", describe(records)]);
+    });
+    second.observe(root, { attributes: true, attributeOldValue: true });
+    first.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      characterDataOldValue: true,
+    });
+    const a = root.querySelector("#a")!;
+    const b = root.querySelector("#b")!;
+    const c = document.createElement("span");
+    c.id = "c";
+    root.append(c, "text", document.createElement("i"));
+    a.firstChild!.textContent = "uno";
+    (a.firstChild as Text).data = "uno";
+    root.setAttribute("title", "t");
+    root.setAttribute("title", "t");
+    root.removeAttribute("missing");
+    root.className = "y";
+    b.className = "z";
+    a.remove();
+    a.append("detached");
+    out.push(log.length);
+    await tick();
+    out.push(log.splice(0));
+    root.replaceChildren(b, "end");
+    b.replaceWith(c);
+    c.before("x", "y");
+    root.textContent = "";
+    root.innerHTML = "<b id=d></b><b id=e></b>";
+    out.push(describe(first.takeRecords()));
+    await tick();
+    out.push(log.splice(0));
+    const filtered = new MutationObserver((records) => {
+      log.push(["filtered", describe(records)]);
+    });
+    filtered.observe(root, {
+      attributeFilter: ["data-x"],
+      attributeOldValue: true,
+      subtree: true,
+    });
+    root.dataset.x = "1";
+    root.dataset.y = "2";
+    root.querySelector("#d")!.setAttribute("data-x", "3");
+    root.querySelector("#d")!.toggleAttribute("data-x");
+    const input = document.createElement("input");
+    root.append(input);
+    input.value = "typed";
+    input.checked = true;
+    input.setAttribute("value", "attr");
+    input.style.color = "red";
+    root.querySelector("#e")!.classList.add("k");
+    await tick();
+    out.push(log.splice(0));
+    first.observe(root, { attributes: true });
+    root.title = "again";
+    root.append("ignored");
+    await tick();
+    out.push(log.splice(0));
+    first.disconnect();
+    second.disconnect();
+    filtered.disconnect();
+    root.title = "after";
+    await tick();
+    out.push(log.splice(0));
+    const errors: Array<string> = [];
+    for (const options of [
+      {},
+      { childList: false },
+      { attributes: false, attributeOldValue: true },
+      { attributes: false, attributeFilter: ["a"] },
+      { characterData: false, characterDataOldValue: true },
+    ]) {
+      try {
+        new MutationObserver(() => {}).observe(root, options);
+        errors.push("ok");
+      } catch (error) {
+        errors.push(`${(error as Error).name}: ${(error as Error).message}`);
+      }
+    }
+    try {
+      new MutationObserver(() => {}).observe({} as Node, { childList: true });
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+    out.push(errors);
+    const order: Array<string> = [];
+    const early = new MutationObserver(() => order.push("early"));
+    const late = new MutationObserver(() => order.push("late"));
+    late.observe(root, { attributes: true });
+    early.observe(root, { childList: true });
+    root.title = "order";
+    root.append("order");
+    await tick();
+    early.disconnect();
+    late.disconnect();
+    out.push(order);
+    root.remove();
+    return out;
+  },
+
   relativeURLs() {
     history.replaceState(null, "", "/lists/one?page=2");
     const form = document.createElement("form");
