@@ -73,6 +73,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private val captureBackdrop = ViewTreeObserver.OnPreDrawListener { captureBackdrop(); true }
   var overscroll = 0
     private set
+  private var pointerEvents = true
   private var opacity = 1f
   private var effects = Effects.NONE
   private var drawingLowered = false
@@ -245,6 +246,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineColor = frame[at + 63]
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
+    pointerEvents = frame[at + 60] != 0
     outlineShades[0] = frame[at + 84]
     outlineShades[1] = frame[at + 85]
     val effectsKey = (frame[at + 67].toLong() and 0xffffffffL) or (frame[at + 68].toLong() shl 32)
@@ -440,6 +442,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)
     scrollRect.set(

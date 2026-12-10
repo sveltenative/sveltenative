@@ -3,7 +3,7 @@ use std::cell::OnceCell;
 
 use crate::Core;
 use crate::style::Display;
-use crate::tree::{Element, Kind, NodeId, Tree};
+use crate::tree::{Element, Kind, NodeId, Tree, is_pseudo};
 
 use super::role;
 
@@ -32,6 +32,8 @@ struct Walk {
     budget: usize,
 }
 
+pub const KEPT_SPACE: char = '\u{1}';
+
 pub fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split_ascii_whitespace() {
@@ -40,7 +42,21 @@ pub fn normalize(text: &str) -> String {
         }
         out.push_str(word);
     }
-    out
+    if !out.contains(KEPT_SPACE) {
+        return out;
+    }
+    let mut kept = String::with_capacity(out.len());
+    for char in out.chars() {
+        let char = if char == KEPT_SPACE { ' ' } else { char };
+        if !(char == ' ' && kept.ends_with(' ')) {
+            kept.push(char);
+        }
+    }
+    if kept.trim_ascii().is_empty() {
+        String::new()
+    } else {
+        kept
+    }
 }
 
 pub fn has_text(value: Option<&str>) -> bool {
@@ -332,6 +348,11 @@ impl<'a> Names<'a> {
             return String::new();
         }
         match super::generated(self.core, self.tree, id) {
+            super::Generated::Plain
+                if is_pseudo(id) && !text.is_empty() && text.trim_ascii().is_empty() =>
+            {
+                KEPT_SPACE.to_string()
+            }
             super::Generated::Plain => text.to_owned(),
             super::Generated::Alt(text) => text,
             super::Generated::Hidden | super::Generated::Unnamed => String::new(),
@@ -465,7 +486,7 @@ impl<'a> Names<'a> {
                 }
                 caption
             }
-            "svg" => self.first_child_text(
+            _ if element.svg => self.first_child_text(
                 walk,
                 id,
                 "title",

@@ -1,0 +1,41 @@
+import { expect, it } from "vitest";
+import type { SNElement } from "#renderer";
+import { document } from "#renderer";
+import { render } from "@sveltenative/core/headless";
+import Validation from "./fixtures/Validation.svelte";
+
+it("keeps a text field's selection in sync with the native field both ways", async () => {
+  const app = render(Validation);
+  const name = app.find(
+    (element: SNElement) =>
+      element.attributes.get("class")?.split(" ").includes("name") === true,
+  );
+  app.type(name, "hello");
+  expect([name.selectionStart, name.selectionEnd]).toEqual([5, 5]);
+  name.setSelectionRange(1, 3, "backward");
+  expect(app.web.selections.get(name.nodeId)).toEqual({
+    start: 1,
+    end: 3,
+    direction: "backward",
+  });
+  const events: Array<string> = [];
+  for (const type of ["selectionchange", "select"])
+    name.addEventListener(type, () => {
+      events.push(type);
+    });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  events.length = 0;
+  app.web.selectRange(name.nodeId, 0, 4);
+  expect([
+    name.selectionStart,
+    name.selectionEnd,
+    name.selectionDirection,
+  ]).toEqual([0, 4, "none"]);
+  expect(document.getSelection().toString()).toBe("hell");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(events).toEqual(["selectionchange", "select"]);
+  app.web.selectRange(name.nodeId, 2, 2);
+  app.type(name, "!");
+  expect([name.value, name.selectionStart]).toEqual(["hello!", 6]);
+  await app.destroy();
+});

@@ -10,8 +10,10 @@ import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { keyboardChanged, viewportResized } from "./dom/window.ts";
+import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { HeadlessWeb } from "./headless-web.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -33,6 +35,10 @@ import renderer, {
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
+import { CacheStorage } from "./web/caches.ts";
+import { settleAfterHostEvents } from "./web/channel.ts";
+import { hostDataStore } from "./web/data-store.ts";
+import { createIndexedDB } from "./web/indexeddb.ts";
 import { IntersectionObserver } from "./web/intersection.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
@@ -43,6 +49,7 @@ export type Viewport = {
   dark?: boolean;
   safeArea?: Array<number>;
   reducedMotion?: boolean;
+  scale?: number;
 };
 const PHONE: Viewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
@@ -53,6 +60,7 @@ type ImageSize = [number, number] | null;
 export type Options = {
   viewport?: Viewport;
   storage?: Map<string, string>;
+  data?: HeadlessData;
   images?: (src: string) => ImageSize;
   modules?: Record<string, ModuleStub>;
   views?: Record<string, ModuleStub>;
@@ -168,11 +176,13 @@ export class Headless {
   }> = [];
   clipboard = "";
   readonly natives: HeadlessNatives;
+  readonly web: HeadlessWeb;
 
   constructor(
     component: Component,
-    { viewport, storage, images, modules, views }: Options = {},
+    { viewport, storage, data, images, modules, views }: Options = {},
   ) {
+    this.web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
     this.core.setViewport(this.viewport);
@@ -212,6 +222,7 @@ export class Headless {
       },
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
+      web: (op, id, json, data) => this.web.call(op, id, json, data),
       share: (id, title, text, url) => {
         this.shares.push({ id, title, text, url });
       },
@@ -221,7 +232,25 @@ export class Headless {
       },
     };
     connect(host);
+    settleAfterHostEvents(() => {
+      this.settle();
+    });
     this.natives.connect(host);
+    this.web.connect(host);
+    const store = hostDataStore("http://localhost");
+    if (store != null) {
+      const storage = {
+        ...createIndexedDB(store),
+        caches: new CacheStorage(store),
+      };
+      for (const [name, value] of Object.entries(storage))
+        Object.defineProperty(globalThis, name, {
+          value,
+          writable: true,
+          configurable: true,
+        });
+    }
+    this.web.setScale(this.viewport.scale ?? 3);
     installAnimations();
     installFonts();
     this.time = (
@@ -544,6 +573,13 @@ export class Headless {
     viewportResized();
   }
 
+  setScale(scale: number): void {
+    this.viewport = { ...this.viewport, scale };
+    this.core.setViewport(this.viewport);
+    this.web.setScale(scale);
+    this.settle();
+  }
+
   async destroy(): Promise<void> {
     await unmount(this.instance);
     this.settle();
@@ -559,9 +595,15 @@ export function render(component: Component, options?: Options): Headless {
 export { walk } from "./a11y.ts";
 export type { AXNode, Rect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessCall,
   HeadlessView,
   ModuleStub,
 } from "./headless-natives.ts";
+export type {
+  HeadlessBubble,
+  HeadlessFile,
+  HeadlessPick,
+} from "./headless-web.ts";
 export type { SNElement as HeadlessElement } from "./renderer.ts";

@@ -76,6 +76,7 @@ fn host_drives_the_core_through_the_c_abi() {
                 coarse_pointer: true,
                 reduced_motion: false,
                 safe_area: [0.0; 4],
+                scale: 3.0,
             },
         );
         assert!(sn_core_apply(

@@ -46,6 +46,7 @@
   {value}
   textValue={label}
   {disabled}
+  closeOnSelect={selection.type !== "multiple"}
   {...rest}
 >
   {#snippet child({ props, checked })}

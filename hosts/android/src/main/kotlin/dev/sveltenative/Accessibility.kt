@@ -56,6 +56,13 @@ private const val SCROLL_LEFT = 1 shl 12
 private const val SCROLL_RIGHT = 1 shl 13
 private const val SCROLL_UP = 1 shl 14
 private const val SCROLLS = SCROLL_DOWN or SCROLL_LEFT or SCROLL_RIGHT or SCROLL_UP
+private const val SHOW_CONTEXT_MENU = 1 shl 21
+private const val RELEVANT_ADDITIONS = 1
+private const val RELEVANT_REMOVALS = 2
+private const val RELEVANT_TEXT = 4
+private const val RELEVANT_ALL = 8
+private const val CUSTOM_ACTION_BASE = 0x00f0_0000
+private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup")
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
 
@@ -82,17 +89,33 @@ private class Item {
   var translateX = 0f
   var translateY = 0f
   var kind = 0
+  var relevant = 0
+  var customActions: List<Pair<Int, String>> = emptyList()
+
+  fun changes(previous: Item): Int {
+    val before = previous.children.toSet()
+    val after = children.toSet()
+    var kinds = 0
+    if (!before.containsAll(after)) kinds = kinds or RELEVANT_ADDITIONS
+    if (!after.containsAll(before)) kinds = kinds or RELEVANT_REMOVALS
+    if (kinds == 0 || label != previous.label || value != previous.value || description != previous.description) {
+      kinds = kinds or RELEVANT_TEXT
+    }
+    return kinds
+  }
 
   fun sameContent(other: Item): Boolean =
     role == other.role && toggled == other.toggled && expanded == other.expanded && selected == other.selected &&
       flags == other.flags && kind == other.kind && label == other.label && value == other.value &&
-      description == other.description && numeric == other.numeric && children.contentEquals(other.children)
+      description == other.description && numeric == other.numeric && children.contentEquals(other.children) &&
+      customActions == other.customActions && actions and SHOW_CONTEXT_MENU == other.actions and SHOW_CONTEXT_MENU
 }
 
 private class Layout {
   val children = HashMap<Int, IntArray>()
   val parents = HashMap<Int, Int>()
   val leaves = ArrayList<Int>()
+  val owners = HashMap<Int, Int>()
 }
 
 internal class Accessibility(
@@ -108,6 +131,7 @@ internal class Accessibility(
   private val providers = HashMap<Int, Provider>()
   private val collections by lazy { roleCodes(COLLECTIONS) }
   private val listItems by lazy { roleCodes(ITEMS) }
+  private val lists by lazy { roleCodes(LISTS) }
   private var rootId = 0
   private var focus = 0
   private var accessibilityFocus = HOST
@@ -194,7 +218,7 @@ internal class Accessibility(
 
   private fun surfaces(): Set<Int> = items.filterValues { it.flags and SURFACE != 0 }.keys
 
-  private fun apply(bytes: ByteArray, full: Boolean): Pair<Boolean, List<Int>> {
+  private fun apply(bytes: ByteArray, full: Boolean): Pair<Boolean, List<Pair<Int, Int>>> {
     if (bytes.size < 24) return false to emptyList()
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     buffer.int
@@ -208,18 +232,20 @@ internal class Accessibility(
       parents.clear()
     }
     var structure = isFull || removed.isNotEmpty()
-    val live = ArrayList<Int>()
+    val live = ArrayList<Pair<Int, Int>>()
     for (id in removed) items.remove(id)
     repeat(count) {
       val (id, item) = item(buffer)
       val previous = items[id]
       if (previous == null || !previous.sameContent(item)) {
         structure = true
-        if (previous != null) live.add(id)
+        if (previous != null) live.add(id to item.changes(previous))
       }
       items[id] = item
       for (child in item.children) parents[child] = id
     }
+    val title = items[rootId]?.label?.ifEmpty { null }
+    if (root.accessibilityPaneTitle?.toString() != title) root.accessibilityPaneTitle = title
     return structure to live
   }
 
@@ -270,6 +296,9 @@ internal class Accessibility(
         }
         20 -> repeat(4) { buffer.float }
         21 -> item.kind = buffer.get().toInt()
+        22 -> item.relevant = buffer.get().toInt()
+        23 -> buffer.get()
+        24 -> item.customActions = List(buffer.int) { buffer.int to text(buffer) }
         else -> break
       }
     }
@@ -280,15 +309,16 @@ internal class Accessibility(
     return id to item
   }
 
-  private fun announcements(ids: List<Int>): List<Pair<String, Boolean>> {
+  private fun announcements(changes: List<Pair<Int, Int>>): List<Pair<String, Boolean>> {
     val out = ArrayList<Pair<String, Boolean>>()
     val regions = HashSet<Int>()
-    for (id in ids) {
+    for ((id, kinds) in changes) {
       var current: Int? = id
       while (current != null) {
         val item = items[current] ?: break
         if (item.live != 0) {
-          if (regions.add(current)) out.add(spoken(current) to (item.live == 2))
+          val relevant = if (item.relevant == 0) RELEVANT_ADDITIONS or RELEVANT_TEXT else item.relevant
+          if (relevant and (kinds or RELEVANT_ALL) != 0 && regions.add(current)) out.add(spoken(current) to (item.live == 2))
           break
         }
         current = parents[current]
@@ -333,30 +363,32 @@ internal class Accessibility(
     layouts[surface]?.let { return it }
     val start = if (surface == NodeView.NONE) rootId else surface
     val out = Layout()
-    fun walk(id: Int, into: MutableList<Int>, parent: Int) {
+    fun walk(id: Int, into: MutableList<Int>, parent: Int, inherited: Int) {
       val item = items[id] ?: return
       if (item.flags and SURFACE != 0 && id != start) return
+      val owner = if (item.actions and SHOW_CONTEXT_MENU != 0 || item.customActions.isNotEmpty()) id else inherited
       if (item.kind != 0) {
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
         out.leaves.add(id)
-        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent)
+        if (owner != HOST) out.owners[id] = owner
+        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner)
         return
       }
       if (id != start && isGroup(item)) {
         val inner = ArrayList<Int>()
-        for (child in item.children) walk(child, inner, id)
+        for (child in item.children) walk(child, inner, id, owner)
         if (inner.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
         out.children[id] = inner.toIntArray()
         return
       }
-      for (child in item.children) walk(child, into, parent)
+      for (child in item.children) walk(child, into, parent, owner)
     }
     val top = ArrayList<Int>()
-    walk(start, top, HOST)
+    walk(start, top, HOST, HOST)
     out.children[HOST] = top.toIntArray()
     layouts[surface] = out
     return out
@@ -395,10 +427,50 @@ internal class Accessibility(
       val view = if (surface == NodeView.NONE) root else root.overlays.pane(surface) ?: continue
       val provider = provider(surface, view) ?: continue
       val elements = JSONArray()
-      for (id in layout(surface).leaves) elements.put(provider.describe(id))
-      containers.put(JSONObject().put("surface", if (surface == NodeView.NONE) 0 else surface).put("elements", elements))
+      val layout = layout(surface)
+      for (id in layout.leaves) elements.put(provider.describe(id))
+      containers.put(
+        JSONObject()
+          .put("surface", if (surface == NodeView.NONE) 0 else surface)
+          .put("elements", elements)
+          .put("next", JSONArray(walk(layout, true)))
+          .put("previous", JSONArray(walk(layout, false))),
+      )
     }
-    return JSONObject().put("active", isActive).put("containers", containers).toString()
+    return JSONObject()
+      .put("active", isActive)
+      .put("title", root.accessibilityPaneTitle?.toString() ?: "")
+      .put("containers", containers)
+      .toString()
+  }
+
+  private fun edge(layout: Layout, id: Int, first: Boolean): Int? {
+    val children = layout.children[id] ?: return id.takeIf { it != HOST }
+    for (child in if (first) children.asList() else children.asList().asReversed()) edge(layout, child, first)?.let { return it }
+    return null
+  }
+
+  private fun step(layout: Layout, id: Int, forward: Boolean): Int? {
+    var current = id
+    while (current != HOST) {
+      val parent = layout.parents[current] ?: HOST
+      val siblings = layout.children[parent] ?: return null
+      val index = siblings.indexOf(current)
+      val rest = if (forward) siblings.drop(index + 1) else siblings.take(index).asReversed()
+      for (sibling in rest) edge(layout, sibling, forward)?.let { return it }
+      current = parent
+    }
+    return null
+  }
+
+  private fun walk(layout: Layout, forward: Boolean): List<Int> {
+    val out = ArrayList<Int>()
+    var current = edge(layout, HOST, forward)
+    while (current != null && out.size <= layout.leaves.size) {
+      out.add(current)
+      current = step(layout, current, forward)
+    }
+    return out
   }
 
   fun hover(surface: Int, view: View, event: MotionEvent): Boolean {
@@ -479,6 +551,7 @@ internal class Accessibility(
         info.setBoundsInScreen(Rect(location[0], location[1], location[0] + view.width, location[1] + view.height))
         info.isVisibleToUser = view.isShown
         info.isEnabled = view.isEnabled
+        if (view === root) info.paneTitle = root.accessibilityPaneTitle
         for (child in layout.children[HOST] ?: IntArray(0)) addChild(info, child)
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }
@@ -586,6 +659,16 @@ internal class Accessibility(
         info.isClickable = true
         info.addAction(AccessibilityAction.ACTION_CLICK)
       }
+      val owner = items[layout(surface).owners[id] ?: id] ?: item
+      if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
+        info.isLongClickable = true
+        info.addAction(AccessibilityAction.ACTION_LONG_CLICK)
+      }
+      if (enabled && owner.flags and DISABLED == 0) {
+        for ((index, action) in owner.customActions.withIndex()) {
+          info.addAction(AccessibilityAction(CUSTOM_ACTION_BASE + index, action.second))
+        }
+      }
       if (enabled && item.actions and EXPAND != 0) info.addAction(AccessibilityAction.ACTION_EXPAND)
       if (enabled && item.actions and COLLAPSE != 0) info.addAction(AccessibilityAction.ACTION_COLLAPSE)
       if (item.kind == ADJUSTABLE || item.kind == PROGRESS) {
@@ -649,6 +732,7 @@ internal class Accessibility(
           true
         }
         AccessibilityNodeInfo.ACTION_CLICK -> perform(virtualViewId, "click")
+        AccessibilityNodeInfo.ACTION_LONG_CLICK -> perform(layout(surface).owners[virtualViewId] ?: virtualViewId, "showContextMenu")
         AccessibilityNodeInfo.ACTION_FOCUS -> perform(virtualViewId, "focus")
         AccessibilityNodeInfo.ACTION_CLEAR_FOCUS -> perform(virtualViewId, "blur")
         AccessibilityNodeInfo.ACTION_EXPAND -> perform(virtualViewId, "expand")
@@ -659,7 +743,11 @@ internal class Accessibility(
           val value = arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) ?: return false
           perform(virtualViewId, "setValue", if (value % 1f == 0f) value.toInt().toString() else value.toString())
         }
-        else -> false
+        else -> {
+          val owner = layout(surface).owners[virtualViewId] ?: virtualViewId
+          val custom = items[owner]?.customActions?.getOrNull(action - CUSTOM_ACTION_BASE) ?: return false
+          perform(owner, "customAction", custom.first.toString())
+        }
       }
     }
 
@@ -687,6 +775,18 @@ internal class Accessibility(
         if (info.isSelected) out.put("selected", true)
         if (!info.isEnabled) out.put("disabled", true)
         if (info.isAccessibilityFocused) out.put("readerFocus", true)
+        val actions = JSONArray()
+        if (info.isLongClickable) actions.put("long press")
+        for (action in info.actionList) if (action.id >= CUSTOM_ACTION_BASE) actions.put(action.label.toString())
+        if (actions.length() > 0) out.put("actions", actions)
+      }
+      var parent = layout(surface).parents[id]
+      while (parent != null && parent != HOST) {
+        if (items[parent]?.role in lists) {
+          out.put("list", parent)
+          break
+        }
+        parent = layout(surface).parents[parent]
       }
       val scale = 1f / density
       out.put(

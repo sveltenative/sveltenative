@@ -6,7 +6,13 @@ import {
   nativeHost,
   setAnimator,
 } from "#renderer";
-import { dispatch, DOMException, Event, EventTarget } from "#web/events";
+import {
+  dispatch,
+  DOMException,
+  Event,
+  EventTarget,
+  withEventHandlers,
+} from "#web/events";
 
 type Wire = number | string | null;
 type WireTiming = {
@@ -857,3 +863,5 @@ export function installAnimations(): Record<string, unknown> {
     AnimationPlaybackEvent,
   };
 }
+
+withEventHandlers(SNAnimation);

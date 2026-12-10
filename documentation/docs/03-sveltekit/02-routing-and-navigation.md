@@ -70,7 +70,7 @@ SvelteKit intercepts a tap on an `<a>`, which fires `click` the way it does in m
 
 A device keeps a history stack the way a browser tab does, and SvelteKit restores scroll positions on back and forward from it. Because the document scrolls the viewport, a page that scrolled 600 pixels down is back at 600 when you return to it. [Snapshots](https://svelte.dev/docs/kit/snapshots) restore the same way.
 
-Both live in `sessionStorage`, which a full-page navigation loses on a device.
+Both live in `sessionStorage`. The app keeps them, along with its history, across a full-page navigation and a reload until it restarts. Going back to a page from before a full-page navigation restarts the app at that page, the way a browser loads the page again.
 
 ## Going back
 

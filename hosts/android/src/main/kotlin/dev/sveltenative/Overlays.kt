@@ -18,10 +18,10 @@ import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.TabStopSpan
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeProvider
@@ -33,13 +33,14 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.PopupWindow
 import androidx.activity.ComponentDialog
+import androidx.appcompat.widget.PopupMenu
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -359,6 +360,33 @@ internal class Overlays(private val root: SvelteNativeView) {
     private val isModal get() = props.optBoolean("modal", true)
     private val outside get() = dialog.findViewById<View>(Material.id.touch_outside)
     private var shade: ValueAnimator? = null
+    private var grabber: BottomSheetDragHandleView? = null
+    private var isDark = root.isDark
+
+    private fun grab() {
+      val view = grabber
+      if (props.optBoolean("grabber", true) == (view != null)) return
+      if (view != null) {
+        content.removeView(view)
+        grabber = null
+        return
+      }
+      val made = BottomSheetDragHandleView(dialog.context)
+      made.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      content.addView(made, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+      grabber = made
+    }
+
+    private fun retheme() {
+      if (root.isDark == isDark) return
+      isDark = root.isDark
+      grabber?.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      val window = dialog.window ?: return
+      WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = !isDark
+        isAppearanceLightNavigationBars = !isDark
+      }
+    }
 
     private fun shadeColor(): Int {
       if (!isModal) return Color.TRANSPARENT
@@ -385,9 +413,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
 
     init {
-      if (props.optBoolean("grabber", true)) {
-        content.addView(BottomSheetDragHandleView(dialog.context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-      }
+      grab()
       content.addView(pane, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
       dialog.setContentView(content)
       dialog.setCancelable(false)
@@ -487,8 +513,14 @@ internal class Overlays(private val root: SvelteNativeView) {
       send(handle, "detent", JSONObject().put("index", current))
     }
 
+    override fun rendered() {
+      super.rendered()
+      retheme()
+    }
+
     override fun update(changes: JSONObject) {
       super.update(changes)
+      grab()
       configure()
       if (changes.has("selected") || changes.has("detents")) {
         current = selected()
@@ -752,6 +784,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     private val ids = HashMap<Int, String>()
     private var nextId = 1
     private var nextGroup = 1
+    private var shortcutStop = 0f
     override val isShown get() = popup != null
 
     init {
@@ -782,15 +815,10 @@ internal class Overlays(private val root: SvelteNativeView) {
       ids.clear()
       nextId = 1
       nextGroup = 1
+      shortcutStop = stop(entries)
       menu.menu.setGroupDividerEnabled(true)
       fill(menu.menu, entries)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) menu.setForceShowIcon(true)
-      menu.setOnMenuItemClickListener { item ->
-        val id = ids[item.itemId]
-        if (id == null || item.hasSubMenu()) return@setOnMenuItemClickListener false
-        send(handle, "select", JSONObject().put("id", id))
-        true
-      }
+      menu.setForceShowIcon(true)
       menu.setOnDismissListener {
         if (popup !== menu) return@setOnDismissListener
         popup = null
@@ -841,7 +869,7 @@ internal class Overlays(private val root: SvelteNativeView) {
       val kind = entry.optString("kind")
       val id = nextId++
       text(entry, "id")?.let { ids[id] = it }
-      val title = label(entry)
+      val title = title(entry)
       val item =
         when (kind) {
           "submenu" -> {
@@ -860,11 +888,74 @@ internal class Overlays(private val root: SvelteNativeView) {
             menu.add(run.group, id, android.view.Menu.NONE, title).also { it.isCheckable = kind == "checkbox" }
           }
         }
-      item.isEnabled = !entry.optBoolean("disabled")
       icon(entry)?.let { item.icon = it }
-      text(entry, "shortcut")?.let { shortcut(item, it) }
+      if (kind != "submenu") keepOpen(item)
+      refresh(item, entry)
+    }
+
+    private fun keepOpen(item: MenuItem) {
+      item.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
+      item.actionView = View(root.context)
+      item.setOnActionExpandListener(
+        object : MenuItem.OnActionExpandListener {
+          override fun onMenuItemActionExpand(item: MenuItem) = false
+
+          override fun onMenuItemActionCollapse(item: MenuItem) = false
+        },
+      )
+      item.setOnMenuItemClickListener {
+        ids[it.itemId]?.let(::select)
+        false
+      }
+    }
+
+    private fun refresh(item: MenuItem, entry: JSONObject) {
+      val kind = entry.optString("kind")
+      item.isEnabled = !entry.optBoolean("disabled")
+      item.title = title(entry)
       val checked = entry.optBoolean("checked")
       if (kind == "checkbox" || (kind == "radio" && checked)) item.isChecked = checked
+    }
+
+    private fun select(id: String) {
+      val reply = send(handle, "select", JSONObject().put("id", id))
+      val selected = runCatching { JSONObject(reply) }.getOrNull()
+      val fresh = selected?.optJSONArray("items")
+      if (selected?.optBoolean("keep") != true || fresh == null) {
+        popup?.dismiss()
+        return
+      }
+      entries = fresh
+      val menu = popup?.menu ?: return
+      shortcutStop = stop(fresh)
+      update(menu, fresh)
+    }
+
+    private fun update(menu: android.view.Menu, list: JSONArray?) {
+      for (entry in objects(list)) {
+        if (entry.optString("kind") == "section") {
+          update(menu, entry.optJSONArray("children"))
+          continue
+        }
+        val id = text(entry, "id")
+        val item = ids.entries.firstOrNull { it.value == id }?.key?.let(menu::findItem) ?: continue
+        refresh(item, entry)
+        if (entry.optString("kind") == "submenu") update(menu, entry.optJSONArray("children"))
+      }
+    }
+
+    private fun stop(list: JSONArray?): Float {
+      val size = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, MENU_TEXT_SIZE, root.resources.displayMetrics)
+      val paint = android.text.TextPaint().apply { textSize = size }
+      var widest = 0f
+      fun measure(list: JSONArray?) {
+        for (entry in objects(list)) {
+          if (text(entry, "shortcut") != null) widest = max(widest, paint.measureText(text(entry, "title") ?: ""))
+          measure(entry.optJSONArray("children"))
+        }
+      }
+      measure(list)
+      return widest + px(SHORTCUT_GAP)
     }
 
     private fun icon(entry: JSONObject): Drawable? {
@@ -880,33 +971,18 @@ internal class Overlays(private val root: SvelteNativeView) {
       return BitmapDrawable(root.resources, bitmap).apply { setTintList(color) }
     }
 
-    private fun shortcut(item: MenuItem, text: String) {
-      var modifiers = 0
-      var key: String? = null
-      for (token in SHORTCUT_TOKENS.findAll(text).map { it.value }) {
-        modifiers =
-          modifiers or
-          when (token.lowercase()) {
-            "⌘", "cmd", "command", "meta" -> KeyEvent.META_META_ON
-            "⌃", "ctrl", "control" -> KeyEvent.META_CTRL_ON
-            "⇧", "shift" -> KeyEvent.META_SHIFT_ON
-            "⌥", "alt", "option", "opt" -> KeyEvent.META_ALT_ON
-            else -> {
-              if (token.isNotBlank() && token != "+") key = token
-              0
-            }
-          }
-      }
-      val letter = key?.singleOrNull() ?: return
-      item.setAlphabeticShortcut(letter.lowercaseChar(), modifiers)
-    }
-
-    private fun label(entry: JSONObject): CharSequence {
+    private fun title(entry: JSONObject): CharSequence {
       val title = text(entry, "title") ?: ""
-      if (!entry.optBoolean("destructive")) return title
-      return SpannableString(title).apply {
-        setSpan(ForegroundColorSpan(MaterialColors.getColor(theme(), androidx.appcompat.R.attr.colorError, Color.RED)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      val shortcut = text(entry, "shortcut")
+      val out = SpannableString(if (shortcut == null) title else "$title\t$shortcut")
+      if (entry.optBoolean("destructive")) {
+        out.setSpan(ForegroundColorSpan(MaterialColors.getColor(theme(), androidx.appcompat.R.attr.colorError, Color.RED)), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       }
+      if (shortcut != null) {
+        out.setSpan(TabStopSpan.Standard(shortcutStop.roundToInt()), 0, out.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        out.setSpan(ForegroundColorSpan(MaterialColors.getColor(theme(), android.R.attr.textColorSecondary, Color.GRAY)), title.length + 1, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      return out
     }
 
     fun pick(choice: JSONObject) {
@@ -953,7 +1029,8 @@ internal class Overlays(private val root: SvelteNativeView) {
     const val MAX_SHEET_WIDTH = 640f
     const val ICON_SIZE = 24f
     const val SHADE_DURATION = 300L
-    val SHORTCUT_TOKENS = Regex("[⌘⇧⌥⌃]|[A-Za-z0-9]+|\\S")
+    const val SHORTCUT_GAP = 32f
+    const val MENU_TEXT_SIZE = 16f
     const val MAX_CARD_WIDTH = 560f
     const val CARD_MARGIN = 24f
     const val CARD_RADIUS = 28f

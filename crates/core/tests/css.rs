@@ -1553,3 +1553,36 @@ fn background_shorthand_takes_text_clip() {
         assert_eq!(layer.clip, 3);
     });
 }
+
+#[test]
+fn resolution_media_queries_follow_the_screen_scale() {
+    use sveltenative_core::style::media_matches;
+    let env = Env {
+        scale: 3.0,
+        ..Env::default()
+    };
+    let cases = [
+        ("(resolution: 3dppx)", true),
+        ("(resolution: 3x)", true),
+        ("(resolution: 288dpi)", true),
+        ("(min-resolution: 2dppx)", true),
+        ("(max-resolution: 2dppx)", false),
+        ("(min-resolution: 192dpi)", true),
+        ("(resolution >= 2x)", true),
+        ("(2x < resolution < 4x)", true),
+        ("(resolution < 3x)", false),
+        ("(-webkit-min-device-pixel-ratio: 2)", true),
+        ("(-webkit-device-pixel-ratio: 3)", true),
+        ("(-webkit-max-device-pixel-ratio: 2)", false),
+        ("(min-width: 2x)", false),
+        ("(width >= 2x)", false),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(media_matches(query, &env), expected, "{query}");
+    }
+    let low = Env {
+        scale: 1.0,
+        ..Env::default()
+    };
+    assert!(media_matches("(max-resolution: 1.5dppx)", &low));
+}

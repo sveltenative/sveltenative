@@ -3,6 +3,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { FormData } from "#web/form-data";
+import { WebSocket } from "#web/websocket";
+import { XMLHttpRequest } from "#web/xhr";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { probes } from "./fixtures/dom-probes.ts";
@@ -13,7 +15,7 @@ if (host == null) throw new Error("the headless host is not connected");
 const ORIGIN = "http://app.test/";
 host.url = ORIGIN;
 installWindow();
-Object.assign(globalThis, { FormData });
+Object.assign(globalThis, { FormData, WebSocket, XMLHttpRequest });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });

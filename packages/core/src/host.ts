@@ -6,6 +6,7 @@ export type HostEnv = {
   width?: number;
   height?: number;
   reducedMotion?: boolean;
+  scale?: number;
 };
 
 export type CoreStats = {
@@ -43,6 +44,7 @@ export type Host = Backend & {
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
   storage?: HostStorage;
+  cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   focus?: (id: number) => void;
   blur?: (id: number) => void;
@@ -76,6 +78,18 @@ export type Host = Backend & {
     body: ArrayBuffer | null,
   ) => void;
   cancelRequest?: (id: number) => void;
+  web?: (
+    op: string,
+    id: number,
+    json: string,
+    data: ArrayBuffer | null,
+  ) => string;
+  webEvent?: (
+    op: string,
+    id: number,
+    json: string,
+    data: ArrayBuffer | null,
+  ) => string;
   responded?: (
     id: number,
     status: number,

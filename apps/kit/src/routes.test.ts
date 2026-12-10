@@ -12,6 +12,7 @@ type Location = { url: string };
 const root = fileURLToPath(new URL("..", import.meta.url));
 const PORTS = [5884, 5885, 5886];
 const requests: Array<string> = [];
+const network = { isOffline: false };
 
 function textOf(tree: Tree): string {
   return [
@@ -35,7 +36,9 @@ async function serve(): Promise<ViteDevServer> {
           configureServer(dev) {
             dev.middlewares.use((request, _response, next) => {
               requests.push(request.url ?? "");
-              next();
+              if (network.isOffline && request.url?.includes("__data.json"))
+                request.socket.destroy();
+              else next();
             });
           },
         },
@@ -88,6 +91,11 @@ async function path(): Promise<string> {
 async function goto(target: string): Promise<void> {
   await drive("goto", [target]);
   await until(async () => (await path()) === target);
+}
+
+async function reload(): Promise<void> {
+  await drive("eval", ["setTimeout(() => location.reload(), 0)"]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
 function count(fragment: string): number {
@@ -157,6 +165,28 @@ describe("the kit app on the headless host", () => {
     await shows(".names", "");
   });
 
+  it("runs form actions without use:enhance", async () => {
+    await goto("/plain");
+    await drive("type", ["input[name=name]", "Grace"]);
+    await drive("tap", [".add"]);
+    await shows(".added", "Grace");
+    expect(await text(".names")).toBe("Grace");
+    expect(await text(".status")).toBe("200");
+    expect(await path()).toBe("/plain");
+    expect(await drive("eval", ["history.length"])).toBeGreaterThan(1);
+    await drive("tap", [".add"]);
+    await shows(".missing", "A name is required");
+    expect(await text(".status")).toBe("400");
+    await drive("tap", [".break"]);
+    await shows("main h1", "Error 418");
+    expect(await text(".message")).toBe("The action failed");
+    await goto("/plain");
+    await drive("tap", [".leave"]);
+    await until(async () => (await path()) === "/about");
+    await drive("back");
+    await until(async () => (await path()) === "/plain");
+  });
+
   it("reruns loads on invalidate and navigates with goto", async () => {
     await goto("/reload");
     const loads = Number(await text(".loads"));
@@ -215,6 +245,32 @@ describe("the kit app on the headless host", () => {
     await until(async () => (await drive("eval", ["scrollY"])) === 600);
   });
 
+  it("keeps scroll positions and snapshots across full-page navigations and reloads", async () => {
+    await goto("/long");
+    await drive("scroll", ["html", "0", "600"]);
+    const length = Number(await drive("eval", ["history.length"]));
+    await drive("eval", ['setTimeout(() => { location.href = "/about"; }, 0)']);
+    await until(async () => (await path()) === "/about");
+    expect(await drive("eval", ["history.length"])).toBe(length + 1);
+    await drive("eval", ["setTimeout(() => history.back(), 0)"]);
+    await until(async () => (await path()) === "/long");
+    await until(async () => (await drive("eval", ["scrollY"])) === 600);
+    expect(await drive("eval", ["history.length"])).toBe(length + 1);
+    expect(await drive("eval", ["history.scrollRestoration"])).toBe("manual");
+    await goto("/snapshot");
+    await drive("type", ["input", "Hello"]);
+    await reload();
+    await shows(".note", "Hello");
+    expect(await drive("eval", ["sessionStorage.length"])).toBe(
+      await drive("eval", ["Object.keys(sessionStorage).length"]),
+    );
+    expect(
+      await drive("eval", [
+        'Object.keys(sessionStorage).some((key) => key.startsWith("sveltenative:"))',
+      ]),
+    ).toBe(false);
+  });
+
   it("preloads link data on touchstart", async () => {
     await goto("/preload");
     const before = count("/slow/__data.json");
@@ -224,6 +280,28 @@ describe("the kit app on the headless host", () => {
     await touchSlowLink("click");
     await shows(".route", "/slow");
     expect(count("/slow/__data.json")).toBe(before + 1);
+  });
+
+  it("renders visited routes offline and launches from their last data", async () => {
+    await goto("/offline");
+    await shows("main h1", "Offline");
+    const visits = Number(await text(".visits"));
+    await goto("/stream");
+    network.isOffline = true;
+    await goto("/about");
+    await drive("goto", ["/stream"]);
+    await shows("main h1", "Error 500");
+    await goto("/offline");
+    await shows("main h1", "Offline");
+    expect(await text(".visits")).toBe(String(visits));
+    await reload();
+    await shows("main h1", "Offline");
+    expect(await text(".visits")).toBe(String(visits));
+    network.isOffline = false;
+    await reload();
+    await shows(".visits", String(visits));
+    await shows(".visits", String(visits + 1));
+    expect(await path()).toBe("/offline");
   });
 
   it("preloads with preloadData and preloadCode", async () => {

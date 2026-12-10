@@ -1,0 +1,454 @@
+import PhotosUI
+import SvelteNativeEngine
+import UIKit
+import UniformTypeIdentifiers
+
+private struct PickedFile: Sendable {
+  var name: String
+  var type: String
+  var lastModified: Double
+  var data: Data
+}
+
+private final class Upload: @unchecked Sendable {
+  private let stream: OutputStream
+  private let queue = DispatchQueue(label: "dev.sveltenative.upload")
+
+  init(stream: OutputStream) {
+    self.stream = stream
+    queue.async { self.stream.open() }
+  }
+
+  func write(_ data: Data) {
+    queue.async {
+      data.withUnsafeBytes { buffer in
+        guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return }
+        var offset = 0
+        while offset < buffer.count {
+          let written = self.stream.write(base + offset, maxLength: buffer.count - offset)
+          if written <= 0 { return }
+          offset += written
+        }
+      }
+    }
+  }
+
+  func finish() {
+    queue.async { self.stream.close() }
+  }
+}
+
+private final class ValidationBubble: UIView {
+  init(message: String) {
+    super.init(frame: .zero)
+    backgroundColor = .systemBackground
+    layer.cornerRadius = 8
+    layer.shadowColor = UIColor.black.cgColor
+    layer.shadowOpacity = 0.25
+    layer.shadowRadius = 6
+    layer.shadowOffset = CGSize(width: 0, height: 2)
+    let icon = UIImageView(image: UIImage(systemName: "exclamationmark.square.fill"))
+    icon.tintColor = .systemOrange
+    icon.setContentHuggingPriority(.required, for: .horizontal)
+    let label = UILabel()
+    label.text = message
+    label.numberOfLines = 0
+    label.font = .preferredFont(forTextStyle: .subheadline)
+    let stack = UIStackView(arrangedSubviews: [icon, label])
+    stack.spacing = 8
+    stack.alignment = .center
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+      stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+    ])
+    isAccessibilityElement = true
+    accessibilityLabel = message
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+}
+
+@MainActor
+final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewControllerDelegate,
+  UIDocumentPickerDelegate
+{
+  private static var sessions: Dictionary<String, Dictionary<String, String>> = [:]
+  private unowned let host: UIView
+  private let transport: Transport
+  private let store: DataStore
+  private let engine: () -> SNEngine?
+  private let control: (UInt32) -> (any TextControl)?
+  private var uploads: Dictionary<UInt32, Upload> = [:]
+  private var sockets: Dictionary<Double, URLSessionWebSocketTask> = [:]
+  private var socketIDs: Dictionary<Int, Double> = [:]
+  private var socketSession: URLSession?
+  private var bubble: UIView?
+  private var bubbleGeneration = 0
+  private var picking: Double?
+  private var scale: Float = 0
+  private var isSelecting = false
+  private var generation = 0
+
+  init(
+    host: UIView, transport: Transport, store: DataStore, engine: @escaping () -> SNEngine?,
+    control: @escaping (UInt32) -> (any TextControl)?
+  ) {
+    self.host = host
+    self.transport = transport
+    self.store = store
+    self.engine = engine
+    self.control = control
+  }
+
+  func handle(_ op: String, id: Double, json: String, data: Data?) -> String {
+    let detail = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
+    switch op {
+    case "scale": return "\(Double(scale == 0 ? Float(host.traitCollection.displayScale) : scale))"
+    case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
+    case "session.set": storeSession(detail)
+    case "session.clear": Self.sessions[origin(detail)] = nil
+    case "store.read": readStore(id, data ?? Data())
+    case "store.write": writeStore(id, data ?? Data())
+    case "store.estimate": return encode(store.estimate())
+    case "selection.set": select(UInt32(id), detail)
+    case "bubble.show": showBubble(detail)
+    case "bubble.hide": hideBubble()
+    case "file.pick": pick(id, detail)
+    case "upload.start": startUpload(UInt32(id), detail)
+    case "upload.chunk": if let data { uploads[UInt32(id)]?.write(data) }
+    case "upload.end": uploads.removeValue(forKey: UInt32(id))?.finish()
+    case "ws.open": openSocket(id, detail)
+    case "ws.send": send(id, detail, data)
+    case "ws.close": closeSocket(id, detail)
+    default: break
+    }
+    return ""
+  }
+
+  func scaleChanged(_ next: Float) {
+    guard next != scale else { return }
+    let isKnown = scale != 0
+    scale = next
+    if isKnown { emit("scale", 0, ["scale": Double(next)]) }
+  }
+
+  func selectionChanged(_ control: any TextControl) {
+    guard !isSelecting, let range = control.selectedTextRange else { return }
+    let start = control.offset(from: control.beginningOfDocument, to: range.start)
+    let end = control.offset(from: control.beginningOfDocument, to: range.end)
+    emit("selection", Double(control.nodeID), ["start": start, "end": end, "direction": "none"])
+  }
+
+  func reset() {
+    generation += 1
+    for task in sockets.values { task.cancel(with: .goingAway, reason: nil) }
+    sockets.removeAll()
+    socketIDs.removeAll()
+    for upload in uploads.values { upload.finish() }
+    uploads.removeAll()
+    hideBubble()
+    picking = nil
+  }
+
+  private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {
+    _ = engine()?.webEvent(op, id: id, json: encode(detail), data: data)
+  }
+
+  private func readStore(_ id: Double, _ range: Data) {
+    let generation = generation
+    store.read(range) { [weak self] result in
+      Task { @MainActor [weak self] in
+        guard let self, self.generation == generation else { return }
+        switch result {
+        case .success(let data): emit("store.done", id, data: data)
+        case .failure(let failure): emit("store.done", id, ["error": failure.message, "quota": failure.isQuota])
+        }
+      }
+    }
+  }
+
+  private func writeStore(_ id: Double, _ ops: Data) {
+    let generation = generation
+    store.write(ops) { [weak self] failure in
+      Task { @MainActor [weak self] in
+        guard let self, self.generation == generation else { return }
+        if let failure {
+          emit("store.done", id, ["error": failure.message, "quota": failure.isQuota])
+        } else {
+          emit("store.done", id)
+        }
+      }
+    }
+  }
+
+  private func encode(_ value: Any) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: value) else { return "{}" }
+    return String(data: data, encoding: .utf8) ?? "{}"
+  }
+
+  private func origin(_ detail: Dictionary<String, Any>) -> String {
+    detail["origin"] as? String ?? ""
+  }
+
+  private func storeSession(_ detail: Dictionary<String, Any>) {
+    guard let key = detail["key"] as? String else { return }
+    var items = Self.sessions[origin(detail)] ?? [:]
+    items[key] = detail["value"] as? String
+    Self.sessions[origin(detail)] = items
+  }
+
+  private func select(_ id: UInt32, _ detail: Dictionary<String, Any>) {
+    guard let control = control(id),
+      let from = control.position(from: control.beginningOfDocument, offset: detail["start"] as? Int ?? 0),
+      let to = control.position(from: control.beginningOfDocument, offset: detail["end"] as? Int ?? 0)
+    else { return }
+    isSelecting = true
+    control.selectedTextRange = control.textRange(from: from, to: to)
+    isSelecting = false
+  }
+
+  private func showBubble(_ detail: Dictionary<String, Any>) {
+    hideBubble()
+    let number = { (key: String) in CGFloat(detail[key] as? Double ?? 0) }
+    let anchor = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+    let view = ValidationBubble(message: detail["message"] as? String ?? "")
+    let limit = min(host.bounds.width - 32, 320)
+    let size = view.systemLayoutSizeFitting(
+      CGSize(width: limit, height: 0), withHorizontalFittingPriority: .fittingSizeLevel,
+      verticalFittingPriority: .fittingSizeLevel)
+    let width = min(size.width, limit)
+    let x = min(max(16, anchor.minX), host.bounds.width - 16 - width)
+    let below = anchor.maxY + 6
+    let y = below + size.height > host.bounds.height - host.safeAreaInsets.bottom ? anchor.minY - 6 - size.height : below
+    view.frame = CGRect(x: x, y: y, width: width, height: size.height)
+    host.addSubview(view)
+    bubble = view
+    bubbleGeneration += 1
+    let generation = bubbleGeneration
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, bubbleGeneration == generation else { return }
+      hideBubble()
+    }
+  }
+
+  private func hideBubble() {
+    bubble?.removeFromSuperview()
+    bubble = nil
+  }
+
+  private func presenter() -> UIViewController? {
+    var top = host.window?.rootViewController
+    while let next = top?.presentedViewController { top = next }
+    return top
+  }
+
+  private func pick(_ id: Double, _ detail: Dictionary<String, Any>) {
+    guard let presenter = presenter() else {
+      emit("file.picked", id, ["files": NSNull()])
+      return
+    }
+    picking = id
+    let accept = (detail["accept"] as? String ?? "").split(separator: ",")
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+    let isMultiple = detail["multiple"] as? Bool ?? false
+    let hasImages = accept.contains { $0.hasPrefix("image/") }
+    let hasVideos = accept.contains { $0.hasPrefix("video/") }
+    if !accept.isEmpty, accept.allSatisfy({ $0.hasPrefix("image/") || $0.hasPrefix("video/") }) {
+      var configuration = PHPickerConfiguration()
+      configuration.selectionLimit = isMultiple ? 0 : 1
+      configuration.preferredAssetRepresentationMode = .current
+      configuration.filter =
+        hasImages && hasVideos ? .any(of: [.images, .videos]) : hasVideos ? .videos : .images
+      let picker = PHPickerViewController(configuration: configuration)
+      picker.delegate = self
+      presenter.present(picker, animated: true)
+      return
+    }
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes(accept), asCopy: true)
+    picker.allowsMultipleSelection = isMultiple
+    picker.delegate = self
+    presenter.present(picker, animated: true)
+  }
+
+  private func contentTypes(_ accept: Array<String>) -> Array<UTType> {
+    let types = accept.compactMap { token -> UTType? in
+      if token.hasPrefix(".") { return UTType(filenameExtension: String(token.dropFirst())) }
+      switch token {
+      case "image/*": return .image
+      case "video/*": return .movie
+      case "audio/*": return .audio
+      case "text/*": return .text
+      default: return UTType(mimeType: token)
+      }
+    }
+    return types.isEmpty ? [.item] : types
+  }
+
+  private func deliver(_ files: Array<PickedFile>?) {
+    guard let id = picking else { return }
+    picking = nil
+    guard let files, !files.isEmpty else {
+      emit("file.picked", id, ["files": NSNull()])
+      return
+    }
+    var data = Data()
+    var list: Array<Dictionary<String, Any>> = []
+    for file in files {
+      data.append(file.data)
+      list.append([
+        "name": file.name, "type": file.type, "size": file.data.count, "lastModified": file.lastModified,
+      ])
+    }
+    emit("file.picked", id, ["files": list], data: data)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: Array<PHPickerResult>) {
+    picker.dismiss(animated: true)
+    let providers = results.map(\.itemProvider)
+    Task { @MainActor [weak self] in
+      var files: Array<PickedFile> = []
+      for provider in providers {
+        if let file = await Self.load(provider) { files.append(file) }
+      }
+      self?.deliver(files)
+    }
+  }
+
+  private static func load(_ provider: NSItemProvider) async -> PickedFile? {
+    let types = provider.registeredContentTypes
+    guard let type = types.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) }) ?? types.first
+    else { return nil }
+    let suggested = provider.suggestedName
+    return await withCheckedContinuation { continuation in
+      _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
+        guard let url, let data = try? Data(contentsOf: url) else {
+          continuation.resume(returning: nil)
+          return
+        }
+        let name = suggested.map { url.pathExtension.isEmpty ? $0 : "\($0).\(url.pathExtension)" }
+        continuation.resume(
+          returning: PickedFile(
+            name: name ?? url.lastPathComponent, type: type.preferredMIMEType ?? "application/octet-stream",
+            lastModified: Date().timeIntervalSince1970 * 1000, data: data))
+      }
+    }
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: Array<URL>) {
+    let files = urls.compactMap { url -> PickedFile? in
+      guard let data = try? Data(contentsOf: url) else { return nil }
+      let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+      return PickedFile(
+        name: url.lastPathComponent,
+        type: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "",
+        lastModified: (modified ?? Date()).timeIntervalSince1970 * 1000, data: data)
+    }
+    deliver(files)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    deliver(nil)
+  }
+
+  private func startUpload(_ id: UInt32, _ detail: Dictionary<String, Any>) {
+    let headers = detail["headers"] as? Array<Array<String>> ?? []
+    guard
+      let stream = transport.startStream(
+        id, method: detail["method"] as? String ?? "POST", url: detail["url"] as? String ?? "", headers: headers)
+    else { return }
+    uploads[id] = Upload(stream: stream)
+  }
+
+  private func openSocket(_ id: Double, _ detail: Dictionary<String, Any>) {
+    guard let url = URL(string: detail["url"] as? String ?? "") else {
+      emit("ws.error", id)
+      emit("ws.close", id, ["code": 1006, "reason": "", "wasClean": false])
+      return
+    }
+    let session =
+      socketSession ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
+    socketSession = session
+    let task = session.webSocketTask(with: url, protocols: detail["protocols"] as? Array<String> ?? [])
+    sockets[id] = task
+    socketIDs[task.taskIdentifier] = id
+    task.resume()
+    listen(task, id)
+  }
+
+  private func listen(_ task: URLSessionWebSocketTask, _ id: Double) {
+    task.receive { [weak self] result in
+      Task { @MainActor in
+        guard let self, self.sockets[id] === task else { return }
+        switch result {
+        case .success(.string(let text)): self.emit("ws.message", id, ["text": text])
+        case .success(.data(let data)): self.emit("ws.message", id, [:], data: data)
+        case .success: break
+        case .failure: return
+        }
+        self.listen(task, id)
+      }
+    }
+  }
+
+  private func send(_ id: Double, _ detail: Dictionary<String, Any>, _ data: Data?) {
+    guard let task = sockets[id] else { return }
+    let text = detail["text"] as? String ?? ""
+    let size = data?.count ?? text.utf8.count
+    let message: URLSessionWebSocketTask.Message = data.map { .data($0) } ?? .string(text)
+    task.send(message) { [weak self] _ in
+      Task { @MainActor in self?.emit("ws.sent", id, ["size": size]) }
+    }
+  }
+
+  private func closeSocket(_ id: Double, _ detail: Dictionary<String, Any>) {
+    guard let task = sockets[id] else { return }
+    let code = (detail["code"] as? Int).flatMap { URLSessionWebSocketTask.CloseCode(rawValue: $0) } ?? .normalClosure
+    task.cancel(with: code, reason: (detail["reason"] as? String)?.data(using: .utf8))
+  }
+
+  private func finished(_ task: URLSessionTask, code: Int, reason: Data?, error: (any Error)?) {
+    guard let id = socketIDs.removeValue(forKey: task.taskIdentifier) else { return }
+    sockets[id] = nil
+    let isClean = error == nil && code != 1006
+    if !isClean { emit("ws.error", id) }
+    emit(
+      "ws.close", id,
+      [
+        "code": isClean ? code : 1006, "reason": reason.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+        "wasClean": isClean,
+      ])
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?
+  ) {
+    MainActor.assumeIsolated {
+      guard let id = socketIDs[webSocketTask.taskIdentifier] else { return }
+      emit("ws.open", id, ["protocol": `protocol` ?? "", "extensions": ""])
+    }
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
+  ) {
+    MainActor.assumeIsolated {
+      finished(webSocketTask, code: closeCode.rawValue, reason: reason, error: nil)
+    }
+  }
+
+  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    MainActor.assumeIsolated {
+      let socket = task as? URLSessionWebSocketTask
+      finished(task, code: socket?.closeCode.rawValue ?? 1006, reason: socket?.closeReason, error: error)
+    }
+  }
+}

@@ -23,6 +23,18 @@
   <span class="decorated">decorated <b>nested</b></span>
 </p>
 <div class="scheme row"><input /><input type="checkbox" /></div>
+<div class="card">
+  <label class="field">Name <input class="large" /></label>
+</div>
+<div class="card">
+  <label class="field">Email <input class="large full" /></label>
+</div>
+<div class="card">
+  <div class="row"><input class="large full" /></div>
+</div>
+<div class="card">
+  <label class="field">City <input class="large boxed" /></label>
+</div>
 
 <style>
   .row {
@@ -47,6 +59,35 @@
 
   .decorated {
     text-decoration: underline dotted oklch(0.6 0.2 30);
+  }
+
+  .card {
+    display: grid;
+    gap: 16px;
+    width: 300px;
+    padding: 24px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .large {
+    font-size: 32px;
+  }
+
+  .full {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .boxed {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+    padding: 0 12px;
   }
 
   .scheme {

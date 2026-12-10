@@ -289,6 +289,10 @@ pub fn blank_is_relevant(core: &Core, id: NodeId) -> bool {
     true
 }
 
+pub fn is_empty_text(core: &Core, id: NodeId) -> bool {
+    matches!(&core.tree().node(id).kind, Kind::Text(text) if text.is_empty())
+}
+
 pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
     matches!(&core.tree().node(id).kind, Kind::Text(text) if is_blank(text))
 }

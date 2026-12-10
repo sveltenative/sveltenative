@@ -14,7 +14,7 @@ export type KitConfig = Record<string, unknown> & {
   appDir?: string;
   files?: { src?: string; appTemplate?: string };
   paths?: { base?: string; assets?: string };
-  version?: { name?: string };
+  version?: { name?: string; pollInterval?: number };
   outDir?: string;
   preprocess?: unknown;
   compilerOptions?: CompileOptions;
@@ -52,6 +52,8 @@ const EXT = path.extname(import.meta.filename);
 const DOM = fileURLToPath(new URL(`../dom/index${EXT}`, import.meta.url));
 const GLOBALS = fileURLToPath(new URL(`../web/globals${EXT}`, import.meta.url));
 const START = fileURLToPath(new URL(`start${EXT}`, import.meta.url));
+const CLIENT = path.join("src", "runtime", "client", "client.js");
+const VERSION_RELOAD = "if (await updated.check()) {";
 const GUARDS = new Set([
   "vite-plugin-sveltekit-guard",
   "vite-plugin-sveltekit-remote-guard",
@@ -91,7 +93,14 @@ export function templateOf(source: string): Template {
   return template;
 }
 
+function lazy(modules: Record<string, string>): string {
+  return Object.entries(modules)
+    .map(([name, file]) => `${name}: () => import(${JSON.stringify(file)})`)
+    .join(", ");
+}
+
 function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
+  const client = path.join(kitRoot, CLIENT);
   let generated = "";
   let prerendered = "";
   let appTemplate = "";
@@ -120,6 +129,22 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         cpSync(prerendered, dir, { recursive: true });
     },
     transform(code, id) {
+      if (id.split("?", 1)[0] === client) {
+        const count = code.split(VERSION_RELOAD).length - 1;
+        if (count === 0) {
+          this.warn(
+            "this SvelteKit version reloads the page on version skew in a way Svelte Native doesn't recognize, so an app whose server moved on may reload in a loop",
+          );
+          return null;
+        }
+        return {
+          code: code.replaceAll(
+            VERSION_RELOAD,
+            "if ((await updated.check(), false)) {",
+          ),
+          map: null,
+        };
+      }
       if (
         !id.startsWith(generated) ||
         !code.includes("globalThis.__sveltekit_")
@@ -151,7 +176,7 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         `import ${JSON.stringify(DOM)};`,
         `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
         `import { startKit } from ${JSON.stringify(START)};`,
-        `void startKit(init, start, () => import(${JSON.stringify(app)}), () => import(${JSON.stringify(path.join(kitRoot, "src/runtime/client/client.js"))}), ${JSON.stringify(payload)});`,
+        `void startKit({ init, start, ${lazy({ app, client, state: path.join(kitRoot, "src/runtime/app/state/client.svelte.js"), forms: path.join(kitRoot, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
       ].join("\n");
     },
   };
@@ -176,7 +201,13 @@ export async function kitPlugins(
   const { sveltekit } = (await import(
     pathToFileURL(path.join(kitRoot, "src/exports/vite/index.js")).href
   )) as { sveltekit: (config: KitConfig) => Promise<Array<PluginOption>> };
-  const plugins = flatten(await sveltekit(config));
+  const version = {
+    name: Date.now().toString(),
+    pollInterval: 0,
+    ...config.version,
+  };
+  const appDir = config.appDir ?? "_app";
+  const plugins = flatten(await sveltekit({ ...config, version }));
   const isGuard = (plugin: Plugin): boolean => GUARDS.has(plugin.name);
   return nativePlugins({
     ui,
@@ -197,12 +228,15 @@ export async function kitPlugins(
     kit: {
       plugins: [
         ...plugins.filter((plugin) => isGuard(plugin)),
-        ...scoped([entryPlugin(kitRoot, config)], "native"),
+        ...scoped([entryPlugin(kitRoot, { ...config, version })], "native"),
       ],
       define: {
         __SVELTEKIT_PAYLOAD__: "globalThis.__sveltenative_kit",
-        __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "false",
-        __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: "0",
+        __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",
+        __SVELTEKIT_APP_VERSION_FILE__: JSON.stringify(
+          `${appDir}/version.json`,
+        ),
+        __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: String(version.pollInterval),
         __SVELTEKIT_HAS_SERVER_LOAD__: "true",
         __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
       },

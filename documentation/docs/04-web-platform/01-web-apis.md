@@ -34,7 +34,7 @@ Elements have their attributes and properties (`id`, `classList`, `dataset`, `st
 
 The document has `getElementById`, `querySelector`, `activeElement`, `title`, `cookie`, `elementFromPoint`, and `visibilityState`, which changes (with `visibilitychange`, `pagehide`, and `pageshow`) when the app goes to the background and comes back. `document.cookie` reads and writes the cookie store that `fetch` uses, except for `HttpOnly` cookies.
 
-On `window`, you'll find `matchMedia` (which answers from the device and fires `change`), `getComputedStyle`, the `innerWidth` and `innerHeight` pair (which fires `resize` on `window` when the screen size changes), `scrollTo` and `scrollY`, `visualViewport` (which shrinks by the keyboard's height and fires `resize`), `requestAnimationFrame` on the display link, `IntersectionObserver`, and `ResizeObserver`. `window.open` hands its URL to the system, as does a link (or a change to `location`) that goes to another origin.
+On `window`, you'll find `matchMedia` (which answers from the device and fires `change`), `getComputedStyle`, the `innerWidth` and `innerHeight` pair (which fires `resize` on `window` when the screen size changes), `devicePixelRatio` (the screen's scale, which changes along with `matchMedia('(resolution: …)')` when the app moves to another screen), `scrollTo` and `scrollY`, `visualViewport` (which shrinks by the keyboard's height and fires `resize`), `requestAnimationFrame` on the display link, `IntersectionObserver`, `ResizeObserver`, and `MutationObserver`. `window.open` hands its URL to the system, as does a link (or a change to `location`) that goes to another origin.
 
 `navigator.share` opens the platform's share sheet with the `title`, `text`, and `url` you pass. Files can't be shared, so `navigator.canShare` returns `false` for data with `files`. On iOS, the promise settles when the sheet closes and rejects with an `AbortError` if the user cancels, while on Android it resolves once the sheet opens. `navigator.clipboard.readText` and `writeText` read and write the system clipboard.
 
@@ -43,10 +43,20 @@ Some of it is thinner than a browser's:
 - `querySelectorAll`, `children`, and `childNodes` return plain arrays rather than live collections
 - `scrollIntoView()` scrolls the page so that the element's top is at the top of the viewport, and ignores its options and any scroll container in between
 - `ResizeObserver` reports the border box size in every field, including `contentRect`
-- `devicePixelRatio` is always `1`
-- `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
-- `MutationObserver` exists, but it never reports a mutation
+- a selection over text that isn't editable exists only in JavaScript: `getSelection()` and `Range` work over the tree, but the screen shows no highlight, and the user can't select that text with a touch
 - `attachShadow`, `document.importNode`, and `document.createEvent` throw a `NotSupportedError` (construct events with `new CustomEvent(...)` instead)
+
+## Selection
+
+Text inputs and textareas share their selection with the native text field, in both directions and synchronously. `selectionStart`, `selectionEnd`, `selectionDirection`, `setSelectionRange()`, `setRangeText()`, and `select()` read and move the native selection, and a selection the user makes shows up in them right away. Both fire `selectionchange` and `select`, as Chromium does, and `getSelection()` reports its selected text while a field has focus.
+
+`document.createRange()`, `Range`, and the rest of `Selection` follow the DOM standard over the element tree, and ranges update as the tree changes.
+
+## Forms
+
+When `accept` lists only image and video types, clicking a file input opens the system photo picker; otherwise it opens the system document picker. `multiple` lets the user pick more than one file. Each picked file arrives in `files` as a `File` object that holds its data in memory. A `FormData` built from the form includes them.
+
+`reportValidity()` and a submit that an invalid field blocks show the field's `validationMessage` in a native bubble next to the field, as mobile Safari and Chrome do.
 
 ## `fetch` and streams
 
@@ -69,9 +79,17 @@ while (true) {
 
 Aborting the signal or canceling the body stream cancels the request in the host. A network failure rejects with a `TypeError`, as in a browser, while an HTTP error status still resolves with a `Response`. `ReadableStream`, `WritableStream`, `TransformStream`, `TextDecoderStream`, and `TextEncoderStream` come from `web-streams-polyfill`, and `FormData` (along with `Blob` and `File`) encodes as multipart the way a browser does.
 
-A request body can be a stream (with `duplex: "half"`), but uploads don't stream, because the facade reads the stream to the end before it sends anything. `FormData` built from a form leaves out file inputs.
+A request body can be a `ReadableStream` (with `duplex: "half"`), which the host sends chunk by chunk as the stream produces it. Chromium streams an upload only over HTTP/2, while the hosts also stream over HTTP/1.1.
 
 `URL` and `URLSearchParams` (from `whatwg-url-minimum`), `structuredClone`, `crypto.getRandomValues`, and `crypto.randomUUID` are there too. The random values come from the platform's secure random source, but there's no `crypto.subtle`.
+
+## WebSocket, EventSource, and XMLHttpRequest
+
+`WebSocket` runs on URLSessionWebSocketTask on iOS and on OkHttp on Android. It has the whole API: subprotocols, text and binary messages (with `binaryType` set to `"blob"` or `"arraybuffer"`), `bufferedAmount`, and close codes and reasons.
+
+`EventSource` comes from the `eventsource` package, which runs over the facade's `fetch`. It reconnects after a dropped connection, sends `Last-Event-ID`, and follows the server's `retry`.
+
+`XMLHttpRequest` is also built on `fetch`, with progress and upload events, `timeout`, `abort()`, and every `responseType` except `"document"` (which gives `null`). A synchronous request throws an `InvalidAccessError`.
 
 ## Storage
 
@@ -82,15 +100,35 @@ localStorage.setItem("todos", JSON.stringify(todos));
 const saved = JSON.parse(localStorage.getItem("todos") ?? "[]");
 ```
 
-`localStorage` loads from a SQLite store in the host once at launch and keeps the items in memory. Each change is written through to the store. It holds at most 5,000,000 characters (keys plus values), beyond which `setItem` throws a `QuotaExceededError`. `sessionStorage` lives only in memory and is gone when the app's JavaScript reloads, which includes a full-page navigation.
+`localStorage` loads from a SQLite store in the host once at launch and keeps the items in memory. Each change is written through to the store. It holds at most 5,000,000 characters (keys plus values), beyond which `setItem` throws a `QuotaExceededError`. `sessionStorage` lives in the host's memory for as long as the app runs. It survives a reload and a full-page navigation but is gone after the app restarts, as a browser tab's is after you close it.
 
-There's no IndexedDB, Cache API, or `storage` event on native.
+IndexedDB is available too, and libraries such as idb, Dexie, and localForage run unchanged:
+
+```ts
+import { openDB } from "idb";
+
+const db = await openDB("notes", 1, {
+  upgrade(db) {
+    db.createObjectStore("notes", { keyPath: "id", autoIncrement: true });
+  },
+});
+
+await db.add("notes", { text: "Buy milk", created: new Date() });
+```
+
+The engine is [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB), which runs in JavaScript and keeps each database in memory. The first `open()` of a database after the app starts loads all of it from a SQLite store in the host. The host reads that store on a background thread. Then the facade copies the records into memory in slices of a few milliseconds each, so that loading a large database doesn't drop frames. When a transaction commits, the host writes its changes to the store in one batch. Because `complete` fires only after they're saved, a committed transaction survives the app being killed. Values are copied with `structuredClone`, which handles `Date`, `Map`, `Set`, typed arrays, `Blob`, and `File`. Because an open database lives in memory, IndexedDB on native suits data that fits comfortably in RAM.
+
+The Cache API has `caches` and the whole `Cache` interface (`match()`, `matchAll()`, `add()`, `addAll()`, `put()`, `delete()`, and `keys()`), with `Vary` matching and the `ignoreSearch`, `ignoreMethod`, and `ignoreVary` options. A cached response's body stays in the host store until `match()` reads it, so a large cache doesn't take up memory. Without a service worker, nothing puts a cache in front of `fetch` for you.
+
+IndexedDB and the Cache API belong to the app's origin. They survive app restarts and are gone once the user clears the app's data. `navigator.storage.estimate()` reports how much the app stores and its quota. Because the system doesn't evict an app's data, `navigator.storage.persist()` resolves to `true`.
+
+There's no `storage` event on native.
 
 ## `Intl`
 
 Hermes ships only part of `Intl`. On iOS it has `NumberFormat`, `DateTimeFormat`, `Collator`, and `getCanonicalLocales`, but not `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, or `supportedValuesOf`. Its `NumberFormat` also ignores options like `notation` and has no `formatToParts`. Plenty of libraries reach for these at startup, such as i18n runtimes that construct `Intl.Locale` and date libraries that call `formatToParts`.
 
-So the Vite plugin adds the [FormatJS](https://formatjs.github.io) polyfills to the native build. When the app starts, FormatJS's own checks decide which APIs Hermes lacks or gets wrong. Each API that needs a polyfill waits behind a getter on `Intl` (and behind `toLocaleString` and its siblings on numbers and dates) until you first use it, at which point it loads its code and locale data. The polyfills don't include `Intl.DurationFormat`, which native doesn't have.
+So the Vite plugin adds the [FormatJS](https://formatjs.github.io) polyfills to the native build. When the app starts, FormatJS's own checks decide which APIs Hermes lacks or gets wrong. Each API that needs a polyfill waits behind a getter on `Intl` (and behind `toLocaleString` and its siblings on numbers and dates) until you first use it, at which point it loads its code and locale data. `Intl.DurationFormat` loads the same way.
 
 Locale data comes from the plugin's `intl` option:
 
@@ -124,8 +162,6 @@ The set holds only the faces that come from `@font-face` rules. The `FontFace` c
 
 These have no native version yet. Code that needs them should check that they exist first, or run only in the web build:
 
-- `WebSocket`, `EventSource`, and `XMLHttpRequest`
 - Web Workers
-- IndexedDB and the Cache API
 - shadow DOM and custom elements
 - `<canvas>` drawing, `<video>`, and `<audio>`

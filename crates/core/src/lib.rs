@@ -42,6 +42,7 @@ pub mod op {
     pub const DESTROY: u32 = 13;
     pub const SET_NATURAL_SIZE: u32 = 14;
     pub const SET_BASE_URL: u32 = 15;
+    pub const SET_TITLE: u32 = 16;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -124,6 +125,7 @@ pub struct Core {
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     base_url: Option<url::Url>,
+    title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
@@ -160,6 +162,7 @@ impl Core {
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
             base_url: None,
+            title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
@@ -270,6 +273,10 @@ impl Core {
 
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     pub fn set_env(&mut self, env: Env) {
@@ -477,7 +484,8 @@ impl Core {
                 | op::REMOVE
                 | op::REMOVE_SHEET
                 | op::DESTROY
-                | op::SET_BASE_URL => 1,
+                | op::SET_BASE_URL
+                | op::SET_TITLE => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
                 | op::SET_TEXT
@@ -640,6 +648,10 @@ impl Core {
                     self.layout.invalidate(&self.tree, args[0]);
                 }
                 op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
+                op::SET_TITLE => {
+                    text(args[0])?.clone_into(&mut self.title);
+                    self.a11y.mark(&self.tree, HTML, false);
+                }
                 op::ADD_SHEET => {
                     let sheet = text(args[1])?;
                     let resolved = self
@@ -1934,7 +1946,18 @@ impl Core {
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
         let fragments = self.fragments(id);
-        let class = fragments.first()?.paint.class();
+        let Some(first) = fragments.first() else {
+            let shape = self.svg_child_frame(id)?;
+            let root = self.tree.svg_root(id)?;
+            let origin = self.layout_frame(root)?;
+            let page = self.absolute_frame(root)?;
+            return Some(Frame {
+                x: page.x + shape.x - origin.x,
+                y: page.y + shape.y - origin.y,
+                ..shape
+            });
+        };
+        let class = first.paint.class();
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
@@ -2074,6 +2097,65 @@ impl Core {
                 }
             })
             .reduce(Frame::union)
+    }
+
+    pub fn svg_child_frame(&self, id: NodeId) -> Option<Frame> {
+        self.tree
+            .element(id)
+            .filter(|element| element.svg && element.tag != "svg")?;
+        let root = self.tree.svg_root(id)?;
+        let origin = self.layout_frame(root)?;
+        let drawing = self.drawings.get(&root)?;
+        let built;
+        let list = match &drawing.list {
+            Some(list) => list,
+            None => {
+                built = vector::build(&drawing.markup, drawing.offset);
+                &built
+            }
+        };
+        let mut found: Option<Frame> = None;
+        for command in &list.commands {
+            let (vector::Command::Fill { node, shape, .. }
+            | vector::Command::Stroke { node, shape, .. }) = command
+            else {
+                continue;
+            };
+            let mut current = Some(*node);
+            while let Some(ancestor) =
+                current.filter(|&ancestor| ancestor != id && ancestor != root)
+            {
+                current = self.tree.node(ancestor).parent;
+            }
+            if current != Some(id) {
+                continue;
+            }
+            let Some([x, y, width, height]) = list.bounds(shape) else {
+                continue;
+            };
+            let corners = [
+                (x, y),
+                (x + width, y),
+                (x, y + height),
+                (x + width, y + height),
+            ]
+            .map(|(x, y)| paint::apply(&shape.transform, x, y));
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for (x, y) in corners {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+            let frame = Frame {
+                x: origin.x + x0,
+                y: origin.y + y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            };
+            found = Some(found.map_or(frame, |previous| previous.union(frame)));
+        }
+        found
     }
 
     pub fn accessibility(&mut self) -> &a11y::Accessibility {

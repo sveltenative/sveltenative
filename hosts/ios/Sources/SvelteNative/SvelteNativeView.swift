@@ -22,7 +22,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let textEngine = TextEngine()
   private let fonts: FontLoader
   private var fontGeneration = UInt32(0)
-  private let storage: Storage
+  private let stores: [Storage]
+  private let data: DataStore
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
@@ -31,6 +32,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
   private(set) lazy var natives = Natives(owner: self)
+  private lazy var web = WebBridge(
+    host: self, transport: transport, store: data, engine: { [unowned self] in engine },
+    control: { [unowned self] in renderer.view($0)?.control })
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
@@ -57,7 +61,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    storage = Storage(origin: origin)
+    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
+    data = DataStore.of(origin: "\(origin) data")
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
@@ -91,7 +96,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     edge.addTarget(self, action: #selector(edgeSwiped(_:)))
     addGestureRecognizer(edge)
     engine = makeEngine()
-    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
+    registerForTraitChanges([
+      UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self,
+    ]) {
       (view: SvelteNativeView, _: UITraitCollection) in view.syncEnv()
     }
     let center = NotificationCenter.default
@@ -153,6 +160,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
     transport.cancelAll()
+    web.reset()
     sweep?.stop()
     sweep = nil
     overlays.reset()
@@ -212,11 +220,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       hover: false,
       coarse_pointer: true,
       reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
-      safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)))
+      safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)),
+      scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     env = next
     sn_core_set_env(core, next)
+    web.scaleChanged(next.scale)
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
     render()
@@ -478,11 +488,11 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   @objc private func flushStorage() {
-    storage.flush()
+    for store in stores { store.flush() }
   }
 
   @objc private func didEnterBackground() {
-    storage.flush()
+    flushStorage()
     engine?.visibility(true)
   }
 
@@ -511,6 +521,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   func textControlShouldReturn(_ control: any TextControl) -> Bool {
     engine?.key(control.nodeID, key: "Enter") ?? true
+  }
+
+  func textControlDidChangeSelection(_ control: any TextControl) {
+    web.selectionChanged(control)
   }
 
   func textControlDidBeginEditing(_ control: any TextControl) {
@@ -579,6 +593,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineCancelRequest(_ request: UInt32) {
     transport.cancel(request)
+  }
+
+  public func engineWeb(_ op: String, id: Double, json: String, data: Data?) -> String {
+    web.handle(op, id: id, json: json, data: data)
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -828,16 +846,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
   }
 
-  public func engineStorageLoad() -> String {
-    storage.load()
+  public func engineStorageLoad(_ scope: Int) -> String {
+    stores[scope].load()
   }
 
-  public func engineStorageSet(_ key: String, value: String?) {
-    storage.set(key, value: value)
+  public func engineStorageSet(_ key: String, value: String?, scope: Int) {
+    stores[scope].set(key, value: value)
   }
 
-  public func engineStorageClear() {
-    storage.clear()
+  public func engineStorageClear(_ scope: Int) {
+    stores[scope].clear()
   }
 }
 
@@ -907,7 +925,7 @@ extension SnEnv {
   fileprivate func matches(_ other: SnEnv) -> Bool {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
       && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
-      && safe_area == other.safe_area
+      && safe_area == other.safe_area && scale == other.scale
   }
 }
 

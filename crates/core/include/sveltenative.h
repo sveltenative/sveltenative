@@ -42,6 +42,7 @@ typedef struct {
   bool coarse_pointer;
   bool reduced_motion;
   float safe_area[4];
+  float scale;
 } SnEnv;
 
 typedef struct {
