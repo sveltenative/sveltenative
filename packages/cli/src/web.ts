@@ -139,6 +139,49 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
     const box = element.getBoundingClientRect();
     return { x: box.x, y: box.y, width: box.width, height: box.height };
   };
+  const describe = (element: Element): string =>
+    `<${element.tagName.toLowerCase()}${element.id === "" ? "" : `#${element.id}`}${[...element.classList].map((name) => `.${name}`).join("")}>`;
+  const actionable = (element: Element): { x: number; y: number } => {
+    const center = (): { x: number; y: number } => {
+      const box = rect(element);
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const isInside = ({ x, y }: { x: number; y: number }): boolean => {
+      let current = element.parentElement;
+      while (current != null && current !== document.body) {
+        const style = getComputedStyle(current);
+        if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
+          const box = current.getBoundingClientRect();
+          const left = box.left + current.clientLeft;
+          const top = box.top + current.clientTop;
+          if (
+            x < left ||
+            y < top ||
+            x >= left + current.clientWidth ||
+            y >= top + current.clientHeight
+          )
+            return false;
+        }
+        current = current.parentElement;
+      }
+      return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+    };
+    if (!isInside(center()))
+      element.scrollIntoView({
+        block: "center",
+        inline: "center",
+        behavior: "instant",
+      });
+    const target = center();
+    if (!isInside(target))
+      throw new Error(`${describe(element)} cannot be scrolled into view`);
+    const hit = document.elementFromPoint(target.x, target.y);
+    if (hit == null || !element.contains(hit))
+      throw new Error(
+        `${describe(element)} is covered by ${hit == null ? "nothing that takes touches" : describe(hit)} at ${Math.round(target.x)},${Math.round(target.y)}`,
+      );
+    return target;
+  };
   const ownText = (element: Element): string => {
     let out = "";
     for (const child of element.childNodes) {
@@ -203,6 +246,7 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
       const element = find(first);
       if (!(element instanceof HTMLElement))
         throw new TypeError(`${first} cannot take focus`);
+      actionable(element);
       element.focus();
       return null;
     }
@@ -227,8 +271,7 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
       return { x: element.scrollLeft, y: element.scrollTop };
     }
     case "point": {
-      const box = rect(find(args.join(" ")));
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      return actionable(find(args.join(" ")));
     }
     default: {
       throw new Error(`unknown page op ${op}`);
