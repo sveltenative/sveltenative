@@ -608,11 +608,7 @@ pub struct SnCore {
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
-    shadows: Vec<SnShadow>,
-    layers: Vec<SnLayer>,
-    stops: Vec<SnStop>,
-    filters: Vec<SnFilter>,
-    edges: Vec<SnEdge>,
+    paint: PaintBuffers,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
     tracks: Vec<crate::compositor::Track>,
@@ -1205,11 +1201,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
-        shadows: Vec::new(),
-        layers: Vec::new(),
-        stops: Vec::new(),
-        filters: Vec::new(),
-        edges: Vec::new(),
+        paint: PaintBuffers::default(),
         font_data: Vec::new(),
         bytes: Vec::new(),
         tracks: Vec::new(),
@@ -2066,15 +2058,27 @@ pub unsafe extern "C" fn sn_core_svg_filter(
 /// listed topmost first; rects are relative to the node's border box.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
-    let SnCore {
-        core,
+    let SnCore { core, paint, .. } = unsafe { &mut *core };
+    paint_of(core, paint, id)
+}
+
+#[derive(Default)]
+pub(crate) struct PaintBuffers {
+    shadows: Vec<SnShadow>,
+    layers: Vec<SnLayer>,
+    stops: Vec<SnStop>,
+    filters: Vec<SnFilter>,
+    edges: Vec<SnEdge>,
+}
+
+pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> SnPaint {
+    let PaintBuffers {
         shadows,
         layers,
         stops,
         filters,
         edges,
-        ..
-    } = unsafe { &mut *core };
+    } = buffers;
     shadows.clear();
     layers.clear();
     stops.clear();
