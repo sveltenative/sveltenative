@@ -12,6 +12,7 @@ accesskit = { version = "0.25.2", features = ["enumn"] }
 color = "0.3.3"
 cssparser = "0.38.0"
 cssparser-color = "0.6"
+filtra = "0.1.1"
 gif = "0.14.2"
 idna_adapter = "~1.0"
 image-webp = "0.2.5"

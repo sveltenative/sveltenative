@@ -172,7 +172,7 @@ pub const BASELINES: [&str; 9] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 31] = [
+pub const PRESENTATION: [&str; 32] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -195,6 +195,7 @@ pub const PRESENTATION: [&str; 31] = [
     "clip-path",
     "clip-rule",
     "mask",
+    "filter",
     "text-anchor",
     "dominant-baseline",
     "font-family",

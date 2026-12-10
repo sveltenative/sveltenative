@@ -958,7 +958,7 @@ final class NodeView: UIView {
     guard let filterImage, !filterSteps.isEmpty else { return }
     let (rect, shot, scale) = capture(reach: Effecter.reach(filterSteps).rounded(.up))
     filterImage.frame = rect.isNull ? .zero : rect
-    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
+    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale, rect: rect) }
   }
 
   func refreshBackdrop() {

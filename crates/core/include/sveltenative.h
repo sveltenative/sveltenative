@@ -472,6 +472,17 @@ SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
+bool sn_core_svg_filter(SnCore *core,
+                        uint32_t id,
+                        uint32_t index,
+                        float x,
+                        float y,
+                        float w,
+                        float h,
+                        uint32_t width,
+                        uint32_t height,
+                        uint8_t *pixels);
+
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);

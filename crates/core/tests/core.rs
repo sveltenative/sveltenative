@@ -2275,3 +2275,60 @@ fn clipped_groups_clip_their_foreign_objects_for_hits() {
     assert_eq!(at(155.0, 60.0), Some(behind));
     assert_eq!(at(195.0, 60.0), Some(svg));
 }
+
+#[test]
+fn svg_filters_cover_foreign_objects_and_html_elements() {
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[("width", "100"), ("height", "60"), ("aria-hidden", "true")],
+    );
+    let defs = b.element(svg, "defs", &[]);
+    let shifted = b.element(
+        defs,
+        "filter",
+        &[("id", "shifted"), ("x", "-50%"), ("width", "200%")],
+    );
+    b.element(shifted, "feOffset", &[("dx", "10")]);
+    let group = b.element(svg, "g", &[("filter", "url(#shifted)")]);
+    let object = b.element(
+        group,
+        "foreignObject",
+        &[("x", "20"), ("y", "10"), ("width", "20"), ("height", "20")],
+    );
+    b.element(object, "div", &[("style", "height: 20px; background: red")]);
+    let box_ = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 20px; height: 20px; background: blue; filter: url(#shifted)",
+        )],
+    );
+    let mut core = b.core();
+    core.update();
+    assert_eq!(
+        core.css_value(group, "filter").as_deref(),
+        Some("url(\"#shifted\")")
+    );
+    assert_eq!(
+        core.css_value(box_, "filter").as_deref(),
+        Some("url(\"#shifted\")")
+    );
+    let paint = |core: &mut sveltenative_core::Core, id, width: f32, height: f32| {
+        let origin = core.absolute_frame(id).expect("frame");
+        sveltenative_core::reference::paint(core, id, [origin.x, origin.y, width, height], 1.0)
+            .expect("painted")
+    };
+    let painted = paint(&mut core, svg, 100.0, 60.0);
+    let alpha = |x: u32, y: u32| painted.pixmap.pixel(x, y).expect("pixel").alpha();
+    assert_eq!(alpha(25, 20), 0);
+    assert_eq!(alpha(35, 20), 255);
+    assert_eq!(alpha(45, 20), 255);
+    let painted = paint(&mut core, box_, 40.0, 20.0);
+    let alpha = |x: u32, y: u32| painted.pixmap.pixel(x, y).expect("pixel").alpha();
+    assert_eq!(alpha(5, 10), 0);
+    assert_eq!(alpha(15, 10), 255);
+    assert_eq!(alpha(25, 10), 255);
+}

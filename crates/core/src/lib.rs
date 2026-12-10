@@ -154,6 +154,13 @@ struct HtmlMask {
     key: u64,
 }
 
+struct HtmlFilter {
+    signature: String,
+    steps: Option<Vec<vector::GroupFilter>>,
+    size: [f32; 2],
+    key: u64,
+}
+
 type Decoded = Option<Rc<mask::Picture>>;
 
 struct Drawing {
@@ -180,6 +187,8 @@ pub enum Role {
         clip: u64,
         mask: Option<usize>,
         mask_key: u64,
+        filter: Option<usize>,
+        filter_key: u64,
     },
     Foreign {
         opacity: f32,
@@ -333,6 +342,10 @@ impl Planner<'_> {
                                 clip: self.list.clip_key(&effect.clips),
                                 mask: effect.mask,
                                 mask_key: effect.mask.map_or(0, |mask| self.list.masks[mask].key()),
+                                filter: effect.filter,
+                                filter_key: effect
+                                    .filter
+                                    .map_or(0, |filter| self.list.filters[filter].key),
                             },
                             svg: self.svg,
                             parent,
@@ -405,6 +418,7 @@ pub struct Core {
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     html_clips: rustc_hash::FxHashMap<NodeId, HtmlClip>,
     html_masks: rustc_hash::FxHashMap<NodeId, HtmlMask>,
+    html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
     images_changed: bool,
@@ -464,6 +478,7 @@ impl Core {
             drawings: rustc_hash::FxHashMap::default(),
             html_clips: rustc_hash::FxHashMap::default(),
             html_masks: rustc_hash::FxHashMap::default(),
+            html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
             images_changed: false,
@@ -1840,6 +1855,7 @@ impl Core {
         self.sync_pins();
         self.sync_drawings();
         self.sync_clips();
+        self.sync_filters();
         self.sync_masks();
         if !self.split || std::mem::take(&mut self.restructure) {
             self.resplit();
@@ -2483,6 +2499,85 @@ impl Core {
         }
     }
 
+    pub(crate) fn html_filter_key(&self, id: NodeId) -> u64 {
+        self.html_filters.get(&id).map_or(0, |filter| filter.key)
+    }
+
+    fn sync_filters(&mut self) {
+        if !self.changes.layout && self.changes.styles.is_empty() {
+            return;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        for index in 0..self.main_len {
+            let node = &self.render[index];
+            if node.id != node.style_of || node.paint != layout::Paint::Box {
+                continue;
+            }
+            let Some(style) = self.style(node.id) else {
+                continue;
+            };
+            if !style
+                .paint
+                .filters
+                .iter()
+                .any(|filter| filter.url.is_some())
+                || self
+                    .tree
+                    .element(node.id)
+                    .is_some_and(|element| element.svg && element.tag != "svg")
+            {
+                continue;
+            }
+            let id = node.id;
+            let size = [node.frame.width, node.frame.height];
+            let markups: Vec<Option<String>> = style
+                .paint
+                .filters
+                .iter()
+                .filter_map(|filter| filter.url.as_deref())
+                .map(|url| {
+                    let id = url.strip_prefix('#')?;
+                    let owner = self.svg_owner("filter", id)?;
+                    Some(vector::reference_markup(
+                        &self.tree,
+                        &self.styles,
+                        self.measurer.as_ref(),
+                        owner,
+                        ("filter", id),
+                        size,
+                    ))
+                })
+                .collect();
+            let signature = format!("{markups:?}{size:?}");
+            seen.insert(id);
+            if self
+                .html_filters
+                .get(&id)
+                .is_some_and(|filter| filter.signature == signature)
+            {
+                continue;
+            }
+            let steps = markups
+                .iter()
+                .map(|markup| vector::filter_content(markup.as_deref()?))
+                .collect();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&signature, &mut hasher);
+            let key = std::hash::Hasher::finish(&hasher).max(1);
+            self.html_filters.insert(
+                id,
+                HtmlFilter {
+                    signature,
+                    steps,
+                    size,
+                    key,
+                },
+            );
+            self.changes.styles.push(id);
+        }
+        self.html_filters.retain(|id, _| seen.contains(id));
+    }
+
     pub(crate) fn html_mask_key(&self, id: NodeId) -> u64 {
         self.html_masks.get(&id).map_or(0, |mask| mask.key)
     }
@@ -2554,12 +2649,12 @@ impl Core {
                 decoded.push(match image {
                     paint::Image::Url(url) if url.starts_with('#') => {
                         let markup = self.svg_owner("mask", &url[1..]).map(|owner| {
-                            vector::mask_markup(
+                            vector::reference_markup(
                                 &self.tree,
                                 &self.styles,
                                 self.measurer.as_ref(),
                                 owner,
-                                &url[1..],
+                                ("mask", &url[1..]),
                                 size,
                             )
                         });
@@ -2695,6 +2790,36 @@ impl Core {
             return None;
         };
         self.drawn(member.svg)?.masks.get(*mask)
+    }
+
+    pub(crate) fn filter_steps(&self, id: NodeId) -> Option<(Vec<&vector::GroupFilter>, [f32; 2])> {
+        if let Some(html) = self.html_filters.get(&id) {
+            return Some((html.steps.as_ref()?.iter().collect(), html.size));
+        }
+        let member = self.members.get(&id)?;
+        let Role::Group {
+            filter: Some(filter),
+            ..
+        } = &member.role
+        else {
+            return None;
+        };
+        let filter = self.drawn(member.svg)?.filters.get(*filter)?;
+        Some((vec![filter], [member.frame.width, member.frame.height]))
+    }
+
+    pub fn svg_filter(
+        &self,
+        id: NodeId,
+        index: usize,
+        rect: [f32; 4],
+        width: u32,
+        height: u32,
+        pixels: &mut [u8],
+    ) -> bool {
+        self.filter_steps(id)
+            .and_then(|(steps, _)| steps.get(index).copied())
+            .is_some_and(|filter| filter.apply(rect, width, height, pixels))
     }
 
     fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {

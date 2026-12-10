@@ -53,6 +53,16 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun mask(id: Int): ByteArray = if (handle == 0L) ByteArray(24) else nativeMask(handle, id)
 
+  fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) {
+    if (handle == 0L) return
+    val buffer = ByteBuffer.allocate(image.width * image.height * 4)
+    image.copyPixelsToBuffer(buffer)
+    if (nativeSvgFilter(handle, id, index, area[0], area[1], area[2], area[3], image.width, image.height, buffer.array())) {
+      buffer.rewind()
+      image.copyPixelsFromBuffer(buffer)
+    }
+  }
+
   fun svgImage(id: Int, width: Float, height: Float): FloatArray =
     if (handle == 0L) FloatArray(1) else nativeSvgImage(handle, id, width, height)
 
@@ -321,6 +331,19 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeClip(handle: Long, id: Int): FloatArray
 
   private external fun nativeMask(handle: Long, id: Int): ByteArray
+
+  private external fun nativeSvgFilter(
+    handle: Long,
+    id: Int,
+    index: Int,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    pixels: ByteArray,
+  ): Boolean
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray
 

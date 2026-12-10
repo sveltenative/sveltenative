@@ -312,7 +312,14 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key)
+    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
+      guard let self, !rect.isNull else { return }
+      pixels.withBytes { bytes, width, height in
+        _ = sn_core_svg_filter(
+          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
+          width, height, bytes)
+      }
+    }
   }
 
   func setImage(_ source: String, _ image: CGImage) {

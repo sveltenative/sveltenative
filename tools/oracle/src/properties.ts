@@ -358,8 +358,10 @@ export const PAINT_FIXTURES = [
   "SvgPointerEvents",
   "SvgForeignClip",
   "SvgForeignMask",
+  "SvgForeignFilter",
   "ClipPathHtml",
   "MaskHtml",
+  "FilterHtml",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
   SvgGeometry: "broken",

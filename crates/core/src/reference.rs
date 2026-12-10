@@ -60,6 +60,13 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         .filter(|node| node.mask != 0)
         .filter_map(|node| Some((node.id, core.svg_mask(node.id)?.clone())))
         .collect();
+    let filters: HashMap<u32, Vec<vector::GroupFilter>> = nodes
+        .iter()
+        .filter_map(|node| {
+            let (steps, _) = core.filter_steps(node.id)?;
+            Some((node.id, steps.into_iter().cloned().collect()))
+        })
+        .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -88,6 +95,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         drawings,
         clips,
         masks,
+        filters,
         children,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
@@ -113,6 +121,7 @@ fn host_parent(node: &SnNode) -> u32 {
 struct Group {
     opacity: Option<f32>,
     clip: Option<Mask>,
+    filter: Option<(Vec<vector::GroupFilter>, Transform)>,
 }
 
 fn clip(groups: &[Group]) -> Option<&Mask> {
@@ -124,6 +133,7 @@ struct Painter<'a> {
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
+    filters: HashMap<u32, Vec<vector::GroupFilter>>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -152,6 +162,23 @@ impl Painter<'_> {
             .map(|image| self.alpha(&image, matrix));
         if let Some(mask) = &masked {
             self.push(1.0, mask.clone());
+        }
+        let filtered = self.filters.remove(&node.id);
+        let isolated = filtered.is_some();
+        if let Some(filter) = filtered
+            && let Some(layer) = Pixmap::new(self.size.width(), self.size.height())
+            && let Some(open) = Mask::new(self.size.width(), self.size.height())
+        {
+            let mut open = open;
+            open.data_mut().fill(255);
+            self.canvas.push(layer);
+            self.groups.push(Group {
+                opacity: Some(1.0),
+                clip: Some(open),
+                filter: Some((filter, matrix)),
+            });
+        } else if isolated {
+            self.push(1.0, None);
         }
         if node.visible {
             self.decoration(node, matrix);
@@ -195,7 +222,7 @@ impl Painter<'_> {
             self.node(child, matrix.pre_translate(child.x, child.y));
         }
         self.pop();
-        for _ in 0..levels.len() + usize::from(masked.is_some()) {
+        for _ in 0..levels.len() + usize::from(masked.is_some()) + usize::from(isolated) {
             self.pop();
         }
         self.pop();
@@ -584,12 +611,14 @@ impl Painter<'_> {
         self.groups.push(Group {
             opacity: layered.then_some(opacity),
             clip,
+            filter: None,
         });
     }
 
     fn pop(&mut self) {
         let Some(Group {
             opacity: Some(opacity),
+            filter,
             ..
         }) = self.groups.pop()
         else {
@@ -598,9 +627,26 @@ impl Painter<'_> {
         if self.canvas.len() < 2 {
             return;
         }
-        let Some(layer) = self.canvas.pop() else {
+        let Some(mut layer) = self.canvas.pop() else {
             return;
         };
+        let mut outer = None;
+        if let Some((steps, matrix)) = filter
+            && let Some(inverse) = matrix.invert()
+        {
+            let (width, height) = (layer.width(), layer.height());
+            let corner = |x: f32, y: f32| {
+                let mut point = Point::from_xy(x, y);
+                inverse.map_point(&mut point);
+                point
+            };
+            let (start, end) = (corner(0.0, 0.0), corner(width as f32, height as f32));
+            let rect = [start.x, start.y, end.x - start.x, end.y - start.y];
+            for step in &steps {
+                step.apply(rect, width, height, layer.data_mut());
+            }
+            outer = clip(&self.groups);
+        }
         if let Some(below) = self.canvas.last_mut() {
             below.draw_pixmap(
                 0,
@@ -611,7 +657,7 @@ impl Painter<'_> {
                     ..PixmapPaint::default()
                 },
                 Transform::identity(),
-                None,
+                outer,
             );
         }
     }

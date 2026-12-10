@@ -390,6 +390,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun mask(id: Int): ByteArray = host.mask(id)
 
+  internal fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) = host.svgFilter(id, index, area, image)
+
   internal fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = host.layerTile(raw, width, height)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
