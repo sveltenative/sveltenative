@@ -1523,3 +1523,65 @@ fn touch_action_computes_and_intersects_up_to_the_scroller() {
     assert_eq!(core.touch_action(BODY), 15);
     assert_eq!(core.touch_action(inside), 1);
 }
+
+#[test]
+fn destroying_a_subtree_then_its_children_is_quiet() {
+    let mut b = Builder::new();
+    let parent = b.element(BODY, "div", &[]);
+    let child = b.element(parent, "span", &[]);
+    let kept = b.element(BODY, "p", &[]);
+    let mut core = b.core();
+    let words = [
+        op::REMOVE,
+        parent,
+        op::DESTROY,
+        parent,
+        op::DESTROY,
+        child,
+        op::DESTROY,
+        child,
+    ];
+    core.apply(&words, &[])
+        .expect("destroying freed nodes applies");
+    assert!(core.absolute_frame(parent).is_none());
+    assert!(core.absolute_frame(child).is_none());
+    assert!(core.absolute_frame(kept).is_some());
+}
+
+#[test]
+fn destroying_pinned_nodes_before_layout_is_safe() {
+    let mut b = Builder::new();
+    let scroller = b.element(BODY, "div", &[("style", "height: 50px; overflow: auto")]);
+    let sticky = b.element(
+        scroller,
+        "div",
+        &[("style", "position: sticky; top: 0; height: 10px")],
+    );
+    let fixed = b.element(
+        scroller,
+        "div",
+        &[("style", "position: fixed; top: 0; width: 5px; height: 5px")],
+    );
+    b.element(scroller, "div", &[("style", "height: 200px")]);
+    let mut core = b.core();
+    core.update();
+    core.set_scroll(scroller, 0.0, 20.0);
+    core.update();
+    let words = [
+        op::REMOVE,
+        sticky,
+        op::REMOVE,
+        fixed,
+        op::DESTROY,
+        sticky,
+        op::DESTROY,
+        fixed,
+    ];
+    core.apply(&words, &[])
+        .expect("removing and destroying applies");
+    core.set_scroll(scroller, 0.0, 30.0);
+    assert_ne!(core.hit_test(12.0, 12.0), Some(sticky));
+    core.update();
+    assert!(core.absolute_frame(sticky).is_none());
+    assert!(core.absolute_frame(fixed).is_none());
+}
