@@ -175,6 +175,108 @@
         <rect width="100" height="60" fill="url(#focal)" />
       </svg>
     </div>
+  {:else if page === "svg-effects"}
+    <div class="grid">
+      <svg class="swatch" viewBox="0 0 100 60">
+        <defs>
+          <linearGradient id="fade">
+            <stop offset="0" stop-color="white" />
+            <stop offset="1" stop-color="black" />
+          </linearGradient>
+          <mask id="fade-mask">
+            <rect width="100" height="60" fill="url(#fade)" />
+          </mask>
+        </defs>
+        <rect width="100" height="60" fill="#2563eb" mask="url(#fade-mask)" />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <defs>
+          <filter id="shadow">
+            <feDropShadow
+              dx="3"
+              dy="3"
+              stdDeviation="2"
+              flood-color="#111827"
+            />
+          </filter>
+          <filter id="blur">
+            <feGaussianBlur stdDeviation="3" />
+          </filter>
+        </defs>
+        <circle cx="28" cy="30" r="18" fill="#f97316" filter="url(#shadow)" />
+        <circle cx="72" cy="30" r="18" fill="#16a34a" filter="url(#blur)" />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <defs>
+          <pattern
+            id="dots"
+            width="10"
+            height="10"
+            patternUnits="userSpaceOnUse"
+          >
+            <circle cx="5" cy="5" r="3" fill="#db2777" />
+          </pattern>
+        </defs>
+        <rect width="100" height="60" fill="url(#dots)" />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <defs>
+          <marker id="tick" markerWidth="6" markerHeight="6" refX="3" refY="3">
+            <circle cx="3" cy="3" r="2" fill="#7c3aed" />
+          </marker>
+        </defs>
+        <polyline
+          points="10,50 30,10 50,50 70,10 90,50"
+          fill="none"
+          stroke="#334155"
+          marker-mid="url(#tick)"
+        />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <text x="50" y="22" text-anchor="middle" font-size="14" fill="#0f172a">
+          Mid <tspan fill="#dc2626" font-weight="bold">anchor</tspan>
+        </text>
+        <text
+          x="50"
+          y="45"
+          text-anchor="middle"
+          dominant-baseline="central"
+          font-size="12"
+          fill="none"
+          stroke="#2563eb"
+          stroke-width="0.5">Stroked</text
+        >
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <path id="arc" d="M10 50 Q50 0 90 50" fill="none" stroke="#cbd5e1" />
+        <text font-size="10" fill="#0f766e">
+          <textPath href="#arc" startOffset="50%" text-anchor="middle">
+            Along the curve
+          </textPath>
+        </text>
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <image
+          href="/photo.png"
+          width="100"
+          height="60"
+          preserveAspectRatio="xMidYMid slice"
+        />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <rect
+          class="spin"
+          x="35"
+          y="15"
+          width="30"
+          height="30"
+          fill="#eab308"
+        />
+      </svg>
+      <svg class="swatch" viewBox="0 0 100 60">
+        <circle class="grow" cx="50" cy="30" fill="#0ea5e9" />
+      </svg>
+    </div>
   {:else if page === "controls"}
     <div class="controls">
       <input type="checkbox" />
@@ -628,6 +730,21 @@
   .swatch {
     width: 100%;
     height: 90px;
+  }
+
+  .spin {
+    transform: rotate(30deg);
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+  }
+
+  .grow {
+    r: 12px;
+    transition: r 300ms;
+  }
+
+  .grow:active {
+    r: 24px;
   }
 
   .controls {

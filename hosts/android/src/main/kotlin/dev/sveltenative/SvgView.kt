@@ -18,6 +18,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
@@ -215,7 +216,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
 
     fun color(): Int {
       val (r, g, b, a) = FloatArray(4) { float() }
-      return Color.argb((a * 255f).toInt(), (r * 255f).toInt(), (g * 255f).toInt(), (b * 255f).toInt())
+      fun channel(value: Float) = (value.coerceIn(0f, 1f) * 255f).roundToInt()
+      return Color.argb(channel(a), channel(r), channel(g), channel(b))
     }
 
     fun path(): Pair<Path, Matrix> {
