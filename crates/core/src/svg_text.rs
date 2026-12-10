@@ -575,6 +575,9 @@ pub fn layout(
             turn(char.ch, mode, orientation)
         };
         let separate = nested.contains(&index)
+            || lengths
+                .iter()
+                .any(|length| !length.glyphs && (length.start..length.end).contains(&index))
             || turn == Turn::Upright
             || char.x.is_some()
             || char.y.is_some()

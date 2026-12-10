@@ -2397,6 +2397,11 @@ pub(crate) fn export_svg(
                 out.pixel_height = bitmap.height;
             }
             Command::Shape { .. } | Command::Foreign { .. } => continue,
+            Command::Text { run, .. }
+                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
+            {
+                continue;
+            }
             Command::Text {
                 node,
                 run,

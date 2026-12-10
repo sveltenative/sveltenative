@@ -1166,13 +1166,13 @@ fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
         .map(|run| (run.text.clone(), run.x, run.letter_spacing, run.local))
         .collect();
     let texts: Vec<&str> = runs.iter().map(|run| run.0.as_str()).collect();
-    assert_eq!(texts, ["AB", "C", "D", "EF", "ABCD"]);
+    assert_eq!(texts, ["A", "B", "C", "D", "E", "F", "ABCD"]);
     let starts: Vec<f32> = runs.iter().map(|run| run.1).collect();
-    assert_eq!(starts, [10.0, 76.0, 177.0, 261.0, 10.0]);
+    assert_eq!(starts, [10.0, 43.0, 76.0, 177.0, 261.0, 294.0, 10.0]);
     assert_eq!(runs[0].2, 17.0);
-    assert_eq!(runs[3].2, 17.0);
-    assert_eq!(runs[4].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
-    assert_eq!(list.runs[4].bounds()[2], 200.0);
+    assert_eq!(runs[5].2, 17.0);
+    assert_eq!(runs[6].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
+    assert_eq!(list.runs[6].bounds()[2], 200.0);
 }
 
 #[test]

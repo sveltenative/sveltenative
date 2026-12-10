@@ -928,7 +928,14 @@ impl Flattener<'_> {
             return;
         }
         if !path.is_visible() {
-            if node != u32::MAX && !self.markup.runs.contains_key(path.id()) {
+            if let Some(run) = self.markup.runs.get(path.id()) {
+                let run = crate::svg_text::Run {
+                    fill: None,
+                    stroke: None,
+                    ..run.clone()
+                };
+                self.text(run, transform);
+            } else if node != u32::MAX {
                 let shape = self.shape(path.data(), affine(transform), 0);
                 let stroke = path.stroke().map(|stroke| self.stroke(stroke));
                 self.list.commands.push(Command::Shape {
@@ -941,19 +948,7 @@ impl Flattener<'_> {
             return;
         }
         if let Some(run) = self.markup.runs.get(path.id()) {
-            if run.fill.is_some() || run.stroke.is_some() {
-                self.list.runs.push(run.clone());
-                let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
-                    usvg::Transform::from_row(a, b, c, d, e, f)
-                        .invert()
-                        .map(|inverse| transform.pre_concat(inverse))
-                });
-                self.list.commands.push(Command::Text {
-                    node: run.owner,
-                    run: self.list.runs.len() - 1,
-                    transform: affine(ctm.unwrap_or(transform)),
-                });
-            }
+            self.text(run.clone(), transform);
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {
@@ -1024,6 +1019,20 @@ impl Flattener<'_> {
                 stroke,
             });
         }
+    }
+
+    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform) {
+        let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
+            usvg::Transform::from_row(a, b, c, d, e, f)
+                .invert()
+                .map(|inverse| transform.pre_concat(inverse))
+        });
+        self.list.commands.push(Command::Text {
+            node: run.owner,
+            run: self.list.runs.len(),
+            transform: affine(ctm.unwrap_or(transform)),
+        });
+        self.list.runs.push(run);
     }
 
     fn stroke(&mut self, stroke: &usvg::Stroke) -> Stroke {
