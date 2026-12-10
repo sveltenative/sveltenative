@@ -2130,10 +2130,17 @@ impl DisplayList {
     }
 
     fn touches(&self, command: &Command, x: f32, y: f32, rule: HitRule) -> bool {
+        let local = |transform: &Affine| {
+            paint::invert(transform).map(|inverse| paint::apply(&inverse, x, y))
+        };
         let inside = |rect: [f32; 4], transform: &Affine| {
-            paint::invert(transform).is_some_and(|inverse| {
-                let (px, py) = paint::apply(&inverse, x, y);
+            local(transform).is_some_and(|(px, py)| {
                 px >= rect[0] && py >= rect[1] && px < rect[0] + rect[2] && py < rect[1] + rect[3]
+            })
+        };
+        let touches_box = |rect: [f32; 4], transform: &Affine| {
+            local(transform).is_some_and(|(px, py)| {
+                px >= rect[0] && py >= rect[1] && px <= rect[0] + rect[2] && py <= rect[1] + rect[3]
             })
         };
         let any = rule.fill || rule.stroke || rule.bbox;
@@ -2146,7 +2153,7 @@ impl DisplayList {
                 (rule.bbox
                     && self
                         .bounds(shape)
-                        .is_some_and(|bounds| inside(bounds, &shape.transform)))
+                        .is_some_and(|bounds| touches_box(bounds, &shape.transform)))
                     || (rule.fill && self.contains(&area, x, y))
                     || (rule.stroke
                         && stroke.as_ref().is_some_and(|stroke| {
