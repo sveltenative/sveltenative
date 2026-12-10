@@ -2727,7 +2727,14 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         return Vec::new();
     };
     let mut css = String::new();
-    if DIMENSION_HINTS.contains(&element.tag.as_str()) || (element.svg && element.tag == "svg") {
+    let nested = tree
+        .node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.svg);
+    if DIMENSION_HINTS.contains(&element.tag.as_str())
+        || (element.svg && element.tag == "svg" && !nested)
+    {
         for name in ["width", "height"] {
             if let Some(value) = element.attr(name).and_then(dimension_value) {
                 css.push_str(&format!("{name}: {value};"));
@@ -2739,11 +2746,6 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
-    let nested = tree
-        .node(id)
-        .parent
-        .and_then(|parent| tree.element(parent))
-        .is_some_and(|parent| parent.svg);
     if nested {
         css.push_str("transform-origin: 0 0;");
     }

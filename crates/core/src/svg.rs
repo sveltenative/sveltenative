@@ -31,6 +31,7 @@ pub struct Svg {
     pub non_scaling_stroke: bool,
     pub stop_color: ColorValue,
     pub stop_opacity: f32,
+    pub transform_box: u8,
 }
 
 impl Default for Svg {
@@ -50,6 +51,7 @@ impl Default for Svg {
             non_scaling_stroke: false,
             stop_color: ColorValue::Rgba(Rgba::BLACK),
             stop_opacity: 1.0,
+            transform_box: 0,
         }
     }
 }
@@ -60,6 +62,7 @@ impl Svg {
         if parent.non_scaling_stroke == initial.non_scaling_stroke
             && parent.stop_color == initial.stop_color
             && parent.stop_opacity == initial.stop_opacity
+            && parent.transform_box == initial.transform_box
         {
             return parent.clone();
         }
@@ -67,6 +70,7 @@ impl Svg {
             non_scaling_stroke: initial.non_scaling_stroke,
             stop_color: initial.stop_color,
             stop_opacity: initial.stop_opacity,
+            transform_box: initial.transform_box,
             ..(**parent).clone()
         })
     }
@@ -75,6 +79,13 @@ impl Svg {
 pub const FILL_RULES: [&str; 2] = ["nonzero", "evenodd"];
 pub const LINECAPS: [&str; 3] = ["butt", "round", "square"];
 pub const LINEJOINS: [&str; 3] = ["miter", "round", "bevel"];
+pub const TRANSFORM_BOXES: [&str; 5] = [
+    "view-box",
+    "fill-box",
+    "stroke-box",
+    "content-box",
+    "border-box",
+];
 
 pub const INHERITED: [&str; 11] = [
     "fill",
@@ -112,7 +123,11 @@ pub const PRESENTATION: [&str; 18] = [
 ];
 
 pub fn is_longhand(name: &str) -> bool {
-    INHERITED.contains(&name) || matches!(name, "vector-effect" | "stop-color" | "stop-opacity")
+    INHERITED.contains(&name)
+        || matches!(
+            name,
+            "vector-effect" | "stop-color" | "stop-opacity" | "transform-box"
+        )
 }
 
 fn keyword(list: &[&str], value: &str) -> Option<u8> {
@@ -202,6 +217,9 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "stop-color" => values::color(value, Rgba::BLACK, dark)
             .map(|v| svg.stop_color = v)
             .is_some(),
+        "transform-box" => keyword(&TRANSFORM_BOXES, value)
+            .map(|v| svg.transform_box = v)
+            .is_some(),
         _ => false,
     }
 }
@@ -222,6 +240,7 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "stroke-dasharray" => svg.dasharray = from.dasharray.clone(),
         "vector-effect" => svg.non_scaling_stroke = from.non_scaling_stroke,
         "stop-color" => svg.stop_color = from.stop_color,
+        "transform-box" => svg.transform_box = from.transform_box,
         _ => {}
     }
 }
@@ -271,6 +290,7 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         }
         .to_owned(),
         "stop-color" => svg.stop_color.resolve(current).to_css(),
+        "transform-box" => TRANSFORM_BOXES[usize::from(svg.transform_box)].to_owned(),
         _ => return None,
     })
 }

@@ -60,7 +60,7 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   stroke-opacity stroke-width text-align text-decoration
   text-decoration-color text-decoration-line text-decoration-style
   text-indent text-overflow text-transform text-wrap-mode top transform
-  transform-origin transition-behavior transition-delay transition-duration
+  transform-box transform-origin transition-behavior transition-delay transition-duration
   transition-property transition-timing-function translate unicode-bidi
   vector-effect vertical-align visibility white-space-collapse width
   will-change word-break word-spacing z-index -webkit-box-orient

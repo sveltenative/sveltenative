@@ -15,7 +15,7 @@ pub const QUAD: u8 = 2;
 pub const CUBIC: u8 = 3;
 pub const CLOSE: u8 = 4;
 
-const PASSTHROUGH: [&str; 44] = [
+const PASSTHROUGH: [&str; 45] = [
     "d",
     "x",
     "y",
@@ -59,6 +59,7 @@ const PASSTHROUGH: [&str; 44] = [
     "markerUnits",
     "orient",
     "marker-start",
+    "marker-mid",
     "marker-end",
 ];
 
@@ -81,6 +82,7 @@ pub struct Markup {
     pub ids: HashMap<String, NodeId>,
     pub non_scaling: HashSet<NodeId>,
     pub wide: HashMap<(NodeId, bool), Rgba>,
+    pub boxes: HashMap<NodeId, [f32; 4]>,
 }
 
 fn escape(out: &mut String, value: &str) {
@@ -146,6 +148,8 @@ struct Writer<'a> {
     tree: &'a Tree,
     styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
     reference: [f32; 2],
+    objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
+    pending: bool,
     markup: Markup,
 }
 
@@ -168,7 +172,7 @@ impl Writer<'_> {
             .clone()
             .unwrap_or_else(|| format!("{GENERATED}{id}"));
         attribute(out, "id", &name);
-        self.markup.ids.insert(name, id);
+        self.markup.ids.insert(name.clone(), id);
         if let Some([width, height]) = size {
             attribute(out, "xmlns", "http://www.w3.org/2000/svg");
             attribute(out, "width", &width.to_string());
@@ -234,10 +238,35 @@ impl Writer<'_> {
                 &(svg.stop_opacity * color.a).to_string(),
             );
         }
+        let [width, height] = self.reference;
+        let reference = match style.svg.transform_box {
+            0 => Some([0.0, 0.0, width, height]),
+            kind => self
+                .objects
+                .and_then(|objects| objects.get(&name))
+                .map(|boxes| boxes[usize::from(kind % 2 == 0)]),
+        };
+        if size.is_none()
+            && let Some(reference) = reference
+        {
+            self.markup.boxes.insert(id, reference);
+        }
         if size.is_none() && style.paint.has_transform() {
-            let matrix = paint::affine(&paint::full_matrix(&style.paint, self.reference));
-            let values: Vec<String> = matrix.iter().map(f32::to_string).collect();
-            attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            if let Some([x, y, width, height]) = reference {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let matrix = paint::multiply(
+                    &paint::multiply(
+                        &paint::translation(x, y, 0.0),
+                        &paint::full_matrix(&style.paint, [width, height]),
+                    ),
+                    &paint::translation(-x, -y, 0.0),
+                );
+                let values: Vec<String> =
+                    paint::affine(&matrix).iter().map(f32::to_string).collect();
+                attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            } else {
+                self.pending = true;
+            }
         }
         if svg.non_scaling_stroke {
             self.markup.non_scaling.insert(id);
@@ -248,9 +277,14 @@ impl Writer<'_> {
             .children(id)
             .filter(|&child| matches!(self.tree.node(child).kind, Kind::Element(_)))
             .collect();
+        let outer = self.reference;
+        if size.is_none() && element.tag == "svg" {
+            self.reference = viewport(element, outer);
+        }
         for child in children {
             self.element(child, None);
         }
+        self.reference = outer;
         let out = &mut self.markup.text;
         out.push_str("</");
         out.push_str(&element.tag);
@@ -273,10 +307,76 @@ pub fn markup(
         tree,
         styles,
         reference,
+        objects: None,
+        pending: false,
+        markup: Markup::default(),
+    };
+    writer.element(root, Some(size));
+    if !writer.pending {
+        return writer.markup;
+    }
+    let objects = object_boxes(&writer.markup.text);
+    let mut writer = Writer {
+        tree,
+        styles,
+        reference,
+        objects: Some(&objects),
+        pending: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
     writer.markup
+}
+
+fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
+    if let Some([_, _, width, height]) = element.attr("viewBox").and_then(crate::svg::view_box) {
+        return [width, height];
+    }
+    let side = |name: &str, outer: f32| {
+        element
+            .attr(name)
+            .and_then(|value| {
+                let value = value.trim();
+                match value.strip_suffix('%') {
+                    Some(pct) => pct
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .map(|pct| pct / 100.0 * outer),
+                    None => value.trim_end_matches("px").parse::<f32>().ok(),
+                }
+            })
+            .unwrap_or(outer)
+    };
+    [side("width", outer[0]), side("height", outer[1])]
+}
+
+fn object_boxes(text: &str) -> HashMap<String, [[f32; 4]; 2]> {
+    fn rect(rect: Option<usvg::Rect>) -> [f32; 4] {
+        rect.map_or([0.0; 4], |rect| {
+            [rect.x(), rect.y(), rect.width(), rect.height()]
+        })
+    }
+    fn walk(group: &usvg::Group, out: &mut HashMap<String, [[f32; 4]; 2]>) {
+        for node in group.children() {
+            if !node.id().is_empty() {
+                out.insert(
+                    node.id().to_owned(),
+                    [rect(node.bounding_box()), rect(node.stroke_bounding_box())],
+                );
+            }
+            if let usvg::Node::Group(child) = node {
+                walk(child, out);
+            }
+        }
+    }
+    let mut out = HashMap::default();
+    if let Ok(tree) =
+        usvg::Tree::from_str(text, &usvg::Options::default(), &usvg::Resolvers::default())
+    {
+        walk(tree.root(), &mut out);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -726,6 +826,26 @@ mod tests {
             &list.dashes[span(stroke.dashes)],
             &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
         );
+    }
+
+    #[test]
+    fn mid_markers_draw_at_every_inner_vertex() {
+        let markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><defs><marker id="m" markerWidth="2" markerHeight="2" refX="1" refY="1" markerUnits="userSpaceOnUse"><rect width="2" height="2" fill="#ff0000"/></marker></defs><polyline points="0 5 10 5 20 5 30 5" fill="none" stroke="#000000" marker-mid="url(#m)"/></svg>"##,
+        );
+        let list = build(&markup, [0.0, 0.0]);
+        let marks: Vec<[f32; 4]> = list
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Fill { shape, .. } => list.bounds(shape).map(|[x, y, w, h]| {
+                    let [a, b, c, d, e, f] = shape.transform;
+                    [a * x + c * y + e, b * x + d * y + f, w, h]
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, [[9.0, 4.0, 2.0, 2.0], [19.0, 4.0, 2.0, 2.0]]);
     }
 
     #[test]

@@ -54,6 +54,7 @@ export const PROPERTIES = [
   "translate",
   "scale",
   "rotate",
+  "transform-box",
   "transform-origin",
   "perspective",
   "perspective-origin",

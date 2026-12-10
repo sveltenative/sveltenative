@@ -23,9 +23,8 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Inline SVG
 
-- masks, filters, patterns, `marker-mid`, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
+- masks, filters, patterns, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
 - the geometry properties (like `r`, `cx`, and `d`), `clip-path`, `clip-rule`, and `mask` only work as attributes, not in CSS
-- SVG children ignore `transform-box` and any percentage in `transform-origin`
 
 ## Text and fonts
 

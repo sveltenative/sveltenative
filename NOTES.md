@@ -334,8 +334,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
-- Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
-- SVG children ignore `transform-box` and any percentage in `transform-origin`.
+- Inline SVG does not draw masks, filters, patterns, `<text>`, or `<style>`.
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.

@@ -47,7 +47,14 @@ function geometry(
   )
     return null;
   const box = element.getBBox();
-  const matrix = element.getCTM();
+  let outer = element.ownerSVGElement;
+  while (outer?.ownerSVGElement != null) outer = outer.ownerSVGElement;
+  const screen = element.getScreenCTM();
+  const origin = outer?.getBoundingClientRect();
+  const matrix =
+    screen == null || origin == null || outer === element.ownerSVGElement
+      ? element.getCTM()
+      : new DOMMatrix([1, 0, 0, 1, -origin.left, -origin.top]).multiply(screen);
   if (matrix == null) return null;
   return {
     bbox: [box.x, box.y, box.width, box.height],

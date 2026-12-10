@@ -1507,8 +1507,20 @@ impl Core {
                 _ => paint::origin_css(&style.paint, size),
             });
         }
+        if name == "transform-origin"
+            && let Some(root) = self.tree.svg_root(id).filter(|&root| root != id)
+            && let Some(&[_, _, width, height]) = self
+                .drawings
+                .get(&root)
+                .and_then(|drawing| drawing.markup.boxes.get(&id))
+        {
+            return Some(paint::origin_css(&style.paint, [width, height]));
+        }
         if name == "perspective-origin"
-            && self.tag(id) != Some("stop")
+            && !matches!(
+                self.tag(id),
+                Some("stop" | "style" | "title" | "desc" | "metadata" | "script")
+            )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
         {
             return Some(paint::perspective_origin_css(&style.paint, [0.0, 0.0]));
