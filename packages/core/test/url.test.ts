@@ -1,11 +1,13 @@
 import { chromium } from "playwright-core";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, inject, it } from "vitest";
 import { URL, URLSearchParams } from "#web/url/url";
 import { urlCases } from "./fixtures/url-cases.ts";
 import { urlProbes } from "./fixtures/url-probes.ts";
 
-const browser = await chromium.launch();
-const page = await browser.newPage();
+const { context: PHONE, args: PHONE_ARGS } = inject("phone");
+
+const browser = await chromium.launch({ args: PHONE_ARGS });
+const page = await browser.newPage(PHONE);
 
 afterAll(async () => {
   await browser.close();
