@@ -65,6 +65,7 @@ describe("structuredClone", () => {
       views: [new Uint8Array(shared, 2, 3), new Float64Array(shared)],
       holes,
       error: new RangeError("far", { cause: "near" }),
+      exception: new DOMException("gone", "NotFoundError"),
       boxed: new Object("text"),
       blob: new Blob(["hi"], { type: "text/plain" }),
     };
@@ -85,6 +86,11 @@ describe("structuredClone", () => {
     expect(1 in (copy.holes as Array<number>)).toBe(false);
     expect(copy.error).toBeInstanceOf(RangeError);
     expect((copy.error as Error).cause).toBe("near");
+    expect(copy.exception).toBeInstanceOf(DOMException);
+    expect(copy.exception).toMatchObject({
+      name: "NotFoundError",
+      message: "gone",
+    });
     expect(String(copy.boxed)).toBe("text");
     expect((copy.blob as Blob).type).toBe("text/plain");
   });

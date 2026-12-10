@@ -1,6 +1,11 @@
 import { URL } from "whatwg-url-minimum";
+import { Cache, CacheStorage } from "./caches.ts";
 import { define, native } from "./common.ts";
+import { hostDataStore } from "./data-store.ts";
+import { createIndexedDB } from "./indexeddb.ts";
 import { sessionBackend, SNStorage, withPropertyAccess } from "./storage.ts";
+
+const origin = new URL(native?.url ?? native?.baseURL ?? "about:blank").origin;
 
 define(
   "localStorage",
@@ -8,13 +13,7 @@ define(
 );
 define(
   "sessionStorage",
-  withPropertyAccess(
-    new SNStorage(
-      sessionBackend(
-        new URL(native?.url ?? native?.baseURL ?? "about:blank").origin,
-      ),
-    ),
-  ),
+  withPropertyAccess(new SNStorage(sessionBackend(origin))),
 );
 
 if (native?.baseURL != null) {
@@ -34,6 +33,15 @@ if (native?.baseURL != null) {
       toString: () => base.href,
     }),
   );
+}
+
+const dataStore = hostDataStore(origin);
+if (dataStore != null) {
+  const indexedDB = createIndexedDB(dataStore);
+  for (const [name, value] of Object.entries(indexedDB)) define(name, value);
+  define("caches", new CacheStorage(dataStore));
+  define("CacheStorage", CacheStorage);
+  define("Cache", Cache);
 }
 
 const viewport = native?.viewport;

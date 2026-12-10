@@ -1,67 +1,41 @@
 import { DOMException, Event, EventTarget } from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
+import { fromCodeUnits } from "./keys.ts";
 
-type Tree = null | boolean | number | string | Array<Tree>;
-type View = ArrayBufferView & { length?: number };
-type ViewConstructor = new (
-  buffer: ArrayBuffer,
-  byteOffset: number,
-  length: number,
-) => ArrayBufferView;
+const Tag = {
+  Undefined: 0,
+  Null: 1,
+  True: 2,
+  False: 3,
+  Number: 4,
+  BigInt: 5,
+  String: 6,
+  Reference: 7,
+  BooleanObject: 8,
+  NumberObject: 9,
+  StringObject: 10,
+  BigIntObject: 11,
+  Date: 12,
+  RegExp: 13,
+  ArrayBuffer: 14,
+  View: 15,
+  Array: 16,
+  Object: 17,
+  Map: 18,
+  Set: 19,
+  Error: 20,
+  Blob: 21,
+  File: 22,
+  Port: 23,
+  Exception: 24,
+} as const;
 
-export type Cloned = {
-  json: string;
-  data: ArrayBuffer | null;
-  ports: Array<number>;
-};
+export type Cloned = { bytes: Uint8Array<ArrayBuffer>; ports: Array<number> };
 
 export type PortHooks = {
   idOf: (value: object) => number | null;
   detach: (value: object) => void;
   create: (id: number) => object;
-};
-
-const UNDEFINED = 0;
-const NUMBER = 1;
-const BIGINT = 2;
-const REFERENCE = 3;
-const OBJECT = 4;
-const ARRAY = 5;
-const HOLE = 6;
-const DATE = 7;
-const REGEXP = 8;
-const MAP = 9;
-const SET = 10;
-const BUFFER = 11;
-const VIEW = 12;
-const ERROR = 13;
-const WRAPPER = 14;
-const PORT = 15;
-const BLOB = 16;
-const EXCEPTION = 17;
-
-const VIEWS: Record<string, ViewConstructor> = {
-  Int8Array,
-  Uint8Array,
-  Uint8ClampedArray,
-  Int16Array,
-  Uint16Array,
-  Int32Array,
-  Uint32Array,
-  Float32Array,
-  Float64Array,
-  BigInt64Array,
-  BigUint64Array,
-  DataView,
-};
-const ERRORS: Record<string, ErrorConstructor> = {
-  Error,
-  EvalError,
-  RangeError,
-  ReferenceError,
-  SyntaxError,
-  TypeError,
-  URIError,
 };
 
 const registry: { hooks: PortHooks | null } = { hooks: null };
@@ -70,16 +44,52 @@ export function setPortHooks(next: PortHooks): void {
   registry.hooks = next;
 }
 
+type ViewConstructor = new (
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  length: number,
+) => ArrayBufferView;
+
+const VIEWS: Array<[string, ViewConstructor | undefined]> = [
+  ["Int8Array", Int8Array],
+  ["Uint8Array", Uint8Array],
+  ["Uint8ClampedArray", Uint8ClampedArray],
+  ["Int16Array", Int16Array],
+  ["Uint16Array", Uint16Array],
+  ["Int32Array", Int32Array],
+  ["Uint32Array", Uint32Array],
+  ["Float32Array", Float32Array],
+  ["Float64Array", Float64Array],
+  ["BigInt64Array", BigInt64Array],
+  ["BigUint64Array", BigUint64Array],
+  ["DataView", DataView],
+  ["Float16Array", Reflect.get(globalThis, "Float16Array")],
+];
+const ERRORS = new Map<string, ErrorConstructor>([
+  ["Error", Error],
+  ["EvalError", EvalError],
+  ["RangeError", RangeError],
+  ["ReferenceError", ReferenceError],
+  ["SyntaxError", SyntaxError],
+  ["TypeError", TypeError],
+  ["URIError", URIError],
+]);
+const UNCLONEABLE = new Set([
+  "Promise",
+  "WeakMap",
+  "WeakSet",
+  "WeakRef",
+  "SharedArrayBuffer",
+  "Symbol",
+]);
+const CLONE_PREFIX = "Failed to execute 'structuredClone' on 'Window': ";
+
 function tagOf(value: object): string {
   return Object.prototype.toString.call(value).slice(8, -1);
 }
 
-function describe(value: unknown): string {
-  if (typeof value === "function" || typeof value === "symbol")
-    return String(value);
-  const constructor = (value as { constructor?: { name?: unknown } })
-    .constructor;
-  return `#<${typeof constructor?.name === "string" ? constructor.name : "Object"}>`;
+function cloneError(prefix: string, message: string): DOMException {
+  return new DOMException(`${prefix}${message}`, "DataCloneError");
 }
 
 function isDetached(buffer: ArrayBuffer): boolean {
@@ -96,196 +106,526 @@ function isIterable(value: object): boolean {
   return typeof Reflect.get(value, Symbol.iterator) === "function";
 }
 
+function corrupt(): DOMException {
+  return new DOMException("The serialized value is corrupt.", "DataCloneError");
+}
+
 class Writer {
-  private readonly objects = new Map<object, number>();
-  private readonly buffers: Array<Uint8Array> = [];
+  private bytes = new Uint8Array(256);
+  private view = new DataView(this.bytes.buffer);
+  private length = 0;
+  private readonly seen = new Map<object, number>();
   private readonly ports = new Map<object, number>();
   private readonly prefix: string;
-  readonly portIds: Array<number> = [];
 
-  constructor(prefix: string, ports: Array<object>) {
+  constructor(prefix: string, ports: Array<object> = []) {
     this.prefix = prefix;
-    for (const port of ports) {
-      this.ports.set(port, this.portIds.length);
-      this.portIds.push(registry.hooks?.idOf(port) ?? 0);
+    for (const port of ports) this.ports.set(port, this.ports.size);
+  }
+
+  private uncloneable(what: string): DOMException {
+    return cloneError(this.prefix, `${what} could not be cloned.`);
+  }
+
+  private reserve(size: number): void {
+    if (this.length + size <= this.bytes.byteLength) return;
+    let capacity = this.bytes.byteLength * 2;
+    while (capacity < this.length + size) capacity *= 2;
+    const next = new Uint8Array(capacity);
+    next.set(this.bytes.subarray(0, this.length));
+    this.bytes = next;
+    this.view = new DataView(next.buffer);
+  }
+
+  private byte(value: number): void {
+    this.reserve(1);
+    this.bytes[this.length++] = value;
+  }
+
+  private u32(value: number): void {
+    this.reserve(4);
+    this.view.setUint32(this.length, value, true);
+    this.length += 4;
+  }
+
+  private f64(value: number): void {
+    this.reserve(8);
+    this.view.setFloat64(this.length, value, true);
+    this.length += 8;
+  }
+
+  private raw(bytes: Uint8Array): void {
+    this.u32(bytes.byteLength);
+    this.reserve(bytes.byteLength);
+    this.bytes.set(bytes, this.length);
+    this.length += bytes.byteLength;
+  }
+
+  private string(value: string): void {
+    let isWide = false;
+    for (let index = 0; !isWide && index < value.length; index++)
+      isWide = value.charCodeAt(index) > 0xff;
+    this.byte(isWide ? 1 : 0);
+    this.u32(value.length);
+    this.reserve(value.length * (isWide ? 2 : 1));
+    for (let index = 0; index < value.length; index++) {
+      const unit = value.charCodeAt(index);
+      if (isWide) {
+        this.view.setUint16(this.length, unit, true);
+        this.length += 2;
+      } else this.bytes[this.length++] = unit;
     }
   }
 
-  private fail(value: unknown): never {
-    throw new DOMException(
-      `${this.prefix}${describe(value)} could not be cloned.`,
-      "DataCloneError",
+  private remember(value: object): boolean {
+    const index = this.seen.get(value);
+    if (index != null) {
+      this.byte(Tag.Reference);
+      this.u32(index);
+      return true;
+    }
+    this.seen.set(value, this.seen.size);
+    return false;
+  }
+
+  private properties(value: object): void {
+    const keys = Object.keys(value);
+    this.u32(keys.length);
+    for (const key of keys) {
+      this.string(key);
+      this.write(Reflect.get(value, key));
+    }
+  }
+
+  private blob(value: Blob): void {
+    if (value instanceof File) {
+      this.byte(Tag.File);
+      this.string(value.name);
+      this.f64(value.lastModified);
+    } else this.byte(Tag.Blob);
+    this.string(value.type);
+    this.raw(blobBytes(value));
+  }
+
+  private arrayView(tag: string, value: ArrayBufferView): void {
+    const kind = VIEWS.findIndex(([name]) => name === tag);
+    if (kind === -1) throw this.uncloneable(`#<${tag}>`);
+    this.byte(Tag.View);
+    this.byte(kind);
+    this.object(value.buffer);
+    this.u32(value.byteOffset);
+    this.u32(
+      value instanceof DataView
+        ? value.byteLength
+        : Number(Reflect.get(value, "length")),
     );
   }
 
-  private object(value: object): Tree {
-    const seen = this.objects.get(value);
-    if (seen != null) return [REFERENCE, seen];
-    if (this.ports.has(value)) {
-      this.objects.set(value, this.objects.size);
-      return [PORT, this.ports.get(value) ?? 0];
+  private collection(value: Map<unknown, unknown> | Set<unknown>): void {
+    if (value instanceof Set) {
+      this.byte(Tag.Set);
+      this.u32(value.size);
+      for (const item of value) this.write(item);
+      return;
     }
-    if (registry.hooks?.idOf(value) != null)
-      throw new DOMException(
-        `${this.prefix}A MessagePort could not be cloned because it was not transferred.`,
-        "DataCloneError",
-      );
-    if (
-      value instanceof EventTarget ||
-      value instanceof Event ||
-      value instanceof Promise
-    )
-      this.fail(value);
-    this.objects.set(value, this.objects.size);
-    return this.tagged(value, tagOf(value));
+    this.byte(Tag.Map);
+    this.u32(value.size);
+    for (const [key, item] of value) {
+      this.write(key);
+      this.write(item);
+    }
   }
 
-  private tagged(value: object, tag: string): Tree {
+  private optional(value: unknown): void {
+    this.byte(typeof value === "string" ? 1 : 0);
+    if (typeof value === "string") this.string(value);
+  }
+
+  private error(value: object): void {
+    if (value instanceof DOMException) {
+      this.byte(Tag.Exception);
+      this.string(value.name);
+      this.string(value.message);
+      return;
+    }
+    this.byte(Tag.Error);
+    const name = String(Reflect.get(value, "name"));
+    this.string(ERRORS.has(name) ? name : "Error");
+    const message = Object.getOwnPropertyDescriptor(value, "message");
+    this.optional(message == null ? null : String(message.value));
+    this.optional(Reflect.get(value, "stack"));
+    const hasCause = Object.hasOwn(value, "cause");
+    this.byte(hasCause ? 1 : 0);
+    if (hasCause) this.write(Reflect.get(value, "cause"));
+  }
+
+  private builtin(tag: string, value: object): boolean {
     switch (tag) {
-      case "Object": {
-        const out: Array<Tree> = [OBJECT];
-        for (const key of Object.keys(value))
-          out.push(key, this.write(Reflect.get(value, key)));
-        return out;
-      }
-      case "Array": {
-        const array = value as Array<unknown>;
-        const out: Array<Tree> = [ARRAY, array.length];
-        for (let index = 0; index < array.length; index++)
-          out.push(
-            Object.hasOwn(array, index) ? this.write(array[index]) : [HOLE],
+      case "ArrayBuffer": {
+        if (isDetached(value as ArrayBuffer))
+          throw cloneError(
+            this.prefix,
+            "An ArrayBuffer is detached and could not be cloned.",
           );
-        return out;
+        this.byte(Tag.ArrayBuffer);
+        this.raw(new Uint8Array(value as ArrayBuffer));
+        return true;
+      }
+      case "Boolean": {
+        this.byte(Tag.BooleanObject);
+        this.byte(Boolean.prototype.valueOf.call(value) ? 1 : 0);
+        return true;
+      }
+      case "Number": {
+        this.byte(Tag.NumberObject);
+        this.f64(Number.prototype.valueOf.call(value));
+        return true;
+      }
+      case "String": {
+        this.byte(Tag.StringObject);
+        this.string(String.prototype.valueOf.call(value));
+        return true;
+      }
+      case "BigInt": {
+        this.byte(Tag.BigIntObject);
+        this.string(BigInt.prototype.toString.call(value));
+        return true;
       }
       case "Date": {
-        return [DATE, (value as Date).getTime()];
+        this.byte(Tag.Date);
+        this.f64(Date.prototype.getTime.call(value));
+        return true;
       }
       case "RegExp": {
-        const regexp = value as RegExp;
-        return [REGEXP, regexp.source, regexp.flags];
+        this.byte(Tag.RegExp);
+        this.string(String(Reflect.get(value, "source")));
+        this.string(String(Reflect.get(value, "flags")));
+        return true;
       }
-      case "Map": {
-        const out: Array<Tree> = [MAP];
-        for (const [key, item] of value as Map<unknown, unknown>)
-          out.push(this.write(key), this.write(item));
-        return out;
-      }
+      case "Map":
       case "Set": {
-        const out: Array<Tree> = [SET];
-        for (const item of value as Set<unknown>) out.push(this.write(item));
-        return out;
+        this.collection(value as Map<unknown, unknown> | Set<unknown>);
+        return true;
       }
-      case "ArrayBuffer": {
-        const buffer = value as ArrayBuffer;
-        if (isDetached(buffer))
-          throw new DOMException(
-            `${this.prefix}An ArrayBuffer is detached and could not be cloned.`,
-            "DataCloneError",
-          );
-        this.buffers.push(new Uint8Array(buffer));
-        return [BUFFER, this.buffers.length - 1];
+      case "Error": {
+        this.error(value);
+        return true;
       }
-      case "Boolean":
-      case "Number":
-      case "String":
-      case "BigInt": {
-        return [WRAPPER, tag, this.write(value.valueOf())];
-      }
-      case "Blob":
-      case "File": {
-        return this.blob(value as Blob);
+      case "Array": {
+        this.byte(Tag.Array);
+        this.u32(Number(Reflect.get(value, "length")));
+        this.properties(value);
+        return true;
       }
       default: {
-        return this.rest(value, tag);
+        return false;
       }
     }
   }
 
-  private rest(value: object, tag: string): Tree {
-    if (value instanceof DOMException)
-      return [EXCEPTION, value.name, value.message];
-    if (tag === "Error") {
-      const error = value as Error;
-      const name = Object.hasOwn(ERRORS, error.name) ? error.name : "Error";
-      const out: Array<Tree> = [
-        ERROR,
-        name,
-        error.message,
-        typeof error.stack === "string" ? error.stack : null,
-      ];
-      if ("cause" in error) out.push(this.write(error.cause));
-      return out;
+  private port(value: object): boolean {
+    const index = this.ports.get(value);
+    if (index != null) {
+      this.byte(Tag.Port);
+      this.u32(index);
+      return true;
     }
-    const view = VIEWS[tag];
-    if (view != null && ArrayBuffer.isView(value)) {
-      const item = value as View;
-      return [
-        VIEW,
-        tag,
-        this.write(item.buffer),
-        item.byteOffset,
-        item.length ?? item.byteLength,
-      ];
-    }
-    return this.fail(value);
+    if (registry.hooks?.idOf(value) != null)
+      throw cloneError(
+        this.prefix,
+        "A MessagePort could not be cloned because it was not transferred.",
+      );
+    return false;
   }
 
-  private blob(blob: Blob): Tree {
-    this.buffers.push(blobBytes(blob));
-    const index = this.buffers.length - 1;
-    return blob instanceof File
-      ? [BLOB, index, blob.type, blob.name, blob.lastModified]
-      : [BLOB, index, blob.type];
+  private object(value: object): void {
+    if (this.remember(value) || this.port(value)) return;
+    const tag = tagOf(value);
+    if (
+      UNCLONEABLE.has(tag) ||
+      value instanceof EventTarget ||
+      value instanceof Event
+    )
+      throw this.uncloneable(
+        `#<${UNCLONEABLE.has(tag) ? tag : value.constructor.name}>`,
+      );
+    if (value instanceof Blob) this.blob(value);
+    else if (ArrayBuffer.isView(value)) this.arrayView(tag, value);
+    else if (!this.builtin(tag, value)) {
+      this.byte(Tag.Object);
+      this.properties(value);
+    }
   }
 
-  write(value: unknown): Tree {
+  write(value: unknown): void {
     switch (typeof value) {
-      case "string":
+      case "undefined": {
+        this.byte(Tag.Undefined);
+        return;
+      }
       case "boolean": {
-        return value;
+        this.byte(value ? Tag.True : Tag.False);
+        return;
       }
       case "number": {
-        if (Number.isFinite(value) && !Object.is(value, -0)) return value;
-        return [NUMBER, Object.is(value, -0) ? "-0" : String(value)];
-      }
-      case "undefined": {
-        return [UNDEFINED];
+        this.byte(Tag.Number);
+        this.f64(value);
+        return;
       }
       case "bigint": {
-        return [BIGINT, value.toString()];
+        this.byte(Tag.BigInt);
+        this.string(value.toString());
+        return;
+      }
+      case "string": {
+        this.byte(Tag.String);
+        this.string(value);
+        return;
+      }
+      case "symbol":
+      case "function": {
+        throw this.uncloneable(String(value));
       }
       case "object": {
-        return value === null ? null : this.object(value);
-      }
-      default: {
-        return this.fail(value);
+        if (value === null) this.byte(Tag.Null);
+        else this.object(value);
       }
     }
   }
 
-  finish(tree: Tree): Cloned {
-    let length = 0;
-    const sizes: Array<number> = [];
-    for (const buffer of this.buffers) {
-      sizes.push(buffer.byteLength);
-      length += buffer.byteLength;
-    }
-    let data: ArrayBuffer | null = null;
-    if (this.buffers.length > 0) {
-      const bytes = new Uint8Array(length);
-      let offset = 0;
-      for (const buffer of this.buffers) {
-        bytes.set(buffer, offset);
-        offset += buffer.byteLength;
-      }
-      data = bytes.buffer;
-    }
-    return { json: JSON.stringify([tree, sizes]), data, ports: this.portIds };
+  result(): Uint8Array<ArrayBuffer> {
+    return this.bytes.slice(0, this.length);
   }
 }
 
-function cloneError(prefix: string, message: string): never {
-  throw new DOMException(`${prefix}${message}`, "DataCloneError");
+class Reader {
+  private offset = 0;
+  private readonly view: DataView;
+  private readonly objects: Array<unknown> = [];
+  private readonly bytes: Uint8Array;
+  private readonly ports: Array<object>;
+
+  constructor(bytes: Uint8Array, ports: Array<object>) {
+    this.bytes = bytes;
+    this.ports = ports;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  private byte(): number {
+    return this.view.getUint8(this.offset++);
+  }
+
+  private u32(): number {
+    const value = this.view.getUint32(this.offset, true);
+    this.offset += 4;
+    return value;
+  }
+
+  private f64(): number {
+    const value = this.view.getFloat64(this.offset, true);
+    this.offset += 8;
+    return value;
+  }
+
+  private raw(): Uint8Array<ArrayBuffer> {
+    const length = this.u32();
+    const out = this.bytes.slice(this.offset, this.offset + length);
+    this.offset += length;
+    return out;
+  }
+
+  private string(): string {
+    const isWide = this.byte() === 1;
+    const length = this.u32();
+    const units: Array<number> = [];
+    for (let index = 0; index < length; index++) {
+      if (isWide) {
+        units.push(this.view.getUint16(this.offset, true));
+        this.offset += 2;
+      } else units.push(this.byte());
+    }
+    return fromCodeUnits(units);
+  }
+
+  private keep<T>(value: T): T {
+    this.objects.push(value);
+    return value;
+  }
+
+  private fill(target: object): void {
+    const count = this.u32();
+    for (let index = 0; index < count; index++) {
+      const key = this.string();
+      Object.defineProperty(target, key, {
+        value: this.read(),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
+
+  private arrayView(): ArrayBufferView {
+    const index = this.objects.length;
+    this.objects.push(null);
+    const [, View] = VIEWS[this.byte()] ?? [];
+    if (View == null) throw corrupt();
+    const buffer = this.read();
+    if (!(buffer instanceof ArrayBuffer)) throw corrupt();
+    const view = new View(buffer, this.u32(), this.u32());
+    this.objects[index] = view;
+    return view;
+  }
+
+  private map(): Map<unknown, unknown> {
+    const map = this.keep(new Map<unknown, unknown>());
+    const count = this.u32();
+    for (let index = 0; index < count; index++) {
+      const key = this.read();
+      map.set(key, this.read());
+    }
+    return map;
+  }
+
+  private set(): Set<unknown> {
+    const set = this.keep(new Set<unknown>());
+    const count = this.u32();
+    for (let index = 0; index < count; index++) set.add(this.read());
+    return set;
+  }
+
+  private optional(): string | null {
+    return this.byte() === 1 ? this.string() : null;
+  }
+
+  private error(): Error {
+    const Constructor = ERRORS.get(this.string()) ?? Error;
+    const message = this.optional();
+    const error = this.keep(
+      message == null ? new Constructor() : new Constructor(message),
+    );
+    const stack = this.optional();
+    if (stack != null)
+      Object.defineProperty(error, "stack", {
+        value: stack,
+        writable: true,
+        configurable: true,
+      });
+    if (this.byte() === 1)
+      Object.defineProperty(error, "cause", {
+        value: this.read(),
+        writable: true,
+        configurable: true,
+      });
+    return error;
+  }
+
+  private file(): File {
+    const name = this.string();
+    const lastModified = this.f64();
+    const type = this.string();
+    return this.keep(new File([this.raw()], name, { type, lastModified }));
+  }
+
+  private container(tag: number): unknown {
+    switch (tag) {
+      case Tag.Array: {
+        const array = this.keep<Array<unknown>>([]);
+        array.length = this.u32();
+        this.fill(array);
+        return array;
+      }
+      case Tag.Object: {
+        const object = this.keep({});
+        this.fill(object);
+        return object;
+      }
+      case Tag.Map: {
+        return this.map();
+      }
+      case Tag.Set: {
+        return this.set();
+      }
+      case Tag.Error: {
+        return this.error();
+      }
+      case Tag.Blob: {
+        const type = this.string();
+        return this.keep(new Blob([this.raw()], { type }));
+      }
+      case Tag.File: {
+        return this.file();
+      }
+      case Tag.View: {
+        return this.arrayView();
+      }
+      case Tag.Port: {
+        return this.keep(this.ports[this.u32()] ?? null);
+      }
+      case Tag.Exception: {
+        const name = this.string();
+        return this.keep(new DOMException(this.string(), name));
+      }
+      default: {
+        throw corrupt();
+      }
+    }
+  }
+
+  read(): unknown {
+    const tag = this.byte();
+    switch (tag) {
+      case Tag.Undefined: {
+        return undefined;
+      }
+      case Tag.Null: {
+        return null;
+      }
+      case Tag.True: {
+        return true;
+      }
+      case Tag.False: {
+        return false;
+      }
+      case Tag.Number: {
+        return this.f64();
+      }
+      case Tag.BigInt: {
+        return BigInt(this.string());
+      }
+      case Tag.String: {
+        return this.string();
+      }
+      case Tag.Reference: {
+        return this.objects[this.u32()];
+      }
+      case Tag.BooleanObject: {
+        return this.keep(new Object(this.byte() === 1));
+      }
+      case Tag.NumberObject: {
+        return this.keep(new Object(this.f64()));
+      }
+      case Tag.StringObject: {
+        return this.keep(new Object(this.string()));
+      }
+      case Tag.BigIntObject: {
+        return this.keep(new Object(BigInt(this.string())));
+      }
+      case Tag.Date: {
+        return this.keep(new Date(this.f64()));
+      }
+      case Tag.RegExp: {
+        const source = this.string();
+        return this.keep(new RegExp(source, this.string()));
+      }
+      case Tag.ArrayBuffer: {
+        return this.keep(this.raw().buffer);
+      }
+      default: {
+        return this.container(tag);
+      }
+    }
+  }
 }
 
 function bufferAt(
@@ -304,12 +644,15 @@ function bufferAt(
     );
   const buffer = item as ArrayBuffer;
   if (buffers.includes(buffer))
-    cloneError(
+    throw cloneError(
       prefix,
       `ArrayBuffer at index ${index} is a duplicate of an earlier ArrayBuffer.`,
     );
   if (isDetached(buffer))
-    cloneError(prefix, `ArrayBuffer at index ${index} is already detached.`);
+    throw cloneError(
+      prefix,
+      `ArrayBuffer at index ${index} is already detached.`,
+    );
   return buffer;
 }
 
@@ -325,18 +668,15 @@ function split(
       typeof item === "object" && item !== null
         ? registry.hooks?.idOf(item)
         : null;
-    if (id != null) {
-      if (id === -1)
-        cloneError(prefix, `Port at index ${index} is already neutered.`);
-      if (ports.includes(item as object))
-        cloneError(
-          prefix,
-          `Message port at index ${index} is a duplicate of an earlier port.`,
-        );
-      ports.push(item as object);
-    } else {
-      buffers.push(bufferAt(item, buffers, index, prefix));
-    }
+    if (id == null) buffers.push(bufferAt(item, buffers, index, prefix));
+    else if (id === -1)
+      throw cloneError(prefix, `Port at index ${index} is already neutered.`);
+    else if (ports.includes(item as object))
+      throw cloneError(
+        prefix,
+        `Message port at index ${index} is a duplicate of an earlier port.`,
+      );
+    else ports.push(item as object);
     index++;
   }
   return { buffers, ports };
@@ -358,200 +698,52 @@ export function transferList(options: unknown, prefix: string): Array<unknown> {
   return [...(transfer as Iterable<unknown>)];
 }
 
-export function serialize(
+export function serializeMessage(
   value: unknown,
   transfer: Array<unknown>,
   prefix: string,
   source: object | null = null,
 ): Cloned {
   const { buffers, ports } = split(transfer, prefix);
-  if (source != null) {
-    const index = ports.indexOf(source);
-    if (index !== -1)
-      throw new DOMException(
-        `${prefix}Port at index ${index} contains the source port.`,
-        "DataCloneError",
-      );
-  }
+  const sourceIndex = source == null ? -1 : ports.indexOf(source);
+  if (sourceIndex !== -1)
+    throw cloneError(
+      prefix,
+      `Port at index ${sourceIndex} contains the source port.`,
+    );
   const writer = new Writer(prefix, ports);
-  const cloned = writer.finish(writer.write(value));
+  writer.write(value);
+  const ids = ports.map((port) => registry.hooks?.idOf(port) ?? 0);
   for (const buffer of buffers) detach(buffer);
   for (const port of ports) registry.hooks?.detach(port);
-  return cloned;
+  return { bytes: writer.result(), ports: ids };
 }
 
-class Reader {
-  private readonly objects: Array<unknown> = [];
-  private readonly buffers: Array<ArrayBuffer> = [];
-  private readonly ports: Array<object>;
-
-  constructor(
-    sizes: Array<number>,
-    data: ArrayBuffer | null,
-    ports: Array<object>,
-  ) {
-    this.ports = ports;
-    let offset = 0;
-    for (const size of sizes) {
-      this.buffers.push(
-        data == null ? new ArrayBuffer(0) : data.slice(offset, offset + size),
-      );
-      offset += size;
-    }
-  }
-
-  private keep<T>(value: T): T {
-    this.objects.push(value);
-    return value;
-  }
-
-  private special(tree: Array<Tree>, tag: number): unknown {
-    switch (tag) {
-      case DATE: {
-        return this.keep(new Date(Number(tree[1])));
-      }
-      case REGEXP: {
-        return this.keep(new RegExp(String(tree[1]), String(tree[2])));
-      }
-      case MAP: {
-        const out = this.keep(new Map<unknown, unknown>());
-        for (let index = 1; index + 1 < tree.length; index += 2)
-          out.set(
-            this.read(tree[index] ?? null),
-            this.read(tree[index + 1] ?? null),
-          );
-        return out;
-      }
-      case SET: {
-        const out = this.keep(new Set<unknown>());
-        for (const item of tree.slice(1)) out.add(this.read(item));
-        return out;
-      }
-      case BUFFER: {
-        return this.keep(this.buffers[Number(tree[1])] ?? new ArrayBuffer(0));
-      }
-      case WRAPPER: {
-        const slot = this.objects.length;
-        this.objects.push(null);
-        const out = new Object(this.read(tree[2] ?? null));
-        this.objects[slot] = out;
-        return out;
-      }
-      case PORT: {
-        return this.keep(this.ports[Number(tree[1])] ?? null);
-      }
-      default: {
-        return this.rest(tree, tag);
-      }
-    }
-  }
-
-  private rest(tree: Array<Tree>, tag: number): unknown {
-    switch (tag) {
-      case VIEW: {
-        const slot = this.objects.length;
-        this.objects.push(null);
-        const buffer = this.read(tree[2] ?? null) as ArrayBuffer;
-        const View = VIEWS[String(tree[1])] ?? Uint8Array;
-        const out = new View(buffer, Number(tree[3]), Number(tree[4]));
-        this.objects[slot] = out;
-        return out;
-      }
-      case ERROR: {
-        const Type = ERRORS[String(tree[1])] ?? Error;
-        const out = this.keep(new Type(String(tree[2])));
-        if (typeof tree[3] === "string")
-          Object.defineProperty(out, "stack", {
-            value: tree[3],
-            writable: true,
-            configurable: true,
-          });
-        if (tree.length > 4)
-          Object.defineProperty(out, "cause", {
-            value: this.read(tree[4] ?? null),
-            writable: true,
-            configurable: true,
-          });
-        return out;
-      }
-      case BLOB: {
-        const bytes = this.buffers[Number(tree[1])] ?? new ArrayBuffer(0);
-        const type = String(tree[2]);
-        return this.keep(
-          tree.length > 3
-            ? new File([bytes], String(tree[3]), {
-                type,
-                lastModified: Number(tree[4]),
-              })
-            : new Blob([bytes], { type }),
-        );
-      }
-      case EXCEPTION: {
-        return this.keep(new DOMException(String(tree[2]), String(tree[1])));
-      }
-      default: {
-        throw new DOMException(
-          "Unable to deserialize cloned data.",
-          "DataCloneError",
-        );
-      }
-    }
-  }
-
-  read(tree: Tree): unknown {
-    if (!Array.isArray(tree)) return tree;
-    const [tag] = tree;
-    switch (tag) {
-      case UNDEFINED: {
-        return undefined;
-      }
-      case NUMBER: {
-        return tree[1] === "-0" ? -0 : Number(tree[1]);
-      }
-      case BIGINT: {
-        return BigInt(String(tree[1]));
-      }
-      case REFERENCE: {
-        return this.objects[Number(tree[1])];
-      }
-      case OBJECT: {
-        const out = this.keep<Record<string, unknown>>({});
-        for (let index = 1; index + 1 < tree.length; index += 2)
-          out[String(tree[index])] = this.read(tree[index + 1] ?? null);
-        return out;
-      }
-      case ARRAY: {
-        const out = this.keep<Array<unknown>>([]);
-        out.length = Number(tree[1]);
-        for (let index = 2; index < tree.length; index++) {
-          const item = tree[index] ?? null;
-          if (Array.isArray(item) && item[0] === HOLE) continue;
-          out[index - 2] = this.read(item);
-        }
-        return out;
-      }
-      default: {
-        return this.special(tree, Number(tag));
-      }
-    }
-  }
+export function serialize(value: unknown): Uint8Array<ArrayBuffer> {
+  const writer = new Writer("");
+  writer.write(value);
+  return writer.result();
 }
 
 export function deserialize(
-  body: unknown,
-  data: ArrayBuffer | null,
+  bytes: Uint8Array,
   ports: Array<object> = [],
 ): unknown {
-  const [tree, sizes] = body as [Tree, Array<number>];
-  return new Reader(sizes, data, ports).read(tree);
+  return new Reader(bytes, ports).read();
 }
 
 export function structuredClone(value: unknown, options?: unknown): unknown {
-  const prefix = "Failed to execute 'structuredClone' on 'Window': ";
-  const cloned = serialize(value, transferList(options, prefix), prefix);
+  if (arguments.length === 0)
+    throw new TypeError(
+      `${CLONE_PREFIX}1 argument required, but only 0 present.`,
+    );
+  const { bytes, ports } = serializeMessage(
+    value,
+    transferList(options, CLONE_PREFIX),
+    CLONE_PREFIX,
+  );
   return deserialize(
-    JSON.parse(cloned.json),
-    cloned.data,
-    cloned.ports.map((id) => registry.hooks?.create(id) ?? {}),
+    bytes,
+    ports.map((id) => registry.hooks?.create(id) ?? {}),
   );
 }

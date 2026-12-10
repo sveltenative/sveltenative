@@ -207,15 +207,15 @@ function network(event: Array<unknown>): void {
 
 setRuntimeURL(settings.runtime);
 native.uncaught = reportError;
-listen(settings.port, (kind, body, data, ports) => {
+listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
   if (kind === NETWORK) {
-    const opened = open(body, data, ports);
+    const opened = open(data, ports);
     if (Array.isArray(opened?.data)) network(opened.data as Array<unknown>);
     return;
   }
   if (kind !== MESSAGE) return;
-  const event = deliver(scope, body, data, ports);
+  const event = deliver(scope, data, ports);
   const onmessage = handler(`on${event.type}`);
   try {
     onmessage?.call(globalThis, event);

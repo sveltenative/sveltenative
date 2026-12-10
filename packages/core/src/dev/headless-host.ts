@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
+import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
@@ -91,6 +92,7 @@ export class HeadlessHost {
   private socket: WebSocket | null = null;
   private readonly storage: HostStorage;
   private readonly cache: HostStorage;
+  private readonly data: HeadlessData;
   private readonly session = new Map<string, Map<string, string>>();
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
@@ -108,12 +110,14 @@ export class HeadlessHost {
       name = "headless",
       storage = ":memory:",
       cache = ":memory:",
+      data = ":memory:",
       script = null,
       ...env
     }: HostEnv & {
       name?: string;
       storage?: string;
       cache?: string;
+      data?: string;
       script?: string | null;
     } = {},
   ) {
@@ -123,6 +127,7 @@ export class HeadlessHost {
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
     this.cache = sqliteStorage(cache);
+    this.data = new HeadlessData(data);
   }
 
   private wake(core: NativeCore, host: Host): void {
@@ -206,7 +211,7 @@ export class HeadlessHost {
       }
     };
     const natives = new HeadlessNatives(core, () => this.env);
-    const web = new HeadlessWeb(this.session);
+    const web = new HeadlessWeb(this.session, this.data);
     web.scale = this.env.scale ?? 3;
     this.web = web;
     let isStepping = false;

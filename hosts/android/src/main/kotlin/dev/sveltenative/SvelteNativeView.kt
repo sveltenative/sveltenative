@@ -66,6 +66,7 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val network = Network(http) { host }
   internal val web = WebBridge(this, http, network) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
+  internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
   private val unordered = LinkedHashSet<NodeGroup>()

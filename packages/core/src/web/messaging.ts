@@ -1,5 +1,10 @@
 import type { Host } from "#host";
-import { deserialize, serialize, setPortHooks, transferList } from "./clone.ts";
+import {
+  deserialize,
+  serializeMessage,
+  setPortHooks,
+  transferList,
+} from "./clone.ts";
 import {
   dispatch,
   DOMException,
@@ -12,7 +17,6 @@ import {
 
 type Receiver = (
   kind: number,
-  body: unknown,
   data: ArrayBuffer | null,
   ports: Array<number>,
 ) => void;
@@ -54,8 +58,8 @@ export function envelope(
   transfer: Array<unknown> = [],
   source: object | null = null,
 ): { json: string; data: ArrayBuffer | null; ports: Array<number> } {
-  const cloned = serialize(value, transfer, prefix, source);
-  return { ...cloned, json: `[${kind},${cloned.json}]` };
+  const { bytes, ports } = serializeMessage(value, transfer, prefix, source);
+  return { json: String(kind), data: bytes.buffer, ports };
 }
 
 export function post(
@@ -81,8 +85,7 @@ function receive(
     for (const id of ports) state.host?.portClose?.(id);
     return;
   }
-  const [kind, body] = JSON.parse(json) as [number, unknown];
-  receiver(kind, body, data, ports);
+  receiver(Number(json), data, ports);
 }
 
 export function listen(port: number, receiver: Receiver): void {
@@ -99,13 +102,15 @@ function createPort(id: number): MessagePort {
 }
 
 export function open(
-  body: unknown,
   data: ArrayBuffer | null,
   ids: Array<number>,
 ): { data: unknown; ports: Array<MessagePort> } | null {
   const ports = ids.map((id) => createPort(id));
   try {
-    return { data: deserialize(body, data, ports), ports };
+    return {
+      data: deserialize(new Uint8Array(data ?? new ArrayBuffer(0)), ports),
+      ports,
+    };
   } catch {
     return null;
   }
@@ -113,12 +118,11 @@ export function open(
 
 export function deliver(
   target: EventTarget,
-  body: unknown,
   data: ArrayBuffer | null,
   ids: Array<number>,
   source: unknown = null,
 ): Event {
-  const opened = open(body, data, ids);
+  const opened = open(data, ids);
   const event =
     opened == null
       ? new MessageEvent("messageerror", { source })
@@ -142,8 +146,8 @@ export class MessagePort extends EventTarget {
         "Failed to construct 'MessagePort': Illegal constructor",
       );
     portIds.set(this, id);
-    receivers.set(id, (kind, body, data, ports) => {
-      if (kind === MESSAGE) deliver(this, body, data, ports);
+    receivers.set(id, (kind, data, ports) => {
+      if (kind === MESSAGE) deliver(this, data, ports);
     });
   }
 
@@ -228,8 +232,8 @@ export class BroadcastChannel extends EventTarget {
     this.name = String(name);
     const id = host().portJoin?.(this.name) ?? 0;
     this.#id = id;
-    listen(id, (kind, body, data, ports) => {
-      if (kind === MESSAGE) deliver(this, body, data, ports);
+    listen(id, (kind, data, ports) => {
+      if (kind === MESSAGE) deliver(this, data, ports);
     });
   }
 
@@ -343,8 +347,8 @@ export class Worker extends EventTarget {
     relay();
     const [mine = 0, theirs = 0] = native.portChannel?.() ?? [];
     this.#port = mine;
-    listen(mine, (kind, body, data, ports) => {
-      this.#receive(kind, body, data, ports);
+    listen(mine, (kind, data, ports) => {
+      this.#receive(kind, data, ports);
     });
     const navigator = globalThis.navigator as Navigator | undefined;
     this.#id = native.workerStart(
@@ -396,17 +400,12 @@ export class Worker extends EventTarget {
     }
   }
 
-  #receive(
-    kind: number,
-    body: unknown,
-    data: ArrayBuffer | null,
-    ports: Array<number>,
-  ): void {
+  #receive(kind: number, data: ArrayBuffer | null, ports: Array<number>): void {
     if (kind === MESSAGE) {
-      deliver(this, body, data, ports);
+      deliver(this, data, ports);
       return;
     }
-    const opened = open(body, data, ports);
+    const opened = open(data, ports);
     if (kind === NETWORK && Array.isArray(opened?.data)) {
       this.#forward(opened.data as Array<unknown>);
     } else if (kind === FAILED) {

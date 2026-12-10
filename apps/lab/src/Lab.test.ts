@@ -1,6 +1,10 @@
 import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { installWindow, render } from "@sveltenative/core/headless";
-import { afterEach, expect, it } from "vitest";
+import {
+  HeadlessData,
+  installWindow,
+  render,
+} from "@sveltenative/core/headless";
+import { afterEach, expect, it, vi } from "vitest";
 
 installWindow();
 const { default: Lab } = await import("./Lab.svelte");
@@ -12,8 +16,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
-function open(): App {
-  const app = render(Lab);
+function open(data?: HeadlessData): App {
+  const app = render(Lab, data == null ? {} : { data });
   apps.push(app);
   return app;
 }
@@ -146,4 +150,42 @@ it("searches 100,000 items in a worker and on the main thread", async () => {
   app.click(byClass(app, "worker-main"));
   expect(await status()).toMatch(/^[\d,]+ matches in \d+ ms$/);
   expect(text(app, byClass(app, "worker-item"))).toBe(first);
+});
+
+it("keeps notes in IndexedDB across launches", async () => {
+  const data = new HeadlessData();
+  const first = open(data);
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).toContain("No notes yet.");
+  });
+  first.type(byClass(first, "note-input"), "Buy film\n");
+  first.type(byClass(first, "note-input"), "Call Ada\n");
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).toContain("Call Ada");
+  });
+  first.click(
+    first.find(
+      (element) => element.attributes.get("aria-label") === "Delete Buy film",
+    ),
+  );
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).not.toContain("Buy film");
+  });
+  await first.destroy();
+  apps.length = 0;
+
+  const second = open(data);
+  await vi.waitFor(() => {
+    second.settle();
+    expect(
+      [...second.elements()]
+        .filter((element) =>
+          (element.attributes.get("class") ?? "").split(" ").includes("note"),
+        )
+        .map((element) => text(second, element)),
+    ).toEqual(["Call Ada"]);
+  });
 });
