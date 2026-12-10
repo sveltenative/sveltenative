@@ -28,6 +28,7 @@ pub fn unpremultiply(pixel: PremultipliedColorU8) -> [u8; 4] {
     ]
 }
 
+#[cfg(feature = "codecs")]
 fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
@@ -40,6 +41,7 @@ fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     )
 }
 
+#[cfg(feature = "codecs")]
 fn decode_webp(data: &[u8]) -> Option<Pixmap> {
     let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data)).ok()?;
     let (width, height) = decoder.dimensions();
@@ -55,6 +57,7 @@ fn decode_webp(data: &[u8]) -> Option<Pixmap> {
     Pixmap::from_vec(rgba, IntSize::from_wh(width, height)?)
 }
 
+#[cfg(feature = "codecs")]
 fn decode_gif(data: &[u8]) -> Option<Pixmap> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
@@ -88,7 +91,22 @@ pub fn is_svg(data: &[u8]) -> bool {
         || data.windows(4).take(1024).any(|window| window == b"<svg")
 }
 
+fn is_raster(data: &[u8]) -> bool {
+    data.starts_with(b"\x89PNG")
+        || data.starts_with(&[0xFF, 0xD8])
+        || data.starts_with(b"GIF8")
+        || (data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP")
+}
+
 pub fn decode(data: &[u8]) -> Option<Pixmap> {
+    if !is_raster(data) && is_svg(data) {
+        return decode_svg(data);
+    }
+    decode_raster(data)
+}
+
+#[cfg(feature = "codecs")]
+fn decode_raster(data: &[u8]) -> Option<Pixmap> {
     if data.starts_with(b"\x89PNG") {
         Pixmap::decode_png(data).ok()
     } else if data.starts_with(&[0xFF, 0xD8]) {
@@ -97,13 +115,18 @@ pub fn decode(data: &[u8]) -> Option<Pixmap> {
         decode_gif(data)
     } else if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
         decode_webp(data)
-    } else if is_svg(data) {
-        decode_svg(data)
     } else {
         None
     }
 }
 
+#[cfg(not(feature = "codecs"))]
+fn decode_raster(data: &[u8]) -> Option<Pixmap> {
+    let (width, height, pixels) = super::codec::decode(data)?;
+    Pixmap::from_vec(pixels, IntSize::from_wh(width, height)?)
+}
+
+#[cfg(feature = "codecs")]
 pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
     if kind == 1 {
         let mut rgb = Vec::with_capacity((pixmap.width() * pixmap.height() * 3) as usize);
@@ -129,6 +152,17 @@ pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
         return Some(out);
     }
     pixmap.encode_png().ok()
+}
+
+#[cfg(not(feature = "codecs"))]
+pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
+    super::codec::encode(
+        pixmap.data(),
+        pixmap.width(),
+        pixmap.height(),
+        kind,
+        quality,
+    )
 }
 
 fn box_sizes(sigma: f32) -> [usize; 3] {

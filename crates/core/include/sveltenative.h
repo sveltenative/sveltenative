@@ -9,6 +9,8 @@ typedef struct Applied Applied;
 
 typedef struct SnCore SnCore;
 
+typedef struct SnImageSink SnImageSink;
+
 typedef struct SnPathSink SnPathSink;
 
 typedef struct {
@@ -374,6 +376,18 @@ typedef SnMeasured (*SnTextPath)(void *context,
                                  SnPathSink *sink);
 
 typedef struct {
+  void *context;
+  bool (*decode)(void *context, const uint8_t *data, size_t len, SnImageSink *sink);
+  bool (*encode)(void *context,
+                 const uint8_t *rgba,
+                 uint32_t width,
+                 uint32_t height,
+                 uint8_t kind,
+                 float quality,
+                 SnImageSink *sink);
+} SnImageCodec;
+
+typedef struct {
   uint32_t width;
   uint32_t height;
   uint64_t version;
@@ -555,6 +569,14 @@ void sn_blobs_revoke(SnStr url);
 bool sn_blobs_read(SnStr url, SnBlob *out);
 
 void sn_canvas_set_text(SnTextPath callback, void *context);
+
+void sn_canvas_set_codec(SnImageCodec codec);
+
+void sn_image_sink_fill(SnImageSink *sink,
+                        uint32_t width,
+                        uint32_t height,
+                        const uint8_t *data,
+                        size_t len);
 
 SnBytes sn_canvas_run(const double *commands,
                       size_t count,
