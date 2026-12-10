@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: fixed and sticky positioning while scrolling
+
+- Layout places fixed and sticky boxes where they would sit with nothing scrolled. The core adds a pin offset to that position when it places them for paint, hit testing, the hosts, and `getBoundingClientRect`. A fixed box's pin cancels the scroll of every scroller that would otherwise move it. For paint, that means the scrollers at and above the box's stacking-context ancestor, because the paint tree already lifts the box out of any scroller it escapes. For geometry, it means every scrolling ancestor. A fixed box whose ancestor holds fixed descendants (a transform, filter, `perspective`, `preserve-3d`, or layout or paint containment) has no pin and scrolls with that ancestor, as layout already assumes.
+- A sticky box's pin follows Chromium's sticky constraints. The view rectangle is the nearest scroll container's scrollport minus its padding. The box first moves by its start inset, and by its end inset only when the start inset left it in place. The parent's content box bounds the move; when the parent is the scroller, that box spans the scrollable overflow.
+- The core recomputes pins whenever a scroll offset changes, so `sn_core_set_scroll` reports a move while any fixed or sticky box exists. Both hosts then tick and apply the changed nodes inside the same scroll callback, as they already do for scroll timelines. On Android and iOS, fixed and sticky boxes keep their place on every sampled frame of a scroll sweep, with no dropped frames.
+- The oracle's Fixed and Sticky fixtures compare positions with Chromium at rest, after vertical and horizontal scrolls, at the end of the page, inside a scroller, under a transformed ancestor, and for a fixed box added after scrolling.
+- Prior art checked: Chromium's `StickyPositionScrollingConstraints` and the compositor property trees that anchor fixed boxes to the viewport, WebKit's scrolling tree on iOS (which updates fixed and sticky nodes with each scroll), and React Native's `stickyHeaderIndices` (a native translation driven by the scroll offset, with no `position: fixed`).
+
 ### 2026-12-10: default fonts, decoration propagation, and font coverage
 
 - An element with no `font-family` draws and reports `Times`, as Chromium on macOS does (the oracle's Chromium). The core keeps the initial family empty and `getComputedStyle` serializes it as `Times`. iOS draws `Times`, `Times New Roman`, `serif`, the empty family, and a list with no installed match in Times New Roman (Safari and Chromium on Apple platforms use Times for `serif`); `ui-serif` stays New York. Android draws them in `Typeface.SERIF` (Noto Serif), and its `times` alias already points there. NOTES held no product decision behind the old `system-ui` default, only a deferred bug. Form controls already had Chromium's `13.3333px Arial` and textareas `monospace` from the user-agent stylesheet. The counter, todo, feed, and native apps and the create templates set `system-ui` themselves, and the lab gets its family from Tailwind's preflight, so only the kit app (which sets no family) now draws in Times.
@@ -499,7 +507,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
-- A full-page navigation in a release app is untested on Android.
 - Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
+- `document.images` is missing on native, so code that reads it gets `undefined`.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

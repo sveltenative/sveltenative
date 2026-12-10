@@ -605,6 +605,7 @@ fn node_of(
     slot: Slot,
 ) -> SnNode {
     let frame = node.frame;
+    let pin = core.pin(position, true);
     let transform = core.host_transform(position, &slot);
     let decoration = style.used_decoration();
     let is_text = matches!(node.paint, Paint::Text { .. });
@@ -726,8 +727,8 @@ fn node_of(
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
-        x: slot.offset[0],
-        y: slot.offset[1],
+        x: slot.offset[0] + pin[0],
+        y: slot.offset[1] + pin[1],
         width: frame.width,
         height: frame.height,
         visible: style.visible && !node.hidden,
