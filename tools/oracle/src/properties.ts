@@ -350,13 +350,9 @@ export const PAINT_FIXTURES = [
   "SvgForeignOrder",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
-  SvgForeignObject: "foreign",
+  SvgForeignObject: "theme",
   SvgGeometry: "broken",
-  SvgText: "glyphs",
-  SvgForeignOrder: "html",
-  SvgNamespace: "pending",
-  SvgTextLength: "glyphs",
-  SvgTextVertical: "glyphs",
+  SvgTextLength: "rotate",
 };
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

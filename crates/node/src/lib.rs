@@ -173,6 +173,12 @@ fn svg_command(
 }
 
 #[napi(object)]
+pub struct Painted {
+    pub pixels: Buffer,
+    pub glyph_edges: Buffer,
+}
+
+#[napi(object)]
 pub struct Stats {
     pub restyled: u32,
     pub built: u32,
@@ -440,10 +446,13 @@ impl Core {
     }
 
     #[napi]
-    pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Buffer> {
+    pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Painted> {
         let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
-        let pixmap = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
-        Some(pixmap.take().into())
+        let painted = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
+        Some(Painted {
+            pixels: painted.pixmap.take().into(),
+            glyph_edges: painted.glyph_edges.take().into(),
+        })
     }
 
     #[napi]
