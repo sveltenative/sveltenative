@@ -3227,7 +3227,7 @@ impl Core {
         if name == "perspective-origin"
             && !matches!(
                 self.tag(id),
-                Some("stop" | "title" | "desc" | "metadata" | "style" | "script")
+                Some("stop" | "title" | "desc" | "metadata" | "style" | "script" | "foreignObject")
             )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
         {

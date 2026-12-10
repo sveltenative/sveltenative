@@ -262,7 +262,7 @@ export type Measured = {
   styles: Record<string, string>;
   hit: number;
   inSvg: boolean;
-  geometry: Geometry | null;
+  geometry: Geometry | "raster" | null;
 };
 
 export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
@@ -359,6 +359,7 @@ export const PAINT_FIXTURES = [
   "SvgForeignClip",
   "SvgForeignMask",
   "SvgForeignFilter",
+  "SvgForeignResource",
   "ClipPathHtml",
   "MaskHtml",
   "FilterHtml",
