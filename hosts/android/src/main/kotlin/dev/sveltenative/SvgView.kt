@@ -274,7 +274,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
                 RadialGradient(end[0], end[1], radius.coerceAtLeast(1e-3f), colors, offsets, tile)
               else -> FocalGradient(start, end, startRadius, radius, colors, offsets, tile).shader()
             }
-          shader.setLocalMatrix(transform)
+          shader.setLocalMatrix(Matrix().also { shader.getLocalMatrix(it) }.apply { postConcat(transform) })
           paint.shader = shader
         }
         else -> paint.color = Color.TRANSPARENT
