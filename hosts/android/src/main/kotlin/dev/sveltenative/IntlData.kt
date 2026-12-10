@@ -1,0 +1,251 @@
+package dev.sveltenative
+
+import android.content.Context
+import android.icu.text.DateFormat
+import android.icu.text.DateFormatSymbols
+import android.icu.text.DateIntervalFormat
+import android.icu.text.DateTimePatternGenerator
+import android.icu.text.DecimalFormatSymbols
+import android.icu.text.NumberingSystem
+import android.icu.text.SimpleDateFormat
+import android.icu.text.TimeZoneFormat
+import android.icu.util.Calendar
+import android.icu.util.DateInterval
+import android.icu.util.GregorianCalendar
+import android.icu.util.TimeZone
+import android.icu.util.ULocale
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+internal object IntlData {
+  private val utc: TimeZone = TimeZone.getTimeZone("Etc/UTC")
+
+  private val languages: Set<String> by lazy {
+    ULocale.getAvailableLocales().mapTo(HashSet()) { it.language }
+  }
+
+  private val universal = setOf("UTC", "UCT", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "Universal", "Zulu")
+
+  fun data(context: Context, kind: String, tag: String, request: String): String {
+    val isCached = kind != "zone"
+    val file = cacheFile(context, kind, tag, request)
+    if (isCached && file.exists()) runCatching { return file.readText() }
+    val requested = ULocale.forLanguageTag(tag)
+    if (requested.language.isEmpty() || requested.language !in languages) return ""
+    val locale = requested.setKeywordValue("calendar", "gregorian")
+    val parsed = runCatching { JSONObject(request) }.getOrDefault(JSONObject())
+    val facts = when (kind) {
+      "DateTimeFormat" -> dateFacts(locale, parsed)
+      "zone" -> zoneFacts(locale, parsed)
+      else -> null
+    } ?: return ""
+    val text = facts.toString()
+    if (isCached) runCatching {
+      val directory = file.parentFile
+      if (directory != null && !directory.exists()) directory.parentFile?.deleteRecursively()
+      directory?.mkdirs()
+      val partial = File(file.path + ".tmp")
+      partial.writeText(text)
+      partial.renameTo(file)
+    }
+    return text
+  }
+
+  private fun cacheFile(context: Context, kind: String, tag: String, request: String): File {
+    var hash = 5381L
+    for (char in request) hash = hash * 33 + char.code
+    val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+    val version = "${Build.VERSION.SDK_INT}-${Build.VERSION.INCREMENTAL}-$installed"
+    val name = "$kind-$tag-${java.lang.Long.toHexString(hash)}.json"
+    return File(File(File(context.cacheDir, "sveltenative-intl"), version), name)
+  }
+
+  private fun gregorian(locale: ULocale): Calendar = GregorianCalendar(utc, locale)
+
+  private fun formatter(locale: ULocale, pattern: String, zone: TimeZone = utc): SimpleDateFormat =
+    SimpleDateFormat(pattern, locale).apply {
+      calendar = gregorian(locale)
+      timeZone = zone
+    }
+
+  private fun stylePattern(locale: ULocale, date: Int, time: Int): String {
+    val calendar = gregorian(locale)
+    val format = when {
+      date == DateFormat.NONE -> DateFormat.getTimeInstance(calendar, time, locale)
+      time == DateFormat.NONE -> DateFormat.getDateInstance(calendar, date, locale)
+      else -> DateFormat.getDateTimeInstance(calendar, date, time, locale)
+    }
+    return (format as? SimpleDateFormat)?.toPattern() ?: ""
+  }
+
+  private fun glued(combined: String, date: String, time: String, fallback: String): String {
+    val dateAt = combined.indexOf(date)
+    val timeAt = combined.indexOf(time)
+    if (dateAt < 0 || timeAt < 0 || date.isEmpty() || time.isEmpty()) return fallback
+    return if (dateAt > timeAt) {
+      combined.replaceRange(dateAt, dateAt + date.length, "{1}").replaceRange(timeAt, timeAt + time.length, "{0}")
+    } else {
+      val withTime = combined.replaceRange(timeAt, timeAt + time.length, "{0}")
+      val at = withTime.indexOf(date)
+      withTime.replaceRange(at, at + date.length, "{1}")
+    }
+  }
+
+  private fun hourCycleOf(pattern: String, fallback: String): String {
+    var quoted = false
+    for (char in pattern) {
+      if (char == '\'') quoted = !quoted
+      if (quoted) continue
+      when (char) {
+        'H' -> return "h23"
+        'h' -> return "h12"
+        'K' -> return "h11"
+        'k' -> return "h24"
+      }
+    }
+    return fallback
+  }
+
+  private fun array(values: Array<String>): JSONArray = JSONArray(values.toList())
+
+  private fun dateFacts(locale: ULocale, request: JSONObject): JSONObject {
+    val generator = DateTimePatternGenerator.getInstance(locale)
+    fun pattern(skeleton: String) = generator.getBestPattern(skeleton)
+    val symbols = DateFormatSymbols(gregorian(locale), locale)
+    val digits = DecimalFormatSymbols.getInstance(locale).digitStrings
+    val start = request.optLong("start")
+    val ends = request.optJSONObject("ends") ?: JSONObject()
+    fun format(pattern: String, at: Long): String = formatter(locale, pattern).format(java.util.Date(at))
+
+    val counts = intArrayOf(5, 1, 4)
+    val periods = Array(3) { JSONObject() }
+    val day = start - Math.floorMod(start, 86_400_000L)
+    val requested = request.optJSONArray("periods") ?: JSONArray()
+    for (index in 0 until requested.length()) {
+      val period = requested.getJSONObject(index)
+      val name = period.getString("name")
+      val letter = when (name) {
+        "am", "pm" -> "a"
+        "noon", "midnight" -> "b"
+        else -> "B"
+      }
+      val at = day + period.getLong("at")
+      for (width in 0 until 3) periods[width].put(name, format(letter.repeat(counts[width]), at))
+    }
+
+    val before = gregorian(locale).apply {
+      clear()
+      set(Calendar.ERA, 0)
+      set(Calendar.YEAR, 100)
+      set(Calendar.MONTH, 0)
+      set(Calendar.DAY_OF_MONTH, 1)
+    }.timeInMillis
+    fun eras(pattern: String) = JSONArray(listOf(format(pattern, before), format(pattern, start)))
+
+    val styles = mapOf(
+      "full" to DateFormat.FULL,
+      "long" to DateFormat.LONG,
+      "medium" to DateFormat.MEDIUM,
+      "short" to DateFormat.SHORT,
+    )
+    val dateSkeletons = mapOf("full" to "yMMMMEEEEd", "long" to "yMMMMd", "medium" to "yMMMd", "short" to "yMd")
+    val dateStyles = JSONObject()
+    val timeStyles = JSONObject()
+    val glue = JSONObject()
+    val atTime = JSONObject()
+    val shortTime = pattern("jmm")
+    for ((name, style) in styles) {
+      val date = stylePattern(locale, style, DateFormat.NONE)
+      val time = stylePattern(locale, DateFormat.NONE, style)
+      dateStyles.put(name, date)
+      timeStyles.put(name, time)
+      val combined = glued(stylePattern(locale, style, style), date, time, "{1} {0}")
+      atTime.put(name, combined)
+      val skeleton = dateSkeletons.getValue(name)
+      glue.put(name, glued(pattern(skeleton + "jmm"), pattern(skeleton), shortTime, combined))
+    }
+
+    val formats = JSONObject()
+    val skeletons = request.optJSONArray("skeletons") ?: JSONArray()
+    for (index in 0 until skeletons.length()) {
+      val skeleton = skeletons.getString(index)
+      formats.put(skeleton, pattern(skeleton))
+    }
+
+    val samples = JSONObject()
+    val intervals = request.optJSONObject("intervals") ?: JSONObject()
+    for (skeleton in intervals.keys()) {
+      val interval = DateIntervalFormat.getInstance(skeleton, locale).apply { timeZone = utc }
+      val fields = intervals.getJSONArray(skeleton)
+      val found = JSONObject()
+      for (index in 0 until fields.length()) {
+        val field = fields.getString(index)
+        if (!ends.has(field)) continue
+        found.put(field, interval.format(DateInterval(start, ends.getLong(field))))
+      }
+      samples.put(skeleton, found)
+      if (!formats.has(skeleton)) formats.put(skeleton, pattern(skeleton))
+    }
+
+    val fallback = DateIntervalFormat.getInstance("Hms", locale).dateIntervalInfo.fallbackIntervalPattern
+    val zoneFormat = TimeZoneFormat.getInstance(locale)
+    val hourFormat = zoneFormat.getGMTOffsetPattern(TimeZoneFormat.GMTOffsetPatternType.POSITIVE_HM) + ";" +
+      zoneFormat.getGMTOffsetPattern(TimeZoneFormat.GMTOffsetPatternType.NEGATIVE_HM)
+
+    return JSONObject().apply {
+      put("nu", NumberingSystem.getInstance(locale).name)
+      put("digits", array(digits))
+      put("hourCycle", hourCycleOf(pattern("j"), "h23"))
+      put("hourCycle12", hourCycleOf(pattern("hm"), "h12"))
+      put("hourCycle24", hourCycleOf(pattern("Hm"), "h23"))
+      put("am", symbols.amPmStrings[0])
+      put("pm", symbols.amPmStrings[1])
+      put("periods", JSONArray(periods.toList()))
+      put("months", JSONArray(listOf(DateFormatSymbols.NARROW, DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE).map {
+        array(symbols.getMonths(DateFormatSymbols.FORMAT, it))
+      }))
+      put("standaloneMonths", JSONArray(listOf(DateFormatSymbols.NARROW, DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE).map {
+        array(symbols.getMonths(DateFormatSymbols.STANDALONE, it))
+      }))
+      put("weekdays", JSONArray(listOf(DateFormatSymbols.NARROW, DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE).map {
+        array(symbols.getWeekdays(DateFormatSymbols.FORMAT, it).copyOfRange(1, 8))
+      }))
+      put("eras", JSONArray(listOf(eras("GGGGG"), eras("G"), eras("GGGG"))))
+      put("dateStyles", dateStyles)
+      put("timeStyles", timeStyles)
+      put("glue", glue)
+      put("atTime", atTime)
+      put("formats", formats)
+      put("intervalSamples", samples)
+      put("fallback", fallback)
+      put("gmt", zoneFormat.gmtPattern)
+      put("hourFormat", hourFormat)
+    }
+  }
+
+  private fun zoneFacts(locale: ULocale, request: JSONObject): JSONObject? {
+    val name = request.optString("zone")
+    val zone = TimeZone.getTimeZone(if (name in universal) "Etc/UTC" else name)
+    if (zone.id == TimeZone.UNKNOWN_ZONE_ID) return null
+    val winter = 1_768_478_400_000L
+    val summer = 1_784_116_800_000L
+    val isWinterDaylight = zone.inDaylightTime(java.util.Date(winter))
+    val standard = if (isWinterDaylight) summer else winter
+    var daylight = if (isWinterDaylight) winter else summer
+    if (!zone.inDaylightTime(java.util.Date(daylight))) daylight = standard
+    fun format(pattern: String, at: Long) = formatter(locale, pattern, zone).format(java.util.Date(at))
+    val shortGMT = format("O", standard)
+    val longGMT = format("OOOO", standard)
+    val longGeneric = format("vvvv", standard)
+    val shortGeneric = format("v", standard)
+    val shortStandard = format("z", standard)
+    return JSONObject().apply {
+      put("long", JSONArray(listOf(format("zzzz", standard), format("zzzz", daylight))))
+      if (longGeneric != longGMT) put("longGeneric", longGeneric)
+      if (shortGeneric != shortGMT) put("shortGeneric", shortGeneric)
+      if (shortStandard != shortGMT) put("short", JSONArray(listOf(shortStandard, format("z", daylight))))
+    }
+  }
+}

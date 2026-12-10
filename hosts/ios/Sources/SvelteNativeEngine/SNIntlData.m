@@ -1,0 +1,328 @@
+#import "SNIntlData.h"
+#import <UIKit/UIKit.h>
+
+static NSTimeZone *utc(void) { return [NSTimeZone timeZoneForSecondsFromGMT:0]; }
+
+static NSDate *dateAt(NSNumber *milliseconds) {
+  return [NSDate dateWithTimeIntervalSince1970:milliseconds.doubleValue / 1000.0];
+}
+
+static NSLocale *_Nullable localeFor(NSString *tag) {
+  static NSSet<NSString *> *languages;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableSet<NSString *> *found = [NSMutableSet set];
+    for (NSString *identifier in NSLocale.availableLocaleIdentifiers) {
+      NSString *language = [NSLocale componentsFromLocaleIdentifier:identifier][NSLocaleLanguageCode];
+      if (language != nil) [found addObject:language];
+    }
+    languages = found;
+  });
+  NSMutableDictionary<NSString *, NSString *> *components =
+      [[NSLocale componentsFromLocaleIdentifier:[NSLocale canonicalLocaleIdentifierFromString:tag]] mutableCopy];
+  NSString *language = components[NSLocaleLanguageCode];
+  if (language == nil || ![languages containsObject:language]) return nil;
+  components[@"calendar"] = @"gregorian";
+  return [NSLocale localeWithLocaleIdentifier:[NSLocale localeIdentifierFromComponents:components]];
+}
+
+static NSCalendar *gregorianFor(NSLocale *locale) {
+  NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+  calendar.locale = locale;
+  calendar.timeZone = utc();
+  return calendar;
+}
+
+static NSDateFormatter *formatterFor(NSLocale *locale, NSCalendar *calendar, NSString *pattern) {
+  NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+  formatter.locale = locale;
+  formatter.calendar = calendar;
+  formatter.timeZone = utc();
+  formatter.dateFormat = pattern;
+  return formatter;
+}
+
+static NSString *patternFor(NSLocale *locale, NSString *skeleton) {
+  return [NSDateFormatter dateFormatFromTemplate:skeleton options:0 locale:locale] ?: @"";
+}
+
+static NSString *stylePattern(NSLocale *locale, NSCalendar *calendar, NSDateFormatterStyle date, NSDateFormatterStyle time) {
+  NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+  formatter.locale = locale;
+  formatter.calendar = calendar;
+  formatter.dateStyle = date;
+  formatter.timeStyle = time;
+  return formatter.dateFormat ?: @"";
+}
+
+static NSString *glued(NSString *combined, NSString *date, NSString *time, NSString *fallback) {
+  NSRange dateRange = [combined rangeOfString:date];
+  NSRange timeRange = [combined rangeOfString:time];
+  if (dateRange.location == NSNotFound || timeRange.location == NSNotFound || date.length == 0 || time.length == 0)
+    return fallback;
+  NSMutableString *out = [combined mutableCopy];
+  if (dateRange.location > timeRange.location) {
+    [out replaceCharactersInRange:dateRange withString:@"{1}"];
+    [out replaceCharactersInRange:timeRange withString:@"{0}"];
+  } else {
+    [out replaceCharactersInRange:timeRange withString:@"{0}"];
+    [out replaceCharactersInRange:[out rangeOfString:date] withString:@"{1}"];
+  }
+  return out;
+}
+
+static NSArray<NSString *> *digitsFor(NSLocale *locale) {
+  NSNumberFormatter *numbers = [[NSNumberFormatter alloc] init];
+  numbers.locale = locale;
+  numbers.usesGroupingSeparator = NO;
+  NSMutableArray<NSString *> *digits = [NSMutableArray array];
+  for (NSInteger value = 0; value < 10; value++) [digits addObject:[numbers stringFromNumber:@(value)] ?: @"0"];
+  return digits;
+}
+
+static NSString *numberingSystemFor(NSString *zero) {
+  NSDictionary<NSNumber *, NSString *> *systems = @{
+    @0x30 : @"latn", @0x660 : @"arab", @0x6F0 : @"arabext", @0x966 : @"deva", @0x9E6 : @"beng",
+    @0xA66 : @"guru", @0xAE6 : @"gujr", @0xB66 : @"orya", @0xBE6 : @"tamldec", @0xC66 : @"telu",
+    @0xCE6 : @"knda", @0xD66 : @"mlym", @0xE50 : @"thai", @0xED0 : @"laoo", @0xF20 : @"tibt",
+    @0x1040 : @"mymr", @0x17E0 : @"khmr", @0x1810 : @"mong", @0xFF10 : @"fullwide",
+  };
+  return zero.length == 0 ? @"latn" : systems[@([zero characterAtIndex:0])] ?: @"latn";
+}
+
+static NSString *hourCycleOf(NSString *pattern, NSString *fallback) {
+  BOOL quoted = NO;
+  for (NSUInteger index = 0; index < pattern.length; index++) {
+    unichar character = [pattern characterAtIndex:index];
+    if (character == '\'') quoted = !quoted;
+    if (quoted) continue;
+    if (character == 'H') return @"h23";
+    if (character == 'h') return @"h12";
+    if (character == 'K') return @"h11";
+    if (character == 'k') return @"h24";
+  }
+  return fallback;
+}
+
+static NSString *offsetPattern(NSString *text, NSArray<NSString *> *digits, NSString *hours, NSString *minutes) {
+  NSString *pattern = text;
+  NSString *(^localized)(NSString *) = ^(NSString *value) {
+    NSMutableString *out = [NSMutableString string];
+    for (NSUInteger index = 0; index < value.length; index++) [out appendString:digits[[value characterAtIndex:index] - '0']];
+    return (NSString *)out;
+  };
+  pattern = [pattern stringByReplacingOccurrencesOfString:localized(hours) withString:@"HH"];
+  pattern = [pattern stringByReplacingOccurrencesOfString:localized(minutes) withString:@"mm"];
+  return pattern;
+}
+
+static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
+  NSCalendar *calendar = gregorianFor(locale);
+  NSDateFormatter *symbols = formatterFor(locale, calendar, @"");
+  NSArray<NSString *> *digits = digitsFor(locale);
+  NSDate *start = dateAt(request[@"start"]);
+  NSDictionary<NSString *, NSNumber *> *ends = request[@"ends"];
+  NSString *(^format)(NSString *, NSDate *) = ^(NSString *pattern, NSDate *date) {
+    return [formatterFor(locale, calendar, pattern) stringFromDate:date] ?: @"";
+  };
+
+  NSMutableDictionary *periods[3] = {[NSMutableDictionary dictionary], [NSMutableDictionary dictionary],
+                                      [NSMutableDictionary dictionary]};
+  NSArray<NSNumber *> *counts = @[ @5, @1, @4 ];
+  NSDate *day = [calendar startOfDayForDate:start];
+  for (NSDictionary *period in request[@"periods"]) {
+    NSString *name = period[@"name"];
+    NSString *letter = [name isEqualToString:@"am"] || [name isEqualToString:@"pm"] ? @"a"
+                       : [name isEqualToString:@"noon"] || [name isEqualToString:@"midnight"] ? @"b"
+                                                                                                : @"B";
+    NSDate *at = [day dateByAddingTimeInterval:[period[@"at"] doubleValue] / 1000.0];
+    for (NSUInteger width = 0; width < 3; width++) {
+      NSString *pattern = [@"" stringByPaddingToLength:counts[width].unsignedIntegerValue withString:letter startingAtIndex:0];
+      periods[width][name] = format(pattern, at);
+    }
+  }
+
+  NSDateComponents *before = [[NSDateComponents alloc] init];
+  before.era = 0;
+  before.year = 100;
+  before.month = 1;
+  before.day = 1;
+  NSDate *bc = [calendar dateFromComponents:before] ?: start;
+  NSArray *(^eras)(NSString *) = ^(NSString *pattern) { return @[ format(pattern, bc), format(pattern, start) ]; };
+
+  NSDictionary<NSString *, NSNumber *> *styles = @{
+    @"full" : @(NSDateFormatterFullStyle),
+    @"long" : @(NSDateFormatterLongStyle),
+    @"medium" : @(NSDateFormatterMediumStyle),
+    @"short" : @(NSDateFormatterShortStyle),
+  };
+  NSDictionary<NSString *, NSString *> *dateSkeletons = @{
+    @"full" : @"yMMMMEEEEd",
+    @"long" : @"yMMMMd",
+    @"medium" : @"yMMMd",
+    @"short" : @"yMd",
+  };
+  NSMutableDictionary *dateStyles = [NSMutableDictionary dictionary];
+  NSMutableDictionary *timeStyles = [NSMutableDictionary dictionary];
+  NSMutableDictionary *glue = [NSMutableDictionary dictionary];
+  NSMutableDictionary *atTime = [NSMutableDictionary dictionary];
+  NSString *shortTime = patternFor(locale, @"jmm");
+  for (NSString *name in styles) {
+    NSDateFormatterStyle style = (NSDateFormatterStyle)styles[name].unsignedIntegerValue;
+    NSString *date = stylePattern(locale, calendar, style, NSDateFormatterNoStyle);
+    NSString *time = stylePattern(locale, calendar, NSDateFormatterNoStyle, style);
+    dateStyles[name] = date;
+    timeStyles[name] = time;
+    atTime[name] = glued(stylePattern(locale, calendar, style, style), date, time, @"{1} {0}");
+    NSString *skeleton = dateSkeletons[name];
+    glue[name] = glued(patternFor(locale, [skeleton stringByAppendingString:@"jmm"]), patternFor(locale, skeleton),
+                       shortTime, atTime[name]);
+  }
+
+  NSMutableDictionary *formats = [NSMutableDictionary dictionary];
+  for (NSString *skeleton in request[@"skeletons"]) formats[skeleton] = patternFor(locale, skeleton);
+
+  NSDateIntervalFormatter *interval = [[NSDateIntervalFormatter alloc] init];
+  interval.locale = locale;
+  interval.calendar = calendar;
+  interval.timeZone = utc();
+  NSMutableDictionary *samples = [NSMutableDictionary dictionary];
+  NSDictionary<NSString *, NSArray<NSString *> *> *intervals = request[@"intervals"];
+  for (NSString *skeleton in intervals) {
+    interval.dateTemplate = skeleton;
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    for (NSString *field in intervals[skeleton]) {
+      NSNumber *end = ends[field];
+      if (end != nil) fields[field] = [interval stringFromDate:start toDate:dateAt(end)] ?: @"";
+    }
+    samples[skeleton] = fields;
+    if (formats[skeleton] == nil) formats[skeleton] = patternFor(locale, skeleton);
+  }
+
+  interval.dateTemplate = @"Hms";
+  NSDate *later = [start dateByAddingTimeInterval:12];
+  NSString *seconds = patternFor(locale, @"Hms");
+  NSString *range = [interval stringFromDate:start toDate:later] ?: @"";
+  NSString *from = format(seconds, start);
+  NSString *to = format(seconds, later);
+  NSString *fallback = @"{0} – {1}";
+  NSRange fromRange = [range rangeOfString:from];
+  NSRange toRange = [range rangeOfString:to options:NSBackwardsSearch];
+  if (fromRange.location != NSNotFound && toRange.location != NSNotFound && fromRange.location < toRange.location) {
+    NSMutableString *out = [range mutableCopy];
+    [out replaceCharactersInRange:toRange withString:@"{1}"];
+    [out replaceCharactersInRange:fromRange withString:@"{0}"];
+    fallback = out;
+  }
+
+  NSString *gmt = @"GMT{0}";
+  NSString *hourFormat = @"+HH:mm;-HH:mm";
+  NSDateFormatter *zoned = formatterFor(locale, calendar, @"ZZZZ");
+  zoned.timeZone = utc();
+  NSString *zero = [zoned stringFromDate:start] ?: @"GMT";
+  zoned.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:3 * 3600 + 7 * 60];
+  NSString *ahead = [zoned stringFromDate:start] ?: @"";
+  zoned.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:-(5 * 3600 + 48 * 60)];
+  NSString *behind = [zoned stringFromDate:start] ?: @"";
+  if ([ahead hasPrefix:zero] && [behind hasPrefix:zero]) {
+    gmt = [zero stringByAppendingString:@"{0}"];
+    hourFormat = [NSString stringWithFormat:@"%@;%@", offsetPattern([ahead substringFromIndex:zero.length], digits, @"03", @"07"),
+                                            offsetPattern([behind substringFromIndex:zero.length], digits, @"05", @"48")];
+  }
+
+  return @{
+    @"nu" : numberingSystemFor(digits.firstObject ?: @"0"),
+    @"digits" : digits,
+    @"hourCycle" : hourCycleOf(patternFor(locale, @"j"), @"h23"),
+    @"hourCycle12" : hourCycleOf(patternFor(locale, @"hm"), @"h12"),
+    @"hourCycle24" : hourCycleOf(patternFor(locale, @"Hm"), @"h23"),
+    @"am" : symbols.AMSymbol ?: @"AM",
+    @"pm" : symbols.PMSymbol ?: @"PM",
+    @"periods" : @[ periods[0], periods[1], periods[2] ],
+    @"months" : @[ symbols.veryShortMonthSymbols, symbols.shortMonthSymbols, symbols.monthSymbols ],
+    @"standaloneMonths" :
+        @[ symbols.veryShortStandaloneMonthSymbols, symbols.shortStandaloneMonthSymbols, symbols.standaloneMonthSymbols ],
+    @"weekdays" : @[ symbols.veryShortWeekdaySymbols, symbols.shortWeekdaySymbols, symbols.weekdaySymbols ],
+    @"eras" : @[ eras(@"GGGGG"), eras(@"G"), eras(@"GGGG") ],
+    @"dateStyles" : dateStyles,
+    @"timeStyles" : timeStyles,
+    @"glue" : glue,
+    @"atTime" : atTime,
+    @"formats" : formats,
+    @"intervalSamples" : samples,
+    @"fallback" : fallback,
+    @"gmt" : gmt,
+    @"hourFormat" : hourFormat,
+  };
+}
+
+static NSDictionary *_Nullable zoneFacts(NSLocale *locale, NSDictionary *request) {
+  NSString *name = request[@"zone"] ?: @"";
+  NSSet<NSString *> *universal = [NSSet setWithArray:@[ @"UTC", @"UCT", @"Etc/UCT", @"Etc/Universal", @"Etc/Zulu", @"Universal", @"Zulu" ]];
+  NSTimeZone *zone = [NSTimeZone timeZoneWithName:[universal containsObject:name] ? @"Etc/UTC" : name];
+  if (zone == nil) return nil;
+  NSCalendar *calendar = gregorianFor(locale);
+  NSDate *winter = [NSDate dateWithTimeIntervalSince1970:1768478400];
+  NSDate *summer = [NSDate dateWithTimeIntervalSince1970:1784116800];
+  NSDate *standard = [zone isDaylightSavingTimeForDate:winter] ? summer : winter;
+  NSDate *daylight = [zone isDaylightSavingTimeForDate:winter] ? winter : summer;
+  if (![zone isDaylightSavingTimeForDate:daylight]) daylight = standard;
+  NSString *(^format)(NSString *, NSDate *) = ^(NSString *pattern, NSDate *date) {
+    NSDateFormatter *formatter = formatterFor(locale, calendar, pattern);
+    formatter.timeZone = zone;
+    return [formatter stringFromDate:date] ?: @"";
+  };
+  NSMutableDictionary *names = [@{@"long" : @[ format(@"zzzz", standard), format(@"zzzz", daylight) ]} mutableCopy];
+  NSString *shortGMT = format(@"O", standard);
+  NSString *longGMT = format(@"OOOO", standard);
+  NSString *longGeneric = format(@"vvvv", standard);
+  NSString *shortGeneric = format(@"v", standard);
+  NSString *shortStandard = format(@"z", standard);
+  if (![longGeneric isEqualToString:longGMT]) names[@"longGeneric"] = longGeneric;
+  if (![shortGeneric isEqualToString:shortGMT]) names[@"shortGeneric"] = shortGeneric;
+  if (![shortStandard isEqualToString:shortGMT]) names[@"short"] = @[ shortStandard, format(@"z", daylight) ];
+  return names;
+}
+
+static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
+  NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+  NSDate *installed = [NSFileManager.defaultManager attributesOfItemAtPath:NSBundle.mainBundle.executablePath error:nil].fileModificationDate;
+  NSString *version = [NSString stringWithFormat:@"%@-%.0f", UIDevice.currentDevice.systemVersion, installed.timeIntervalSince1970];
+  NSURL *directory = [[caches URLByAppendingPathComponent:@"sveltenative-intl"] URLByAppendingPathComponent:version];
+  uint64_t hash = 5381;
+  for (NSUInteger index = 0; index < request.length; index++) hash = hash * 33 + [request characterAtIndex:index];
+  NSString *name = [NSString stringWithFormat:@"%@-%@-%016llx.json", kind, tag, hash];
+  return [directory URLByAppendingPathComponent:name];
+}
+
+@implementation SNIntlData
+
++ (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
+  BOOL isCached = ![kind isEqualToString:@"zone"];
+  NSURL *file = cacheFile(kind, tag, request);
+  if (isCached) {
+    NSString *cached = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
+    if (cached != nil) return cached;
+  }
+  NSLocale *locale = localeFor(tag);
+  if (locale == nil) return @"";
+  NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0
+                                                           error:nil];
+  if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
+  NSDictionary *facts = nil;
+  if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, parsed);
+  else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
+  if (facts == nil) return @"";
+  NSData *data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];
+  if (data == nil) return @"";
+  if (isCached) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *directory = file.URLByDeletingLastPathComponent;
+    if (![files fileExistsAtPath:directory.path]) [files removeItemAtURL:directory.URLByDeletingLastPathComponent error:nil];
+    [files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    [data writeToURL:file atomically:YES];
+  }
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+@end

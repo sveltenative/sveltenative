@@ -1,9 +1,28 @@
+import type { LocaleEntry, Tables } from "./intl-data.ts";
+import {
+  assemble,
+  factsRequest,
+  pluralData,
+  SYNTHESIZED,
+} from "./intl-data.ts";
+
 type IntlPolyfill = {
   name: string;
   isNeeded: boolean;
   after: Array<string>;
   run: Array<() => void>;
   triggers: Array<readonly [object, string]>;
+};
+
+type IntlHost = {
+  languages?: Array<string>;
+  intlData?: (kind: string, locale: string, request: string) => string;
+};
+
+type Polyfilled = {
+  __addLocaleData: (...entries: Array<LocaleEntry>) => void;
+  availableLocales?: Set<string>;
+  localeData?: Record<string, unknown>;
 };
 
 function replace(
@@ -29,29 +48,61 @@ Object.defineProperty(Intl, HOST_DEFAULT_LOCALE, {
   configurable: true,
 });
 
-export function defaultLocale(
-  language: string | undefined,
-  available: ReadonlyArray<string>,
-): string {
-  const bundled = new Set(available.map((locale) => locale.toLowerCase()));
-  let candidate = language?.toLowerCase() ?? "";
-  while (candidate !== "") {
-    if (bundled.has(candidate)) return language ?? candidate;
-    candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-")));
+function host(): IntlHost | undefined {
+  return Reflect.get(globalThis, "__sveltenative") as IntlHost | undefined;
+}
+
+export function defaultLocale(language: string | undefined): string {
+  if (language == null || language === "") return "en-US";
+  try {
+    return Intl.getCanonicalLocales(language)[0] ?? "en-US";
+  } catch {
+    return "en-US";
   }
-  return "en-US";
 }
 
 function deviceLanguage(): string | undefined {
+  const languages = host()?.languages;
+  if (languages != null && languages.length > 0) return languages[0];
   const navigator = Reflect.get(globalThis, "navigator") as
     | { language?: string }
     | undefined;
   return navigator?.language;
 }
 
+function requestedTags(locales: unknown): Array<string> {
+  if (locales === undefined) return [];
+  try {
+    return Intl.getCanonicalLocales(
+      locales as string | ReadonlyArray<string>,
+    ).map((tag) => tag.replace(/-u-.*$/u, ""));
+  } catch {
+    return [];
+  }
+}
+
+function maximized(tag: string): string {
+  try {
+    return new Intl.Locale(tag).maximize().toString();
+  } catch {
+    return tag;
+  }
+}
+
+function constructorOf(name: string): Polyfilled {
+  return Reflect.get(Intl, name) as Polyfilled;
+}
+
+function hasLocale(name: string, tag: string): boolean {
+  return (
+    constructorOf(name).availableLocales?.has(tag) === true ||
+    Object.hasOwn(constructorOf(name).localeData ?? {}, tag)
+  );
+}
+
 export function installIntl(
   polyfills: Array<IntlPolyfill>,
-  locales: Array<string>,
+  tables: Tables,
 ): void {
   const pending = new Map(
     polyfills
@@ -60,6 +111,134 @@ export function installIntl(
   );
   const restores = new Map<string, Array<() => void>>();
   const stubs = new Map<string, unknown>();
+  const bundled = new Map<string, Map<string, LocaleEntry>>();
+  const ready = new Map<string, Map<string, boolean>>();
+  const device = defaultLocale(deviceLanguage());
+
+  const isAliased = (name: string, tag: string): boolean => {
+    if (tables.regional.includes(tag)) return false;
+    const target = maximized(tag);
+    const entries = bundled.get(name) ?? new Map<string, LocaleEntry>();
+    for (const [locale, entry] of entries)
+      if (maximized(locale) === target) {
+        constructorOf(name).__addLocaleData({ ...entry, locale: tag });
+        return true;
+      }
+    return false;
+  };
+
+  const fromHost = (name: string, tag: string): unknown => {
+    const call = host()?.intlData;
+    const template = bundled.get(name)?.get("en")?.data;
+    if (call == null || template == null) return null;
+    const text = call(
+      name,
+      tag,
+      JSON.stringify(factsRequest(name, tables, tag)),
+    );
+    if (text === "") return null;
+    return assemble(name, JSON.parse(text) as unknown, template, {
+      tables,
+      tag,
+      zone: (zone: string): unknown => {
+        const named = call("zone", tag, JSON.stringify({ zone }));
+        return named === "" ? undefined : (JSON.parse(named) as unknown);
+      },
+    });
+  };
+
+  const isSynthesized = (name: string, tag: string): boolean => {
+    const data =
+      name === "PluralRules" ? pluralData(tables, tag) : fromHost(name, tag);
+    if (data == null) return false;
+    constructorOf(name).__addLocaleData({ data, locale: tag });
+    return true;
+  };
+
+  const isPrepared = (name: string, tag: string): boolean => {
+    if (!bundled.has(name)) return true;
+    let known = ready.get(name);
+    if (known == null) {
+      known = new Map();
+      ready.set(name, known);
+    }
+    const cached = known.get(tag);
+    if (cached != null) return cached;
+    const isReady =
+      hasLocale(name, tag) || isAliased(name, tag) || isSynthesized(name, tag);
+    known.set(tag, isReady);
+    return isReady;
+  };
+
+  const ensure = (name: string, locales: unknown, isEvery = false): unknown => {
+    const tags = requestedTags(locales);
+    const candidates = tags.length === 0 ? [device] : tags;
+    for (const tag of candidates) {
+      if (name !== "PluralRules" && name !== "DisplayNames")
+        isPrepared("PluralRules", tag);
+      if (!isEvery && isPrepared(name, tag)) return locales;
+    }
+    if (isEvery || isPrepared(name, device)) return locales;
+    return tags.length === 0 ? ["en-US"] : [...tags, "en-US"];
+  };
+
+  const withLocales = (name: string, args: Array<unknown>): Array<unknown> => {
+    const locales = ensure(name, args[0]);
+    if (locales === args[0]) return args;
+    const copy = [...args];
+    copy[0] = locales;
+    return copy;
+  };
+
+  const wrap = (name: string): void => {
+    const target = Reflect.get(Intl, name) as (new (
+      ...args: Array<unknown>
+    ) => object) &
+      ((...args: Array<unknown>) => unknown);
+    const wrapped: object = new Proxy(target, {
+      apply: (inner, self: unknown, args: Array<unknown>): unknown =>
+        Reflect.apply<unknown, Array<unknown>, unknown>(
+          inner,
+          self,
+          withLocales(name, args),
+        ),
+      construct: (inner, args: Array<unknown>, newTarget: unknown): object => {
+        return Reflect.construct<Array<unknown>, object>(
+          inner,
+          withLocales(name, args),
+          newTarget === wrapped ? inner : (newTarget as typeof inner),
+        );
+      },
+      get: (inner, key): unknown => {
+        const value = Reflect.get(inner, key) as unknown;
+        if (key !== "supportedLocalesOf" || typeof value !== "function")
+          return value;
+        return (requested: unknown, options: unknown): unknown => {
+          ensure(name, requested, true);
+          return Reflect.apply(value, inner, [requested, options]) as unknown;
+        };
+      },
+    });
+    Object.defineProperty(Intl, name, {
+      value: wrapped,
+      writable: true,
+      configurable: true,
+    });
+  };
+
+  const wrapTrigger = (name: string, target: object, key: string): void => {
+    const original = Reflect.get(target, key) as (
+      ...values: Array<unknown>
+    ) => unknown;
+    Object.defineProperty(target, key, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value(this: unknown, ...args: Array<unknown>): unknown {
+        return Reflect.apply(original, this, withLocales(name, args));
+      },
+    });
+  };
 
   const install = (name: string): void => {
     const polyfill = pending.get(name);
@@ -77,12 +256,25 @@ export function installIntl(
       });
       return;
     }
-    Reflect.set(
-      Intl,
-      HOST_DEFAULT_LOCALE,
-      defaultLocale(deviceLanguage(), locales),
-    );
-    for (const run of polyfill.run) run();
+    Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
+    const [first, ...rest] = polyfill.run;
+    first?.();
+    const installed = constructorOf(name);
+    const add = installed.__addLocaleData;
+    if (typeof add === "function") {
+      const entries = new Map<string, LocaleEntry>();
+      bundled.set(name, entries);
+      installed.__addLocaleData = (...added: Array<LocaleEntry>): void => {
+        for (const entry of added) entries.set(entry.locale, entry);
+        Reflect.apply(add, installed, added);
+      };
+    }
+    for (const run of rest) run();
+    if (typeof add === "function") installed.__addLocaleData = add;
+    if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
+    wrap(name);
+    for (const [target, key] of polyfill.triggers)
+      wrapTrigger(name, target, key);
   };
 
   const load = (name: string): object => {
