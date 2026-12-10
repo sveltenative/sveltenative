@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: touch-action
+
+- The core parses and computes `touch-action` (`auto`, `none`, `pan-x`, `pan-y`, `pinch-zoom`, and `manipulation`) as a bit set. `sn_core_touch_action` returns the effective value for a node, which is the intersection of the node's value and its ancestors' values, up to and including the nearest scroll container. On iOS, the page's scroll views read it in `gestureRecognizerShouldBegin` for the node under the touch's starting point and decline a pan along an axis the value doesn't allow. On Android, the root view reads it on `ACTION_DOWN`, and each scroll view neither intercepts nor handles a touch along a forbidden axis. The touches then reach the page as pointer events, which is how signature_pad draws on a canvas that sets `touch-action: none` inside a scrolling page. On iOS, `drive drag` synthesizes touches instead of setting the scroll offset when the page wouldn't pan. Prior art checked: Chromium's TouchActionUtil (the intersection stops at the nearest scroller), react-native-gesture-handler (native recognizers that control the scroll view), and WebKit on iOS (touch-action through gesture recognizer delegates).
+
 ### 2026-12-10: canvas, video, and audio
 
 - The core draws every 2D canvas with tiny-skia 0.12 (`crates/core/src/canvas`) on iOS, Android, the headless host, and in workers, from one registry that every runtime in the process shares. JavaScript batches calls into a buffer of numbers and flushes it at the end of the task, or when a call needs an answer, such as `getImageData`, `measureText`, or `isPointInPath`. The hosts copy a canvas's pixels into a layer (iOS) or a bitmap (Android) when its version changes. A canvas that a worker controls is polled once a frame. Canvas text uses the same fonts as HTML text, because the host's text engine supplies the glyph outlines (Core Text on iOS, `Paint.getTextPath` on Android, Ahem in the headless host). The core decodes PNG, JPEG, WebP, GIF, and SVG images and encodes PNG and JPEG. Nineteen drawings match Chromium within a small tolerance, because tiny-skia's anti-aliasing differs slightly from Skia's. Chromium doesn't anti-alias `clip()`, so the core doesn't either. We ruled out each platform's own 2D API (Core Graphics and `android.graphics.Canvas`): those differ in compositing, gradients, and text, and would need three implementations for the headless host and workers. We ruled out Skia itself because of its size. Prior art checked: react-native-skia and @shopify/react-native-skia (Skia on every platform, its own API), react-native-canvas (a hidden WebView), expo-2d-context (2D drawn over expo-gl), node-canvas (Cairo), @napi-rs/canvas and skia-canvas (Skia behind the web API).
@@ -360,6 +364,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
 - The first draw of an `<img>`, made before its bytes are decoded, draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. `toDataURL("image/webp")` returns a PNG.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.

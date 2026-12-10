@@ -382,6 +382,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
   }
 
+  func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
+    let id = hit(at: point, surface: noNode)
+    guard id != noNode else { return true }
+    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
+  }
+
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
     let target = hit(at: point, surface: surface)
     var id = target
@@ -953,7 +959,8 @@ private final class Drag {
     self.steps = steps
     self.surface = surface
     window = SNTouches.isAvailable && surface == noNode ? view.window : nil
-    scroller = view.scroller(at: from, along: CGPoint(x: to.x - from.x, y: to.y - from.y))
+    let delta = CGPoint(x: to.x - from.x, y: to.y - from.y)
+    scroller = view.allowsPan(at: from, along: delta) ? view.scroller(at: from, along: delta) : nil
     offset = scroller?.contentOffset ?? .zero
   }
 

@@ -226,6 +226,7 @@ it("draws a Chart.js chart and a signature pad", async () => {
     expect(painted(chart)).toBeGreaterThan(500);
   });
   const pad = byClass(app, "graphics-pad");
+  expect(app.style(pad, "touch-action")).toBe("none");
   const { left, top } = pad.getBoundingClientRect();
   app.drag(pad, [
     { x: left + 20, y: top + 20 },

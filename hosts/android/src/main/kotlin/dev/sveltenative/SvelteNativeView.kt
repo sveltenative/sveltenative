@@ -85,6 +85,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  internal var touchAction = TOUCH_AUTO
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -528,6 +529,7 @@ class SvelteNativeView @JvmOverloads constructor(
         downX = event.x
         downY = event.y
         val hit = hitTest(surface, x, y)
+        touchAction = host.touchAction(hit)
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
         isTap = true
         lastX = x

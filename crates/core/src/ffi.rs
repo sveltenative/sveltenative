@@ -1313,6 +1313,14 @@ pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> 
 /// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_touch_action(core: *mut SnCore, id: u32) -> u8 {
+    let core = unsafe { &mut *core };
+    core.core.touch_action(id)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_hit_test_surface(
     core: *mut SnCore,
     surface: u32,

@@ -2215,6 +2215,10 @@ JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, j
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
 }
 
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
+  return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
                                                                              jint surface, jfloat x, jfloat y) {
   return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
