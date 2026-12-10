@@ -1,4 +1,6 @@
 import type { Host } from "./host.ts";
+import { HeadlessData } from "./headless-data.ts";
+import { decodeRange, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string };
 export type HeadlessFile = {
@@ -54,6 +56,7 @@ export class HeadlessWeb {
   private readonly uploads = new Map<number, Upload>();
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
+  readonly data: HeadlessData;
   readonly selections = new Map<
     number,
     { start: number; end: number; direction: string }
@@ -63,9 +66,14 @@ export class HeadlessWeb {
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   scale = 3;
+  storeLatency = 0;
 
-  constructor(session = new Map<string, Map<string, string>>()) {
+  constructor(
+    session = new Map<string, Map<string, string>>(),
+    data = new HeadlessData(),
+  ) {
     this.session = session;
+    this.data = data;
   }
 
   private store(detail: Detail): Map<string, string> {
@@ -98,6 +106,31 @@ export class HeadlessWeb {
       case "session.clear": {
         this.store(detail).clear();
         return undefined;
+      }
+      case "store.read": {
+        const [lower, upper] = decodeRange(new Uint8Array(data ?? []));
+        const entries = this.data.read(String(detail.origin), lower, upper);
+        setTimeout(
+          () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
+          this.storeLatency,
+        );
+        return undefined;
+      }
+      case "store.write": {
+        let reply: Detail = {};
+        try {
+          this.data.write(
+            String(detail.origin),
+            decodeWrite(new Uint8Array(data ?? [])),
+          );
+        } catch (error) {
+          reply = { error: String(error) };
+        }
+        setTimeout(() => this.emit("store.done", id, reply), this.storeLatency);
+        return undefined;
+      }
+      case "store.estimate": {
+        return this.data.estimate(String(detail.origin));
       }
       case "selection.set": {
         this.selections.set(id, {
