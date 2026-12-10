@@ -585,16 +585,13 @@ export class Range {
     let reference: TreeNode | null;
     if (startContainer.nodeType === TEXT) {
       parent = parentOf("insertNode", startContainer);
-      const text = startContainer.textContent ?? "";
-      const tail = documentOf(startContainer).createTextNode(
-        text.slice(startOffset),
+      reference = Reflect.apply(
+        Reflect.get(startContainer, "splitText") as (
+          offset: number,
+        ) => TreeNode,
+        startContainer,
+        [startOffset],
       );
-      setData(startContainer, text.slice(0, startOffset));
-      parent.insertBefore(
-        tail,
-        parent.childNodes[indexOf(startContainer) + 1] ?? null,
-      );
-      reference = tail;
     } else {
       parent = startContainer;
       reference = startContainer.childNodes[startOffset] ?? null;
@@ -689,11 +686,38 @@ export class Range {
       this.endOffset += count;
   }
 
-  changed(node: TreeNode, length: number): void {
-    if (this.startContainer === node && this.startOffset > length)
-      this.startOffset = length;
-    if (this.endContainer === node && this.endOffset > length)
-      this.endOffset = length;
+  replaced(
+    node: TreeNode,
+    offset: number,
+    count: number,
+    length: number,
+  ): void {
+    for (const side of ["start", "end"] as const) {
+      const [container, at] = boundaryOf(this, side);
+      if (container !== node || at <= offset) continue;
+      this.place(
+        side,
+        node,
+        at > offset + count ? at + length - count : offset,
+      );
+    }
+  }
+
+  moved(
+    from: TreeNode,
+    into: TreeNode,
+    offset: number,
+    shift: number,
+    parent: TreeNode | null,
+    index: number,
+    isSplit: boolean,
+  ): void {
+    for (const side of ["start", "end"] as const) {
+      const [container, at] = boundaryOf(this, side);
+      if (container === from && at > offset) this.place(side, into, at + shift);
+      else if (container === parent && at === index)
+        this.place(side, isSplit ? parent : into, isSplit ? at + 1 : shift);
+    }
   }
 }
 
@@ -715,6 +739,12 @@ export class CaretPosition {
   get [Symbol.toStringTag](): string {
     return "CaretPosition";
   }
+}
+
+function boundaryOf(range: Range, side: "start" | "end"): [TreeNode, number] {
+  return side === "start"
+    ? [range.startContainer, range.startOffset]
+    : [range.endContainer, range.endOffset];
 }
 
 function* ranges(): Generator<Range> {
@@ -741,9 +771,55 @@ export function rangesInserted(child: object, into: object): void {
   for (const range of ranges()) range.inserted(parent, index, 1);
 }
 
-export function rangesChanged(child: object, length: number): void {
+export function rangesReplaced(
+  node: object,
+  offset: number,
+  count: number,
+  length: number,
+): void {
   if (liveRanges.size === 0) return;
-  for (const range of ranges()) range.changed(child as TreeNode, length);
+  for (const range of ranges())
+    range.replaced(node as TreeNode, offset, count, length);
+}
+
+export function rangesSplit(
+  node: object,
+  created: object,
+  offset: number,
+  parent: object | null,
+  index: number,
+): void {
+  if (liveRanges.size === 0) return;
+  for (const range of ranges())
+    range.moved(
+      node as TreeNode,
+      created as TreeNode,
+      offset,
+      -offset,
+      parent as TreeNode | null,
+      index + 1,
+      true,
+    );
+}
+
+export function rangesMerged(
+  node: object,
+  into: object,
+  length: number,
+  parent: object | null,
+  index: number,
+): void {
+  if (liveRanges.size === 0) return;
+  for (const range of ranges())
+    range.moved(
+      node as TreeNode,
+      into as TreeNode,
+      -1,
+      length,
+      parent as TreeNode | null,
+      index,
+      false,
+    );
 }
 
 type EventSink = { dispatchEvent: (event: Event) => boolean };

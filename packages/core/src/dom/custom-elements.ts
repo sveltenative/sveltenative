@@ -246,6 +246,16 @@ setCustomHooks({
       call(element, definition, "disconnectedCallback", []);
     syncAssociation(element);
   },
+  moved(element) {
+    const definition = definitionOf(element);
+    if (definition == null) return;
+    if (definition.callbacks.has("connectedMoveCallback")) {
+      call(element, definition, "connectedMoveCallback", []);
+      return;
+    }
+    call(element, definition, "disconnectedCallback", []);
+    call(element, definition, "connectedCallback", []);
+  },
   formReset(element) {
     customCall(element, "formResetCallback", []);
   },

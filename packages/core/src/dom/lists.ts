@@ -19,7 +19,7 @@ type ListState = {
 
 const states = new WeakMap<object, ListState>();
 
-function isIndex(key: string | symbol): key is string {
+export function isIndex(key: string | symbol): key is string {
   return typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key);
 }
 
@@ -295,8 +295,14 @@ function setOption(list: object, index: number, value: unknown): void {
     return;
   }
   for (let count = options.length; count < index; count++)
-    select.add(select.ownerDocument.createElement("option"));
+    select.add(newOption(select));
   select.add(value);
+}
+
+function newOption(select: Select): SNElement {
+  const owner = select.ownerDocument;
+  if (owner == null) throw new TypeError("Illegal invocation");
+  return owner.createElement("option");
 }
 
 export class HTMLOptionsCollection extends HTMLCollection {
@@ -312,7 +318,7 @@ export class HTMLOptionsCollection extends HTMLCollection {
       for (const option of options.slice(target)) option.remove();
     else
       for (let count = options.length; count < target; count++)
-        select.add(select.ownerDocument.createElement("option"));
+        select.add(newOption(select));
   }
 
   get selectedIndex(): number {
@@ -391,6 +397,10 @@ export function controlsCollection(
   source: () => Array<SNElement>,
 ): HTMLFormControlsCollection {
   return new HTMLFormControlsCollection(TOKEN, stateFor(source));
+}
+
+export function radioNodeList(source: () => Array<SNElement>): RadioNodeList {
+  return new RadioNodeList(TOKEN, stateFor(source));
 }
 
 export function optionsCollection(

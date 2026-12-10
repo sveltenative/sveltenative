@@ -15,8 +15,13 @@ import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
-import { AttributeMap } from "./dom/attributes.ts";
+import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
+import { installDocumentMembers } from "./dom/document-members.ts";
+import { installDocuments } from "./dom/documents.ts";
+import { installElementMembers } from "./dom/element-members.ts";
 import { shadowModeError } from "./dom/html-element.ts";
+import { installHTMLInsertion } from "./dom/html-insertion.ts";
+import { installHTMLMembers } from "./dom/html-members.ts";
 import {
   defineInterface,
   ELEMENT_EVENTS,
@@ -24,8 +29,10 @@ import {
   HTML_NAMESPACE,
   Interfaces,
   isPlaced,
+  MATHML_NAMESPACE,
   SVG_NAMESPACE,
 } from "./dom/interfaces.ts";
+import { installLegacyObjects } from "./dom/legacy-objects.ts";
 import {
   controlsCollection,
   elementCollection,
@@ -40,6 +47,13 @@ import {
   queueChildList,
 } from "./dom/mutation.ts";
 import {
+  cloneAttribute,
+  installNodeMembers,
+  qualifyName,
+} from "./dom/node-members.ts";
+import { installObservable } from "./dom/observable.ts";
+import { installReflection, parserCreated } from "./dom/reflection.ts";
+import {
   attachRangeDocument,
   CaretPosition,
   controlSelection,
@@ -49,9 +63,9 @@ import {
   onRangeGeometry,
   queueSelectionChange,
   Range,
-  rangesChanged,
   rangesInserted,
   rangesRemoving,
+  rangesReplaced,
   selectControl,
   Selection,
   selectionHooks,
@@ -66,6 +80,7 @@ import {
 } from "./dom/token-list.ts";
 import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import { installXPath } from "./dom/xpath.ts";
 import {
   dateTemporal,
   isTemporal,
@@ -170,6 +185,7 @@ export type DOMRectLike = {
 };
 export type SNParent = SNElement | SNFragment;
 export type SNChild = SNElement | SNText | SNComment;
+export type SNDocumentChild = SNChild | SNDocumentType;
 
 const connection: { host: Host | null } = { host: null };
 
@@ -230,6 +246,7 @@ export type CustomHooks = {
   created: (element: SNElement, isSynchronous: boolean) => void;
   connected: (element: SNElement) => void;
   disconnected: (element: SNElement) => void;
+  moved: (element: SNElement) => void;
   attributeChanged: (
     element: SNElement,
     name: string,
@@ -569,7 +586,7 @@ const COMMENT_NODE = 8;
 const DOCUMENT_NODE = 9;
 const DOCUMENT_FRAGMENT_NODE = 11;
 
-type NodeLike = SNChild | string;
+export type NodeLike = SNChild | string;
 
 export function* nodesOf(node: SNNode): Generator<SNChild> {
   let child = slots(node).first;
@@ -586,7 +603,16 @@ function elementChildren(node: SNNode): Array<SNElement> {
   );
 }
 
-function textOf(node: SNNode): string {
+export function textWithBreaks(text: string): Array<SNChild> {
+  const nodes: Array<SNChild> = [];
+  for (const [index, line] of text.split(/\r\n|\r|\n/).entries()) {
+    if (index > 0) nodes.push(createElement("br"));
+    if (line !== "") nodes.push(createText(line));
+  }
+  return nodes;
+}
+
+export function textOf(node: SNNode): string {
   if (node instanceof SNText) return node.data;
   if (node instanceof SNComment) return "";
   let text = "";
@@ -599,7 +625,9 @@ function toNode(item: NodeLike): SNChild | SNFragment {
   return typeof item === "string" ? createText(item) : item;
 }
 
-function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
+export function convertNodes(
+  items: Array<NodeLike>,
+): Array<SNChild | SNFragment> {
   const nodes = items.map((item) => toNode(item));
   if (nodes.length < 2) return nodes;
   for (const node of nodes)
@@ -608,13 +636,37 @@ function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
   return nodes;
 }
 
-function interfaceOf(node: SNNode): string {
+function viableSibling(
+  node: SNNode,
+  nodes: Array<NodeLike>,
+  direction: "prev" | "next",
+): SNChild | null {
+  let current = slots(node)[direction];
+  while (current != null && nodes.includes(current))
+    current = slots(current)[direction];
+  return current;
+}
+
+function insertAt(
+  parent: SNParent | SNDocument,
+  items: Array<SNChild | SNFragment>,
+  anchor: SNChild | null,
+  context: string,
+): void {
+  if (parent instanceof SNDocument)
+    insertIntoDocument(parent, items, anchor, context);
+  else insertChecked(parent, items, anchor, context);
+}
+
+function interfaceOf(node: SNNode | SNDocument): string {
   if (node instanceof SNElement) return "Element";
   if (node instanceof SNFragment) return "DocumentFragment";
+  if (node instanceof SNDocument) return "Document";
+  if (node instanceof SNDocumentType) return "DocumentType";
   return "CharacterData";
 }
 
-function assertInsertable(
+export function assertInsertable(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
   context: string,
@@ -627,7 +679,7 @@ function assertInsertable(
       );
 }
 
-function insertChecked(
+export function insertChecked(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
   anchor: SNChild | null,
@@ -637,8 +689,12 @@ function insertChecked(
   insertNodes(parent, items, anchor);
 }
 
-function executing(method: string, owner: string): string {
+export function executing(method: string, owner: string): string {
   return `Failed to execute '${method}' on '${owner}': `;
+}
+
+export function linked(node: object): SNChild {
+  return node as SNChild;
 }
 
 function asChild(node: SNNode): SNChild {
@@ -659,6 +715,16 @@ function asParent(node: unknown, method: string): SNParent {
   );
 }
 
+type NodeKind =
+  | "element"
+  | "text"
+  | "comment"
+  | "fragment"
+  | "doctype"
+  | "attribute"
+  | "instruction"
+  | "cdata";
+
 class NodeSlots {
   parent: SNParent | null = null;
   next: SNChild | null = null;
@@ -668,12 +734,9 @@ class NodeSlots {
   first: SNChild | null = null;
   last: SNChild | null = null;
   readonly nodeId: number;
-  readonly kind: "element" | "text" | "comment" | "fragment";
+  kind: NodeKind;
 
-  constructor(
-    nodeId: number,
-    kind: "element" | "text" | "comment" | "fragment",
-  ) {
+  constructor(nodeId: number, kind: NodeKind) {
     this.nodeId = nodeId;
     this.kind = kind;
   }
@@ -715,6 +778,7 @@ class ElementSlots extends NodeSlots {
   isIndeterminate = false;
   selectedCoordinate = { x: 0, y: 0 };
   forTokens: DOMTokenList | null = null;
+  prefix: string | null = null;
   shadow: SNShadowRoot | null = null;
   slotNodes: Array<SNChild> = [];
   manualNodes: Array<SNChild> = [];
@@ -734,10 +798,30 @@ class ElementSlots extends NodeSlots {
 
 class CharacterSlots extends NodeSlots {
   characters: string;
+  readonly target: string;
 
-  constructor(nodeId: number, kind: "text" | "comment", data: string) {
+  constructor(
+    nodeId: number,
+    kind: "text" | "comment" | "instruction",
+    data: string,
+    target = "",
+  ) {
     super(nodeId, kind);
     this.characters = data;
+    this.target = target;
+  }
+}
+
+class DoctypeSlots extends NodeSlots {
+  readonly name: string;
+  readonly publicId: string;
+  readonly systemId: string;
+
+  constructor(name: string, publicId: string, systemId: string) {
+    super(-1, "doctype");
+    this.name = name;
+    this.publicId = publicId;
+    this.systemId = systemId;
   }
 }
 
@@ -762,6 +846,10 @@ class ShadowSlots extends NodeSlots {
 }
 
 class DocumentSlots {
+  readonly kind = "document";
+  contentType = "text/html";
+  first: SNChild | null = null;
+  last: SNChild | null = null;
   titleText = "";
   visibilityState: "visible" | "hidden" = "visible";
 }
@@ -776,9 +864,11 @@ type SlotsOf<T> = T extends null | undefined
       ? ShadowSlots
       : T extends SNCharacterData
         ? CharacterSlots
-        : T extends SNDocument
-          ? DocumentSlots
-          : NodeSlots;
+        : T extends SNDocumentType
+          ? DoctypeSlots
+          : T extends SNDocument
+            ? DocumentSlots
+            : NodeSlots;
 
 export function slots<T extends SNNode | SNDocument | null | undefined>(
   node: T,
@@ -786,71 +876,155 @@ export function slots<T extends SNNode | SNDocument | null | undefined>(
   return states.get(node as object) as SlotsOf<T>;
 }
 
+const NODE_TYPES: Record<NodeKind | "document", number> = {
+  element: 1,
+  attribute: 2,
+  text: 3,
+  cdata: 4,
+  instruction: 7,
+  comment: 8,
+  document: 9,
+  doctype: 10,
+  fragment: 11,
+};
+
+function nodeNameOf(node: SNNode): string {
+  switch (kindOf(node)) {
+    case "element": {
+      return (node as SNElement).tagName;
+    }
+    case "attribute": {
+      return String(Reflect.get(node, "name"));
+    }
+    case "text": {
+      return "#text";
+    }
+    case "cdata": {
+      return "#cdata-section";
+    }
+    case "comment": {
+      return "#comment";
+    }
+    case "instruction": {
+      return slots(node as SNCharacterData).target;
+    }
+    case "doctype": {
+      return slots(node as SNDocumentType).name;
+    }
+    case "document": {
+      return "#document";
+    }
+    default: {
+      return "#document-fragment";
+    }
+  }
+}
+
+export function kindOf(node: object): NodeKind | "document" {
+  const state = states.get(node);
+  if (state == null) throw new TypeError("Illegal invocation");
+  return state.kind;
+}
+
+const documentParents = new WeakMap<object, SNDocument>();
+const owners = new WeakMap<object, SNDocument>();
+const foreign = { isPresent: false };
+
+export function isDocumentChild(node: SNNode): boolean {
+  return documentParents.has(node);
+}
+
+export function parentOf(node: SNNode): SNParent | SNDocument | null {
+  return slots(node).parent ?? documentParents.get(node) ?? null;
+}
+
+export function ownerOf(node: object): SNDocument {
+  return owners.get(node) ?? roots().document;
+}
+
+export function adoptNode(node: SNNode, owner: SNDocument): void {
+  if (ownerOf(node) === owner) return;
+  const isMain = owner === roots().document;
+  if (!isMain) foreign.isPresent = true;
+  const visit = (current: SNNode): void => {
+    if (isMain) owners.delete(current);
+    else owners.set(current, owner);
+    for (const child of nodesOf(current)) visit(child);
+    const content =
+      current instanceof SNElement ? templateContent(current) : null;
+    if (content != null) visit(content);
+    const shadow = current instanceof SNElement ? slots(current).shadow : null;
+    if (shadow != null) visit(shadow);
+  };
+  visit(node);
+}
+
+export function setOwner(node: object, owner: SNDocument): void {
+  if (owner === roots().document) return;
+  foreign.isPresent = true;
+  owners.set(node, owner);
+}
+
+export const exotics: Partial<Record<string, (node: SNNode) => SNNode>> = {};
+
 export abstract class SNNode extends EventTarget {
-  constructor(create: (node: SNNode) => NodeSlots) {
+  constructor(
+    create: (node: SNNode) => NodeSlots,
+    exotic?: (node: SNNode) => SNNode,
+  ) {
     super();
-    const state = create(this);
-    states.set(this, state);
-    lifetimes.register(this, state.nodeId);
+    const self = exotic?.(this) ?? this;
+    const state = create(self);
+    states.set(self, state);
+    if (state.nodeId >= 0) lifetimes.register(self, state.nodeId);
+    return self;
   }
 
   get nodeType(): number {
-    switch (slots(this).kind) {
-      case "element": {
-        return ELEMENT_NODE;
-      }
-      case "text": {
-        return TEXT_NODE;
-      }
-      case "comment": {
-        return COMMENT_NODE;
-      }
-      default: {
-        return DOCUMENT_FRAGMENT_NODE;
-      }
-    }
+    return NODE_TYPES[kindOf(this)];
   }
 
   get nodeName(): string {
-    if (this instanceof SNElement) return this.tagName;
-    switch (slots(this).kind) {
-      case "text": {
-        return "#text";
-      }
-      case "comment": {
-        return "#comment";
-      }
-      default: {
-        return "#document-fragment";
-      }
-    }
+    return nodeNameOf(this);
+  }
+
+  get baseURI(): string {
+    return documentBaseURI();
   }
 
   get parentNode(): SNParent | SNDocument | null {
-    return this === (roots().html as SNNode)
-      ? roots().document
-      : slots(this).parent;
+    return kindOf(this) === "document" ? null : parentOf(this);
   }
 
   get parentElement(): SNElement | null {
+    if (kindOf(this) === "document") return null;
     const { parent } = slots(this);
     return parent instanceof SNElement ? parent : null;
   }
 
   get nextSibling(): SNChild | null {
-    return slots(this).next;
+    return kindOf(this) === "document" ? null : slots(this).next;
   }
 
   get previousSibling(): SNChild | null {
-    return slots(this).prev;
+    return kindOf(this) === "document" ? null : slots(this).prev;
   }
 
-  get ownerDocument(): SNDocument {
-    return roots().document;
+  get ownerDocument(): SNDocument | null {
+    const kind = kindOf(this);
+    if (kind === "document") return null;
+    const element: unknown =
+      kind === "attribute" ? Reflect.get(this, "ownerElement") : null;
+    return ownerOf(element ?? this);
   }
 
   get isConnected(): boolean {
-    return isConnectedNode(this);
+    const kind = kindOf(this);
+    if (kind === "document") return true;
+    return (
+      kind !== "attribute" &&
+      (isConnectedNode(this) || rootOf(this) instanceof SNDocument)
+    );
   }
 
   get assignedSlot(): SNElement | null {
@@ -862,37 +1036,57 @@ export abstract class SNNode extends EventTarget {
   }
 
   get textContent(): string | null {
-    return textOf(this);
+    switch (kindOf(this)) {
+      case "document":
+      case "doctype": {
+        return null;
+      }
+      case "attribute": {
+        return String(Reflect.get(this, "value"));
+      }
+      default: {
+        return textOf(this);
+      }
+    }
   }
 
   set textContent(value: unknown) {
-    if (this instanceof SNText || this instanceof SNComment) {
-      this.data = value ?? "";
+    const kind = kindOf(this);
+    if (kind === "document" || kind === "doctype") return;
+    const text = value == null ? "" : String(value);
+    if (kind === "attribute") {
+      Reflect.set(this, "value", text);
+      return;
+    }
+    if (this instanceof SNCharacterData) {
+      this.data = text;
       return;
     }
     replaceAll(
       asParent(this, "textContent"),
-      value == null || value === "" ? [] : [createText(String(value))],
+      text === "" ? [] : [createText(text)],
     );
   }
 
   get nodeValue(): string | null {
-    return this instanceof SNText || this instanceof SNComment
-      ? this.data
+    if (this instanceof SNCharacterData) return this.data;
+    return kindOf(this) === "attribute"
+      ? String(Reflect.get(this, "value"))
       : null;
   }
 
   set nodeValue(value: unknown) {
-    if (this instanceof SNText || this instanceof SNComment)
-      this.data = value ?? "";
+    const text = value == null ? "" : String(value);
+    if (this instanceof SNCharacterData) this.data = text;
+    else if (kindOf(this) === "attribute") Reflect.set(this, "value", text);
   }
 
   get firstChild(): SNChild | null {
-    return slots(this).first;
+    return states.get(this)?.first ?? null;
   }
 
   get lastChild(): SNChild | null {
-    return slots(this).last;
+    return states.get(this)?.last ?? null;
   }
 
   get childNodes(): NodeList {
@@ -906,6 +1100,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   getRootNode(options?: { composed?: boolean }): SNNode | SNDocument {
+    if (kindOf(this) === "document") return this;
     let root = rootOf(this);
     while (options?.composed === true && root instanceof SNShadowRoot)
       root = rootOf(root.host);
@@ -913,6 +1108,9 @@ export abstract class SNNode extends EventTarget {
   }
 
   contains(other: SNNode | null): boolean {
+    if (other == null) return false;
+    if (kindOf(this) === "document")
+      return other === this || rootOf(other) === this;
     let current: SNNode | null = other;
     while (current != null) {
       if (current === this) return true;
@@ -922,14 +1120,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   compareDocumentPosition(other: SNNode): number {
-    if (other === this) return 0;
-    if (this.contains(other)) return 20;
-    if (other.contains(this)) return 10;
-    const order = [...nodesInOrder(roots().html)];
-    const mine = order.indexOf(this);
-    const theirs = order.indexOf(other);
-    if (mine === -1 || theirs === -1) return 1 | 32;
-    return theirs > mine ? 4 : 2;
+    return comparePosition(this, other);
   }
 
   isSameNode(other: SNNode | null): boolean {
@@ -941,6 +1132,10 @@ export abstract class SNNode extends EventTarget {
   }
 
   appendChild<T extends SNChild | SNFragment>(node: T): T {
+    if (this instanceof SNDocument) {
+      insertIntoDocument(this, [node], null, executing("appendChild", "Node"));
+      return node;
+    }
     const parent = asParent(this, "appendChild");
     insertChecked(parent, [node], null, executing("appendChild", "Node"));
     return node;
@@ -950,6 +1145,20 @@ export abstract class SNNode extends EventTarget {
     node: T,
     reference: SNChild | null,
   ): T {
+    if (this instanceof SNDocument) {
+      if (reference != null && parentOf(reference) !== this)
+        throw new DOMException(
+          "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
+          "NotFoundError",
+        );
+      insertIntoDocument(
+        this,
+        [node],
+        reference,
+        executing("insertBefore", "Node"),
+      );
+      return node;
+    }
     const parent = asParent(this, "insertBefore");
     if (reference != null && slots(reference).parent !== parent)
       throw new DOMException(
@@ -961,6 +1170,10 @@ export abstract class SNNode extends EventTarget {
   }
 
   removeChild<T extends SNChild>(node: T): T {
+    if (this instanceof SNDocument && parentOf(node) === this) {
+      removeFromDocument(this, node, "removeChild");
+      return node;
+    }
     if (!(this instanceof SNElement || this instanceof SNFragment))
       throw new DOMException(
         "Failed to execute 'removeChild' on 'Node': This node type does not support this method.",
@@ -976,6 +1189,21 @@ export abstract class SNNode extends EventTarget {
   }
 
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
+    if (this instanceof SNDocument) {
+      if (parentOf(old) !== this)
+        throw new DOMException(
+          "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
+          "NotFoundError",
+        );
+      insertIntoDocument(
+        this,
+        [node],
+        old,
+        executing("replaceChild", "Node"),
+        old,
+      );
+      return old;
+    }
     const parent = asParent(this, "replaceChild");
     assertInsertable(parent, [node], executing("replaceChild", "Node"));
     if (!Object.is(slots(old).parent, this))
@@ -989,25 +1217,45 @@ export abstract class SNNode extends EventTarget {
 
   remove(): void {
     if (slots(this).parent != null) removeNode(asChild(this));
+    else {
+      const owner = documentParents.get(this);
+      if (owner != null) removeFromDocument(owner, this, "remove");
+    }
   }
 
   before(...nodes: Array<NodeLike>): void {
-    const { parent } = slots(this);
+    const parent = parentOf(this);
     if (parent == null) return;
-    const context = executing("before", interfaceOf(this));
-    insertChecked(parent, convertNodes(nodes), asChild(this), context);
+    const previous = viableSibling(this, nodes, "prev");
+    const items = convertNodes(nodes);
+    const anchor =
+      previous == null
+        ? (states.get(parent)?.first ?? null)
+        : slots(previous).next;
+    insertAt(parent, items, anchor, executing("before", interfaceOf(this)));
   }
 
   after(...nodes: Array<NodeLike>): void {
-    const { parent, next } = slots(this);
+    const parent = parentOf(this);
     if (parent == null) return;
-    const context = executing("after", interfaceOf(this));
-    insertChecked(parent, convertNodes(nodes), next, context);
+    const next = viableSibling(this, nodes, "next");
+    const items = convertNodes(nodes);
+    insertAt(parent, items, next, executing("after", interfaceOf(this)));
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
-    const { parent } = slots(this);
+    const parent = parentOf(this);
     if (parent == null) return;
+    if (parent instanceof SNDocument) {
+      insertIntoDocument(
+        parent,
+        convertNodes(nodes),
+        this,
+        executing("replaceWith", interfaceOf(this)),
+        linked(this),
+      );
+      return;
+    }
     const items = convertNodes(nodes);
     assertInsertable(
       parent,
@@ -1111,7 +1359,7 @@ export abstract class SNNode extends EventTarget {
   }
 }
 
-function elementsByTag(root: SNParent, name: string): Array<SNElement> {
+export function elementsByTag(root: SNParent, name: string): Array<SNElement> {
   const tag = name.toLowerCase();
   return [...descendants(root)].filter(
     (element) => tag === "*" || slots(element).tag.toLowerCase() === tag,
@@ -1383,7 +1631,7 @@ export function setAnimator(animator: Animator): void {
   animation.animator = animator;
 }
 
-function animator(): Animator {
+export function animator(): Animator {
   if (animation.animator == null)
     throw new DOMException(
       "Animations need the DOM to be installed.",
@@ -1471,6 +1719,7 @@ export class SNElement extends SNNode {
   ) {
     super(
       (node) => new ElementSlots(node as SNElement, nodeId, tag, namespace),
+      namespace === HTML_NAMESPACE ? exotics[tag] : undefined,
     );
   }
 
@@ -1497,9 +1746,13 @@ export class SNElement extends SNNode {
   }
 
   get tagName(): string {
-    return this.namespaceURI === HTML_NAMESPACE
-      ? slots(this).tag.toUpperCase()
-      : slots(this).tag;
+    const { tag, prefix } = slots(this);
+    const name = prefix == null ? tag : `${prefix}:${tag}`;
+    return this.namespaceURI === HTML_NAMESPACE ? name.toUpperCase() : name;
+  }
+
+  get prefix(): string | null {
+    return slots(this).prefix;
   }
 
   get localName(): string {
@@ -1565,7 +1818,7 @@ export class SNElement extends SNNode {
   }
 
   set innerText(value: string) {
-    this.textContent = value;
+    replaceAll(this, textWithBreaks(value));
   }
 
   get content(): SNFragment | undefined {
@@ -2584,8 +2837,15 @@ const VOID_TAGS = new Set([
   "wbr",
 ]);
 
-function attributeName(element: SNElement, name: string): string {
-  return element.namespaceURI === HTML_NAMESPACE ? name.toLowerCase() : name;
+export function attributeName(element: SNElement, name: string): string {
+  if (element.namespaceURI !== HTML_NAMESPACE) return name;
+  const lowered = name.toLowerCase();
+  if (lowered === name || !name.includes(":")) return lowered;
+  const { attributes } = slots(element);
+  const isPrefixed = (key: string): boolean =>
+    key.includes(":") && attributes.namespaces.has(key);
+  if (attributes.has(lowered) && !isPrefixed(lowered)) return lowered;
+  return attributes.has(name) && isPrefixed(name) ? name : lowered;
 }
 
 type HTMLOptions = {
@@ -2634,15 +2894,81 @@ function openTag(element: SNElement): string {
     slots(element).customName != null && !slots(element).attributes.has("is")
       ? ` is="${slots(element).customName}"`
       : "";
-  return `<${slots(element).tag}${is}${attributes}>`;
+  return `<${serializedTag(element)}${is}${attributes}>`;
+}
+
+function serializedTag(element: SNElement): string {
+  const { tag, prefix, namespaceURI } = slots(element);
+  return prefix == null ||
+    namespaceURI === HTML_NAMESPACE ||
+    namespaceURI === SVG_NAMESPACE ||
+    namespaceURI === MATHML_NAMESPACE
+    ? tag
+    : `${prefix}:${tag}`;
+}
+
+function escapeXML(text: string, isAttribute: boolean): string {
+  const escaped = text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return isAttribute ? escaped.replaceAll('"', "&quot;") : escaped;
+}
+
+function serializeLeaf(node: SNNode, isXML: boolean): string | null {
+  if (node instanceof SNText)
+    return slots(node).kind === "cdata"
+      ? `<![CDATA[${node.data}]]>`
+      : isXML
+        ? escapeXML(node.data, false)
+        : escapeText(node.data);
+  if (node instanceof SNComment) return `<!--${node.data}-->`;
+  if (node instanceof SNProcessingInstruction)
+    return `<?${node.target} ${node.data}?>`;
+  return null;
+}
+
+function serializeXML(
+  node: SNNode,
+  scope: ReadonlyMap<string | null, string | null>,
+): string {
+  const leaf = serializeLeaf(node, true);
+  if (leaf != null) return leaf;
+  if (!(node instanceof SNElement))
+    return [...nodesOf(node)]
+      .map((child) => serializeXML(child, scope))
+      .join("");
+  const { prefix, namespaceURI, attributes } = slots(node);
+  const inner = new Map(scope);
+  let text = `<${prefix == null ? node.localName : `${prefix}:${node.localName}`}`;
+  if (
+    !(prefix == null && namespaceURI == null) &&
+    inner.get(prefix) !== namespaceURI
+  ) {
+    inner.set(prefix, namespaceURI);
+    text += ` ${prefix == null ? "xmlns" : `xmlns:${prefix}`}="${escapeXML(namespaceURI ?? "", true)}"`;
+  }
+  for (const [name, value] of attributes.entries())
+    text += ` ${name}="${escapeXML(value, true)}"`;
+  const children = [...nodesOf(node)];
+  if (children.length === 0) {
+    if (namespaceURI !== HTML_NAMESPACE) return `${text}/>`;
+    if (VOID_TAGS.has(node.localName)) return `${text} />`;
+  }
+  return `${text}>${children.map((child) => serializeXML(child, inner)).join("")}</${prefix == null ? node.localName : `${prefix}:${node.localName}`}>`;
+}
+
+function isXMLOwned(node: SNNode): boolean {
+  return foreign.isPresent && slots(ownerOf(node)).contentType !== "text/html";
 }
 
 function serialize(node: SNChild, options?: HTMLOptions): string {
-  if (node instanceof SNText) return escapeText(node.data);
-  if (node instanceof SNComment) return `<!--${node.data}-->`;
+  if (isXMLOwned(node)) return serializeXML(node, new Map([[null, null]]));
+  const leaf = serializeLeaf(node, false);
+  if (leaf != null || !(node instanceof SNElement)) return leaf ?? "";
   const open = openTag(node);
   if (VOID_TAGS.has(slots(node).tag)) return open;
-  return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${slots(node).tag}>`;
+  return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${serializedTag(node)}>`;
 }
 
 export class SNFragment extends SNNode {
@@ -2809,7 +3135,7 @@ function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
   return root;
 }
 
-function rootOf(node: SNNode): SNNode | SNDocument {
+export function rootOf(node: SNNode): SNNode | SNDocument {
   let current: SNNode = node;
   for (
     let parent = slots(current).parent;
@@ -2817,7 +3143,86 @@ function rootOf(node: SNNode): SNNode | SNDocument {
     parent = slots(parent).parent
   )
     current = parent;
-  return current === roots().html ? roots().document : current;
+  return documentParents.get(current) ?? current;
+}
+
+function ancestry(node: SNNode | SNDocument): Array<SNNode | SNDocument> {
+  const chain: Array<SNNode | SNDocument> = [];
+  for (
+    let current: SNNode | SNDocument | null = node;
+    current != null;
+    current = current instanceof SNDocument ? null : parentOf(current)
+  )
+    chain.unshift(current);
+  return chain;
+}
+
+function attributeOwner(node: SNNode | SNDocument): SNElement | null {
+  return kindOf(node) === "attribute"
+    ? (Reflect.get(node, "ownerElement") as SNElement | null)
+    : null;
+}
+
+function attributeOrder(
+  owner: SNElement,
+  reference: SNNode | SNDocument,
+  other: SNNode | SNDocument,
+): number {
+  for (const attribute of owner.attributes) {
+    if ((attribute as object) === other) return 2 | 32;
+    if ((attribute as object) === reference) return 4 | 32;
+  }
+  return 0;
+}
+
+function siblingOrder(
+  chainA: Array<SNNode | SNDocument>,
+  chainB: Array<SNNode | SNDocument>,
+): number {
+  let depth = 0;
+  while (chainA[depth] === chainB[depth]) depth += 1;
+  const parent = chainA[depth - 1];
+  const childA = chainA[depth];
+  const childB = chainB[depth];
+  if (parent == null || childA == null || childB == null)
+    return childA == null ? 2 : 4;
+  for (const child of nodesOf(parent as SNNode)) {
+    if (child === childA) return 2;
+    if (child === childB) return 4;
+  }
+  return 1 | 32;
+}
+
+function comparePosition(
+  reference: SNNode | SNDocument,
+  other: SNNode | SNDocument,
+): number {
+  if (reference === other) return 0;
+  const ownerA = attributeOwner(other);
+  const ownerB = attributeOwner(reference);
+  if (ownerA != null && ownerA === ownerB)
+    return attributeOrder(ownerA, reference, other);
+  const first = ownerA ?? other;
+  const second = ownerB ?? reference;
+  const chainA = ancestry(first);
+  const chainB = ancestry(second);
+  if (chainA[0] !== chainB[0])
+    return 1 | 32 | (order(first) < order(second) ? 2 : 4);
+  if (first === second) return ownerB == null ? 16 | 4 : 8 | 2;
+  if (ownerA == null && chainB.includes(first)) return 8 | 2;
+  if (ownerB == null && chainA.includes(second)) return 16 | 4;
+  return siblingOrder(chainA, chainB);
+}
+
+const creation = new WeakMap<object, number>();
+
+function order(node: SNNode | SNDocument): number {
+  const found = creation.get(node);
+  if (found != null) return found;
+  const next = creation.get(creation) ?? 0;
+  creation.set(creation, next + 1);
+  creation.set(node, next);
+  return next;
 }
 
 function composedParent(node: SNNode): SNNode | null {
@@ -2833,7 +3238,7 @@ export function isConnectedNode(node: SNNode): boolean {
   return false;
 }
 
-function isShadowIncluding(
+export function isShadowIncluding(
   ancestor: SNNode | SNDocument,
   node: unknown,
 ): boolean {
@@ -2849,7 +3254,10 @@ function isShadowIncluding(
   return false;
 }
 
-function retarget(target: EventTarget, against: EventTarget): EventTarget {
+export function retarget(
+  target: EventTarget,
+  against: EventTarget,
+): EventTarget {
   let current = target;
   while (current instanceof SNNode) {
     const root = rootOf(current);
@@ -3057,8 +3465,13 @@ export function* shadowIncluding(root: SNParent): Generator<SNElement> {
 flushStarting.add(settleSlots);
 
 export abstract class SNCharacterData extends SNNode {
-  constructor(nodeId: number, kind: "text" | "comment", data: string) {
-    super(() => new CharacterSlots(nodeId, kind, data));
+  constructor(
+    nodeId: number,
+    kind: "text" | "comment" | "instruction",
+    data: string,
+    target = "",
+  ) {
+    super(() => new CharacterSlots(nodeId, kind, data, target));
   }
 
   get data(): string {
@@ -3066,22 +3479,8 @@ export abstract class SNCharacterData extends SNNode {
   }
 
   set data(text: unknown) {
-    const next = String(text);
-    queueCharacterData(this, slots(this).characters);
-    if (slots(this).kind === "comment") {
-      slots(this).characters = next;
-      rangesChanged(this, next.length);
-      return;
-    }
-    const state = slots(this);
-    if (next === state.characters) return;
-    state.characters = next;
-    rangesChanged(this, next.length);
-    bridge.emit(OP.setText, state.nodeId, bridge.string(next));
-    const { parent } = state;
-    if (parent instanceof SNElement && slots(parent).tag === "option")
-      markValidity();
-    sheetTextChanged(parent);
+    const next = text === null ? "" : String(text);
+    replaceData(this, 0, slots(this).characters.length, next);
   }
 
   get length(): number {
@@ -3089,13 +3488,30 @@ export abstract class SNCharacterData extends SNNode {
   }
 }
 
+export function replaceData(
+  node: SNCharacterData,
+  offset: number,
+  count: number,
+  data: string,
+): void {
+  const state = slots(node);
+  const previous = state.characters;
+  const end = Math.min(offset + count, previous.length);
+  const next = previous.slice(0, offset) + data + previous.slice(end);
+  queueCharacterData(node, previous);
+  state.characters = next;
+  rangesReplaced(node, offset, end - offset, data.length);
+  if (next === previous || state.kind !== "text") return;
+  bridge.emit(OP.setText, state.nodeId, bridge.string(next));
+  const { parent } = state;
+  if (parent instanceof SNElement && slots(parent).tag === "option")
+    markValidity();
+  sheetTextChanged(parent);
+}
+
 export class SNText extends SNCharacterData {
   constructor(nodeId: number, data: string) {
     super(nodeId, "text", data);
-  }
-
-  get wholeText(): string {
-    return slots(this).characters;
   }
 }
 
@@ -3105,12 +3521,43 @@ export class SNComment extends SNCharacterData {
   }
 }
 
+export class SNProcessingInstruction extends SNCharacterData {
+  constructor(nodeId: number, target: string, data: string) {
+    super(nodeId, "instruction", data, target);
+  }
+
+  get target(): string {
+    return slots(this).target;
+  }
+}
+
+export class SNDocumentType extends SNNode {
+  constructor(name: string, publicId: string, systemId: string) {
+    super(() => new DoctypeSlots(name, publicId, systemId));
+  }
+
+  get name(): string {
+    return slots(this).name;
+  }
+
+  get publicId(): string {
+    return slots(this).publicId;
+  }
+
+  get systemId(): string {
+    return slots(this).systemId;
+  }
+}
+
 for (const [type, name] of [
   [SNNode, "Node"],
   [SNElement, "Element"],
   [SNCharacterData, "CharacterData"],
   [SNText, "Text"],
   [SNComment, "Comment"],
+  [SNProcessingInstruction, "ProcessingInstruction"],
+  [SNDocumentType, "DocumentType"],
+  [Attr, "Attr"],
   [SNFragment, "DocumentFragment"],
   [SNShadowRoot, "ShadowRoot"],
 ] as const) {
@@ -3135,11 +3582,15 @@ function moveMembers(
   }
 }
 
-moveMembers(
-  SNNode.prototype,
-  "after before nextElementSibling previousElementSibling remove replaceWith",
-  [SNElement.prototype, SNCharacterData.prototype],
-);
+moveMembers(SNNode.prototype, "nextElementSibling previousElementSibling", [
+  SNElement.prototype,
+  SNCharacterData.prototype,
+]);
+moveMembers(SNNode.prototype, "after before remove replaceWith", [
+  SNElement.prototype,
+  SNCharacterData.prototype,
+  SNDocumentType.prototype,
+]);
 moveMembers(SNNode.prototype, "assignedSlot", [
   SNElement.prototype,
   SNText.prototype,
@@ -3152,6 +3603,15 @@ moveMembers(
 moveMembers(SNNode.prototype, "getElementsByClassName getElementsByTagName", [
   SNElement.prototype,
 ]);
+
+attributeHooks.created = (attribute) => {
+  states.set(attribute, new NodeSlots(-1, "attribute"));
+};
+attributeHooks.write = (owner, name, value) => {
+  writeAttribute(owner as SNElement, name, value);
+};
+Object.setPrototypeOf(Attr.prototype, SNNode.prototype);
+Object.setPrototypeOf(Attr, SNNode);
 
 export const interfaces = new Interfaces(SNElement);
 const placed: PropertyDescriptorMap = {};
@@ -3314,6 +3774,9 @@ for (const prototype of [
   SNElement.prototype,
   SNCharacterData.prototype,
   SNText.prototype,
+  SNProcessingInstruction.prototype,
+  SNDocumentType.prototype,
+  Attr.prototype,
   SNFragment.prototype,
   SNShadowRoot.prototype,
 ]) {
@@ -3572,13 +4035,26 @@ onHostEvent("selection", (id, detail) => {
 
 export class SNDocument extends EventTarget {
   declare readonly fonts: FontFaceSet;
+  declare readonly baseURI: string;
+  declare readonly nodeType: number;
+  declare readonly nodeName: string;
+  declare readonly parentNode: null;
+  declare readonly ownerDocument: null;
+  declare readonly firstChild: SNDocumentChild | null;
+  declare readonly lastChild: SNDocumentChild | null;
+  declare readonly childNodes: NodeList;
+  declare readonly isConnected: boolean;
+  declare textContent: string | null;
+  declare contains: (other: SNNode | null) => boolean;
+  declare compareDocumentPosition: (other: SNNode | SNDocument) => number;
 
   constructor() {
     super();
     states.set(this, new DocumentSlots());
     Object.defineProperty(this, "location", {
       enumerable: true,
-      get: (): unknown => Reflect.get(globalThis, "location"),
+      get: (): unknown =>
+        this === roots().document ? Reflect.get(globalThis, "location") : null,
       set: (value: unknown) => {
         Reflect.set(globalThis, "location", value);
       },
@@ -3598,23 +4074,7 @@ export class SNDocument extends EventTarget {
   }
 
   get contentType(): string {
-    return "text/html";
-  }
-
-  get nodeType(): number {
-    return DOCUMENT_NODE;
-  }
-
-  get nodeName(): string {
-    return "#document";
-  }
-
-  get parentNode(): null {
-    return null;
-  }
-
-  get parentElement(): null {
-    return null;
+    return slots(this).contentType;
   }
 
   get documentElement(): SNElement {
@@ -3637,14 +4097,6 @@ export class SNDocument extends EventTarget {
     return body;
   }
 
-  get firstChild(): SNElement {
-    return html;
-  }
-
-  get lastChild(): SNElement {
-    return html;
-  }
-
   get firstElementChild(): SNElement {
     return html;
   }
@@ -3657,39 +4109,6 @@ export class SNDocument extends EventTarget {
     return 1;
   }
 
-  get nextSibling(): null {
-    return null;
-  }
-
-  get previousSibling(): null {
-    return null;
-  }
-
-  get textContent(): null {
-    return null;
-  }
-
-  set textContent(_value: unknown) {}
-
-  get nodeValue(): null {
-    return null;
-  }
-
-  set nodeValue(_value: unknown) {}
-
-  hasChildNodes(): boolean {
-    return true;
-  }
-
-  compareDocumentPosition(other: SNNode | SNDocument): number {
-    if (other === this) return 0;
-    return other instanceof SNNode && isConnectedNode(other) ? 20 : 1 | 32;
-  }
-
-  get childNodes(): NodeList {
-    return cachedList(this, "childNodes", () => nodeList([html]));
-  }
-
   get children(): HTMLCollection {
     return cachedList(this, "children", () => elementCollection([html]));
   }
@@ -3698,31 +4117,12 @@ export class SNDocument extends EventTarget {
     return globalThis;
   }
 
-  get ownerDocument(): null {
-    return null;
-  }
-
-  get isConnected(): boolean {
-    return true;
-  }
-
   get URL(): string {
     const location: unknown = Reflect.get(globalThis, "location");
     return location == null ? baseURL() : String(location);
   }
 
   get documentURI(): string {
-    return this.URL;
-  }
-
-  get baseURI(): string {
-    for (const node of nodesOf(head)) {
-      const base =
-        node instanceof SNElement && slots(node).tag === "base"
-          ? node.getAttribute("href")
-          : null;
-      if (base != null) return new URL(base, this.URL).href;
-    }
     return this.URL;
   }
 
@@ -3765,34 +4165,95 @@ export class SNDocument extends EventTarget {
     return slots(this).visibilityState === "visible";
   }
 
-  contains(node: SNNode | null): boolean {
-    return node != null && rootOf(node) === this;
+  get doctype(): SNDocumentType | null {
+    return doctypeOf(this);
   }
 
-  getRootNode(): SNDocument {
-    return this;
+  append(...nodes: Array<NodeLike>): void {
+    insertIntoDocument(
+      this,
+      convertNodes(nodes),
+      null,
+      executing("append", "Document"),
+    );
+  }
+
+  prepend(...nodes: Array<NodeLike>): void {
+    insertIntoDocument(
+      this,
+      convertNodes(nodes),
+      slots(this).first,
+      executing("prepend", "Document"),
+    );
+  }
+
+  replaceChildren(...nodes: Array<NodeLike>): void {
+    const context = executing("replaceChildren", "Document");
+    const items = convertNodes(nodes);
+    if (this !== roots().document) {
+      checkDocumentInsert(this, items, null, null, context, true);
+      reacting(() => {
+        for (const child of documentNodes(this))
+          removeFromDocument(this, child, "replaceChildren");
+      });
+      insertIntoDocument(this, items, null, context);
+      return;
+    }
+    checkDocumentInsert(this, items, null, roots().html, context);
+    throw new DOMException(
+      `${context}The document element cannot be removed.`,
+      "NotSupportedError",
+    );
   }
 
   createElement(name: string, options?: string | { is?: string }): SNElement {
     const customName =
       typeof options === "object" ? (options.is ?? null) : null;
-    return reacting(() =>
-      createElement(name.toLowerCase(), true, customName, HTML_NAMESPACE),
+    const { contentType } = slots(this);
+    const isHTML = contentType === "text/html";
+    const element = reacting(() =>
+      createElement(
+        isHTML ? name.toLowerCase() : name,
+        true,
+        customName,
+        isHTML || contentType === "application/xhtml+xml"
+          ? HTML_NAMESPACE
+          : null,
+      ),
     );
+    setOwner(element, this);
+    return element;
   }
 
   createElementNS(namespace: string | null, name: string): SNElement {
-    const resolved = namespace === "" ? null : namespace;
-    const tag = resolved === HTML_NAMESPACE ? name.toLowerCase() : name;
-    return reacting(() => createElement(tag, true, null, resolved));
+    const {
+      namespace: resolved,
+      prefix,
+      localName,
+    } = qualifyName(
+      namespace,
+      name,
+      executing("createElementNS", "Document"),
+      "element",
+    );
+    const element = reacting(() =>
+      createElement(localName, true, null, resolved),
+    );
+    slots(element).prefix = prefix;
+    setOwner(element, this);
+    return element;
   }
 
   createTextNode(data: string): SNText {
-    return createText(data);
+    const text = createText(data);
+    setOwner(text, this);
+    return text;
   }
 
   createComment(data: string): SNComment {
-    return createComment(data);
+    const comment = createComment(data);
+    setOwner(comment, this);
+    return comment;
   }
 
   createRange(): Range {
@@ -3800,16 +4261,22 @@ export class SNDocument extends EventTarget {
   }
 
   createDocumentFragment(): SNFragment {
-    return createFragment();
+    const fragment = createFragment();
+    setOwner(fragment, this);
+    return fragment;
   }
 
   adoptNode<T extends SNNode>(node: T): T {
     if (slots(node).parent != null) removeNode(asChild(node));
+    else unlinkDocumentChild(node);
+    adoptNode(node, this);
     return node;
   }
 
   importNode<T extends SNNode>(node: T, isDeep = false): SNChild | SNFragment {
-    return cloneOf(node, isDeep);
+    const clone = cloneOf(node, isDeep);
+    adoptNode(clone, this);
+    return clone;
   }
 
   getElementById(id: string): SNElement | null {
@@ -3888,7 +4355,7 @@ export class SNDocument extends EventTarget {
   }
 }
 
-function hitElement(x: number, y: number): SNElement | null {
+export function hitElement(x: number, y: number): SNElement | null {
   bridge.flush();
   const id = nativeHost()?.hitTest?.(x, y);
   return id == null ? null : (bridge.element(id) ?? null);
@@ -3896,6 +4363,18 @@ function hitElement(x: number, y: number): SNElement | null {
 
 function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
+}
+
+export function documentBaseURI(): string {
+  const { URL: address } = roots().document;
+  for (const node of nodesOf(head)) {
+    const base =
+      node instanceof SNElement && slots(node).tag === "base"
+        ? node.getAttribute("href")
+        : null;
+    if (base != null) return new URL(base, address).href;
+  }
+  return address;
 }
 
 const attributeWatchers = new Map<
@@ -3916,7 +4395,7 @@ export function watchElements(tag: string): ElementSet {
   return found;
 }
 
-function createElement(
+export function createElement(
   name: string,
   isSynchronous = true,
   customName: string | null = null,
@@ -3950,16 +4429,25 @@ export function createBareElement(
   return element;
 }
 
-function createText(data: string): SNText {
+export function createText(data: string): SNText {
   const text = new SNText(bridge.id(), data);
   bridge.emit(OP.createText, slots(text).nodeId, bridge.string(data));
   return text;
 }
 
-function createComment(data: string): SNComment {
+export function createComment(data: string): SNComment {
   const comment = new SNComment(bridge.id(), data);
   bridge.emit(OP.createComment, slots(comment).nodeId);
   return comment;
+}
+
+export function createInstruction(
+  target: string,
+  data: string,
+): SNProcessingInstruction {
+  const instruction = new SNProcessingInstruction(bridge.id(), target, data);
+  bridge.emit(OP.createComment, slots(instruction).nodeId);
+  return instruction;
 }
 
 export function parseHTML(
@@ -4011,6 +4499,19 @@ function declaredShadow(
   };
 }
 
+function parsedAttributes(
+  element: SNElement,
+  attributes: Array<DefaultTreeAdapterMap["element"]["attrs"][number]>,
+): void {
+  for (const { name, value, prefix, namespace } of attributes) {
+    const qualified =
+      prefix == null || prefix === "" ? name : `${prefix}:${name}`;
+    if (namespace != null && namespace !== "")
+      slots(element).attributes.namespaces.set(qualified, namespace);
+    writeAttribute(element, attributeName(element, qualified), value);
+  }
+}
+
 function fromParsed(
   node: DefaultTreeAdapterMap["childNode"],
   isDeclarative = false,
@@ -4027,8 +4528,8 @@ function fromParsed(
     node.namespaceURI,
   );
   watched.get("script")?.delete(element);
-  for (const { name, value, prefix } of node.attrs)
-    element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
+  if (node.tagName === "script") parserCreated(element);
+  parsedAttributes(element, node.attrs);
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
   for (const child of children) {
@@ -4044,7 +4545,7 @@ function fromParsed(
   return element;
 }
 
-function buildInto(
+export function buildInto(
   parent: SNParent,
   nodes: Array<DefaultTreeAdapterMap["childNode"]>,
   isDeclarative: boolean,
@@ -4055,19 +4556,32 @@ function buildInto(
   }
 }
 
-function createFragment(): SNFragment {
+export function createFragment(): SNFragment {
   const fragment = new SNFragment(bridge.id());
   bridge.emit(OP.createFragment, slots(fragment).nodeId);
   return fragment;
 }
 
-function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
-  return reacting(() => cloneNow(node, isDeep));
+export function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
+  const clone = reacting(() => cloneNow(node, isDeep));
+  if (foreign.isPresent) adoptNode(clone, ownerOf(node));
+  return clone;
+}
+
+function cloneLeaf(node: SNNode): SNChild | null {
+  if (node instanceof Attr) return linked(cloneAttribute(node));
+  if (node instanceof SNDocumentType)
+    return linked(new SNDocumentType(node.name, node.publicId, node.systemId));
+  if (node instanceof SNProcessingInstruction)
+    return createInstruction(node.target, node.data);
+  if (node instanceof SNText) return createText(node.data);
+  if (node instanceof SNComment) return createComment(node.data);
+  return null;
 }
 
 function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
-  if (node instanceof SNText) return createText(node.data);
-  if (node instanceof SNComment) return createComment(node.data);
+  const leaf = cloneLeaf(node);
+  if (leaf != null) return leaf;
   if (node instanceof SNElement) {
     const copy = createElement(
       slots(node).tag,
@@ -4075,6 +4589,9 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
       slots(node).customName,
       node.namespaceURI,
     );
+    slots(copy).prefix = slots(node).prefix;
+    for (const [name, namespace] of slots(node).attributes.namespaces)
+      slots(copy).attributes.namespaces.set(name, namespace);
     for (const [name, value] of slots(node).attributes.entries())
       writeAttribute(copy, name, value);
     copyControlState(node, copy);
@@ -4120,6 +4637,235 @@ export const document = Reflect.construct<[], SNDocument>(
   HTMLDocument,
 );
 attachRangeDocument(document);
+const doctype = new SNDocumentType("html", "", "");
+slots(document).first = linked(doctype);
+slots(document).last = html;
+slots(doctype).next = html;
+slots(html).prev = linked(doctype);
+documentParents.set(doctype, document);
+documentParents.set(html, document);
+
+export function* documentNodes(
+  owner: SNDocument = document,
+): Generator<SNDocumentChild> {
+  let child: SNDocumentChild | null = slots(owner).first;
+  while (child != null) {
+    const next: SNDocumentChild | null = slots(child).next;
+    yield child;
+    child = next;
+  }
+}
+
+export function doctypeOf(owner: SNDocument = document): SNDocumentType | null {
+  for (const child of documentNodes(owner))
+    if (child instanceof SNDocumentType) return child;
+  return null;
+}
+
+function linkDocumentChild(
+  owner: SNDocument,
+  node: SNDocumentChild,
+  anchor: SNDocumentChild | null,
+): void {
+  const state = slots(owner);
+  documentParents.set(node, owner);
+  const previous = anchor == null ? state.last : slots(anchor).prev;
+  slots(node).prev = previous;
+  slots(node).next = anchor as SNChild | null;
+  if (previous == null) state.first = node as SNChild;
+  else slots(previous).next = node as SNChild;
+  if (anchor == null) state.last = node as SNChild;
+  else slots(anchor).prev = node as SNChild;
+  treeChanged();
+}
+
+function unlinkDocumentChild(node: SNNode): void {
+  const owner = documentParents.get(node);
+  if (owner == null) return;
+  documentParents.delete(node);
+  const state = slots(owner);
+  const { prev, next } = slots(node);
+  if (prev == null) state.first = next;
+  else slots(prev).next = next;
+  if (next == null) state.last = prev;
+  else slots(next).prev = prev;
+  slots(node).prev = null;
+  slots(node).next = null;
+  treeChanged();
+}
+
+function documentInsertError(message: string, context: string): DOMException {
+  return new DOMException(`${context}${message}`, "HierarchyRequestError");
+}
+
+type DocumentCensus = {
+  doctypes: number;
+  elements: number;
+  isDoctypeAfter: boolean;
+  isElementAfter: boolean;
+};
+
+function censusOf(
+  owner: SNDocument,
+  anchor: SNNode | null,
+  old: SNNode | null,
+  isEmptied: boolean,
+): DocumentCensus {
+  const census = {
+    doctypes: 0,
+    elements: 0,
+    isDoctypeAfter: false,
+    isElementAfter: false,
+  };
+  if (isEmptied) return census;
+  let isPast = false;
+  for (const child of documentNodes(owner)) {
+    isPast ||= child === old || child === anchor;
+    if (child === old) continue;
+    if (child instanceof SNDocumentType) {
+      census.doctypes += 1;
+      census.isDoctypeAfter = isPast;
+    } else if (child instanceof SNElement) {
+      census.elements += 1;
+      census.isElementAfter = isPast;
+    }
+  }
+  return census;
+}
+
+const FORBIDDEN_IN_DOCUMENT = new Set([TEXT_NODE, 2, 4, 9]);
+
+function checkAdded(
+  node: SNNode,
+  census: DocumentCensus,
+  isFragment: boolean,
+  context: string,
+): void {
+  if (FORBIDDEN_IN_DOCUMENT.has(node.nodeType))
+    throw documentInsertError(
+      `Nodes of type '${isFragment ? "#document-fragment" : node.nodeName}' may not be inserted inside nodes of type '#document'.`,
+      context,
+    );
+  if (node instanceof SNDocumentType) {
+    census.doctypes += 1;
+    if (!isFragment && census.elements > 0 && !census.isElementAfter)
+      throw documentInsertError(
+        "Can't insert a doctype after the root element.",
+        context,
+      );
+  }
+  if (!(node instanceof SNElement)) return;
+  census.elements += 1;
+  if (census.isDoctypeAfter)
+    throw documentInsertError(
+      "Can't insert an element before a doctype.",
+      context,
+    );
+}
+
+export function checkDocumentInsert(
+  owner: SNDocument,
+  items: Array<SNNode>,
+  anchor: SNNode | null,
+  old: SNNode | null,
+  context: string,
+  isEmptied = false,
+): void {
+  const single = items.length === 1 ? items[0] : undefined;
+  if (old != null && single?.nodeType === old.nodeType) return;
+  const isFragment = single instanceof SNFragment;
+  const census = censusOf(owner, anchor, old, isEmptied);
+  const added = isFragment ? [...nodesOf(single)] : items;
+  for (const node of added) checkAdded(node, census, isFragment, context);
+  if (census.elements > 1 || census.doctypes > 1)
+    throw documentInsertError(
+      `Only one ${census.elements > 1 ? "element" : "doctype"} on document allowed.`,
+      context,
+    );
+}
+
+function documentItems(items: Array<SNNode>): Array<SNDocumentChild> {
+  const nodes: Array<SNDocumentChild> = [];
+  for (const item of items)
+    if (item instanceof SNFragment) {
+      const children = [...nodesOf(item)];
+      for (const child of children) removeNode(child);
+      nodes.push(...children);
+    } else nodes.push(linked(item));
+  return nodes;
+}
+
+function linkIntoDocument(
+  owner: SNDocument,
+  items: Array<SNNode>,
+  anchor: SNNode | null,
+  old: SNDocumentChild | null,
+): void {
+  const nodes = documentItems(items);
+  let reference = anchor == null ? null : linked(anchor);
+  while (reference != null && nodes.includes(reference))
+    reference = slots(reference).next;
+  const previous =
+    reference == null ? slots(owner).last : slots(reference).prev;
+  if (old != null) {
+    if (reference === old) reference = slots(old).next;
+    unlinkDocumentChild(old);
+  }
+  for (const node of nodes) {
+    if (slots(node).parent == null) unlinkDocumentChild(node);
+    else removeNode(linked(node));
+    adoptNode(node, owner);
+    linkDocumentChild(owner, node, reference);
+    rangesInserted(node, owner);
+  }
+  queueChildList(
+    owner,
+    nodes,
+    old == null ? [] : [old],
+    previous === old ? null : previous,
+    reference,
+  );
+}
+
+export function insertIntoDocument(
+  owner: SNDocument,
+  items: Array<SNNode>,
+  anchor: SNNode | null,
+  context: string,
+  old: SNDocumentChild | null = null,
+): void {
+  for (const item of items)
+    if (item instanceof SNDocument || slots(item).kind === "attribute")
+      throw documentInsertError(
+        `Nodes of type '${item.nodeName}' may not be inserted inside nodes of type '#document'.`,
+        context,
+      );
+  checkDocumentInsert(owner, items, anchor, old, context);
+  if (old === roots().html)
+    throw new DOMException(
+      `${context}The document element cannot be replaced.`,
+      "NotSupportedError",
+    );
+  reacting(() => {
+    linkIntoDocument(owner, items, anchor, old);
+  });
+}
+
+function removeFromDocument(
+  owner: SNDocument,
+  node: SNNode,
+  method: string,
+): void {
+  if (node === roots().html)
+    throw new DOMException(
+      `${executing(method, "Node")}The document element cannot be removed.`,
+      "NotSupportedError",
+    );
+  const { prev, next } = slots(node);
+  rangesRemoving(node, owner);
+  unlinkDocumentChild(node);
+  queueChildList(owner, [], [node], prev, next);
+}
 
 function roots(): {
   html: SNElement;
@@ -4739,7 +5485,7 @@ function renderedText(element: SNElement): string {
   return out.text;
 }
 
-function* descendants(root: SNParent): Generator<SNElement> {
+export function* descendants(root: SNParent): Generator<SNElement> {
   for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
@@ -4747,7 +5493,7 @@ function* descendants(root: SNParent): Generator<SNElement> {
   }
 }
 
-function byId(id: string): SNElement | null {
+export function byId(id: string): SNElement | null {
   for (const element of descendants(html)) {
     if (slots(element).attributes.get("id") === id) return element;
   }
@@ -4775,7 +5521,7 @@ function isInside(ancestor: SNParent, node: SNChild | null): boolean {
   return false;
 }
 
-function writeAttribute(
+export function writeAttribute(
   element: SNElement,
   name: string,
   text: string | null,
@@ -5147,7 +5893,7 @@ export function tokenList(
 
 const lists = new WeakMap<object, Map<string, object>>();
 
-function cachedList<T extends object>(
+export function cachedList<T extends object>(
   owner: object,
   key: string,
   create: () => T,
@@ -5214,7 +5960,10 @@ function isEmptied(emptied: Set<SNParent>, parent: SNParent | null): boolean {
 function detach(node: SNChild): void {
   const state = slots(node);
   const { parent, prev, next } = state;
-  if (parent == null) return;
+  if (parent == null) {
+    if (node !== roots().html) unlinkDocumentChild(node);
+    return;
+  }
   treeChanged();
   slotTreeChanged(parent);
   if (prev == null) slots(parent).first = next;
@@ -5242,6 +5991,8 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   slotTreeChanged(parent);
 }
 
+export const moving = { isActive: false };
+
 function customWalk(node: SNChild, visit: (element: SNElement) => void): void {
   if (!(node instanceof SNElement)) return;
   visit(node);
@@ -5261,7 +6012,12 @@ function placeNode(
     );
   const previous = slots(node).parent;
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
-  if (hooks != null && previous != null && isConnectedNode(node))
+  if (
+    hooks != null &&
+    previous != null &&
+    !moving.isActive &&
+    isConnectedNode(node)
+  )
     customWalk(node, hooks.disconnected);
   if (previous != null) {
     if (isMoveRecorded)
@@ -5269,6 +6025,7 @@ function placeNode(
     keepObserving(node, previous);
     rangesRemoving(node, previous);
   }
+  if (foreign.isPresent) adoptNode(node, ownerOf(parent));
   attach(parent, node, anchor);
   rangesInserted(node, parent);
   bridge.emit(
@@ -5280,10 +6037,11 @@ function placeNode(
   markValidity();
   sheetTextChanged(previous);
   styleChanged(node);
-  if (hooks != null && isConnectedNode(node)) customWalk(node, hooks.connected);
+  if (hooks != null && isConnectedNode(node))
+    customWalk(node, moving.isActive ? hooks.moved : hooks.connected);
 }
 
-function insertNodes(
+export function insertNodes(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
   anchor: SNChild | null,
@@ -5325,7 +6083,7 @@ export function insertNode(
   insertNodes(parent, [node], anchor);
 }
 
-function replaceAll(
+export function replaceAll(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
 ): void {
@@ -5459,7 +6217,7 @@ function isImageButton(element: SNElement): boolean {
   return slots(element).tag === "input" && element.type === "image";
 }
 
-function listedControls(form: SNElement): Array<SNElement> {
+export function listedControls(form: SNElement): Array<SNElement> {
   return formControls(form).filter((element) => !isImageButton(element));
 }
 
@@ -5558,6 +6316,10 @@ function formEnctype(value: string): string {
     : "application/x-www-form-urlencoded";
 }
 
+function builtin<T>(target: object, key: string): T {
+  return Reflect.get(Object.getPrototypeOf(target) as object, key, target) as T;
+}
+
 function formTarget(
   form: SNElement,
   submitter: SNElement | null,
@@ -5565,11 +6327,12 @@ function formTarget(
   const action = slots(submitter)?.attributes.get("formaction");
   const method = slots(submitter)?.attributes.get("formmethod")?.toLowerCase();
   return {
-    action: action == null ? form.action : resolveURL(action),
+    action:
+      action == null ? builtin<string>(form, "action") : resolveURL(action),
     method:
       method != null && ["post", "get", "dialog"].includes(method)
         ? method
-        : form.method,
+        : builtin<string>(form, "method"),
   };
 }
 
@@ -5634,7 +6397,8 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   }
   if (method !== "post") return;
   const override = slots(submitter)?.attributes.get("formenctype");
-  const enctype = override == null ? form.enctype : formEnctype(override);
+  const enctype =
+    override == null ? builtin<string>(form, "enctype") : formEnctype(override);
   const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
   if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
     return;
@@ -5715,7 +6479,7 @@ function followLink(anchor: SNElement): void {
   navigateTo(url.href);
 }
 
-function* nodesInOrder(root: SNParent): Generator<SNNode> {
+export function* nodesInOrder(root: SNParent): Generator<SNNode> {
   yield root;
   for (const child of nodesOf(root)) {
     if (child instanceof SNElement) yield* nodesInOrder(child);
@@ -5723,7 +6487,7 @@ function* nodesInOrder(root: SNParent): Generator<SNNode> {
   }
 }
 
-function titleElement(): SNElement | undefined {
+export function titleElement(): SNElement | undefined {
   for (const node of nodesInOrder(head)) {
     if (
       node instanceof SNElement &&
@@ -5746,7 +6510,7 @@ function invalidSelector(
   );
 }
 
-function queryAll(
+export function queryAll(
   scope: SNParent,
   selector: string,
   method: string,
@@ -5765,7 +6529,7 @@ function queryAll(
   return found;
 }
 
-function doesMatch(
+export function doesMatch(
   element: SNElement,
   selector: string,
   method: string,
@@ -6091,8 +6855,13 @@ function isMissing(element: SNElement): boolean {
 function validityOf(element: SNElement): Validity {
   const { association } = slots(element);
   if (association != null) return association.validity;
-  if (!["input", "select", "textarea", "button"].includes(slots(element).tag))
-    return { flags: new Set(), message: "" };
+  if (!["input", "select", "textarea", "button"].includes(slots(element).tag)) {
+    const message = slots(element).customValidity;
+    return {
+      flags: new Set(message === "" ? [] : ["customError" as const]),
+      message,
+    };
+  }
   return validate({
     type: element.type,
     tag: slots(element).tag,
@@ -6828,6 +7597,28 @@ const pointer: {
   isMouseSuppressed: false,
   isClickSuppressed: false,
 };
+
+export function hasPointerCapture(
+  element: SNElement,
+  id: number,
+  method: string,
+): boolean {
+  if (id !== 1)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'Element': No active pointer with the given id is found.`,
+      "NotFoundError",
+    );
+  return pointer.target === element;
+}
+
+export function capturePointer(element: SNElement | null): void {
+  if (pointer.target == null || pointer.target === element) return;
+  const previous = pointer.target;
+  pointer.target = element;
+  fire(previous, "lostpointercapture", { bubbles: true, pointerId: 1 });
+  if (element != null)
+    fire(element, "gotpointercapture", { bubbles: true, pointerId: 1 });
+}
 
 export function suppressClick(): void {
   pointer.isClickSuppressed = true;
@@ -7679,7 +8470,7 @@ export default createRenderer<{
   createText,
   createComment,
   getNodeType(node) {
-    return slots(node).kind;
+    return slots(node).kind as "element" | "text" | "comment" | "fragment";
   },
   getText(node) {
     return node.data;
@@ -7757,3 +8548,13 @@ export default createRenderer<{
 });
 
 installTextSelection();
+installNodeMembers();
+installDocuments();
+installXPath();
+installDocumentMembers();
+installHTMLMembers();
+installReflection();
+installObservable();
+installElementMembers();
+installHTMLInsertion();
+installLegacyObjects();

@@ -1,7 +1,10 @@
+import { methodProbes } from "./method-probes.ts";
+import { reflectionProbes } from "./reflection-probes.ts";
 import { styleMapProbes } from "./style-map-probes.ts";
 import { svgProbes } from "./svg-probes.ts";
 
 export const probes: Record<string, () => unknown> = {
+  ...methodProbes,
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");
@@ -4002,4 +4005,5 @@ export const probes: Record<string, () => unknown> = {
   },
   ...styleMapProbes,
   ...svgProbes,
+  ...reflectionProbes,
 };

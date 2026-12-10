@@ -196,6 +196,8 @@ const MEMBERS: Record<string, string> = {
   HTMLLinkElement:
     "disabled href media referrerPolicy rel relList sheet target type",
   HTMLMapElement: "name",
+  HTMLObjectElement:
+    "checkValidity form reportValidity setCustomValidity validationMessage validity willValidate",
   HTMLMediaElement:
     "autoplay buffered canPlayType controls crossOrigin currentSrc currentTime defaultMuted defaultPlaybackRate duration ended error load loop muted networkState pause paused play playbackRate played preload readyState seekable seeking src srcObject volume",
   HTMLMetaElement: "media name",

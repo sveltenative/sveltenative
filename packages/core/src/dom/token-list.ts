@@ -218,3 +218,8 @@ export class DOMTokenList {
     return this.values();
   }
 }
+
+Object.defineProperty(DOMTokenList.prototype, Symbol.toStringTag, {
+  configurable: true,
+  value: "DOMTokenList",
+});

@@ -76,6 +76,7 @@ import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
+import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
@@ -606,6 +607,7 @@ function interfaceGlobals(): Record<string, unknown> {
     DocumentFragment: SNFragment,
     Document: SNDocument,
     HTMLDocument,
+    ...methodGlobals(),
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
   };
@@ -862,7 +864,7 @@ export function installWindow(): void {
     ...installCustomElements(),
     ...installDialogs(),
     ...installCollections(),
-    ...installStyleMaps(),
+    ...installStyleMaps((element) => getComputedStyle(element)),
     ...installSvg(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);

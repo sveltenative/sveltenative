@@ -35,7 +35,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
     body: "<!doctype html><html><head></head><body></body></html>",
-    contentType: "text/html",
+    contentType: "text/html; charset=utf-8",
   }),
 );
 await page.goto(ORIGIN);
@@ -58,15 +58,21 @@ describe("the DOM facade matches Chromium", () => {
 function prototypeMembers(): Record<string, Array<string>> {
   const found: Record<string, Array<string>> = {};
   const svg = "http://www.w3.org/2000/svg";
-  const nodes: Array<Node> = [
+  const host = document.createElement("div");
+  host.setAttribute("id", "x");
+  const nodes: Array<object> = [
+    document,
+    host.attachShadow({ mode: "open" }),
+    host.getAttributeNode("id") ?? {},
     document.createTextNode(""),
     document.createComment(""),
     document.createDocumentFragment(),
     document.createElementNS("http://www.w3.org/1998/Math/MathML", "mi"),
-    ..."a area audio base body button canvas data datalist details dialog div fieldset form h1 head hr html iframe img input label legend li link map meta meter ol optgroup option output p param picture pre progress q script select slot source span style table tbody td template textarea time title tr track ul video x-foo"
+    document.createElementNS("urn:x", "foo"),
+    ..."a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figure font footer form frame frameset h1 h2 head header hr html i iframe img input ins kbd label legend li link main map marquee menu meta meter nav noscript object ol optgroup option output p param picture pre progress q s samp script search section select selectedcontent slot small source span strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track u ul var video wbr x-foo xmp"
       .split(" ")
       .map((tag) => document.createElement(tag)),
-    ..."a circle defs ellipse feBlend feImage filter foreignObject g image line linearGradient marker mask mpath path pattern polygon radialGradient rect script stop style svg symbol text textPath tspan use"
+    ..."a animate animateMotion animateTransform circle clipPath defs desc ellipse feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence filter foreignObject g image line linearGradient marker mask metadata mpath path pattern polygon polyline radialGradient rect script set stop style svg switch symbol text textPath title tspan unknownThing use view"
       .split(" ")
       .map((tag) => document.createElementNS(svg, tag)),
   ];
@@ -80,23 +86,70 @@ function prototypeMembers(): Record<string, Array<string>> {
     ) {
       const { name } = (prototype as { constructor: { name: string } })
         .constructor;
-      found[name] ??= Object.getOwnPropertyNames(prototype);
+      found[name] ??= Object.getOwnPropertyNames(prototype).toSorted(
+        (left, right) => left.localeCompare(right),
+      );
     }
   return found;
 }
 
-it("puts every member on the prototype that Chromium puts it on", async () => {
+const MEDIA_AND_CANVAS_PENDING: Record<string, Array<string>> = {
+  HTMLCanvasElement: [
+    "captureElementImage",
+    "captureStream",
+    "clearElementGeometry",
+    "getElementImageDefaultSize",
+    "getElementTransform",
+    "requestPaint",
+    "updateElementGeometry",
+  ],
+  HTMLMediaElement: [
+    "addTextTrack",
+    "captureStream",
+    "controlsList",
+    "remote",
+    "setSinkId",
+    "sinkId",
+    "textTracks",
+    "webkitAudioDecodedByteCount",
+    "webkitVideoDecodedByteCount",
+  ],
+  HTMLTrackElement: ["readyState", "track"],
+  HTMLVideoElement: [
+    "getVideoPlaybackQuality",
+    "requestPictureInPicture",
+    "webkitDecodedFrameCount",
+    "webkitDroppedFrameCount",
+  ],
+};
+
+const compare = (left: string, right: string): number =>
+  left < right ? -1 : Number(left > right);
+
+it("puts exactly Chromium's members on each prototype", async () => {
   const expected = await page.evaluate(prototypeMembers);
   const ours = prototypeMembers();
-  expect(new Set(Object.keys(ours))).toEqual(new Set(Object.keys(expected)));
-  for (const [name, members] of Object.entries(ours))
+  expect(Object.keys(ours).toSorted(compare)).toEqual(
+    Object.keys(expected).toSorted(compare),
+  );
+  for (const [name, members] of Object.entries(expected)) {
+    const pending = MEDIA_AND_CANVAS_PENDING[name] ?? [];
     expect({
       name,
-      extra: members.filter((member) => !expected[name]?.includes(member)),
-    }).toEqual({ name, extra: [] });
+      members: ours[name]?.filter((member) => !pending.includes(member)),
+    }).toEqual({
+      name,
+      members: members.filter((member) => !pending.includes(member)),
+    });
+  }
 });
 
 function ownProperties(): Record<string, Array<string>> {
+  const make = (name: string, ...args: Array<unknown>): object =>
+    Reflect.construct(
+      Reflect.get(globalThis, name) as new (...rest: Array<unknown>) => object,
+      args,
+    );
   const element = document.createElement("div");
   element.setAttribute("class", "a b");
   element.setAttribute("id", "x");
@@ -119,6 +172,13 @@ function ownProperties(): Record<string, Array<string>> {
     children: element.children,
     rect: element.getBoundingClientRect(),
     validity: document.createElement("input").validity,
+    abort: make("AbortController"),
+    implementation: document.implementation,
+    doctype: document.doctype ?? {},
+    form: document.createElement("form"),
+    select: document.createElement("select"),
+    options: document.createElement("select").options,
+    xpath: document.evaluate("/", document, null, 0, null),
   };
   return Object.fromEntries(
     Object.entries(instances).map(([name, instance]) => [

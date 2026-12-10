@@ -8,18 +8,30 @@ type Owner = {
 
 type Binding = { owner: Owner; map: AttributeMap } | { value: string };
 
+type Qualified = { namespace: string | null; prefix: string | null };
+
 const bindings = new WeakMap<Attr, Binding>();
+const names = new WeakMap<Attr, string>();
+const detached = new WeakMap<Attr, Qualified>();
+const TOKEN = Symbol("Attr");
+
+export const attributeHooks = {
+  created: (_attribute: Attr): void => {},
+  write: (_owner: Owner, _name: string, _value: string | null): void => {},
+};
 
 function bindingOf(attribute: Attr): Binding {
   return bindings.get(attribute) ?? { value: "" };
 }
 
-function detach(attribute: Attr, value: string): Attr {
+function detach(attribute: Attr, value: string, map: AttributeMap): Attr {
+  detached.set(attribute, {
+    namespace: map.namespaces.get(nameOf(attribute)) ?? null,
+    prefix: prefixOf(nameOf(attribute), map.namespaces.has(nameOf(attribute))),
+  });
   bindings.set(attribute, { value });
   return attribute;
 }
-
-const names = new WeakMap<Attr, string>();
 
 function nameOf(attribute: Attr): string {
   const name = names.get(attribute);
@@ -27,10 +39,42 @@ function nameOf(attribute: Attr): string {
   return name;
 }
 
+function prefixOf(name: string, isNamespaced: boolean): string | null {
+  const colon = name.indexOf(":");
+  return isNamespaced && colon > 0 ? name.slice(0, colon) : null;
+}
+
+function qualifiedOf(attribute: Attr): Qualified {
+  const binding = bindingOf(attribute);
+  if (!("map" in binding))
+    return detached.get(attribute) ?? { namespace: null, prefix: null };
+  const name = nameOf(attribute);
+  const namespace = binding.map.namespaces.get(name) ?? null;
+  return { namespace, prefix: prefixOf(name, namespace != null) };
+}
+
+export function createAttr(
+  name: string,
+  namespace: string | null,
+  prefix: string | null,
+  value = "",
+): Attr {
+  const attribute = new Attr(TOKEN, name, { value });
+  detached.set(attribute, { namespace, prefix });
+  return attribute;
+}
+
+export function attrNamespace(attribute: Attr): Qualified {
+  return qualifiedOf(attribute);
+}
+
 export class Attr {
-  constructor(name: string, binding: Binding) {
+  constructor(token?: symbol, name?: string, binding?: Binding) {
+    if (token !== TOKEN || name == null || binding == null)
+      throw new TypeError("Illegal constructor");
     names.set(this, name);
     bindings.set(this, binding);
+    attributeHooks.created(this);
   }
 
   get name(): string {
@@ -38,27 +82,21 @@ export class Attr {
   }
 
   get localName(): string {
-    return nameOf(this);
+    const name = nameOf(this);
+    const { prefix } = qualifiedOf(this);
+    return prefix == null ? name : name.slice(prefix.length + 1);
   }
 
-  get nodeName(): string {
-    return nameOf(this);
+  get namespaceURI(): string | null {
+    return qualifiedOf(this).namespace;
   }
 
-  get namespaceURI(): null {
-    return null;
-  }
-
-  get prefix(): null {
-    return null;
+  get prefix(): string | null {
+    return qualifiedOf(this).prefix;
   }
 
   get specified(): boolean {
     return true;
-  }
-
-  get nodeType(): number {
-    return 2;
   }
 
   get value(): string {
@@ -70,16 +108,9 @@ export class Attr {
 
   set value(next: string) {
     const binding = bindingOf(this);
-    if ("owner" in binding) binding.owner.setAttribute(nameOf(this), next);
+    if ("owner" in binding)
+      attributeHooks.write(binding.owner, nameOf(this), next);
     else bindings.set(this, { value: next });
-  }
-
-  get nodeValue(): string {
-    return this.value;
-  }
-
-  get textContent(): string {
-    return this.value;
   }
 
   get ownerElement(): Owner | null {
@@ -93,6 +124,7 @@ const stores = new WeakMap<NamedNodeMap, AttributeMap>();
 export class AttributeMap {
   readonly names = new Map<string, string>();
   readonly nodes = new Map<string, Attr>();
+  readonly namespaces = new Map<string, string>();
   readonly owner: Owner;
   facade: NamedNodeMap | null = null;
   watchers: Map<string, () => void> | null = null;
@@ -104,7 +136,7 @@ export class AttributeMap {
   node(name: string): Attr {
     const found = this.nodes.get(name);
     if (found != null) return found;
-    const created = new Attr(name, { owner: this.owner, map: this });
+    const created = new Attr(TOKEN, name, { owner: this.owner, map: this });
     this.nodes.set(name, created);
     return created;
   }
@@ -121,6 +153,17 @@ export class AttributeMap {
     return this.names.has(name);
   }
 
+  find(namespace: string | null, localName: string): string | null {
+    for (const name of this.names.keys()) {
+      const found = this.namespaces.get(name) ?? null;
+      if (found !== namespace) continue;
+      const prefix = prefixOf(name, found != null);
+      if ((prefix == null ? name : name.slice(prefix.length + 1)) === localName)
+        return name;
+    }
+    return null;
+  }
+
   set(name: string, value: string): this {
     const isNew = !this.names.has(name);
     this.names.set(name, value);
@@ -134,10 +177,11 @@ export class AttributeMap {
     const value = this.names.get(name);
     if (value == null) return false;
     const before = this.facade == null ? null : [...this.names.keys()];
-    this.names.delete(name);
-    treeChanged();
     const node = this.nodes.get(name);
-    if (node != null) detach(node, value);
+    if (node != null) detach(node, value, this);
+    this.names.delete(name);
+    this.namespaces.delete(name);
+    treeChanged();
     this.nodes.delete(name);
     if (this.facade != null) index(this.facade, this, before);
     this.watchers?.get(name)?.();
@@ -147,9 +191,10 @@ export class AttributeMap {
   clear(): void {
     const before = this.facade == null ? null : [...this.names.keys()];
     for (const [name, node] of this.nodes)
-      detach(node, this.names.get(name) ?? "");
+      detach(node, this.names.get(name) ?? "", this);
     this.names.clear();
     this.nodes.clear();
+    this.namespaces.clear();
     treeChanged();
     if (this.facade != null) index(this.facade, this, before);
     const watchers = this.watchers?.values() ?? [];
@@ -171,6 +216,34 @@ export class AttributeMap {
 
   entries(): MapIterator<[string, string]> {
     return this.names.entries();
+  }
+
+  adopt(attribute: Attr): Attr | null {
+    const { namespace } = qualifiedOf(attribute);
+    const name = nameOf(attribute);
+    const existing =
+      namespace == null && !this.names.has(name)
+        ? null
+        : (this.find(namespace, attribute.localName) ??
+          (namespace == null && this.names.has(name) ? name : null));
+    const previous = existing == null ? null : this.node(existing);
+    if (previous === attribute) return attribute;
+    const value = attribute.value;
+    if (existing != null && existing !== name) this.delete(existing);
+    const before = previous == null ? "" : previous.value;
+    this.nodes.delete(name);
+    if (namespace != null) this.namespaces.set(name, namespace);
+    attributeHooks.write(this.owner, name, value);
+    this.nodes.set(name, attribute);
+    detached.delete(attribute);
+    bindings.set(attribute, { owner: this.owner, map: this });
+    if (previous == null) return null;
+    bindings.set(previous, { value: before });
+    detached.set(previous, {
+      namespace,
+      prefix: prefixOf(existing ?? name, namespace != null),
+    });
+    return previous;
   }
 
   get facadeMap(): NamedNodeMap {
@@ -229,6 +302,13 @@ function index(
     Reflect.deleteProperty(facade, position);
 }
 
+function notFound(method: string, name: string): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on 'NamedNodeMap': No item with name '${name}' was found.`,
+    "NotFoundError",
+  );
+}
+
 export class NamedNodeMap {
   [index: number]: Attr;
 
@@ -252,46 +332,34 @@ export class NamedNodeMap {
     return store.names.has(key) ? store.node(key) : null;
   }
 
-  getNamedItemNS(_namespace: string | null, name: string): Attr | null {
+  getNamedItemNS(namespace: string | null, name: string): Attr | null {
     const store = storeOf(this);
-    return store.names.has(name) ? store.node(name) : null;
+    const found = store.find(
+      namespace === "" ? null : (namespace ?? null),
+      name,
+    );
+    return found == null ? null : store.node(found);
   }
 
   setNamedItem(attribute: Attr): Attr | null {
-    const store = storeOf(this);
-    const previous = this.getNamedItem(attribute.name);
-    if (previous === attribute) return attribute;
-    const value = previous?.value ?? "";
-    store.nodes.delete(attribute.name);
-    store.owner.setAttribute(attribute.name, attribute.value);
-    store.nodes.set(attribute.name, attribute);
-    bindings.set(attribute, { owner: store.owner, map: store });
-    return previous == null ? null : detach(previous, value);
+    return storeOf(this).adopt(attribute);
   }
 
   setNamedItemNS(attribute: Attr): Attr | null {
-    return this.setNamedItem(attribute);
+    return storeOf(this).adopt(attribute);
   }
 
   removeNamedItem(name: string): Attr {
     const found = this.getNamedItem(name);
-    if (found == null)
-      throw new DOMException(
-        `Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name '${name}' was found.`,
-        "NotFoundError",
-      );
-    storeOf(this).owner.removeAttribute(found.name);
+    if (found == null) throw notFound("removeNamedItem", name);
+    attributeHooks.write(storeOf(this).owner, found.name, null);
     return found;
   }
 
-  removeNamedItemNS(_namespace: string | null, name: string): Attr {
-    const found = this.getNamedItemNS(_namespace, name);
-    if (found == null)
-      throw new DOMException(
-        `Failed to execute 'removeNamedItemNS' on 'NamedNodeMap': No item with name '${name}' was found.`,
-        "NotFoundError",
-      );
-    storeOf(this).owner.removeAttribute(found.name);
+  removeNamedItemNS(namespace: string | null, name: string): Attr {
+    const found = this.getNamedItemNS(namespace, name);
+    if (found == null) throw notFound("removeNamedItemNS", name);
+    attributeHooks.write(storeOf(this).owner, found.name, null);
     return found;
   }
 

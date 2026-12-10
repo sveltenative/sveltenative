@@ -1,4 +1,24 @@
 export const styleMapProbes: Record<string, () => unknown> = {
+  computedStyleMap() {
+    const box = document.createElement("div");
+    box.style.cssText = "width: 40px; opacity: 0.5; display: flex";
+    document.body.append(box);
+    const map = box.computedStyleMap();
+    const result = {
+      isCached: map === box.computedStyleMap(),
+      type: Object.prototype.toString.call(map),
+      isReadOnly: "set" in map,
+      width: String(map.get("width")),
+      opacity: String(map.get("opacity")),
+      display: String(map.get("display")),
+      hasColor: map.has("color"),
+      isLarge: map.size > 100,
+    };
+    box.style.width = "60px";
+    result.width += ` ${String(map.get("width"))}`;
+    box.remove();
+    return result;
+  },
   styleMapInterfaces() {
     const names = [
       "StylePropertyMapReadOnly",

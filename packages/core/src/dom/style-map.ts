@@ -1,4 +1,4 @@
-import { interfaces } from "#renderer";
+import { interfaces, SNElement } from "#renderer";
 import { DOMMatrix } from "#web/geometry";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
@@ -1060,12 +1060,15 @@ function iterator(items: Array<unknown>): object {
 
 export class StylePropertyMapReadOnly {
   constructor(...args: Array<unknown>) {
-    const [token, element] = args;
+    const [token, element, style] = args;
     if (token !== TOKEN || !(element instanceof Object))
       throw new TypeError(
         `Failed to construct '${new.target.name}': Illegal constructor`,
       );
-    styles.set(this, Reflect.get(element, "style") as CSSStyleDeclaration);
+    styles.set(
+      this,
+      (style ?? Reflect.get(element, "style")) as CSSStyleDeclaration,
+    );
   }
 
   get size(): number {
@@ -1228,7 +1231,26 @@ for (const [method, run] of Object.entries(PARSERS))
     value: Object.defineProperty(run, "length", { value: 2 }),
   });
 
-export function installStyleMaps(): Record<string, unknown> {
+const computedMaps = new WeakMap<object, StylePropertyMapReadOnly>();
+
+export function installStyleMaps(
+  computed: (element: SNElement) => CSSStyleDeclaration,
+): Record<string, unknown> {
+  Object.defineProperty(SNElement.prototype, "computedStyleMap", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: function computedStyleMap(this: unknown): StylePropertyMapReadOnly {
+      if (!(this instanceof SNElement))
+        throw new TypeError("Illegal invocation");
+      let map = computedMaps.get(this);
+      if (map == null) {
+        map = new StylePropertyMapReadOnly(TOKEN, this, computed(this));
+        computedMaps.set(this, map);
+      }
+      return map;
+    },
+  });
   for (const name of ["HTMLElement", "SVGElement", "MathMLElement"]) {
     const type = interfaces.named(name);
     const getter = function (this: unknown): StylePropertyMap {
