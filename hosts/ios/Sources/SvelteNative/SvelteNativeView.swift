@@ -1131,6 +1131,7 @@ private final class Drag {
   var target = noNode
   var step = 0
   var timer: Timer?
+  var samples: Array<(CFTimeInterval, CGPoint)> = []
 
   init(view: SvelteNativeView, from: CGPoint, to: CGPoint, steps: Int, surface: UInt32) {
     self.view = view
@@ -1147,7 +1148,7 @@ private final class Drag {
   func send(_ point: CGPoint, _ phase: UITouch.Phase) {
     guard let view else { return }
     if let scroller {
-      scroller.contentOffset = scroller.clamp(CGPoint(x: offset.x - point.x + from.x, y: offset.y - point.y + from.y))
+      pan(scroller, to: point, phase, delegate: view)
       return
     }
     if let window {
@@ -1159,6 +1160,34 @@ private final class Drag {
     case .ended: view.release(target, at: point, surface: surface)
     default: view.move(target, to: point)
     }
+  }
+
+  private func pan(_ scroller: Scroller, to point: CGPoint, _ phase: UITouch.Phase, delegate: UIScrollViewDelegate) {
+    let now = CACurrentMediaTime()
+    if phase == .began {
+      samples = []
+      delegate.scrollViewWillBeginDragging?(scroller)
+    }
+    scroller.contentOffset = scroller.clamp(CGPoint(x: offset.x - point.x + from.x, y: offset.y - point.y + from.y))
+    samples.append((now, scroller.contentOffset))
+    samples = samples.filter { now - $0.0 <= 0.1 }
+    guard phase == .ended, let first = samples.first else { return }
+    let elapsed = max(now - first.0, 0.001)
+    let velocity = CGPoint(
+      x: (scroller.contentOffset.x - first.1.x) / elapsed / 1000, y: (scroller.contentOffset.y - first.1.y) / elapsed / 1000)
+    let rate = scroller.decelerationRate.rawValue
+    var target = scroller.clamp(
+      CGPoint(
+        x: scroller.contentOffset.x + velocity.x * rate / (1 - rate),
+        y: scroller.contentOffset.y + velocity.y * rate / (1 - rate)))
+    let isFling = abs(velocity.x) > 0.05 || abs(velocity.y) > 0.05
+    delegate.scrollViewWillEndDragging?(scroller, withVelocity: isFling ? velocity : .zero, targetContentOffset: &target)
+    delegate.scrollViewDidEndDragging?(scroller, willDecelerate: isFling && target != scroller.contentOffset)
+    guard isFling, target != scroller.contentOffset else { return }
+    UIView.animate(
+      withDuration: 0.4, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
+      animations: { scroller.contentOffset = target },
+      completion: { _ in delegate.scrollViewDidEndDecelerating?(scroller) })
   }
 
   func advance() {

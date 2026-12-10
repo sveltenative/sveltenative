@@ -22,7 +22,7 @@ import { callHost, onHostEvent } from "#web/channel";
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
-import { Range, selectionHooks } from "./selection.ts";
+import { Range, selectByUser, selectionHooks } from "./selection.ts";
 
 type Point = [TreeNode, number];
 type Handle = "start" | "end";
@@ -259,20 +259,27 @@ function isLink(element: SNElement | null): boolean {
 }
 
 function canSelect(node: TreeNode): boolean {
-  const target = elementOf(node);
+  const target = node instanceof SNText ? node : elementOf(node);
   if (target == null) return false;
   return target.dispatchEvent(
     new Event("selectstart", { bubbles: true, cancelable: true }),
   );
 }
 
-function apply(range: Range | null, isActive: boolean): void {
+function apply(
+  range: Range | null,
+  isActive: boolean,
+  isBackward = false,
+): void {
   state.isApplying = true;
   if (range == null) selection.removeAllRanges();
-  else {
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
+  else
+    selectByUser(
+      selection,
+      range,
+      nativeHost()?.platform === "ios",
+      isBackward,
+    );
   state.isApplying = false;
   state.isActive = isActive;
   state.isMenuShown = isActive;
@@ -699,7 +706,7 @@ function moveHandle(range: Range, drag: Drag, x: number, y: number): void {
     drag.handle = "end";
   }
   if (next.collapsed) return;
-  apply(next, true);
+  apply(next, true, drag.handle === "start");
 }
 
 function didCopy(): boolean {

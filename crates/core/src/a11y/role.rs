@@ -355,7 +355,6 @@ pub fn is_always_included(role: Role) -> bool {
             | Role::Video
             | Role::Image
             | Role::LineBreak
-            | Role::Caption
     )
 }
 

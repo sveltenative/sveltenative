@@ -1800,6 +1800,90 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn paint_parts(&mut self, grid: &Grid, column_boxes: &[(usize, usize, usize)]) {
+        let location = |b: usize| {
+            let at = self.state.boxes[b].layout.location;
+            [at.x, at.y]
+        };
+        let mut cells = Vec::with_capacity(grid.cells.len());
+        let mut parts: Vec<(usize, [f32; 2], Vec<usize>)> = Vec::new();
+        for section in &grid.sections {
+            let origin = location(section.b);
+            let mut in_section = Vec::new();
+            for row in &grid.rows[section.rows.clone()] {
+                let [rx, ry] = location(row.b);
+                let mut in_row = Vec::new();
+                for index in row.cells.clone() {
+                    let cell = &grid.cells[index];
+                    if self.state.boxes[cell.b]
+                        .element
+                        .is_some_and(|element| self.state.collapsed.contains(&element))
+                    {
+                        continue;
+                    }
+                    let layout = self.state.boxes[cell.b].layout;
+                    cells.push((
+                        index,
+                        [
+                            origin[0] + rx + layout.location.x,
+                            origin[1] + ry + layout.location.y,
+                            layout.size.width,
+                            layout.size.height,
+                        ],
+                    ));
+                    in_row.push(cells.len() - 1);
+                }
+                in_section.extend_from_slice(&in_row);
+                parts.push((row.b, [origin[0] + rx, origin[1] + ry], in_row));
+            }
+            parts.push((section.b, origin, in_section));
+        }
+        for &(b, start, span) in column_boxes {
+            let group = column_boxes.iter().find(|&&(group, _, _)| {
+                self.state.boxes[group].part == Part::Group
+                    && self.state.boxes[group].children.contains(&b)
+            });
+            let mut origin = location(b);
+            if let Some(&(group, _, _)) = group {
+                let [gx, gy] = location(group);
+                origin = [origin[0] + gx, origin[1] + gy];
+            }
+            let within = (0..cells.len())
+                .filter(|&at| {
+                    let cell = &grid.cells[cells[at].0];
+                    cell.column < start + span && cell.column + cell.colspan > start
+                })
+                .collect();
+            parts.push((b, origin, within));
+        }
+        for (b, [ox, oy], within) in parts {
+            let Some(element) = self.state.boxes[b].element else {
+                continue;
+            };
+            self.state.tables.remove(&element);
+            if !self.part_style(b).is_some_and(|style| {
+                style.background_color.resolve(style.color).a > 0.0
+                    || style.paint.has_background_image()
+            }) {
+                continue;
+            }
+            let clips = within
+                .iter()
+                .map(|&at| {
+                    let [x, y, width, height] = cells[at].1;
+                    [x - ox, y - oy, width, height]
+                })
+                .collect();
+            self.state.tables.insert(
+                element,
+                TablePaint {
+                    clips,
+                    ..TablePaint::default()
+                },
+            );
+        }
+    }
+
     fn part_offset(&self, b: usize, basis: f32) -> (f32, f32) {
         self.state.boxes[b].element.map_or((0.0, 0.0), |element| {
             self.relative_offset(element, basis, None)
@@ -2475,6 +2559,13 @@ impl<'a> Layout<'a> {
                         placed.scrollable_overflow_rect = output.scrollable_overflow_rect;
                         placed.order = cell_index as u32;
                         self.state.boxes[cell_box].layout = placed;
+                        if let Some(element) = self.state.boxes[cell_box].element {
+                            if hidden {
+                                self.state.collapsed.insert(element);
+                            } else if !self.state.collapsed.is_empty() {
+                                self.state.collapsed.remove(&element);
+                            }
+                        }
                         self.state.boxes[cell_box].hidden = hidden
                             || !collapse
                                 && cell_style.is_some_and(|style| style.empty_cells_hide)
@@ -2571,6 +2662,7 @@ impl<'a> Layout<'a> {
                     [0.0; 4],
                 );
             }
+            self.paint_parts(&grid, &column_boxes);
         }
         let first_baseline = grid
             .sections

@@ -95,6 +95,10 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "lang",
     "cellpadding",
     "border",
+    "selected",
+    "multiple",
+    "size",
+    "label",
 ];
 
 fn stale(code: u32, id: NodeId) {
@@ -441,7 +445,11 @@ impl Core {
 
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
-        let input = self.tree.element(id)?.labeled_input();
+        let element = self.tree.element(id)?;
+        if !element.svg && matches!(element.tag.as_str(), "select" | "optgroup") {
+            return None;
+        }
+        let input = element.labeled_input();
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -575,7 +583,12 @@ impl Core {
     fn content_changed(&mut self, parent: NodeId) {
         let mut current = Some(parent);
         while let Some(id) = current {
-            if auto_direction(&self.tree, id).is_some() {
+            if auto_direction(&self.tree, id).is_some()
+                || self
+                    .tree
+                    .element(id)
+                    .is_some_and(|element| element.tag == "select" && !element.svg)
+            {
                 self.invalidate(id, RESTYLE_SUBTREE);
             }
             current = self.tree.get(id).and_then(|node| node.parent);
@@ -1148,6 +1161,13 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
         if STATE_ATTRIBUTES.contains(&name) {
             self.element_changed(id);
+            if self
+                .tree
+                .element(id)
+                .is_some_and(|element| matches!(element.tag.as_str(), "option" | "optgroup"))
+            {
+                self.content_changed(id);
+            }
         } else {
             self.attribute_restyle(id, name, before);
         }
@@ -1394,7 +1414,9 @@ impl Core {
                                 || previous.paint.perspective_origin
                                     != style.paint.perspective_origin
                         });
-                        if layout::affects_layout(previous, &style) {
+                        if layout::affects_layout(previous, &style)
+                            || (placement.is_some() && !is_resample)
+                        {
                             self.layout.invalidate(&self.tree, id);
                         }
                         if layout::changes_box(previous, &style) {
@@ -2505,7 +2527,7 @@ impl Core {
         let (x, y) = self.scroll_offset(scroller);
         Some(timeline::Port {
             offset: if vertical { y } else { x }.abs(),
-            max: (node.content[axis] - size).max(0.0),
+            max: Self::max_scroll(node.content[axis], size),
             size,
         })
     }
@@ -2527,9 +2549,13 @@ impl Core {
         [
             0.0 - x,
             0.0 - y,
-            (node.content[0] - width).max(0.0) - x,
-            (node.content[1] - height).max(0.0) - y,
+            Self::max_scroll(node.content[0], width) - x,
+            Self::max_scroll(node.content[1], height) - y,
         ]
+    }
+
+    fn max_scroll(content: f32, size: f32) -> f32 {
+        (content.round() - size.round()).max(0.0)
     }
 
     fn snap_container(&mut self, id: NodeId) -> Option<(snap::Container, [f32; 2], [f32; 2])> {
@@ -2607,11 +2633,12 @@ impl Core {
             };
             let [top, right, bottom, left] = style.snap.margin;
             let exact = |value: f32| (value * 64.0).round() / 64.0;
+            let [x, y] = [exact(frame.x + shift[0]), exact(frame.y + shift[1])];
             let rect = snap::Rect {
-                x: exact(frame.x + shift[0]) - left,
-                y: exact(frame.y + shift[1]) - top,
-                width: frame.width + left + right,
-                height: frame.height + top + bottom,
+                x: x - left,
+                y: y - top,
+                width: exact(frame.x + frame.width + shift[0]) - x + left + right,
+                height: exact(frame.y + frame.height + shift[1]) - y + top + bottom,
             };
             let flip = if rect.width > outer { style.rtl } else { rtl };
             indices.push(Some(areas.len()));
@@ -3182,6 +3209,26 @@ impl Core {
         self.layout.table_paint(id)
     }
 
+    pub fn in_collapsed_cell(&self, node: &RenderNode) -> bool {
+        if !self.layout.has_collapsed() {
+            return false;
+        }
+        let mut current = Some(node.style_of);
+        while let Some(id) = current {
+            if self.layout.is_collapsed(id) {
+                return node.id != id;
+            }
+            if self
+                .style(id)
+                .is_some_and(|style| style.position != style::Position::Static)
+            {
+                return false;
+            }
+            current = self.tree.get(id).and_then(|item| item.parent);
+        }
+        false
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
@@ -3350,15 +3397,16 @@ impl Core {
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events
-                    && !matches!(
-                        style.display,
-                        Display::TableRowGroup
-                            | Display::TableHeaderGroup
-                            | Display::TableFooterGroup
-                            | Display::TableRow
-                            | Display::TableColumn
-                            | Display::TableColumnGroup
-                    )
+                    && !(node.id == node.style_of
+                        && matches!(
+                            style.display,
+                            Display::TableRowGroup
+                                | Display::TableHeaderGroup
+                                | Display::TableFooterGroup
+                                | Display::TableRow
+                                | Display::TableColumn
+                                | Display::TableColumnGroup
+                        ))
             })
             && !self.is_blocked(node.style_of)
         {
@@ -3772,6 +3820,20 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        if self
+            .tree
+            .get(id)
+            .is_some_and(|node| matches!(node.kind, Kind::Text(_)))
+            && std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
+                .take(3)
+                .any(|id| {
+                    self.tree
+                        .element(id)
+                        .is_some_and(|element| element.tag == "select" && !element.svg)
+                })
+        {
+            return Vec::new();
+        }
         let fragments = self.fragments(id);
         let Some(class) = fragments.first().map(|fragment| fragment.paint.class()) else {
             return Vec::new();

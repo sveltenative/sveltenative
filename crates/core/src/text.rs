@@ -114,7 +114,10 @@ impl TextMeasurer for Ahem {
             descent,
             line_height: ascent + descent,
             x_height: size * 0.8,
-            avg_char_width: Self::advance(size, 0.0) as f32,
+            avg_char_width: {
+                let average = Self::advance(size, 0.0) as f32;
+                average.max(average.round())
+            },
             max_char_width: ascent,
         }
     }

@@ -263,6 +263,8 @@ pub struct SnPaint {
     pub edge_count: usize,
     pub holes: *const [f32; 4],
     pub hole_count: usize,
+    pub clips: *const [f32; 4],
+    pub clip_count: usize,
 }
 
 #[repr(C)]
@@ -770,7 +772,7 @@ fn node_of(
         y: slot.offset[1] + pin[1],
         width: frame.width,
         height: frame.height,
-        visible: style.visible && !node.hidden,
+        visible: style.visible && !node.hidden && !core.in_collapsed_cell(node),
         clips: is_box
             && (crate::container::clips(style)
                 || style.overflow_y != taffy::style::Overflow::Visible),
@@ -822,7 +824,7 @@ fn node_of(
         font: font_of(style),
         text_align: match style.text_align {
             TextAlign::Center | TextAlign::WebkitCenter => 1,
-            TextAlign::Right | TextAlign::End => 2,
+            TextAlign::Right | TextAlign::WebkitRight | TextAlign::End => 2,
             TextAlign::Justify => 3,
             _ => 0,
         },
@@ -1767,11 +1769,16 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         edge_count: 0,
         holes: std::ptr::null(),
         hole_count: 0,
+        clips: std::ptr::null(),
+        clip_count: 0,
     };
     let Some(mut frame) = core.frame(id) else {
         return empty;
     };
     let mut area = [0.0, 0.0, frame.width, frame.height];
+    let (clips, clip_count) = core.table_paint(id).map_or((std::ptr::null(), 0), |table| {
+        (table.clips.as_ptr(), table.clips.len())
+    });
     let (holes, hole_count) = match core.table_paint(id) {
         Some(table) => {
             if let Some(grid) = table.area {
@@ -1950,6 +1957,8 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         edge_count: edges.len(),
         holes,
         hole_count,
+        clips,
+        clip_count,
     }
 }
 

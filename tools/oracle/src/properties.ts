@@ -342,6 +342,7 @@ export const PAINT_FIXTURES = [
   "Preserve3d",
   "ContainmentPaint",
   "TopLayer",
+  "CollapsedColumns",
   "ClipProxies",
   "IntersectingPlanes",
 ];

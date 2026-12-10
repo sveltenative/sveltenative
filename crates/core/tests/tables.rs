@@ -122,6 +122,16 @@ impl Rendered {
         }
     }
 
+    fn clips(&self, id: u32) -> Vec<[f32; 4]> {
+        unsafe {
+            let paint = sn_core_paint(self.core, id);
+            if paint.clip_count == 0 {
+                return Vec::new();
+            }
+            std::slice::from_raw_parts(paint.clips, paint.clip_count).to_vec()
+        }
+    }
+
     fn rect(&self, id: u32) -> [f32; 4] {
         let mut rect = [0.0; 4];
         unsafe { assert!(sn_core_rect(self.core, id, rect.as_mut_ptr())) };
@@ -191,6 +201,69 @@ fn empty_cells_hide_only_in_the_separated_model() {
         assert_eq!(rendered.node(empty).visible, !hidden);
         assert!(rendered.node(filled).visible);
     }
+}
+
+#[test]
+fn row_group_and_column_backgrounds_clip_to_their_cells() {
+    let mut page = Page::new(
+        "table { border-spacing: 4px 2px; } td { width: 10px; height: 10px; padding: 0; } \
+         .back { background: red; } .plain { background: none; }",
+    );
+    let table = page.element(BODY, "table", "");
+    let group = page.element(table, "colgroup", "");
+    let first = page.element(group, "col", "back");
+    let second = page.element(group, "col", "");
+    let body = page.element(table, "tbody", "back");
+    let top = page.element(body, "tr", "back");
+    page.element(top, "td", "");
+    page.element(top, "td", "");
+    let bottom = page.element(body, "tr", "plain");
+    page.element(bottom, "td", "");
+    let rendered = page.render();
+    assert_eq!(rendered.rect(top)[0], 4.0);
+    assert_eq!(
+        rendered.clips(top),
+        vec![[0.0, 0.0, 10.0, 10.0], [14.0, 0.0, 10.0, 10.0]]
+    );
+    assert_eq!(
+        rendered.clips(body),
+        vec![
+            [0.0, 0.0, 10.0, 10.0],
+            [14.0, 0.0, 10.0, 10.0],
+            [0.0, 12.0, 10.0, 10.0]
+        ]
+    );
+    assert_eq!(
+        rendered.clips(first),
+        vec![[0.0, 0.0, 10.0, 10.0], [0.0, 12.0, 10.0, 10.0]]
+    );
+    assert!(rendered.clips(second).is_empty());
+    assert!(rendered.clips(bottom).is_empty());
+}
+
+#[test]
+fn cells_in_only_collapsed_columns_hide_their_in_flow_descendants() {
+    let mut page = Page::new(".gone { visibility: collapse; } .pos { position: relative; }");
+    let table = page.element(BODY, "table", "");
+    let group = page.element(table, "colgroup", "");
+    page.element(group, "col", "gone");
+    page.element(group, "col", "");
+    let row = page.element(table, "tr", "");
+    let hidden = page.element(row, "td", "");
+    let inner = page.element(hidden, "div", "");
+    page.text(inner, "x");
+    let positioned = page.element(hidden, "span", "pos");
+    let shown = page.element(row, "td", "");
+    let kept = page.element(shown, "div", "");
+    page.text(kept, "y");
+    let rendered = page.render();
+    assert!(!rendered.node(hidden).visible);
+    assert!(!rendered.node(inner).visible);
+    assert!(!rendered.node(inner + 1).visible);
+    assert!(rendered.node(positioned).visible);
+    assert!(rendered.node(shown).visible);
+    assert!(rendered.node(kept).visible);
+    assert!(rendered.node(kept + 1).visible);
 }
 
 #[test]

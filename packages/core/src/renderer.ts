@@ -3822,11 +3822,11 @@ function scrollWith(
   const position = {
     x: Math.max(
       0 - originX,
-      Math.min(end.x, width - scroller.clientWidth - originX),
+      Math.min(end.x, Math.round(width) - scroller.clientWidth - originX),
     ),
     y: Math.max(
       0 - originY,
-      Math.min(end.y, height - scroller.clientHeight - originY),
+      Math.min(end.y, Math.round(height) - scroller.clientHeight - originY),
     ),
   };
   const isMoving =
@@ -6336,7 +6336,10 @@ export function hostScrolled(id: number, x: number, y: number): void {
   const element = id === 0 ? html : bridge.element(id);
   if (element == null) return;
   const from = element.scrollPosition;
-  if (Math.abs(from.x - x) >= 0.5 || Math.abs(from.y - y) >= 0.5) {
+  const pixel =
+    0.75 /
+    Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
+  if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
     beginFrame();
     const start = gestures.get(element) ?? from;
     gestures.set(element, start);

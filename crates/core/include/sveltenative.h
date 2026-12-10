@@ -268,6 +268,8 @@ typedef struct {
   size_t edge_count;
   const float (*holes)[4];
   size_t hole_count;
+  const float (*clips)[4];
+  size_t clip_count;
 } SnPaint;
 
 typedef struct {

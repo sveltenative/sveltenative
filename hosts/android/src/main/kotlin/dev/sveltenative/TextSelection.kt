@@ -92,6 +92,7 @@ internal class TextSelectionOverlay(
       val left = (x - if (index == 0) width * 3 / 4f else width / 4f).toInt()
       Rect(left, bottom.toInt(), left + width, bottom.toInt() + drawable.intrinsicHeight)
     }
+    for (handle in handles) area.bottom = maxOf(area.bottom, handle.bottom.toFloat())
     text = state.optString("text")
     val menu = state.optJSONArray("menu")
     val next = (0 until (menu?.length() ?: 0)).map { menu?.optString(it) ?: "" }

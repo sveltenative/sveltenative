@@ -116,6 +116,19 @@ fn only_transform_and_opacity_effects_composite() {
 }
 
 #[test]
+fn transforms_inside_3d_contexts_stay_on_the_core() {
+    let (mut core, _) = started(
+        "@keyframes pop { to { transform: rotateY(40deg); opacity: 0 } } body { transform-style: preserve-3d; } .a { animation: pop 1s; }",
+    );
+    let properties: Vec<u8> = core
+        .compositor()
+        .iter()
+        .map(|track| track.property)
+        .collect();
+    assert_eq!(properties, vec![1]);
+}
+
+#[test]
 fn finite_animations_carry_before_and_after_values() {
     let (mut core, _) = started(
         "@keyframes fade { from { opacity: 0.2 } to { opacity: 0.8 } } .a { opacity: 0.5; animation: fade 400ms linear 200ms 2 alternate; }",
