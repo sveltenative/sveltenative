@@ -124,7 +124,7 @@ export type Log = { level: string; text: string; time: number };
 export type Message =
   | { channel: "hello"; role: "device"; device: Device }
   | { channel: "hello"; role: "controller" }
-  | { channel: "start"; entry: string; driver: string }
+  | { channel: "start"; entry: string; driver: string; globals: string }
   | { channel: "vite"; payload: unknown }
   | { channel: "devices"; devices?: Array<Device> }
   | {

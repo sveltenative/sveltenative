@@ -618,7 +618,12 @@ function native(
 ): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
-    () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
+    () => ({
+      channel: "start",
+      entry,
+      driver: `/@fs${DRIVER}`,
+      globals: `/@fs${GLOBALS}`,
+    }),
     () => {
       if (logger == null) throw new Error("the dev server has not started");
       return logger;
