@@ -54,10 +54,10 @@ sveltenative drive styles [selector] [property...]
 
 ## screenshot
 
-Saves a PNG screenshot of the device.
+Saves a PNG screenshot of the device. With a selector, it first scrolls that container by the given distances, as `scroll` does. It then takes the screenshot in the same frame, so that the image shows the page at that exact offset, even when the offset is fractional.
 
 ```sh
-sveltenative drive screenshot
+sveltenative drive screenshot [selector] [dx] [dy]
 ```
 
 ## tap

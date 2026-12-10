@@ -430,6 +430,7 @@ pub struct Core {
     split: bool,
     restructure: bool,
     redraw: rustc_hash::FxHashSet<NodeId>,
+    ids_changed: bool,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
@@ -491,6 +492,7 @@ impl Core {
             split: false,
             restructure: false,
             redraw: rustc_hash::FxHashSet::default(),
+            ids_changed: false,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             exported: rustc_hash::FxHashMap::default(),
@@ -700,6 +702,14 @@ impl Core {
                     .map_or(serde_json::Value::Null, |found| landing(id, &found))
             }
         }
+    }
+
+    fn has_ids(&self, id: NodeId) -> bool {
+        self.subtree(id).iter().any(|&node| {
+            self.tree
+                .element(node)
+                .is_some_and(|element| element.id.is_some())
+        })
     }
 
     fn vector_changed(&mut self, id: NodeId) {
@@ -1082,6 +1092,7 @@ impl Core {
                         vec![args[1]]
                     };
                     for &id in &moved {
+                        self.ids_changed |= self.has_ids(id);
                         if let Some(parent) = self.tree.node(id).parent {
                             self.position_changed(id);
                             self.a11y.mark(&self.tree, parent, false);
@@ -1121,6 +1132,7 @@ impl Core {
                         self.animation.detach(&removed);
                     }
                     self.vector_changed(args[0]);
+                    self.ids_changed |= self.has_ids(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     let dom_parent = self.tree.dom_parent(args[0]);
                     if let Some(parent) = parent {
@@ -1166,6 +1178,7 @@ impl Core {
                     if name == SURFACE {
                         self.surface_changed(args[0]);
                     }
+                    self.ids_changed |= name == "id";
                     self.attribute_changed(args[0], name, &before);
                 }
                 op::REMOVE_ATTR => {
@@ -1177,6 +1190,7 @@ impl Core {
                     if name == SURFACE {
                         self.surface_changed(args[0]);
                     }
+                    self.ids_changed |= name == "id";
                     self.attribute_changed(args[0], name, &before);
                 }
                 op::SET_STATE => {
@@ -1901,6 +1915,7 @@ impl Core {
         self.sync_clips();
         self.sync_filters();
         self.sync_masks();
+        self.ids_changed = false;
         if !self.split || std::mem::take(&mut self.restructure) {
             self.resplit();
         }
@@ -2105,7 +2120,10 @@ impl Core {
     }
 
     fn sync_drawings(&mut self) {
-        let forced = std::mem::take(&mut self.redraw);
+        let mut forced = std::mem::take(&mut self.redraw);
+        if self.ids_changed {
+            forced.extend(self.drawings.keys().copied());
+        }
         let mut roots: Vec<NodeId> = forced.iter().copied().collect();
         let is_svg = |tree: &tree::Tree, id: NodeId| {
             tree.element(id)
@@ -2458,7 +2476,7 @@ impl Core {
     }
 
     fn sync_clips(&mut self) {
-        if !self.changes.layout && self.changes.styles.is_empty() {
+        if !self.changes.layout && self.changes.styles.is_empty() && !self.ids_changed {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -2485,7 +2503,7 @@ impl Core {
             let source = match (&svg.clip_path, &svg.clip_shape) {
                 (Some(url), _) => {
                     let id = url.strip_prefix('#').unwrap_or(url);
-                    let Some(owner) = self.svg_owner("clipPath", id) else {
+                    let Some(owner) = self.svg_owner(node.id, "clipPath", id) else {
                         continue;
                     };
                     vector::ClipSource::Url { owner, id }
@@ -2548,7 +2566,7 @@ impl Core {
     }
 
     fn sync_filters(&mut self) {
-        if !self.changes.layout && self.changes.styles.is_empty() {
+        if !self.changes.layout && self.changes.styles.is_empty() && !self.ids_changed {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -2580,14 +2598,14 @@ impl Core {
                 .iter()
                 .filter_map(|filter| filter.url.as_deref())
                 .map(|url| {
-                    let id = url.strip_prefix('#')?;
-                    let owner = self.svg_owner("filter", id)?;
+                    let name = url.strip_prefix('#')?;
+                    let owner = self.svg_owner(id, "filter", name)?;
                     Some(vector::reference_markup(
                         &self.tree,
                         &self.styles,
                         self.measurer.as_ref(),
                         owner,
-                        ("filter", id),
+                        ("filter", name),
                         size,
                     ))
                 })
@@ -2660,7 +2678,7 @@ impl Core {
 
     fn sync_masks(&mut self) {
         let images = std::mem::take(&mut self.images_changed);
-        if !self.changes.layout && self.changes.styles.is_empty() && !images {
+        if !self.changes.layout && self.changes.styles.is_empty() && !images && !self.ids_changed {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -2692,7 +2710,7 @@ impl Core {
             for image in &mask.images {
                 decoded.push(match image {
                     paint::Image::Url(url) if url.starts_with('#') => {
-                        let markup = self.svg_owner("mask", &url[1..]).map(|owner| {
+                        let markup = self.svg_owner(id, "mask", &url[1..]).map(|owner| {
                             vector::reference_markup(
                                 &self.tree,
                                 &self.styles,
@@ -2767,19 +2785,12 @@ impl Core {
         }
     }
 
-    fn svg_owner(&self, tag: &str, id: &str) -> Option<NodeId> {
-        let mut stack = vec![tree::HTML];
-        while let Some(node) = stack.pop() {
-            if let Some(element) = self.tree.element(node)
-                && element.svg
-                && element.tag == tag
-                && element.id.as_deref() == Some(id)
-            {
-                return self.tree.svg_root(node);
-            }
-            stack.extend(self.tree.element_children(node));
-        }
-        None
+    fn svg_owner(&self, from: NodeId, tag: &str, id: &str) -> Option<NodeId> {
+        let target = vector::first_by_id(&self.tree, from, id)?;
+        self.tree
+            .element(target)
+            .is_some_and(|element| element.svg && element.tag == tag)
+            .then(|| self.tree.svg_root(target))?
     }
 
     fn reference_box(
@@ -3378,7 +3389,7 @@ impl Core {
             while let Some(ancestor) =
                 current.filter(|&ancestor| ancestor != id && ancestor != root)
             {
-                current = self.tree.node(ancestor).parent;
+                current = self.tree.get(ancestor).and_then(|node| node.parent);
             }
             if current != Some(id) {
                 continue;
@@ -5149,7 +5160,7 @@ impl Core {
             while let Some(ancestor) =
                 current.filter(|&ancestor| ancestor != id && ancestor != root)
             {
-                current = self.tree.node(ancestor).parent;
+                current = self.tree.get(ancestor).and_then(|node| node.parent);
             }
             if current != Some(id) {
                 continue;

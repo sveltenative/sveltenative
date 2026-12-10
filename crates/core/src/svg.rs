@@ -15,6 +15,13 @@ pub enum SvgPaint {
     Url(Rc<str>, Option<Fallback>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BaselineShift {
+    Sub,
+    Super,
+    Len(Len),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Svg {
     pub fill: SvgPaint,
@@ -46,6 +53,8 @@ pub struct Svg {
     pub mask: Option<Rc<crate::mask::Mask>>,
     pub text_anchor: u8,
     pub baseline: u8,
+    pub baseline_shift: BaselineShift,
+    pub alignment: u8,
     pub writing_mode: u8,
     pub text_orientation: u8,
 }
@@ -82,6 +91,8 @@ impl Default for Svg {
             mask: None,
             text_anchor: 0,
             baseline: 0,
+            baseline_shift: BaselineShift::Len(Len::ZERO),
+            alignment: 0,
             writing_mode: 0,
             text_orientation: 0,
         }
@@ -158,7 +169,7 @@ pub const WRITING_MODES: [&str; 5] = [
 ];
 pub const TEXT_ORIENTATIONS: [&str; 3] = ["mixed", "upright", "sideways"];
 pub const TEXT_ANCHORS: [&str; 3] = ["start", "middle", "end"];
-pub const BASELINES: [&str; 9] = [
+pub const BASELINES: [&str; 12] = [
     "auto",
     "alphabetic",
     "ideographic",
@@ -168,11 +179,29 @@ pub const BASELINES: [&str; 9] = [
     "hanging",
     "text-before-edge",
     "text-after-edge",
+    "use-script",
+    "no-change",
+    "reset-size",
+];
+
+pub const ALIGNMENTS: [(&str, u8); 12] = [
+    ("auto", 0),
+    ("baseline", 0),
+    ("before-edge", 7),
+    ("text-before-edge", 7),
+    ("middle", 3),
+    ("central", 4),
+    ("after-edge", 8),
+    ("text-after-edge", 8),
+    ("ideographic", 2),
+    ("alphabetic", 1),
+    ("hanging", 6),
+    ("mathematical", 5),
 ];
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 32] = [
+pub const PRESENTATION: [&str; 34] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -198,6 +227,8 @@ pub const PRESENTATION: [&str; 32] = [
     "filter",
     "text-anchor",
     "dominant-baseline",
+    "baseline-shift",
+    "alignment-baseline",
     "font-family",
     "font-size",
     "font-weight",
@@ -226,7 +257,13 @@ pub fn is_longhand(name: &str) -> bool {
     INHERITED.contains(&name)
         || matches!(
             name,
-            "vector-effect" | "stop-color" | "stop-opacity" | "transform-box" | "clip-path"
+            "vector-effect"
+                | "stop-color"
+                | "stop-opacity"
+                | "transform-box"
+                | "clip-path"
+                | "baseline-shift"
+                | "alignment-baseline"
         )
         || crate::mask::LONGHANDS.contains(&name)
         || GEOMETRY.contains(&name)
@@ -506,6 +543,19 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "dominant-baseline" => keyword(&BASELINES, value)
             .map(|v| svg.baseline = v)
             .is_some(),
+        "baseline-shift" => match value.to_ascii_lowercase().as_str() {
+            "sub" => Some(BaselineShift::Sub),
+            "super" => Some(BaselineShift::Super),
+            "baseline" => Some(BaselineShift::Len(Len::ZERO)),
+            _ => length(value, units).map(BaselineShift::Len),
+        }
+        .map(|v| svg.baseline_shift = v)
+        .is_some(),
+        "alignment-baseline" => ALIGNMENTS
+            .iter()
+            .position(|(word, _)| word.eq_ignore_ascii_case(value))
+            .map(|v| svg.alignment = v as u8)
+            .is_some(),
         "writing-mode" => keyword(&WRITING_MODES, value)
             .or_else(|| {
                 let legacy = ["lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"];
@@ -582,6 +632,8 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "clip-rule" => svg.clip_rule = from.clip_rule,
         "text-anchor" => svg.text_anchor = from.text_anchor,
         "dominant-baseline" => svg.baseline = from.baseline,
+        "baseline-shift" => svg.baseline_shift = from.baseline_shift,
+        "alignment-baseline" => svg.alignment = from.alignment,
         "writing-mode" | "-webkit-writing-mode" => svg.writing_mode = from.writing_mode,
         "text-orientation" | "-webkit-text-orientation" => {
             svg.text_orientation = from.text_orientation;
@@ -660,6 +712,12 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         "clip-rule" => FILL_RULES[usize::from(svg.clip_rule)].to_owned(),
         "text-anchor" => TEXT_ANCHORS[usize::from(svg.text_anchor)].to_owned(),
         "dominant-baseline" => BASELINES[usize::from(svg.baseline)].to_owned(),
+        "baseline-shift" => match svg.baseline_shift {
+            BaselineShift::Sub => "sub".to_owned(),
+            BaselineShift::Super => "super".to_owned(),
+            BaselineShift::Len(len) => len.css(),
+        },
+        "alignment-baseline" => ALIGNMENTS[usize::from(svg.alignment)].0.to_owned(),
         "writing-mode" | "-webkit-writing-mode" => {
             WRITING_MODES[usize::from(svg.writing_mode)].to_owned()
         }

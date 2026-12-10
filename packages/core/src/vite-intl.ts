@@ -1,8 +1,9 @@
 import type { Plugin } from "vite";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { build } from "vite";
 
 export type IntlOptions = false | { locales?: Array<string> };
@@ -134,13 +135,80 @@ async function standalone(file: string): Promise<string> {
   throw new Error(`could not bundle ${file}`);
 }
 
+function localeFiles(directory: string): Array<[string, string]> {
+  const folder = path.join(directory, "locale-data");
+  return readdirSync(folder)
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => [
+      file.slice(0, -3),
+      readFileSync(path.join(folder, file), "utf8"),
+    ]);
+}
+
+function grouped(values: Array<[string, string]>): {
+  entries: Array<string>;
+  locales: Record<string, number>;
+} {
+  const index = new Map<string, number>();
+  const locales: Record<string, number> = {};
+  for (const [locale, value] of values) {
+    let at = index.get(value);
+    if (at == null) {
+      at = index.size;
+      index.set(value, at);
+    }
+    locales[locale] = at;
+  }
+  return { entries: [...index.keys()], locales };
+}
+
+function pluralTable(directory: string): string {
+  const values: Array<[string, string]> = [];
+  for (const [locale, script] of localeFiles(directory)) {
+    const added: Array<{
+      data: { categories: unknown; fn: () => string; pluralRanges: unknown };
+    }> = [];
+    runInNewContext(script, {
+      Intl: {
+        PluralRules: {
+          __addLocaleData: (entry: (typeof added)[number]) => {
+            added.push(entry);
+          },
+        },
+      },
+      globalThis: {},
+    });
+    const [entry] = added;
+    if (entry == null) continue;
+    const { categories, fn, pluralRanges } = entry.data;
+    values.push([
+      locale,
+      `{ categories: ${JSON.stringify(categories)}, pluralRanges: ${JSON.stringify(pluralRanges)}, fn: ${fn.toString()} }`,
+    ]);
+  }
+  const { entries, locales } = grouped(values);
+  return `{ entries: [${entries.join(",\n")}], locales: ${JSON.stringify(locales)} }`;
+}
+
+function dayPeriodTable(directory: string): string {
+  const values: Array<[string, string]> = [];
+  for (const [locale, script] of localeFiles(directory)) {
+    const found = /\\"dayPeriodRules\\":(\[[^\]]*\])/.exec(script)?.[1];
+    if (found != null)
+      values.push([locale, JSON.parse(`"${found}"`) as string]);
+  }
+  const { entries, locales } = grouped(values);
+  return `{ entries: [${entries.join(",")}], locales: ${JSON.stringify(locales)} }`;
+}
+
 export async function intlSource(requested: Array<string>): Promise<string> {
   const locales = requested.includes("en") ? requested : [...requested, "en"];
   const require = createRequire(import.meta.url);
   const lines = [
     `import { installIntl } from ${JSON.stringify(RUNTIME)};`,
     `const locales = ${JSON.stringify(locales)};`,
-    "const needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; return isNeeded(check()) || locales.some((locale) => isNeeded(check(locale))); };",
+    "const device = globalThis.__sveltenative?.languages ?? [];",
+    "const needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };",
   ];
   const entries = await Promise.all(
     SPECS.map(async (spec, index) => {
@@ -152,8 +220,9 @@ export async function intlSource(requested: Array<string>): Promise<string> {
         `import { shouldPolyfill as check${index} } from ${JSON.stringify(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`))};`,
       );
       const scripts = [await standalone(polyfill)];
+      const dataLocales = spec.name === "DateTimeFormat" ? ["en"] : locales;
       if (spec.hasData)
-        for (const locale of locales) {
+        for (const locale of dataLocales) {
           const file = dataFile(directory, locale);
           if (file != null) scripts.push(readFileSync(file, "utf8"));
         }
@@ -172,7 +241,22 @@ export async function intlSource(requested: Array<string>): Promise<string> {
       return `{ name: ${JSON.stringify(spec.name)}, isNeeded: ${condition}, after: ${JSON.stringify(spec.after)}, triggers: [${triggers.join(", ")}], run: [${scripts.map((script) => `() => {\n${script}\n}`).join(",\n")}] }`;
     }),
   );
-  lines.push(`installIntl([\n${entries.join(",\n")}\n], locales);`);
+  const directoryOf = (pkg: string): string =>
+    path.dirname(require.resolve(`@formatjs/${pkg}/polyfill-force.js`));
+  const languages = new Set(locales.map((locale) => locale.split("-", 1)[0]));
+  const regional = readdirSync(
+    path.join(directoryOf("intl-datetimeformat"), "locale-data"),
+  )
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => file.slice(0, -3))
+    .filter(
+      (locale) =>
+        !locales.includes(locale) && languages.has(locale.split("-", 1)[0]),
+    );
+  lines.push(
+    `const tables = { regional: ${JSON.stringify(regional)}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) };`,
+    `installIntl([\n${entries.join(",\n")}\n], tables);`,
+  );
   return lines.join("\n");
 }
 

@@ -8,6 +8,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 - `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
 - `<text>` takes only solid colors for `fill` and `stroke`
+- SVG elements have no `getBBox()`, `getCTM()`, `getScreenCTM()`, `getTotalLength()`, or `getPointAtLength()`
 
 ## Animations
 
@@ -17,7 +18,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- there are no shadow DOM or custom elements
 - `<canvas>`, `<video>`, and `<audio>` have a few gaps, which the [canvas and media](canvas-and-media) guide lists
-- an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame. A frame's cookies are separate from the ones `fetch` uses
-- `document.styleSheets` doesn't exist, so a script that counts or reads the page's style sheets fails
+- an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame
+- `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`
+- a custom element's `adoptedCallback` and `formStateRestoreCallback` never run

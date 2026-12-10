@@ -73,6 +73,7 @@ pub const ANIMATABLE: &[&str] = &[
     "stop-opacity",
     "stroke-width",
     "stroke-dashoffset",
+    "baseline-shift",
     "cx",
     "cy",
     "r",
@@ -298,6 +299,10 @@ pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
         "background-size" => Value::Sizes(paint.sizes.clone()),
         "object-position" => Value::Positions(vec![style.object_position]),
         "visibility" if !style.collapse => Value::Visible(style.visible),
+        "baseline-shift" => match style.svg.baseline_shift {
+            crate::svg::BaselineShift::Len(len) => Value::Length(len),
+            _ => Value::Keyword(style.css_value(name)?),
+        },
         _ => Value::Keyword(style.css_value(name)?),
     })
 }

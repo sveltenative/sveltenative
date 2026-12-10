@@ -801,6 +801,10 @@ internal class Accessibility(
         if (info.isAccessibilityFocused) out.put("readerFocus", true)
         val actions = JSONArray()
         if (info.isLongClickable) actions.put("long press")
+        for (action in info.actionList) {
+          if (action.id == AccessibilityNodeInfo.ACTION_EXPAND) actions.put("expand")
+          if (action.id == AccessibilityNodeInfo.ACTION_COLLAPSE) actions.put("collapse")
+        }
         for (action in info.actionList) if (action.id in CUSTOM_ACTION_BASE until 0x0100_0000) actions.put(action.label.toString())
         if (actions.length() > 0) out.put("actions", actions)
       }

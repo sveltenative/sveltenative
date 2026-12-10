@@ -574,6 +574,7 @@ struct Host {
   jmethodID overlay;
   jmethodID reader;
   jmethodID dateFormats;
+  jmethodID intlData;
   uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
@@ -1518,6 +1519,21 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "intlData", function("intlData", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 3) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+      JNIEnv* e = env();
+      jstring kind = javaString(e, args[0].asString(rt).utf16(rt));
+      jstring tag = javaString(e, args[1].asString(rt).utf16(rt));
+      jstring request = javaString(e, args[2].asString(rt).utf16(rt));
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, intlData, kind, tag, request));
+      e->DeleteLocalRef(kind);
+      e->DeleteLocalRef(tag);
+      e->DeleteLocalRef(request);
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "native", function("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 4) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
       JNIEnv* e = env();
@@ -2070,6 +2086,8 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
+  host->intlData = env->GetMethodID(type, "intlData",
+                                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->looper = ALooper_forThread();

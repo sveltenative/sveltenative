@@ -1,5 +1,5 @@
 use crate::style::{ComputedStyle, Display};
-use crate::svg::{Fallback, SvgPaint};
+use crate::svg::{ALIGNMENTS, BaselineShift, Fallback, SvgPaint};
 use crate::text::TextMeasurer;
 use crate::tree::{Kind, NodeId, NodeVec, Tree};
 use crate::values::{self, Rgba, Units};
@@ -161,7 +161,7 @@ fn color(paint: &SvgPaint, opacity: f32, current: Rgba) -> Option<Rgba> {
 }
 
 fn baseline_shift(kind: u8, ascent: f32, descent: f32, x_height: f32) -> f32 {
-    match kind {
+    let offset = match kind {
         2 | 8 => -descent,
         3 => x_height / 2.0,
         4 => (ascent - descent) / 2.0,
@@ -169,7 +169,8 @@ fn baseline_shift(kind: u8, ascent: f32, descent: f32, x_height: f32) -> f32 {
         6 => ascent * 0.8,
         7 => ascent,
         _ => 0.0,
-    }
+    };
+    (offset * 64.0).round() / 64.0
 }
 
 #[derive(Clone, Copy)]
@@ -371,20 +372,6 @@ impl Polyline {
     }
 }
 
-fn find(tree: &Tree, root: NodeId, name: &str) -> Option<NodeId> {
-    for child in tree.children(root) {
-        if let Some(element) = tree.element(child) {
-            if element.id.as_deref() == Some(name) {
-                return Some(child);
-            }
-            if let Some(found) = find(tree, child, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
 struct TextLength {
     start: usize,
     end: usize,
@@ -441,6 +428,7 @@ struct Placed {
     scale: f32,
     stretch: [f32; 2],
     baseline: f32,
+    drop: f32,
     central: bool,
     resolved: bool,
     anchored: bool,
@@ -592,7 +580,6 @@ fn turned(item: &Placed) -> (Option<[f32; 6]>, Option<[f32; 6]>) {
 pub fn layout(
     tree: &Tree,
     styles: &NodeVec<Option<ComputedStyle>>,
-    root: NodeId,
     id: NodeId,
     viewport: [f32; 2],
     measurer: &dyn TextMeasurer,
@@ -738,6 +725,17 @@ pub fn layout(
             }),
         }
     }
+    let dominant = |mut at: NodeId| loop {
+        match style_of(at).map_or(0, |style| style.svg.baseline) {
+            10 | 11 => match tree.node(at).parent {
+                Some(parent) => at = parent,
+                None => break 0,
+            },
+            9 => break 0,
+            kind => break kind,
+        }
+    };
+    let line = dominant(id);
     let mut upright: Vec<(NodeId, ComputedStyle)> = Vec::new();
     let mut placed: Vec<Placed> = Vec::new();
     let mut cursor = 0.0f32;
@@ -777,10 +775,43 @@ pub fn layout(
             previous.is_none() || piece.first.x.is_some() || piece.first.y.is_some() || path_start;
         let chunk = anchored || previous.flatten().is_some() && piece.first.on_path.is_none();
         let sideways = mode >= 3 || svg.text_orientation == 2;
-        let kind = match svg.baseline {
-            0 if piece.turn != Turn::None && !sideways => 4,
-            kind => kind,
+        let natural = if piece.turn != Turn::None && !sideways {
+            4
+        } else {
+            0
         };
+        let own = dominant(piece.owner);
+        let kind = if own == 0 { natural } else { own };
+        let offset =
+            |kind: u8| baseline_shift(kind, metrics.ascent, metrics.descent, metrics.x_height);
+        let aligned = match (own, line) {
+            (0, 0) => natural,
+            (0, line) => line,
+            _ => kind,
+        };
+        let align = match ALIGNMENTS[usize::from(svg.alignment)].1 {
+            0 => 0.0,
+            target => offset(target) - offset(kind),
+        };
+        let mut rise = 0.0;
+        let mut at = Some(piece.owner);
+        while let Some(node) = at {
+            if let Some(style) = style_of(node) {
+                rise += match style.svg.baseline_shift {
+                    BaselineShift::Len(len) => len.resolve(style.font_size),
+                    shift => {
+                        let font = measurer.measure("", style);
+                        let half = (font.ascent + font.descent) / 2.0;
+                        if shift == BaselineShift::Sub {
+                            -half
+                        } else {
+                            half
+                        }
+                    }
+                };
+            }
+            at = (node != id).then(|| tree.node(node).parent).flatten();
+        }
         let (measured, glyph) = if piece.turn == Turn::Upright {
             let vertical = if metrics.vertical > 0.0 {
                 metrics.vertical
@@ -840,7 +871,8 @@ pub fn layout(
             extra: 0.0,
             scale: 1.0,
             stretch: [0.0; 2],
-            baseline: baseline_shift(kind, metrics.ascent, metrics.descent, metrics.x_height),
+            baseline: offset(kind),
+            drop: offset(aligned) - offset(kind) + align - rise,
             central: kind == 4,
             resolved: false,
             anchored,
@@ -883,6 +915,11 @@ pub fn layout(
         }
         item.pos[0] += shift[0];
         item.pos[1] += shift[1];
+        match (flow.axis, mode) {
+            (0, _) => item.pos[1] += item.drop,
+            (_, 4) => item.pos[0] += item.drop,
+            _ => item.pos[0] -= item.drop,
+        }
         item.run.width = if item.turn == Turn::Upright {
             item.glyph
         } else {
@@ -932,7 +969,8 @@ pub fn layout(
             .attr("href")
             .or_else(|| node.attr("xlink:href"))
             .map(|href| href.trim().trim_start_matches('#'))
-            .and_then(|name| find(tree, root, name))
+            .and_then(|name| crate::vector::first_by_id(tree, path, name))
+            .filter(|&target| tree.element(target).is_some_and(|element| element.svg))
             .and_then(|target| style_of(target)?.svg.d.clone());
         let line = data.map(|data| Polyline::new(&data));
         let members = placed

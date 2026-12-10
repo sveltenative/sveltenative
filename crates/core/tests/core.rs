@@ -73,6 +73,51 @@ impl Builder {
         core.apply(&self.words, &self.strings).expect("ops apply");
         core
     }
+
+    fn ffi(&self) -> *mut sveltenative_core::ffi::SnCore {
+        use sveltenative_core::ffi::{
+            SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
+        };
+        extern "C" fn measure(
+            _: *mut std::ffi::c_void,
+            text: SnStr,
+            font: *const SnFont,
+        ) -> SnMeasured {
+            let size = unsafe { &*font }.size;
+            let text = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
+            SnMeasured {
+                width: std::str::from_utf8(text).map_or(0, |text| text.chars().count()) as f32
+                    * size,
+                ascent: size * 0.8,
+                descent: size * 0.2,
+                line_height: size,
+                x_height: size * 0.8,
+                avg_char_width: size,
+                max_char_width: size,
+                vertical: 0.0,
+            }
+        }
+        let strings: Vec<SnStr> = self
+            .strings
+            .iter()
+            .map(|text| SnStr {
+                ptr: text.as_ptr(),
+                len: text.len(),
+            })
+            .collect();
+        unsafe {
+            let core = sn_core_new(std::ptr::null_mut(), measure);
+            assert!(sn_core_apply(
+                core,
+                self.words.as_ptr(),
+                self.words.len(),
+                strings.as_ptr(),
+                strings.len(),
+            ));
+            sn_core_changes(core);
+            core
+        }
+    }
 }
 
 fn frame(x: f32, y: f32, width: f32, height: f32) -> Option<Frame> {
@@ -1130,6 +1175,65 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
     assert_eq!(
         core.css_value(span, "fill").as_deref(),
         Some("rgb(255, 0, 0)")
+    );
+}
+
+#[test]
+fn svg_text_shifts_and_realigns_runs_like_chromium() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "100")]);
+    let text = b.element(
+        svg,
+        "text",
+        &[("x", "10"), ("y", "50"), ("font-size", "20")],
+    );
+    b.text(text, "A");
+    let sub = b.element(text, "tspan", &[("baseline-shift", "sub")]);
+    b.text(sub, "B");
+    let outer = b.element(text, "tspan", &[("baseline-shift", "25%")]);
+    let inner = b.element(outer, "tspan", &[("baseline-shift", "super")]);
+    b.text(inner, "C");
+    let hanging = b.element(text, "tspan", &[("alignment-baseline", "hanging")]);
+    let plain = b.element(hanging, "tspan", &[]);
+    b.text(plain, "D");
+    b.text(hanging, "E");
+    let kept = b.element(text, "tspan", &[("dominant-baseline", "no-change")]);
+    b.text(kept, "F");
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let lines: Vec<(String, f32)> = list
+        .runs
+        .iter()
+        .map(|run| (run.text.clone(), run.y))
+        .collect();
+    let texts: Vec<&str> = lines.iter().map(|line| line.0.as_str()).collect();
+    assert_eq!(texts, ["A", "B", "C", "D", "E", "F"]);
+    let rises: Vec<f32> = lines.iter().map(|line| 50.0 - line.1).collect();
+    assert_eq!(rises, [0.0, -10.0, 15.0, 0.0, -12.796875, 0.0]);
+    assert_eq!(
+        core.css_value(sub, "baseline-shift").as_deref(),
+        Some("sub")
+    );
+    assert_eq!(
+        core.css_value(outer, "baseline-shift").as_deref(),
+        Some("25%")
+    );
+    assert_eq!(
+        core.css_value(plain, "baseline-shift").as_deref(),
+        Some("0px")
+    );
+    assert_eq!(
+        core.css_value(hanging, "alignment-baseline").as_deref(),
+        Some("hanging")
+    );
+    assert_eq!(
+        core.css_value(plain, "alignment-baseline").as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        core.css_value(kept, "dominant-baseline").as_deref(),
+        Some("no-change")
     );
 }
 
@@ -2470,4 +2574,46 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
     assert_eq!(alpha(5, 10), 0);
     assert_eq!(alpha(15, 10), 255);
     assert_eq!(alpha(25, 10), 255);
+    let host = b.ffi();
+    for id in [group, box_] {
+        let paint = unsafe { sveltenative_core::ffi::sn_core_paint(host, id) };
+        let filters = unsafe { std::slice::from_raw_parts(paint.filters, paint.filter_count) };
+        assert_eq!(
+            filters.iter().map(|filter| filter.kind).collect::<Vec<_>>(),
+            [sveltenative_core::ffi::SN_FILTER_SVG]
+        );
+    }
+    unsafe { sveltenative_core::ffi::sn_core_free(host) };
+}
+
+#[test]
+fn svg_references_follow_the_first_id_in_the_document() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "20"), ("height", "20")]);
+    let gradient = b.element(svg, "linearGradient", &[("id", "paint")]);
+    b.element(gradient, "stop", &[("stop-color", "rgb(0 255 0)")]);
+    b.element(
+        svg,
+        "rect",
+        &[("width", "20"), ("height", "20"), ("fill", "url(#paint)")],
+    );
+    let earlier = b.element(BODY, "svg", &[("width", "0"), ("height", "0")]);
+    let gradient = b.element(earlier, "linearGradient", &[("id", "paint")]);
+    b.element(gradient, "stop", &[("stop-color", "rgb(255 0 0)")]);
+    let mut core = b.core();
+    let color = |core: &mut sveltenative_core::Core| {
+        core.update();
+        let origin = core.absolute_frame(svg).expect("frame");
+        let painted =
+            sveltenative_core::reference::paint(core, svg, [origin.x, origin.y, 20.0, 20.0], 1.0)
+                .expect("painted");
+        let pixel = painted.pixmap.pixel(10, 10).expect("pixel");
+        (pixel.red(), pixel.green())
+    };
+    assert_eq!(color(&mut core), (0, 255));
+    core.apply(&[op::INSERT, BODY, earlier, svg], &[])
+        .expect("moved");
+    assert_eq!(color(&mut core), (255, 0));
+    core.apply(&[op::REMOVE, earlier], &[]).expect("removed");
+    assert_eq!(color(&mut core), (0, 255));
 }
