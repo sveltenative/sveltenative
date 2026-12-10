@@ -300,6 +300,26 @@ function resolveSource(
   );
 }
 
+const ENCODINGS = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const SAFARI_LABELS = new Set([
+  "image/gif",
+  "image/tiff",
+  "image/bmp",
+  "image/heic",
+  "image/avif",
+  "image/vnd.microsoft.icon",
+]);
+
+function encodedType(requested: string, bytes: Uint8Array): string {
+  const host = Reflect.get(globalThis, "__sveltenative") as
+    | { platform?: string }
+    | undefined;
+  if (host?.platform === "ios" && SAFARI_LABELS.has(requested))
+    return requested;
+  const isPNG = bytes[0] === 0x89 && bytes[1] === 0x50;
+  return !isPNG && ENCODINGS.includes(requested) ? requested : "image/png";
+}
+
 export class Surface {
   id = 0;
   width: number;
@@ -349,28 +369,26 @@ export class Surface {
     };
   }
 
-  encode(type: unknown, quality: unknown): Uint8Array | null {
+  encode(type: string, quality: unknown): Uint8Array | null {
     if (this.width === 0 || this.height === 0) return null;
     commands.target(this.ensure());
-    const isJPEG = String(type).toLowerCase() === "image/jpeg";
+    const kind = ENCODINGS.indexOf(type);
     const level = typeof quality === "number" ? quality : -1;
-    return commands.query(OP.encode, [isJPEG ? 1 : 0, level]);
+    return commands.query(OP.encode, [Math.max(kind, 0), level]);
   }
 
   dataURL(type: unknown, quality: unknown): string {
-    const bytes = this.encode(type, quality);
+    const requested = String(type).toLowerCase();
+    const bytes = this.encode(requested, quality);
     if (bytes == null) return "data:,";
-    const mime =
-      String(type).toLowerCase() === "image/jpeg" ? "image/jpeg" : "image/png";
-    return `data:${mime};base64,${encodeBase64(bytes)}`;
+    return `data:${encodedType(requested, bytes)};base64,${encodeBase64(bytes)}`;
   }
 
   blob(type: unknown, quality: unknown): Blob | null {
-    const bytes = this.encode(type, quality);
+    const requested = String(type).toLowerCase();
+    const bytes = this.encode(requested, quality);
     if (bytes == null) return null;
-    const mime =
-      String(type).toLowerCase() === "image/jpeg" ? "image/jpeg" : "image/png";
-    return new Blob([bytes], { type: mime });
+    return new Blob([bytes], { type: encodedType(requested, bytes) });
   }
 }
 

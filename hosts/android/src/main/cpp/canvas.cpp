@@ -8,6 +8,8 @@ namespace {
 JavaVM* vm = nullptr;
 jclass bridge = nullptr;
 jmethodID pathMethod = nullptr;
+jmethodID decodeMethod = nullptr;
+jmethodID encodeMethod = nullptr;
 
 JNIEnv* currentEnv() {
   JNIEnv* env = nullptr;
@@ -74,6 +76,61 @@ SnMeasured textPath(void*, SnStr text, const SnFont* font, bool, SnPathSink* sin
   return {out[0], out[1], out[2], out[3], out[4]};
 }
 
+bool decodeImage(void*, const uint8_t* data, size_t length, SnImageSink* sink) {
+  JNIEnv* env = currentEnv();
+  if (env == nullptr) return false;
+  jbyteArray input = env->NewByteArray(static_cast<jsize>(length));
+  env->SetByteArrayRegion(input, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(data));
+  jintArray size = env->NewIntArray(2);
+  jobject pixels = env->CallStaticObjectMethod(bridge, decodeMethod, input, size);
+  bool isDecoded = false;
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  } else if (pixels != nullptr) {
+    jint dimensions[2] = {0, 0};
+    env->GetIntArrayRegion(size, 0, 2, dimensions);
+    auto* address = static_cast<const uint8_t*>(env->GetDirectBufferAddress(pixels));
+    jlong capacity = env->GetDirectBufferCapacity(pixels);
+    if (address != nullptr && capacity > 0) {
+      sn_image_sink_fill(sink, static_cast<uint32_t>(dimensions[0]), static_cast<uint32_t>(dimensions[1]), address,
+                         static_cast<size_t>(capacity));
+      isDecoded = true;
+    }
+  }
+  env->DeleteLocalRef(input);
+  env->DeleteLocalRef(size);
+  if (pixels != nullptr) env->DeleteLocalRef(pixels);
+  return isDecoded;
+}
+
+bool encodeImage(void*, const uint8_t* rgba, uint32_t width, uint32_t height, uint8_t kind, float quality,
+                 SnImageSink* sink) {
+  JNIEnv* env = currentEnv();
+  if (env == nullptr) return false;
+  auto length = static_cast<jsize>(static_cast<size_t>(width) * height * 4);
+  jbyteArray input = env->NewByteArray(length);
+  if (input == nullptr) {
+    env->ExceptionClear();
+    return false;
+  }
+  env->SetByteArrayRegion(input, 0, length, reinterpret_cast<const jbyte*>(rgba));
+  auto output = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+      bridge, encodeMethod, input, static_cast<jint>(width), static_cast<jint>(height), static_cast<jint>(kind), quality));
+  bool isEncoded = false;
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  } else if (output != nullptr) {
+    jsize size = env->GetArrayLength(output);
+    jbyte* bytes = env->GetByteArrayElements(output, nullptr);
+    sn_image_sink_fill(sink, width, height, reinterpret_cast<const uint8_t*>(bytes), static_cast<size_t>(size));
+    env->ReleaseByteArrayElements(output, bytes, JNI_ABORT);
+    isEncoded = true;
+  }
+  env->DeleteLocalRef(input);
+  if (output != nullptr) env->DeleteLocalRef(output);
+  return isEncoded;
+}
+
 }  // namespace
 
 extern "C" {
@@ -83,7 +140,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_CanvasBridge_install(JNIEnv* env, j
   env->GetJavaVM(&vm);
   bridge = static_cast<jclass>(env->NewGlobalRef(type));
   pathMethod = env->GetStaticMethodID(bridge, "path", "([B[BFIZF[B[F)[F");
+  decodeMethod = env->GetStaticMethodID(bridge, "decode", "([B[I)Ljava/nio/ByteBuffer;");
+  encodeMethod = env->GetStaticMethodID(bridge, "encode", "([BIIIF)[B");
   sn_canvas_set_text(textPath, nullptr);
+  sn_canvas_set_codec({nullptr, decodeImage, encodeImage});
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_CanvasBridge_info(JNIEnv* env, jclass, jint id, jlongArray out) {
