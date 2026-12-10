@@ -22,7 +22,8 @@ private fun View.allowsPan(axis: Int): Boolean {
 }
 
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
-  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(TOUCH_PAN_X) && super.onInterceptTouchEvent(event)
+  override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+    allowsPan(TOUCH_PAN_X) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
 
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
