@@ -277,6 +277,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 - On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
+- A text input with an `auto` width is wider on native than in Chromium, because the core sizes it from the width of "0" while Chromium uses the font's average character width.
 - `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` or `backdrop-filter` returns an empty string instead of its initial value.
 - When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
 - On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
