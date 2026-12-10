@@ -12,6 +12,7 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod markup;
 pub mod motion;
 pub mod paint;
 pub mod ports;

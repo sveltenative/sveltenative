@@ -454,30 +454,227 @@ describe("long press finds the words that Chromium finds", () => {
     });
 });
 
-const STYLED: Set<string> = new Set(["a partial paragraph"]);
+type Pick = (id: string, selector?: string, index?: number) => Node;
 
-function unscoped(html: string): string {
-  return html.replaceAll(/ ?svelte-\w+/g, "").replaceAll(' class=""', "");
+type Copy = {
+  fixture: string;
+  setup?: (document: Document, pick: Pick) => void;
+  press?: [string, number, number];
+  isMenu?: boolean;
+};
+
+function picker(document: Document): Pick {
+  return (id, selector = "", index = 0) => {
+    const root = document.querySelector(
+      `[data-id="${CSS.escape(id)}"] ${selector}`.trim(),
+    );
+    if (root == null) throw new Error(`no ${id} ${selector}`);
+    const walker = document.createTreeWalker(root, 4);
+    const texts: Array<Node> = [];
+    while (walker.nextNode() != null)
+      if ((walker.currentNode.textContent ?? "").trim() !== "")
+        texts.push(walker.currentNode);
+    const found = texts[index];
+    if (found == null) throw new Error(`no text ${index} in ${id}`);
+    return found;
+  };
 }
 
-const COPIES: Record<string, (document: Document) => void> = {
-  "a partial paragraph": (document) => {
-    const text = document.querySelector("[data-id='mixed']")?.firstChild;
-    const italic = document.querySelector("[data-id='mixed'] i")?.firstChild;
-    if (text == null || italic == null) return;
-    document.getSelection()?.setBaseAndExtent(text, 5, italic, 4);
+const COPIES: Record<string, Copy> = {
+  "a partial paragraph": {
+    fixture: FIXTURE,
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("mixed"), 5, pick("mixed", "i"), 4);
+    },
   },
-  "across blocks, a list, and unselectable text": (document) => {
-    const from = document.querySelector("[data-id='second']")?.firstChild;
-    const to = document.querySelector("[data-id='all'] b")?.firstChild;
-    if (from == null || to == null) return;
-    document.getSelection()?.setBaseAndExtent(from, 3, to, 2);
+  "across blocks, a list, and unselectable text": {
+    fixture: FIXTURE,
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("second"), 3, pick("all", "b"), 2);
+    },
   },
-  "preserved and transformed text": (document) => {
-    const from = document.querySelector("[data-id='pre']")?.firstChild;
-    const to = document.querySelector("[data-id='upper']")?.firstChild;
-    if (from == null || to == null) return;
-    document.getSelection()?.setBaseAndExtent(from, 0, to, 8);
+  "preserved and transformed text": {
+    fixture: FIXTURE,
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("pre"), 0, pick("upper"), 8);
+    },
+  },
+  "a word inside a paragraph": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("plain"), 2, pick("plain"), 7);
+    },
+  },
+  "a word chosen by long press": {
+    fixture: "Clipboard",
+    press: ["plain", 22, 7],
+  },
+  "a long-pressed word copied from the menu": {
+    fixture: "Clipboard",
+    press: ["rich", 70, 7],
+    isMenu: true,
+  },
+  "the rest of a paragraph": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("plain"), 2, pick("plain"), 28);
+    },
+  },
+  "across two paragraphs": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("plain"), 8, pick("rich"), 4);
+    },
+  },
+  "nested inline formatting": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("rich"), 2, pick("rich", "", 6), 3);
+    },
+  },
+  "inside nested inline elements": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("rich", "em"), 1, pick("rich", "em"), 5);
+    },
+  },
+  "a link": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("rich", "a"), 0, pick("rich", "a"), 6);
+    },
+  },
+  "inside an inline-styled span": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("rich", "span"), 1, pick("rich", "span"), 5);
+    },
+  },
+  "across list items": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("list", "li"), 6, pick("list", "", 2), 5);
+    },
+  },
+  "one whole list item": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("list", "", 1), 0, pick("list", "", 1), 11);
+    },
+  },
+  "around user-select none": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("guarded"), 0, pick("guarded", "", 2), 6);
+    },
+  },
+  "transformed text": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("shout"), 0, pick("shout"), 10);
+    },
+  },
+  "class rules": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("classed"), 1, pick("classed", "", 2), 4);
+    },
+  },
+  "inside a class-styled span": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(
+          pick("classed", "span"),
+          0,
+          pick("classed", "span"),
+          6,
+        );
+    },
+  },
+  "inside a table cell": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("table", "", 1), 0, pick("table", "", 1), 4);
+    },
+  },
+  "across table cells": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("table"), 5, pick("table", "", 3), 4);
+    },
+  },
+  "a heading and a paragraph": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("box", "h2"), 2, pick("box", "u"), 3);
+    },
+  },
+  "inside an underline": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("box", "u"), 1, pick("box", "u"), 4);
+    },
+  },
+  "a whole block": {
+    fixture: "Clipboard",
+    setup: (document) => {
+      const box = document.querySelector("[data-id='box']");
+      if (box != null) document.getSelection()?.selectAllChildren(box);
+    },
+  },
+  "from the end of a heading to the next paragraph": {
+    fixture: "Clipboard",
+    setup: (document, pick) => {
+      document
+        .getSelection()
+        ?.setBaseAndExtent(pick("box", "h2"), 7, pick("box", "p"), 0);
+    },
+  },
+  "the whole document": {
+    fixture: "Clipboard",
+    setup: (document) => {
+      document.getSelection()?.selectAllChildren(document.body);
+    },
   },
 };
 
@@ -486,47 +683,71 @@ function copy(document: Document): void {
   legacy.execCommand("copy");
 }
 
+const READ_CLIPBOARD = `(async () => {
+  const [item] = await navigator.clipboard.read({ unsanitized: ["text/html"] });
+  const read = async (type) =>
+    item?.types.includes(type) === true ? (await item.getType(type)).text() : "";
+  return { text: await read("text/plain"), html: await read("text/html") };
+})()`;
+
 async function chromiumCopy(
-  setup: (document: Document) => void,
+  copied: Copy,
 ): Promise<{ text: string; html: string }> {
-  await oracle.open(FIXTURE);
-  await page.evaluate(
-    `(${setup.toString()})(document); (${copy.toString()})(document)`,
-  );
-  return page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read();
-    const read = async (type: string): Promise<string> => {
-      if (item?.types.includes(type) !== true) return "";
-      const blob = await item.getType(type);
-      return blob.text();
-    };
-    return { text: await read("text/plain"), html: await read("text/html") };
-  });
+  await oracle.open(copied.fixture);
+  if (copied.press != null) {
+    const [id, dx, dy] = copied.press;
+    const { x, y } = await page.evaluate<{ x: number; y: number }>(
+      `(${pointOf.toString()})(document, ${JSON.stringify(["long", id, dx, dy])})`,
+    );
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.synthesizeTapGesture", {
+      x,
+      y,
+      duration: 1200,
+      tapCount: 1,
+      gestureSourceType: "touch",
+    });
+    await page.waitForTimeout(400);
+    await session.detach();
+  } else if (copied.setup != null)
+    await page.evaluate(
+      `(${copied.setup.toString()})(document, (${picker.toString()})(document))`,
+    );
+  await page.evaluate(`(${copy.toString()})(document)`);
+  return page.evaluate<{ text: string; html: string }>(READ_CLIPBOARD);
 }
 
+const HARNESS_STYLE = "* { font-family: Ahem !important; }";
+
 async function headlessCopy(
-  setup: (document: Document) => void,
+  copied: Copy,
 ): Promise<{ text: string; html: string }> {
-  const component = fixtures.get(FIXTURE);
-  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const component = fixtures.get(copied.fixture);
+  if (component == null) throw new Error(`unknown fixture ${copied.fixture}`);
+  const style = document.createElement("style");
+  style.textContent = HARNESS_STYLE;
+  document.head.append(style);
   const app = render(component, { viewport: VIEWPORT });
   app.settle();
-  setup(document);
-  copy(document);
+  if (copied.press != null) {
+    const [id, dx, dy] = copied.press;
+    const { x, y } = pointOf(document, ["long", id, dx, dy]);
+    app.longPressAt(x, y);
+  } else copied.setup?.(document, picker(document));
+  if (copied.isMenu === true) app.textMenu("copy");
+  else copy(document);
   const result = app.copied() ?? { text: "", html: "" };
   await app.destroy();
+  style.remove();
   return result;
 }
 
 describe("copying a selection matches Chromium", () => {
-  for (const [name, setup] of Object.entries(COPIES))
+  for (const [name, copied] of Object.entries(COPIES))
     it(name, async () => {
-      const ours = await headlessCopy(setup);
-      const theirs = await chromiumCopy(setup);
+      const ours = await headlessCopy(copied);
+      const theirs = await chromiumCopy(copied);
+      expect(ours.html).toBe(theirs.html);
       expect(ours.text).toBe(theirs.text);
-      if (!STYLED.has(name))
-        expect(unscoped(ours.html)).toBe(
-          unscoped(theirs.html.replaceAll(/ style="[^"]*"/g, "")),
-        );
     });
 });

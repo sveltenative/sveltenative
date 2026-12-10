@@ -94,13 +94,17 @@ function swapSheet(sheet: string, remove: string): string {
 }
 
 function lowerCss(code: string, filename: string): string {
-  const result = transform({
-    filename,
-    code: new TextEncoder().encode(code),
-    include: Features.Nesting | Features.MediaQueries,
-    minify: false,
-  });
-  return new TextDecoder().decode(result.code);
+  const print = (include: number): string =>
+    new TextDecoder().decode(
+      transform({
+        filename,
+        code: new TextEncoder().encode(code),
+        include,
+        minify: false,
+      }).code,
+    );
+  const lowered = print(Features.Nesting | Features.MediaQueries);
+  return lowered === print(0) ? code : lowered;
 }
 
 type Span = { start: number; end: number };

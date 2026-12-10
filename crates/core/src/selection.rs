@@ -561,6 +561,16 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("rendered") => {
+                self.update();
+                let runs = self.runs_of(number("node") as NodeId);
+                json!(
+                    runs.iter()
+                        .map(|run| json!([run.text, run.source]))
+                        .collect::<Vec<Value>>()
+                )
+            }
+            Some("declared") => self.declared(number("node") as NodeId),
             Some("highlight") => {
                 self.update();
                 let id = number("node") as NodeId;

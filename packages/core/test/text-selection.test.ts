@@ -180,7 +180,9 @@ it("copies plain text and HTML and then clears the selection", () => {
   const view = open();
   view.longPressAt(70, 13);
   view.textMenu("copy");
-  expect(view.copied()).toEqual({ text: "beta", html: "beta" });
+  const copied = view.copied();
+  expect(copied?.text).toBe("beta");
+  expect(copied?.html).toMatch(/^<span style="[^"]+">beta<\/span>$/);
   expect(view.textSelection()).toBeNull();
 });
 
