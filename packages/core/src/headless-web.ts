@@ -1,7 +1,9 @@
 import type { Host } from "./host.ts";
+import type { ClipboardEntry } from "./web/clipboard.ts";
 import type { Entry } from "./web/data-store.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
+import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string };
@@ -72,7 +74,8 @@ export class HeadlessWeb {
   readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
     [];
   textSelection: Detail | null = null;
-  clipboard: { text: string; html: string } | null = null;
+  clipboard: Array<ClipboardEntry> | null = null;
+  isPasteDenied = false;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   scale = 3;
@@ -182,10 +185,19 @@ export class HeadlessWeb {
         return undefined;
       }
       case "clipboard.write": {
-        this.clipboard = {
-          text: String(detail.text),
-          html: String(detail.html),
-        };
+        this.clipboard = decodeClipboard(detail, data);
+        return undefined;
+      }
+      case "clipboard.read": {
+        const entries = this.clipboard ?? [];
+        setTimeout(() => {
+          if (this.isPasteDenied)
+            this.emit("clipboard.read", id, { denied: true });
+          else {
+            const { detail: reply, data: bytes } = encodeClipboard(entries);
+            this.emit("clipboard.read", id, reply, bytes);
+          }
+        }, 0);
         return undefined;
       }
       case "bubble.show": {

@@ -1961,3 +1961,34 @@ fn crossing_planes_draw_as_interleaved_fragments() {
     let high = |list: &[f32]| list.iter().copied().fold(f32::MIN, f32::max);
     assert!(low(&a) < high(&b) && low(&b) < high(&a));
 }
+
+#[test]
+fn all_resets_every_property_but_direction() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".outer { color: rgb(1, 2, 3); font-weight: 700; direction: rtl; margin-left: 4px; }
+         .reset { all: initial; margin-left: 2px; }
+         .inherit { all: inherit; }
+         .unset { margin-left: 9px; all: unset; }
+         .late { all: initial; }
+         .late { color: rgb(0, 128, 0); }",
+    );
+    let outer = b.element(BODY, "div", &[("class", "outer")]);
+    let reset = b.element(outer, "div", &[("class", "reset")]);
+    let inherit = b.element(outer, "p", &[("class", "inherit")]);
+    let unset = b.element(outer, "div", &[("class", "unset")]);
+    let late = b.element(outer, "div", &[("class", "late")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, reset, "color"), "rgb(0, 0, 0)");
+    assert_eq!(value(&mut core, reset, "font-weight"), "400");
+    assert_eq!(value(&mut core, reset, "display"), "inline");
+    assert_eq!(value(&mut core, reset, "margin-left"), "2px");
+    assert_eq!(value(&mut core, reset, "direction"), "rtl");
+    assert_eq!(value(&mut core, inherit, "margin-left"), "4px");
+    assert_eq!(value(&mut core, inherit, "margin-top"), "0px");
+    assert_eq!(value(&mut core, unset, "color"), "rgb(1, 2, 3)");
+    assert_eq!(value(&mut core, unset, "margin-left"), "0px");
+    assert_eq!(value(&mut core, unset, "display"), "inline");
+    assert_eq!(value(&mut core, late, "color"), "rgb(0, 128, 0)");
+    assert_eq!(value(&mut core, late, "font-weight"), "400");
+}

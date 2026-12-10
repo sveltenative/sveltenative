@@ -69,7 +69,6 @@ export class HeadlessHost {
   private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
-  private clipboard = "";
   web: HeadlessWeb | null = null;
 
   latency = 0;
@@ -318,10 +317,6 @@ export class HeadlessHost {
       send: (text) => socket?.send(text),
       share: (id) => {
         setTimeout(() => host.shared?.(id, true), 0);
-      },
-      readClipboard: () => this.clipboard,
-      writeClipboard: (text) => {
-        this.clipboard = text;
       },
       reload: (url) => {
         if (!isCurrent()) return;

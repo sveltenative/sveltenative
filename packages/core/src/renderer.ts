@@ -49,6 +49,7 @@ import {
   valueAsNumber,
 } from "./validity.ts";
 import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
+import { ClipboardEvent, pastedData, pastedEntries } from "./web/clipboard.ts";
 import {
   dispatch,
   DOMException,
@@ -3776,6 +3777,10 @@ class TextBuilder {
     this.isLineStart = false;
   }
 
+  get hasPendingSpace(): boolean {
+    return this.space && !this.isLineStart && this.breaks === 0;
+  }
+
   lineBreaks(count: number): void {
     if (count === 0) return;
     this.breaks = Math.max(this.breaks, count);
@@ -3920,7 +3925,29 @@ function rangeText(range: Range): string {
   if (root instanceof SNElement)
     for (const child of root.nodes()) collectText(child, out, root, range);
   else collectText(root, out, parent, range);
-  return out.text;
+  return out.hasPendingSpace && isLineContinued(range)
+    ? `${out.text} `
+    : out.text;
+}
+
+function isLineContinued(range: Range): boolean {
+  let block = snNode(range.endContainer);
+  while (
+    !(block instanceof SNElement) ||
+    !BLOCK_DISPLAYS.has(computedOf(block, "display"))
+  ) {
+    if (block.parent == null) break;
+    block = block.parent;
+  }
+  if (!(block instanceof SNElement)) return false;
+  const rest = range.cloneRange();
+  rest.collapse(false);
+  const end = treeNode(block);
+  rest.setEnd(end, end.childNodes.length);
+  const out = new TextBuilder();
+  out.text = "\0";
+  for (const child of block.nodes()) collectText(child, out, block, rest);
+  return /^\0 ?[^\n\t]/u.test(out.text);
 }
 
 selectionHooks.text = (range) => rangeText(range);
@@ -5541,16 +5568,49 @@ function implicitSubmit(input: SNElement): void {
   if (fields.length <= 1) submit(form, null);
 }
 
+const pasting: { pending: { id: number; text: string } | null } = {
+  pending: null,
+};
+
+function didPaste(element: SNElement, value: string): boolean {
+  pasting.pending = null;
+  const entries = pastedEntries(value);
+  const target = focus.element ?? element;
+  const paste = new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: pastedData(entries),
+  });
+  paste.isTrusted = true;
+  dispatch(target, paste);
+  if (paste.defaultPrevented) return false;
+  const plain = entries.find((entry) => entry.type === "text/plain");
+  if (plain == null || !target.isTextControl) return true;
+  const text = new TextDecoder().decode(plain.data);
+  const before = fire(target, "beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "insertFromPaste",
+    data: text,
+  });
+  if (before.defaultPrevented) return false;
+  pasting.pending = { id: target.nodeId, text };
+  return true;
+}
+
 export function hostInput(id: number, value: string): void {
   const element = bridge.element(id);
   if (element == null) return;
+  const pasted = pasting.pending?.id === id ? pasting.pending.text : null;
+  pasting.pending = null;
   const key = {
     bubbles: true,
     cancelable: true,
     key: "Unidentified",
     keyCode: 229,
   };
-  fire(element, "keydown", key);
+  if (pasted == null) fire(element, "keydown", key);
   if (bubble.id === id) hideBubble();
   const selected = element.isSelectable
     ? { ...controlSelection(element) }
@@ -5575,10 +5635,10 @@ export function hostInput(id: number, value: string): void {
   if (element === focus.element) focus.isEdited = true;
   fire(element, "input", {
     bubbles: true,
-    inputType: "insertText",
-    data: null,
+    inputType: pasted == null ? "insertText" : "insertFromPaste",
+    data: pasted,
   });
-  fire(element, "keyup", key);
+  if (pasted == null) fire(element, "keyup", key);
 }
 
 const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
@@ -5790,6 +5850,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     expand: (element) => didToggle(element, true),
     collapse: (element) => didToggle(element, false),
     setValue: didSetValue,
+    paste: didPaste,
     scrollUp: (element) => didScrollPage(element, 0, -1),
     scrollDown: (element) => didScrollPage(element, 0, 1),
     scrollLeft: (element) => didScrollPage(element, -1, 0),
