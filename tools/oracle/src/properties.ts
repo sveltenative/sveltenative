@@ -69,6 +69,8 @@ export const PROPERTIES = [
   "clip-rule",
   "text-anchor",
   "dominant-baseline",
+  "baseline-shift",
+  "alignment-baseline",
   "transform-origin",
   "perspective",
   "perspective-origin",
@@ -216,6 +218,13 @@ export const PROPERTIES = [
   "text-shadow",
   "text-decoration-thickness",
   "mask-image",
+  "mask-mode",
+  "mask-position",
+  "mask-size",
+  "mask-repeat",
+  "mask-origin",
+  "mask-clip",
+  "mask-composite",
   "backdrop-filter",
   "order",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
@@ -255,7 +264,7 @@ export type Measured = {
   styles: Record<string, string>;
   hit: number;
   inSvg: boolean;
-  geometry: Geometry | null;
+  geometry: Geometry | "raster" | null;
 };
 
 export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
@@ -348,16 +357,19 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgPointerEvents",
+  "SvgTextHits",
+  "SvgTextOrientation",
+  "SvgTextBaseline",
+  "SvgForeignClip",
+  "SvgForeignMask",
+  "SvgForeignFilter",
+  "SvgForeignResource",
+  "ClipPathHtml",
+  "MaskHtml",
+  "FilterHtml",
 ];
-export const SVG_PIXEL_SKIPPED: Record<string, string> = {
-  SvgForeignObject: "foreign",
-  SvgGeometry: "broken",
-  SvgText: "glyphs",
-  SvgForeignOrder: "html",
-  SvgNamespace: "pending",
-  SvgTextLength: "glyphs",
-  SvgTextVertical: "glyphs",
-};
+export const SVG_PIXEL_SKIPPED: Record<string, string> = {};
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];
@@ -382,4 +394,5 @@ export const SEEK_PROPERTIES = [
   "--plain",
   "font-variation-settings",
   "font-stretch",
+  "baseline-shift",
 ];

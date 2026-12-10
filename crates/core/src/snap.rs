@@ -544,7 +544,7 @@ impl Container {
         if self.mandatory {
             [f32::MAX; 2]
         } else {
-            [0, 1].map(|axis| (self.rect.size(axis) / 3.0 * 64.0).trunc() / 64.0)
+            [0, 1].map(|axis| crate::device::trunc_unit(self.rect.size(axis) / 3.0))
         }
     }
 

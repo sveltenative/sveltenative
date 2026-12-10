@@ -1,11 +1,12 @@
 import type { SNDocument } from "#renderer";
-import { html, nativeHost, onLayout, SNElement } from "#renderer";
+import { html, nativeHost, onLayout, slots, SNElement } from "#renderer";
 import { DOMException } from "./events.ts";
 import { DOMRectReadOnly } from "./geometry.ts";
+import { idl, slotted } from "./idl.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 
-export type IntersectionObserverEntry = {
+type EntryFields = {
   target: SNElement;
   time: number;
   isIntersecting: boolean;
@@ -14,6 +15,54 @@ export type IntersectionObserverEntry = {
   intersectionRect: DOMRectReadOnly;
   rootBounds: DOMRectReadOnly | null;
 };
+
+const ENTRY = Symbol("IntersectionObserverEntry");
+const entries = slotted<EntryFields>();
+
+export class IntersectionObserverEntry {
+  constructor(token?: symbol, fields?: EntryFields) {
+    if (token !== ENTRY || fields == null)
+      throw new TypeError(
+        "Failed to construct 'IntersectionObserverEntry': Illegal constructor",
+      );
+    entries.slots.set(this, fields);
+  }
+
+  get time(): number {
+    return entries.slot(this).time;
+  }
+
+  get rootBounds(): DOMRectReadOnly | null {
+    return entries.slot(this).rootBounds;
+  }
+
+  get boundingClientRect(): DOMRectReadOnly {
+    return entries.slot(this).boundingClientRect;
+  }
+
+  get intersectionRect(): DOMRectReadOnly {
+    return entries.slot(this).intersectionRect;
+  }
+
+  get isIntersecting(): boolean {
+    return entries.slot(this).isIntersecting;
+  }
+
+  get isVisible(): boolean {
+    entries.slot(this);
+    return false;
+  }
+
+  get intersectionRatio(): number {
+    return entries.slot(this).intersectionRatio;
+  }
+
+  get target(): SNElement {
+    return entries.slot(this).target;
+  }
+}
+
+idl(IntersectionObserverEntry);
 
 type Options = {
   root?: SNElement | SNDocument | null;
@@ -46,7 +95,7 @@ function isClipping(element: SNElement): boolean {
   const cached = state.scrollers.get(element);
   if (cached != null) return cached;
   const computed = nativeHost()?.computed;
-  const overflow = `${computed?.(element.nodeId, "overflow-x") ?? ""} ${computed?.(element.nodeId, "overflow-y") ?? ""}`;
+  const overflow = `${computed?.(slots(element).nodeId, "overflow-x") ?? ""} ${computed?.(slots(element).nodeId, "overflow-y") ?? ""}`;
   const doesClip = /hidden|scroll|auto|clip/.test(overflow);
   state.scrollers.set(element, doesClip);
   return doesClip;
@@ -107,128 +156,151 @@ function thresholdsOf(threshold: number | Array<number>): Array<number> {
     : values.map((value) => Math.fround(value)).toSorted((a, b) => a - b);
 }
 
+type ObserverSlot = {
+  callback: Callback;
+  targets: Map<SNElement, { index: number; isIntersecting: boolean }>;
+  records: Array<IntersectionObserverEntry>;
+  margins: [Margin, Margin, Margin, Margin];
+  root: SNElement | SNDocument | null;
+  rootMargin: string;
+  thresholds: ReadonlyArray<number>;
+};
+
+const intersections = slotted<ObserverSlot>();
+
+function measure(
+  slot: ObserverSlot,
+  target: SNElement,
+  bounds: Box,
+  time: number,
+): IntersectionObserverEntry {
+  const box = target.getBoundingClientRect();
+  let visible: Box | null = target.isConnected ? box : null;
+  for (
+    let ancestor = slots(target).parent;
+    visible != null && ancestor instanceof SNElement && ancestor !== slot.root;
+    ancestor = slots(ancestor).parent
+  ) {
+    if (ancestor !== html && isClipping(ancestor))
+      visible = intersect(visible, ancestor.getBoundingClientRect());
+  }
+  visible = visible == null ? null : intersect(visible, bounds);
+  const area = box.width * box.height;
+  const ratio =
+    visible == null
+      ? 0
+      : area > 0
+        ? (visible.width * visible.height) / area
+        : 1;
+  return new IntersectionObserverEntry(ENTRY, {
+    target,
+    time,
+    isIntersecting: visible != null,
+    intersectionRatio: ratio,
+    boundingClientRect: readOnly(box),
+    intersectionRect: readOnly(visible ?? { x: 0, y: 0, width: 0, height: 0 }),
+    rootBounds: readOnly(bounds),
+  });
+}
+
+function takeRecords(slot: ObserverSlot): Array<IntersectionObserverEntry> {
+  const { records } = slot;
+  slot.records = [];
+  return records;
+}
+
+function check(observer: IntersectionObserver): void {
+  const slot = intersections.slot(observer);
+  const { root, margins, thresholds } = slot;
+  const rootBox =
+    root instanceof SNElement ? root.getBoundingClientRect() : viewport();
+  const [top, right, bottom, left] = [
+    marginValue(margins[0], rootBox.height),
+    marginValue(margins[1], rootBox.width),
+    marginValue(margins[2], rootBox.height),
+    marginValue(margins[3], rootBox.width),
+  ];
+  const bounds: Box = {
+    x: rootBox.x - left,
+    y: rootBox.y - top,
+    width: rootBox.width + left + right,
+    height: rootBox.height + top + bottom,
+  };
+  const time = performance.now();
+  for (const [target, previous] of slot.targets) {
+    const entry = measure(slot, target, bounds, time);
+    const index = entry.isIntersecting
+      ? thresholds.filter((value) => entry.intersectionRatio >= value).length
+      : 0;
+    if (
+      index === previous.index &&
+      entry.isIntersecting === previous.isIntersecting
+    )
+      continue;
+    slot.targets.set(target, { index, isIntersecting: entry.isIntersecting });
+    slot.records.push(entry);
+  }
+  if (slot.records.length > 0) slot.callback(takeRecords(slot), observer);
+}
+
 export class IntersectionObserver {
-  private readonly callback: Callback;
-  private readonly targets = new Map<
-    SNElement,
-    { index: number; isIntersecting: boolean }
-  >();
-  private records: Array<IntersectionObserverEntry> = [];
-  private readonly margins: [Margin, Margin, Margin, Margin];
-  readonly root: SNElement | SNDocument | null;
-  readonly rootMargin: string;
-  readonly thresholds: ReadonlyArray<number>;
-
   constructor(callback: Callback, options: Options = {}) {
-    this.callback = callback;
-    this.root = options.root ?? null;
-    this.margins = parseMargins(options.rootMargin ?? "");
-    this.rootMargin = this.margins
-      .map(({ value, isPercent }) => `${value}${isPercent ? "%" : "px"}`)
-      .join(" ");
-    this.thresholds = thresholdsOf(options.threshold ?? 0);
+    const margins = parseMargins(options.rootMargin ?? "");
+    intersections.slots.set(this, {
+      callback,
+      targets: new Map(),
+      records: [],
+      margins,
+      root: options.root ?? null,
+      rootMargin: margins
+        .map(({ value, isPercent }) => `${value}${isPercent ? "%" : "px"}`)
+        .join(" "),
+      thresholds: thresholdsOf(options.threshold ?? 0),
+    });
   }
 
-  private measure(
-    target: SNElement,
-    bounds: Box,
-    time: number,
-  ): IntersectionObserverEntry {
-    const box = target.getBoundingClientRect();
-    let visible: Box | null = target.isConnected ? box : null;
-    for (
-      let ancestor = target.parent;
-      visible != null &&
-      ancestor instanceof SNElement &&
-      ancestor !== this.root;
-      ancestor = ancestor.parent
-    ) {
-      if (ancestor !== html && isClipping(ancestor))
-        visible = intersect(visible, ancestor.getBoundingClientRect());
-    }
-    visible = visible == null ? null : intersect(visible, bounds);
-    const area = box.width * box.height;
-    const ratio =
-      visible == null
-        ? 0
-        : area > 0
-          ? (visible.width * visible.height) / area
-          : 1;
-    return {
-      target,
-      time,
-      isIntersecting: visible != null,
-      intersectionRatio: ratio,
-      boundingClientRect: readOnly(box),
-      intersectionRect: readOnly(
-        visible ?? { x: 0, y: 0, width: 0, height: 0 },
-      ),
-      rootBounds: readOnly(bounds),
-    };
+  get root(): SNElement | SNDocument | null {
+    return intersections.slot(this).root;
   }
+
+  get rootMargin(): string {
+    return intersections.slot(this).rootMargin;
+  }
+
+  get thresholds(): ReadonlyArray<number> {
+    return intersections.slot(this).thresholds;
+  }
+
   observe(target: SNElement): void {
-    if (this.targets.has(target)) return;
-    this.targets.set(target, { index: -1, isIntersecting: false });
+    const { targets } = intersections.slot(this);
+    if (targets.has(target)) return;
+    targets.set(target, { index: -1, isIntersecting: false });
     observers.add(this);
     schedule();
   }
 
   unobserve(target: SNElement): void {
-    this.targets.delete(target);
-    if (this.targets.size === 0) observers.delete(this);
+    const { targets } = intersections.slot(this);
+    targets.delete(target);
+    if (targets.size === 0) observers.delete(this);
   }
 
   disconnect(): void {
-    this.targets.clear();
+    intersections.slot(this).targets.clear();
     observers.delete(this);
   }
 
   takeRecords(): Array<IntersectionObserverEntry> {
-    const { records } = this;
-    this.records = [];
-    return records;
-  }
-
-  check(): void {
-    const rootBox =
-      this.root instanceof SNElement
-        ? this.root.getBoundingClientRect()
-        : viewport();
-    const [top, right, bottom, left] = [
-      marginValue(this.margins[0], rootBox.height),
-      marginValue(this.margins[1], rootBox.width),
-      marginValue(this.margins[2], rootBox.height),
-      marginValue(this.margins[3], rootBox.width),
-    ];
-    const bounds: Box = {
-      x: rootBox.x - left,
-      y: rootBox.y - top,
-      width: rootBox.width + left + right,
-      height: rootBox.height + top + bottom,
-    };
-    const time = performance.now();
-    for (const [target, previous] of this.targets) {
-      const entry = this.measure(target, bounds, time);
-      const index = entry.isIntersecting
-        ? this.thresholds.filter((value) => entry.intersectionRatio >= value)
-            .length
-        : 0;
-      if (
-        index === previous.index &&
-        entry.isIntersecting === previous.isIntersecting
-      )
-        continue;
-      this.targets.set(target, { index, isIntersecting: entry.isIntersecting });
-      this.records.push(entry);
-    }
-    if (this.records.length > 0) this.callback(this.takeRecords(), this);
+    return takeRecords(intersections.slot(this));
   }
 }
+
+idl(IntersectionObserver);
 
 function checkAll(): void {
   state.isScheduled = false;
   state.scrollers.clear();
-  for (const observer of observers) observer.check();
+  for (const observer of observers) check(observer);
 }
 
 function schedule(): void {

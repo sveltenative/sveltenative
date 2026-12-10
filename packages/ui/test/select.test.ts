@@ -1,6 +1,6 @@
 import "./setup.ts";
 import { render } from "@sveltenative/core/headless";
-import { own } from "@sveltenative/core/internal/headless";
+import { nodeIdOf } from "@sveltenative/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import Select from "./fixtures/Select.svelte";
 
@@ -36,7 +36,7 @@ it("presents a single select as a native radio menu anchored to its trigger", ()
   target.tap(trigger);
   const [menu] = target.surfaces();
   expect(menu?.name).toBe("menu");
-  expect(menu?.props.anchor).toBe(own(trigger).nodeId);
+  expect(menu?.props.anchor).toBe(nodeIdOf(trigger));
   expect(menu?.items).toMatchObject([
     {
       kind: "section",

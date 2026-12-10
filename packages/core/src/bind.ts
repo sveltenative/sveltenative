@@ -7,7 +7,19 @@ type Expression = AST.BindDirective["expression"];
 type Rewrite = { event: string; attribute: string; write: string };
 type Located = { start: number; end: number };
 
-const BINDABLE = new Set(["value", "checked", "group"]);
+const BINDABLE = new Set([
+  "value",
+  "checked",
+  "group",
+  "indeterminate",
+  "files",
+  "open",
+]);
+const PROPERTIES = new Map([
+  ["indeterminate", { tag: "input", event: "change" }],
+  ["files", { tag: "input", event: "change" }],
+  ["open", { tag: "details", event: "toggle" }],
+]);
 const DIMENSIONS = new Map([
   ["clientWidth", "node.clientWidth"],
   ["clientHeight", "node.clientHeight"],
@@ -106,8 +118,10 @@ function rewrite(
     if (element.name === "select")
       return {
         event: "change",
-        attribute: `value={${read}}`,
-        write: write(`${current}.value`),
+        attribute: `{@attach (node) => { const value = ${read}; const apply = () => { if (node.multiple) { const values = Array.isArray(value) ? value.map(String) : []; for (const option of node.options) option.selected = values.includes(option.value); return; } if (value === undefined) return; const match = [...node.options].find((option) => option.value === String(value)); if (match == null) node.selectedIndex = -1; else match.selected = true; }; const observer = typeof MutationObserver === "function" ? new MutationObserver(apply) : null; observer?.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["value"] }); apply(); return () => { observer?.disconnect(); }; }}`,
+        write: write(
+          `${current}.multiple ? Array.from(${current}.selectedOptions, (option) => option.value) : ${current}.value`,
+        ),
       };
     if (element.name !== "input" && element.name !== "textarea") return null;
     const isNumeric = type === "number" || type === "range";
@@ -121,6 +135,15 @@ function rewrite(
       ),
     };
   }
+  const property = PROPERTIES.get(directive.name);
+  if (property != null)
+    return element.name === property.tag
+      ? {
+          event: property.event,
+          attribute: `{@attach (node) => { const next = ${read}; if (next != null && node.${directive.name} !== next) node.${directive.name} = next; }}`,
+          write: write(`${current}.${directive.name}`),
+        }
+      : null;
   if (element.name !== "input") return null;
   if (directive.name === "checked")
     return {

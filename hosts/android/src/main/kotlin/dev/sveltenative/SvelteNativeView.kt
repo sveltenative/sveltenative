@@ -66,6 +66,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
     host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
   }
   private var isHandleDrag = false
+  private var resizing = NodeView.NONE
+  private var resizeSurface = NodeView.NONE
+  private var isResizeTap = false
   private var pressX = 0f
   private var pressY = 0f
   private val longPress = Runnable {
@@ -386,7 +389,14 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
-  internal fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = host.layerTile(raw, width, height)
+  internal fun clip(id: Int): FloatArray = host.clip(id)
+
+  internal fun mask(id: Int): ByteArray = host.mask(id)
+
+  internal fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) = host.svgFilter(id, index, area, image)
+
+  internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
+    host.layerTile(raw, width, height, ratio)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
@@ -473,6 +483,14 @@ public class SvelteNativeView @JvmOverloads public constructor(
         KeyEvent.KEYCODE_TAB -> "Tab"
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
         KeyEvent.KEYCODE_SPACE -> " "
+        KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+        KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+        KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+        KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+        KeyEvent.KEYCODE_MOVE_END -> "End"
         else -> return false
       }
     if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.action == KeyEvent.ACTION_MULTIPLE) return false
@@ -596,8 +614,44 @@ public class SvelteNativeView @JvmOverloads public constructor(
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) isHandleDrag = selection.handleAt(event.x, event.y) != null
     if (isHandleDrag) return selection.onTouchEvent(event)
+    if (resized(event, NodeView.NONE)) return true
     watchLongPress(event)
     return track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+  }
+
+  internal fun resized(event: MotionEvent, surface: Int): Boolean {
+    val x = event.x / density
+    val y = event.y / density
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      resizing = host.resizeBegin(surface, x, y)
+      if (resizing == NodeView.NONE) return false
+      resizeSurface = surface
+      downX = event.x
+      downY = event.y
+      isResizeTap = true
+      return true
+    }
+    if (resizing == NodeView.NONE || surface != resizeSurface) return false
+    val target = resizing
+    when (event.actionMasked) {
+      MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+        if (hypot(event.x - downX, event.y - downY) > touchSlop) isResizeTap = false
+        if (event.actionMasked == MotionEvent.ACTION_UP) resizing = NodeView.NONE
+        if (event.actionMasked == MotionEvent.ACTION_UP && isResizeTap) {
+          val hit = hitTest(surface, downX / density, downY / density)
+          if (hit != NodeView.NONE) activate(hit, downX / density, downY / density)
+          host.sync()
+        } else {
+          val size = host.resizeMove(x, y)
+          if (size != null) {
+            host.action(target, "resize", size.joinToString(" ") { if (it.isNaN()) "" else it.toInt().toString() })
+            host.sync()
+          }
+        }
+      }
+      MotionEvent.ACTION_CANCEL -> resizing = NodeView.NONE
+    }
+    return true
   }
 
   private fun watchLongPress(event: MotionEvent) {

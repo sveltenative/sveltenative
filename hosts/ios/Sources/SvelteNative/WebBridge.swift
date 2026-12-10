@@ -95,6 +95,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private var bubbleGeneration = 0
   private var picking: Double?
   private weak var picker: UIViewController?
+  private var valuePicker: ValuePicker?
   private var scale: Float = 0
   private var generation = 0
 
@@ -125,6 +126,13 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "clipboard.read": readClipboard(id)
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
+    case "datalist.show": showSuggestions(UInt32(id), detail)
+    case "datalist.hide": hideSuggestions(UInt32(id))
+    case "picker.open": openPicker(id, detail)
+    case "picker.complete":
+      guard let valuePicker else { return "false" }
+      valuePicker.complete(detail["value"] as? String)
+      return "true"
     case "file.pick": pick(id, detail)
     case "download.save": save(detail, data ?? Data())
     case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
@@ -170,6 +178,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     hideBubble()
     picking = nil
     picker?.dismiss(animated: false)
+    valuePicker?.controller?.dismiss(animated: false)
+    valuePicker = nil
   }
 
   private func readClipboard(_ id: Double) {
@@ -252,7 +262,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     let width = min(size.width, limit)
     let x = min(max(16, anchor.minX), host.bounds.width - 16 - width)
     let below = anchor.maxY + 6
-    let y = below + size.height > host.bounds.height - bottomInset() ? anchor.minY - 6 - size.height : below
+    let floor = min(host.bounds.height - bottomInset(), CGFloat(detail["limit"] as? Double ?? .infinity))
+    let y = below + size.height > floor ? anchor.minY - 6 - size.height : below
     view.frame = CGRect(x: x, y: y, width: width, height: size.height)
     host.addSubview(view)
     bubble = view
@@ -274,6 +285,45 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     var top = host.window?.rootViewController
     while let next = top?.presentedViewController { top = next }
     return top
+  }
+
+  private func showSuggestions(_ id: UInt32, _ detail: Dictionary<String, Any>) {
+    guard let field = control(id) as? TextField else { return }
+    let options = (detail["options"] as? Array<Dictionary<String, Any>> ?? []).map {
+      (value: $0["value"] as? String ?? "", label: $0["label"] as? String ?? "")
+    }
+    let bar = field.inputAccessoryView as? SuggestionBar ?? SuggestionBar()
+    bar.show(options) { [weak self] value in self?.emit("datalist.picked", Double(id), ["value": value]) }
+    if field.inputAccessoryView !== bar {
+      field.inputAccessoryView = bar
+      field.reloadInputViews()
+    }
+  }
+
+  private func hideSuggestions(_ id: UInt32) {
+    guard let field = control(id) as? TextField, field.inputAccessoryView != nil else { return }
+    field.inputAccessoryView = nil
+    field.reloadInputViews()
+  }
+
+  private func openPicker(_ id: Double, _ detail: Dictionary<String, Any>) {
+    valuePicker?.complete(nil)
+    let text = { (key: String) in detail[key] as? String ?? "" }
+    let number = { (key: String) in CGFloat(detail[key] as? Double ?? 0) }
+    let picker = ValuePicker(type: text("type"), value: text("value")) { [weak self] value in
+      guard let self else { return }
+      valuePicker = nil
+      emit("picker.picked", id, ["value": value ?? NSNull()])
+    }
+    guard let presenter = presenter() else {
+      emit("picker.picked", id, ["value": NSNull()])
+      return
+    }
+    valuePicker = picker
+    picker.present(
+      from: presenter, in: host,
+      anchor: CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height")),
+      low: text("min"), high: text("max"), step: text("step"))
   }
 
   private func pick(_ id: Double, _ detail: Dictionary<String, Any>) {
@@ -525,5 +575,59 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
       let socket = task as? URLSessionWebSocketTask
       finished(task, code: socket?.closeCode.rawValue ?? 1006, reason: socket?.closeReason, error: error)
     }
+  }
+}
+
+final class SuggestionBar: UIInputView {
+  private let scroll = UIScrollView()
+  private let stack = UIStackView()
+
+  init() {
+    super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 52), inputViewStyle: .default)
+    backgroundColor = .clear
+    allowsSelfSizing = true
+    scroll.showsHorizontalScrollIndicator = false
+    stack.axis = .horizontal
+    stack.spacing = 4
+    let glass = UIVisualEffectView(effect: UIGlassEffect())
+    glass.cornerConfiguration = .capsule()
+    glass.translatesAutoresizingMaskIntoConstraints = false
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(glass)
+    glass.contentView.addSubview(scroll)
+    scroll.addSubview(stack)
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(equalToConstant: 52),
+      glass.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      glass.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+      glass.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+      glass.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+      scroll.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+      scroll.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 8),
+      stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -8),
+      stack.topAnchor.constraint(equalTo: scroll.frameLayoutGuide.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: scroll.frameLayoutGuide.bottomAnchor),
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func show(_ options: Array<(value: String, label: String)>, pick: @escaping (String) -> Void) {
+    for view in stack.arrangedSubviews { view.removeFromSuperview() }
+    for option in options {
+      var configuration = UIButton.Configuration.plain()
+      configuration.title = option.value
+      configuration.subtitle = option.label.isEmpty ? nil : option.label
+      configuration.titleAlignment = .center
+      configuration.baseForegroundColor = .label
+      let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in pick(option.value) })
+      button.accessibilityLabel = option.label.isEmpty ? option.value : "\(option.value), \(option.label)"
+      stack.addArrangedSubview(button)
+    }
+    scroll.contentOffset = .zero
   }
 }

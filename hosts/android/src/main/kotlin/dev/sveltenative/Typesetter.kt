@@ -47,6 +47,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     Font(family, size, weight, italic, letterSpacing, numeric, features).let { font ->
       paints.getOrPut(font) {
         TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+          hinting = Paint.HINTING_OFF
           typeface = primary(family, weight, italic, font)
           textSize = size * this@Typesetter.density
           this.letterSpacing = if (size > 0) letterSpacing / size else 0f
@@ -74,18 +75,18 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
       var width = 0f
-      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.measureText(text, segment.start, segment.end)
+      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.getRunAdvance(text, segment.start, segment.end, segment.start, segment.end, false, segment.end)
       out[0] = width / density
       return
     }
     paint.getFontMetrics(metrics)
-    val ascent = (-metrics.ascent / density).roundToInt().toFloat()
-    val descent = (metrics.descent / density).roundToInt().toFloat()
+    val ascent = (-metrics.ascent).roundToInt() / density
+    val descent = metrics.descent.roundToInt() / density
     paint.getTextBounds("x", 0, 1, bounds)
     out[0] = 0f
     out[1] = ascent
     out[2] = descent
-    out[3] = ascent + descent + (metrics.leading / density).roundToInt()
+    out[3] = ascent + descent + metrics.leading.roundToInt() / density
     out[4] = -bounds.top / density
     val widths = widths(family, weight, italic, keys[paint])
     out[5] = (widths?.get(0) ?: 0f).let { (it * size * density).roundToInt() / density }
@@ -114,9 +115,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           while (end < segment.end && isSpace(text[end])) end++
         }
         val extra = wordSpacing * (start until end).count { isSpace(text[it]) }
-        val advance = segment.paint.measureText(text, start, end)
+        val advance = segment.paint.getRunAdvance(text, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
-        canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) cursor + extra else cursor, baseline, rtl, segment.paint)
+        val half = segment.paint.letterSpacing * segment.paint.textSize / 2f
+        val x = if (rtl) cursor + extra + half else cursor - half
+        canvas.drawTextRun(text, start, end, 0, text.length, x, baseline, rtl, segment.paint)
         if (!rtl) cursor += advance + extra
         start = end
       }

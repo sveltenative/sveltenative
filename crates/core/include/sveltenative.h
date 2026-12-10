@@ -17,6 +17,29 @@ typedef struct {
 } SnFloats;
 
 typedef struct {
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+  float transform[6];
+  uint8_t rule;
+} SnSvgPath;
+
+typedef struct {
+  const SnSvgPath *paths;
+  size_t count;
+  const size_t *levels;
+  size_t level_count;
+} SnClip;
+
+typedef struct {
+  const uint8_t *alpha;
+  uint32_t width;
+  uint32_t height;
+  float rect[4];
+} SnMask;
+
+typedef struct {
   float width;
   float ascent;
   float descent;
@@ -82,6 +105,7 @@ typedef struct {
   float height;
   bool visible;
   bool clips;
+  bool clip_content;
   float opacity;
   SnColor background;
   float border_width[4];
@@ -99,6 +123,7 @@ typedef struct {
   uint8_t text_align;
   uint8_t control;
   bool checked;
+  bool indeterminate;
   bool pressed;
   bool focused;
   bool readonly;
@@ -127,6 +152,7 @@ typedef struct {
   SnColor outline_shades[2];
   float outline_offset;
   uint8_t overscroll[2];
+  uint8_t resizer;
   uint8_t effects;
   uint64_t effects_key;
   uint8_t blend;
@@ -135,6 +161,8 @@ typedef struct {
   uint32_t chain;
   uint8_t proxies;
   uint64_t pieces;
+  uint64_t clip;
+  uint64_t mask;
 } SnNode;
 
 typedef struct {
@@ -274,15 +302,6 @@ typedef struct {
 } SnPaint;
 
 typedef struct {
-  const uint8_t *verbs;
-  size_t verb_count;
-  const float *points;
-  size_t point_count;
-  float transform[6];
-  uint8_t rule;
-} SnSvgPath;
-
-typedef struct {
   uint8_t kind;
   SnColor color;
   float start[2];
@@ -360,6 +379,14 @@ typedef struct {
   uint64_t version;
 } SnCanvasInfo;
 
+typedef struct {
+  float natural_width;
+  float natural_height;
+  float width;
+  float height;
+  float ratio;
+} SnImageSize;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -373,6 +400,10 @@ extern "C" {
 #endif // __cplusplus
 
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
+
+SnClip sn_core_clip(SnCore *core, uint32_t id);
+
+SnMask sn_core_mask(SnCore *core, uint32_t id);
 
 SnCore *sn_core_new(void *context, SnMeasure measure);
 
@@ -416,6 +447,13 @@ SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnStr sn_core_text(SnCore *core, SnStr request);
 
+SnFloats sn_core_svg_query(SnCore *core,
+                           uint32_t id,
+                           uint32_t op,
+                           SnStr text,
+                           const float *args,
+                           size_t arg_count);
+
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
@@ -423,6 +461,12 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
+
+uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
+
+uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);
+
+bool sn_core_resize_move(SnCore *core, float x, float y, float *out);
 
 bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
 
@@ -436,15 +480,34 @@ SnStr sn_core_fonts(SnCore *core);
 
 void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
 
+SnStr sn_core_wanted_images(SnCore *core);
+
+void sn_core_set_image(SnCore *core,
+                       SnStr url,
+                       uint32_t width,
+                       uint32_t height,
+                       const uint8_t *pixels);
+
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
+bool sn_core_svg_filter(SnCore *core,
+                        uint32_t id,
+                        uint32_t index,
+                        float x,
+                        float y,
+                        float w,
+                        float h,
+                        uint32_t width,
+                        uint32_t height,
+                        uint8_t *pixels);
+
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
-void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);
+void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 
 uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
 
@@ -459,6 +522,8 @@ SnBytes sn_core_a11y_changes(SnCore *core);
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
+
+SnStr sn_broken_image(void);
 
 uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
 
@@ -506,6 +571,16 @@ uint32_t sn_canvas_put_image(uint32_t id,
                              uint32_t height,
                              const uint8_t *pixels,
                              size_t stride);
+
+bool sn_svg_size(const uint8_t *data, size_t len, SnImageSize *out);
+
+bool sn_svg_render(const uint8_t *data,
+                   size_t len,
+                   float width,
+                   float height,
+                   uint32_t pixel_width,
+                   uint32_t pixel_height,
+                   uint8_t *target);
 
 void sn_path_move(SnPathSink *sink, float x, float y);
 

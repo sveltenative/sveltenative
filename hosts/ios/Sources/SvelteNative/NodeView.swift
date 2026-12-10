@@ -22,6 +22,7 @@ struct Node {
   var frame: CGRect
   var visible: Bool
   var clips: Bool
+  var clipContent: Bool
   var opacity: CGFloat
   var background: SnColor
   var borderWidths: Array<CGFloat>
@@ -40,6 +41,7 @@ struct Node {
   var textAlign: UInt8
   var control: UInt8
   var checked: Bool
+  var indeterminate: Bool
   var pressed: Bool
   var readonly: Bool
   var appearance: Bool
@@ -61,6 +63,8 @@ struct Node {
   var chain: UInt32
   var proxies: Int
   var pieces: UInt64
+  var clip: UInt64
+  var mask: UInt64
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -68,6 +72,7 @@ struct Node {
   var outlineShades: (dark: SnColor, light: SnColor)
   var outlineOffset: CGFloat
   var overscroll: (x: UInt8, y: UInt8)
+  var resizer: UInt8
   var effects: UInt8
   var effectsKey: UInt64
   var blend: UInt8
@@ -81,6 +86,7 @@ struct Node {
     frame = CGRect(x: CGFloat(node.x), y: CGFloat(node.y), width: CGFloat(node.width), height: CGFloat(node.height))
     visible = node.visible
     clips = node.clips
+    clipContent = node.clip_content
     opacity = CGFloat(node.opacity)
     background = node.background
     let widths = node.border_width
@@ -105,6 +111,7 @@ struct Node {
     textAlign = node.text_align
     control = node.control
     checked = node.checked
+    indeterminate = node.indeterminate
     pressed = node.pressed
     readonly = node.readonly
     appearance = node.appearance
@@ -138,6 +145,8 @@ struct Node {
     chain = node.chain
     proxies = Int(node.proxies)
     pieces = node.pieces
+    clip = node.clip
+    mask = node.mask
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -145,6 +154,7 @@ struct Node {
     outlineShades = (node.outline_shades.0, node.outline_shades.1)
     outlineOffset = CGFloat(node.outline_offset)
     overscroll = (node.overscroll.0, node.overscroll.1)
+    resizer = node.resizer
     effects = node.effects
     effectsKey = node.effects_key
     blend = node.blend
@@ -318,20 +328,25 @@ final class NodeView: UIView {
   private(set) static var filtered = 0
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
+  private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var menuArrow: CAShapeLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
   private var outlineLayer: OutlineLayer?
+  private var resizerLayer: ResizerLayer?
   private var clipText: ClipTextLayer?
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
   var pieces: Array<Piece> = []
+  var clipPath: CGPath?
+  var maskImage: (image: CGImage, rect: CGRect)?
   var pieceContext: UInt32 = 0
   private(set) var pieceLayers: Array<CALayer> = []
   private static let snapshotted = NSHashTable<NodeView>.weakObjects()
@@ -433,7 +448,7 @@ final class NodeView: UIView {
     guard proxy.size != frame.size || proxy.radii != radii else { return }
     proxy.size = frame.size
     proxy.radii = radii
-    proxy.layer.mask = Self.mask(frame.size, radii: radii)
+    proxy.layer.mask = Self.compose(shape: Self.rounded(frame.size, radii: radii))
   }
 
   func update(
@@ -448,19 +463,11 @@ final class NodeView: UIView {
 
     let size = frame.size
     contentBox = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
-    var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
-    var borderColors = node.borderColors
-    var innerColors = node.borderInnerColors
-    var borderStyles = node.borderStyles
-    var radii = node.radii
-    if node.visible, node.appearance, node.isTextControl {
-      let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
-      widths = Array(repeating: 1 / scale, count: 4)
-      borderColors = Array(repeating: line, count: 4)
-      innerColors = borderColors
-      borderStyles = [0, 0, 0, 0]
-      radii = Array(repeating: CGSize(width: 5, height: 5), count: 4)
-    }
+    let widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
+    let borderColors = node.borderColors
+    let innerColors = node.borderInnerColors
+    let borderStyles = node.borderStyles
+    let radii = node.radii
     borderRadii = radii
     let background = node.visible ? node.background.cgColor : nil
     let colors = borderColors.map { node.visible ? $0.cgColor : nil }
@@ -528,7 +535,6 @@ final class NodeView: UIView {
     }
     target.cornerCurve = .circular
     clipsToBounds = false
-    layer.mask = nil
 
     if textBackgrounds.isEmpty, !colorClipsText || background == nil {
       clipText?.removeFromSuperlayer()
@@ -592,6 +598,26 @@ final class NodeView: UIView {
       outlineLayer = nil
     }
 
+    if node.visible, node.resizer != 0 {
+      let grip = resizerLayer ?? ResizerLayer()
+      if resizerLayer == nil {
+        grip.zPosition = 1
+        layer.addSublayer(grip)
+        resizerLayer = grip
+      }
+      let isLeft = node.resizer & 4 != 0
+      let corner = ResizerLayer.side
+      grip.contentsScale = scale
+      grip.show(
+        isLeft: isLeft,
+        frame: CGRect(
+          x: isLeft ? widths[3] : size.width - widths[1] - corner, y: size.height - widths[2] - corner, width: corner,
+          height: corner))
+    } else {
+      resizerLayer?.removeFromSuperlayer()
+      resizerLayer = nil
+    }
+
     let borders = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
     let innerRadii = shrink(radii, by: borders)
     if node.wantsClipper, kind == .box {
@@ -602,9 +628,14 @@ final class NodeView: UIView {
         addSubview(clip)
         clipper = clip
       }
-      inset = borders
-      clip.frame = CGRect(origin: .zero, size: size).inset(by: borders)
-      clip.layer.mask = Self.mask(clip.bounds.size, radii: innerRadii)
+      inset =
+        node.clipContent
+        ? UIEdgeInsets(
+          top: borders.top + node.padding[0], left: borders.left + node.padding[3],
+          bottom: borders.bottom + node.padding[2], right: borders.right + node.padding[1])
+        : borders
+      clip.frame = CGRect(origin: .zero, size: size).inset(by: inset)
+      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: shrink(radii, by: inset)))
     } else if let clipper {
       clipper.removeFromSuperview()
       self.clipper = nil
@@ -708,23 +739,65 @@ final class NodeView: UIView {
       toggle.contentsScale = scale
       toggle.frame = CGRect(origin: .zero, size: size)
       toggle.look = ToggleLook(
-        isRadio: node.control == 4, isChecked: node.checked, isDisabled: node.disabled, isDark: node.isDark,
+        isRadio: node.control == 4, isChecked: node.checked, isMixed: node.control == 3 && node.indeterminate,
+        isDisabled: node.disabled, isDark: node.isDark,
         accent: node.accent.cgColor ?? (node.isDark ? tint.dark : tint.light))
     } else {
       toggle?.removeFromSuperlayer()
       toggle = nil
     }
 
+    if node.visible, node.appearance, node.control == 5 || node.control == 6 {
+      let arrow = menuArrow ?? CAShapeLayer()
+      if menuArrow == nil {
+        arrow.fillColor = nil
+        arrow.lineCap = .butt
+        arrow.lineJoin = .miter
+        layer.addSublayer(arrow)
+        menuArrow = arrow
+      }
+      let box = Self.menuArrowBox
+      let scaled = (box * scale).rounded()
+      let width = scale < scaled / box ? scaled : box * scale
+      let arrowSize = Int(8 * width / box)
+      let device = { (points: CGFloat) in Int(points * scale) }
+      let left = node.rtl
+        ? Int(CGFloat(device(node.borderWidths[3])) + (width - CGFloat(arrowSize)) / 2)
+        : Int(CGFloat(device(size.width) - device(node.borderWidths[1])) - (width + CGFloat(arrowSize)) / 2)
+      let height = arrowSize / 2
+      let top = device(size.height) / 2 - height / 2
+      let point = { (x: Int, y: Int) in CGPoint(x: CGFloat(x) / scale, y: CGFloat(y) / scale) }
+      let path = CGMutablePath()
+      path.move(to: point(left, top))
+      path.addLine(to: point(left + arrowSize / 2, top + height))
+      path.addLine(to: point(left + arrowSize, top))
+      arrow.lineWidth = 2 / scale
+      arrow.contentsScale = scale
+      arrow.frame = CGRect(origin: .zero, size: size)
+      arrow.path = path
+      arrow.strokeColor = node.color.cgColor
+    } else {
+      menuArrow?.removeFromSuperlayer()
+      menuArrow = nil
+    }
+
     blendMode = Self.blendModes[Int(min(node.blend, 17))]
     displayAlpha = node.opacity * effects.opacity
     filterSteps = node.visible ? effects.filters : []
     applyFilter()
-    applyPieces()
+    applyMasks()
   }
 
-  private func applyPieces() {
-    filterLayer?.mask = nil
-    guard pieces.count > 1 else {
+  private func applyMasks() {
+    let split = pieces.count > 1
+    let live = Self.compose(shape: split ? pieces[0].path : nil, clip: clipPath, mask: maskImage)
+    if let filterLayer {
+      filterLayer.mask = live
+      layer.mask = blank
+    } else {
+      layer.mask = live
+    }
+    guard split else {
       for piece in pieceLayers { piece.removeFromSuperlayer() }
       pieceLayers = []
       register()
@@ -733,19 +806,55 @@ final class NodeView: UIView {
     while pieceLayers.count < pieces.count - 1 {
       let host = CALayer()
       host.addSublayer(CALayer())
-      host.mask = CAShapeLayer()
       pieceLayers.append(host)
     }
     while pieceLayers.count > pieces.count - 1 { pieceLayers.removeLast().removeFromSuperlayer() }
-    let live = CAShapeLayer()
-    live.path = pieces[0].path
-    if let filterLayer { filterLayer.mask = live } else { layer.mask = live }
     for (host, piece) in zip(pieceLayers, pieces.dropFirst()) {
-      (host.mask as? CAShapeLayer)?.path = piece.path
+      host.mask = Self.compose(shape: piece.path, clip: clipPath, mask: maskImage)
     }
     placePieces()
     register()
     Self.invalidate(from: self)
+  }
+
+  static func compose(
+    shape: CGPath?, clip: CGPath? = nil, mask: (image: CGImage, rect: CGRect)? = nil
+  ) -> CALayer? {
+    let path =
+      switch (shape, clip) {
+      case (let shape?, let clip?): shape.intersection(clip)
+      case (let shape?, nil): shape
+      case (nil, let clip?): clip
+      case (nil, nil): nil as CGPath?
+      }
+    guard let mask else {
+      guard let path else { return nil }
+      let layer = CAShapeLayer()
+      layer.path = path
+      return layer
+    }
+    let layer = CALayer()
+    layer.frame = mask.rect
+    layer.contents = path.flatMap { masked(mask, by: $0) } ?? mask.image
+    return layer
+  }
+
+  private static func masked(_ mask: (image: CGImage, rect: CGRect), by path: CGPath) -> CGImage? {
+    let (width, height) = (mask.image.width, mask.image.height)
+    guard
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let scale = CGSize(width: CGFloat(width) / mask.rect.width, height: CGFloat(height) / mask.rect.height)
+    var placement = CGAffineTransform(
+      a: scale.width, b: 0, c: 0, d: -scale.height, tx: -mask.rect.minX * scale.width,
+      ty: CGFloat(height) + mask.rect.minY * scale.height)
+    guard let placed = path.copy(using: &placement) else { return nil }
+    context.addPath(placed)
+    context.clip()
+    context.draw(mask.image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage()
   }
 
   private func register() {
@@ -756,7 +865,9 @@ final class NodeView: UIView {
 
   func clearPieces() {
     pieces = []
-    applyPieces()
+    clipPath = nil
+    maskImage = nil
+    applyMasks()
   }
 
   func placePieces() {
@@ -877,7 +988,6 @@ final class NodeView: UIView {
       Self.filtered += 1
     }
     layer.compositingFilter = nil
-    layer.mask = blank
     placeFilter()
     register()
     Self.invalidate(from: self)
@@ -907,7 +1017,7 @@ final class NodeView: UIView {
     guard let filterImage, !filterSteps.isEmpty else { return }
     let (rect, shot, scale) = capture(reach: Effecter.reach(filterSteps).rounded(.up))
     filterImage.frame = rect.isNull ? .zero : rect
-    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
+    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale, rect: rect) }
   }
 
   func refreshBackdrop() {
@@ -987,11 +1097,9 @@ final class NodeView: UIView {
     layer.mask = mask
   }
 
-  private static func mask(_ size: CGSize, radii: Array<CGSize>) -> CAShapeLayer? {
+  private static func rounded(_ size: CGSize, radii: Array<CGSize>) -> CGPath? {
     guard radii.contains(where: { $0 != .zero }) else { return nil }
-    let mask = CAShapeLayer()
-    mask.path = roundedPath(CGRect(origin: .zero, size: size), radii: radii)
-    return mask
+    return roundedPath(CGRect(origin: .zero, size: size), radii: radii)
   }
 }
 
@@ -1327,5 +1435,54 @@ private final class PieceClock: NSObject {
     guard !NodeView.tickSnapshots() else { return }
     link?.invalidate()
     link = nil
+  }
+}
+
+final class ResizerLayer: CALayer {
+  static let side: CGFloat = 15
+  private var isLeft = false
+
+  override init() {
+    super.init()
+    needsDisplayOnBoundsChange = true
+  }
+
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  func show(isLeft: Bool, frame: CGRect) {
+    if self.frame != frame { self.frame = frame }
+    guard isLeft != self.isLeft else { return }
+    self.isLeft = isLeft
+    setNeedsDisplay()
+  }
+
+  override func draw(in context: CGContext) {
+    let scale = contentsScale
+    let side = (Self.side * scale).rounded()
+    let spacing = max(1, min((2 * scale).rounded(), (side / 4).rounded(.down)))
+    let large = max(1, min((7 * scale).rounded(), side - spacing))
+    let small = max(1, (large / 2).rounded(.down))
+    let stroke = scale.rounded(.up)
+    let edge = side - spacing
+    let anchor = isLeft ? spacing : edge
+    let direction: CGFloat = isLeft ? 1 : -1
+    context.scaleBy(x: 1 / scale, y: 1 / scale)
+    context.setShouldAntialias(false)
+    context.setLineWidth(stroke)
+    for (shift, white) in [(CGFloat(0), CGFloat(0)), (stroke, CGFloat(1))] {
+      context.setStrokeColor(CGColor(gray: white, alpha: 0.6))
+      for length in [large, small] {
+        context.move(to: CGPoint(x: anchor, y: edge - length + shift))
+        context.addLine(to: CGPoint(x: anchor + direction * (length - shift), y: edge))
+      }
+      context.strokePath()
+    }
   }
 }

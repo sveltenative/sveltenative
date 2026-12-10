@@ -7,7 +7,7 @@ import { dataStore, HeadlessData } from "./headless-data.ts";
 import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
-export type HeadlessBubble = { id: number; message: string };
+export type HeadlessBubble = { id: number; message: string; limit: number };
 export type HeadlessFile = {
   name: string;
   type?: string;
@@ -15,6 +15,14 @@ export type HeadlessFile = {
   data: Uint8Array | string;
 };
 export type HeadlessPick = { id: number; accept: string; isMultiple: boolean };
+export type HeadlessPicker = {
+  id: number;
+  type: string;
+  value: string;
+  min: string;
+  max: string;
+  step: string;
+};
 type Detail = Record<string, unknown>;
 type Upload = {
   controller: ReadableStreamDefaultController<Uint8Array>;
@@ -88,6 +96,11 @@ export class HeadlessWeb {
   isPasteDenied = false;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
+  picker: HeadlessPicker | null = null;
+  suggestions: {
+    id: number;
+    options: Array<{ value: string; label: string }>;
+  } | null = null;
   scale = 3;
   storeLatency = 0;
 
@@ -128,6 +141,23 @@ export class HeadlessWeb {
       () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
       this.storeLatency,
     );
+  }
+
+  private handlePicker(op: string, id: number, detail: Detail): unknown {
+    if (op === "picker.open") {
+      this.picker = {
+        id,
+        type: String(detail.type),
+        value: String(detail.value),
+        min: String(detail.min),
+        max: String(detail.max),
+        step: String(detail.step),
+      };
+      return undefined;
+    }
+    if (this.picker == null) return false;
+    this.choosePicked(typeof detail.value === "string" ? detail.value : null);
+    return true;
   }
 
   private handle(
@@ -211,13 +241,32 @@ export class HeadlessWeb {
         return undefined;
       }
       case "bubble.show": {
-        this.bubble = { id, message: String(detail.message) };
+        this.bubble = {
+          id,
+          message: String(detail.message),
+          limit: Number(detail.limit),
+        };
         this.bubbles.push(this.bubble);
         return undefined;
       }
       case "bubble.hide": {
         this.bubble = null;
         return undefined;
+      }
+      case "datalist.show": {
+        this.suggestions = {
+          id,
+          options: detail.options as Array<{ value: string; label: string }>,
+        };
+        return undefined;
+      }
+      case "datalist.hide": {
+        this.suggestions = null;
+        return undefined;
+      }
+      case "picker.open":
+      case "picker.complete": {
+        return this.handlePicker(op, id, detail);
       }
       case "file.pick": {
         this.pick = {
@@ -413,6 +462,19 @@ export class HeadlessWeb {
       },
       slice(data),
     );
+  }
+
+  suggest(value: string): void {
+    const suggestions = this.suggestions;
+    if (suggestions == null) throw new Error("no suggestions are shown");
+    this.emit("datalist.picked", suggestions.id, { value });
+  }
+
+  choosePicked(value: string | null): void {
+    const picker = this.picker;
+    if (picker == null) throw new Error("no picker is open");
+    this.picker = null;
+    this.emit("picker.picked", picker.id, { value });
   }
 
   cancelPick(): void {

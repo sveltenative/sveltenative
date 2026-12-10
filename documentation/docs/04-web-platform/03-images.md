@@ -29,7 +29,7 @@ An `<img>` on iOS and Android is a native image view, which the core sizes and p
 
 `src` takes an absolute URL, a `data:` URL, or a path that resolves against the app's page origin. In development, the page origin is the dev server. In a release build, it's the `app.origin` option of the Vite plugin (`https://localhost` by default). The host answers requests to that origin from the files bundled into the app. An image in your public folder, or one you import so that Vite emits it, therefore loads offline, while every other URL goes to the network. The [release builds](building-for-release) guide covers the page origin in more detail.
 
-Each platform decodes whatever formats its own image stack supports, which covers PNG, JPEG, GIF, and WebP on both.
+Each platform decodes whatever formats its own image stack supports, which covers PNG, JPEG, GIF, and WebP on both. SVG files work too, in an `<img>`, an `<input type="image">`, or a `background-image`. The core sizes them by Chromium's rules for an SVG's natural size and draws them at the size and screen scale they're shown at, so they stay sharp.
 
 Only `src` counts on native, though. `srcset`, `sizes`, and the `<source>` elements of a `<picture>` are ignored there, while the web build still uses them. Since the host downsamples every image to the size it's drawn at, a large `src` costs you download time but not much memory.
 
@@ -47,6 +47,8 @@ By default, the host starts downloading as soon as `src` is set. With `loading="
 
 When the natural size arrives, the element fires `load` and sets `naturalWidth`, `naturalHeight`, `complete`, and `currentSrc`. A failed download fires `error`. Because the hosts always decode off the main thread, the `decoding` attribute has no effect. There's no `img.decode()` either.
 
+When an image fails to load, it draws Chromium's fallback. If the image has `alt` text, or if it has no `width` and `height`, it becomes an inline box that holds the broken-image icon and the `alt` text. If the image has a `width` and a `height` and no `alt` text, it keeps that size and draws a thin gray frame with the icon in its corner.
+
 ## Caching
 
 Both hosts keep images in a memory cache and a disk cache, so an image that scrolls back into view or shows up again on another screen doesn't download twice. On Android, image requests carry the app's cookies, because Coil downloads through the same OkHttp client as `fetch`.
@@ -57,13 +59,11 @@ Gradients and `url()` images in `background-image` draw on every platform, with 
 
 ## Limits
 
-- no host draws an image's `alt` text when the image fails to load (a background color behind the image at least shows where it should be)
-- the user-agent stylesheet doesn't give `img` Chromium's `overflow: clip`
 - images in `content` and `@counter-style` rules are ignored
 
 ## Images in headless tests
 
-The headless host has no image decoder. Instead, it reads the natural size from the header of a PNG, GIF, WebP, or JPEG file. By default, the [headless test harness](headless-tests) reads `data:` URLs this way, and its `images` option gives any other `src` a natural size:
+The headless host has no image decoder. Instead, it reads the natural size from the header of a PNG, GIF, WebP, or JPEG file, or from the root element of an SVG file. By default, the [headless test harness](headless-tests) reads `data:` URLs this way. Its `images` option gives any other `src` a natural size:
 
 ```ts
 import { render } from "@sveltenative/core/headless";

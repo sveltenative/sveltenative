@@ -27,6 +27,7 @@
     "./internal/headless": "./src/headless-internals.ts",
     "./internal/native": "./src/native-bridge.ts",
     "./internal/a11y": "./src/a11y.ts",
+    "./internal/binding": "./src/binding.ts",
     "./internal/dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
@@ -51,13 +52,15 @@
     "fake-indexeddb": "6.2.9",
     "lightningcss": "^1.33.0",
     "magic-string": "^0.30.21",
+    "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
     "regexpu-core": "^6.5.5",
     "tough-cookie": "6.1.0",
     "vitefu": "^1.1.4",
     "web-streams-polyfill": "4.5.1",
     "whatwg-url-minimum": "0.2.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.1",
+    "xpath": "0.1.0"
   },
   "devDependencies": {
     "@awesome.me/webawesome": "3.15.0",
@@ -80,7 +83,10 @@
   "optionalDependencies": {
     "@sveltenative/core-darwin-arm64": "workspace:*",
     "@sveltenative/core-darwin-x64": "workspace:*",
-    "@sveltenative/core-linux-x64-gnu": "workspace:*"
+    "@sveltenative/core-linux-arm64-gnu": "workspace:*",
+    "@sveltenative/core-linux-arm64-musl": "workspace:*",
+    "@sveltenative/core-linux-x64-gnu": "workspace:*",
+    "@sveltenative/core-linux-x64-musl": "workspace:*"
   },
   "files": [
     "src"

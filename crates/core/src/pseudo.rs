@@ -3,8 +3,11 @@ use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
 use crate::select::PseudoElement;
-use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, is_pseudo};
+use crate::style::{ComputedStyle, Display, WhiteSpace};
+use crate::tree::{
+    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_RTL, PICKER_SEGMENT, Pseudo,
+    is_pseudo,
+};
 use crate::values::Len;
 use crate::{Core, container};
 
@@ -12,8 +15,6 @@ const NO_GENERATED: [&str; 12] = [
     "img", "input", "textarea", "select", "br", "iframe", "video", "audio", "canvas", "embed",
     "object", "wbr",
 ];
-
-pub const MENU_LIST_ARROW: f32 = 11.0;
 
 const MARKER_PROPERTIES: [&str; 14] = [
     "color",
@@ -60,10 +61,11 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
         ascent,
     )));
     if is_inside {
+        let scale = crate::device::scale();
         let (start, end) = if generated::is_disclosure(symbol) {
-            (0.0, generated::snap(0.4 * style.font_size))
+            (0.0, (0.4 * style.font_size * 64.0).floor() / 64.0 / scale)
         } else {
-            (-1.0, style.font_size)
+            (-1.0 / scale, style.font_size)
         };
         let (start_side, end_side) = if style.rtl { (1, 3) } else { (3, 1) };
         style.margin[start_side] = Some(Len::px(start));
@@ -76,6 +78,36 @@ fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
     Rc::make_mut(&mut style.generated).content =
         Content::Items(vec![Item::Text(Rc::from(text))], None);
     style
+}
+
+fn picker_text(label: &str, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
+    let mut text = String::new();
+    let mut width = 0.0f32;
+    let mut visible = |text: &str| {
+        measure(&text.replace(
+            [
+                '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+            ],
+            "",
+        ))
+    };
+    for segment in label.trim_start_matches(PICKER_RTL).split(PICKER_SEGMENT) {
+        match segment.strip_prefix(PICKER_FIELD) {
+            Some(field) => {
+                text.push_str(field.split(PICKER_FIELD).next().unwrap_or_default());
+                let widest = field
+                    .split(PICKER_FIELD)
+                    .map(&mut visible)
+                    .fold(0.0, f32::max);
+                width += widest + 2.0 / crate::device::scale();
+            }
+            None => {
+                text.push_str(segment);
+                width += visible(segment);
+            }
+        }
+    }
+    (text, crate::device::ceil(width))
 }
 
 fn wants_box(style: &ComputedStyle) -> bool {
@@ -220,6 +252,9 @@ impl Core {
             return None;
         }
         let element = self.tree.element(id)?;
+        if let Some(widget) = crate::parts::Widget::of(element) {
+            return self.widget_pseudo(id, widget, pseudo, initial);
+        }
         if let Some(input) = element.labeled_input() {
             return self.input_pseudo(id, input, pseudo, initial, rem);
         }
@@ -239,10 +274,11 @@ impl Core {
             inner.flex_grow = 1.0;
             if style.appearance {
                 let [start, end] = if style.rtl { [1, 3] } else { [3, 1] };
-                inner.padding[0] = Len::px(1.0);
-                inner.padding[2] = Len::px(1.0);
-                inner.padding[start] = Len::px(4.0);
-                inner.padding[end] = Len::px(1.0 + MENU_LIST_ARROW);
+                let internal = |px: f32| Len::px(crate::device::trunc(px));
+                inner.padding[0] = internal(1.0);
+                inner.padding[2] = internal(1.0);
+                inner.padding[start] = internal(4.0);
+                inner.padding[end] = internal(1.0 + self.measurer.menu_list_arrow());
             }
             return Some(inner);
         }
@@ -364,6 +400,44 @@ impl Core {
                 ComputedStyle::inheriting(style, initial),
                 element.file_status(),
             )),
+            (LabeledInput::Calendar | LabeledInput::Clock, Pseudo::Before) => {
+                let mut edit = ComputedStyle::inheriting(style, initial);
+                let (text, width) = picker_text(element.label.as_deref().unwrap_or(""), |text| {
+                    self.measurer.measure(text, &edit).width
+                });
+                edit.display = Display::Block;
+                edit.width = Some(Len::px(width));
+                edit.min_width = Some(Len::ZERO);
+                edit.flex_grow = 1.0;
+                edit.padding[0] = Len::px(1.0);
+                edit.padding[2] = Len::px(1.0);
+                edit.text_indent = Len::px(1.0);
+                edit.white_space = WhiteSpace::Pre;
+                edit.overflow_x = taffy::Overflow::Clip;
+                edit.overflow_y = taffy::Overflow::Clip;
+                Rc::make_mut(&mut edit.generated).content =
+                    Content::Items(vec![Item::Text(Rc::from(text))], None);
+                Some(edit)
+            }
+            (LabeledInput::Calendar | LabeledInput::Clock, Pseudo::After) => {
+                let is_clock = input == LabeledInput::Clock;
+                let mut icon = ComputedStyle::inheriting(style, initial);
+                icon.display = Display::Block;
+                let side = Len::px(crate::device::trunc_unit(
+                    icon.font_size * if is_clock { 1.05 } else { 1.0 },
+                ));
+                icon.width = Some(side);
+                icon.height = Some(side);
+                icon.padding = [Len::px(if is_clock { 3.0 } else { 2.0 }); 4];
+                if is_clock {
+                    icon.margin[if icon.rtl { 1 } else { 3 }] = Some(Len::px(8.0));
+                }
+                icon.visible = icon.visible
+                    && !self.tree.is_disabled(id)
+                    && element.attr("readonly").is_none();
+                Rc::make_mut(&mut icon.generated).content = Content::Items(Vec::new(), None);
+                Some(icon)
+            }
             (LabeledInput::File, Pseudo::Marker)
             | (_, Pseudo::Marker | Pseudo::After | Pseudo::Backdrop) => None,
             (_, Pseudo::Before) => Some(labeled(

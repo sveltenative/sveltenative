@@ -1,5 +1,5 @@
 use crate::style::{ComputedStyle, Display};
-use crate::svg::{Fallback, SvgPaint};
+use crate::svg::{ALIGNMENTS, BaselineShift, Fallback, SvgPaint};
 use crate::text::TextMeasurer;
 use crate::tree::{Kind, NodeId, NodeVec, Tree};
 use crate::values::{self, Rgba, Units};
@@ -14,6 +14,7 @@ pub struct Run {
     pub ascent: f32,
     pub descent: f32,
     pub local: Option<[f32; 6]>,
+    pub paint: Option<[f32; 6]>,
     pub family: String,
     pub size: f32,
     pub weight: u16,
@@ -22,7 +23,55 @@ pub struct Run {
     pub features: String,
     pub fill: Option<Rgba>,
     pub stroke: Option<(Rgba, f32)>,
+    pub frame: Frame,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub start: usize,
+    pub transform: [f32; 6],
+    pub cell: [f32; 2],
+    pub advance: f32,
+    pub angle: f32,
+    pub sideways: f32,
+    pub letter_spacing: f32,
+}
+
+pub fn is_upright(ch: char) -> bool {
+    matches!(
+        unicode_vo::char_orientation(ch),
+        unicode_vo::Orientation::Upright | unicode_vo::Orientation::TransformedOrUpright
+    )
+}
+
+pub fn addressable(
+    tree: &Tree,
+    styles: &NodeVec<Option<ComputedStyle>>,
+    root: NodeId,
+) -> (Vec<char>, Vec<(NodeId, usize, usize)>) {
+    let mut collector = Collector {
+        tree,
+        styles,
+        chars: Vec::new(),
+        ranges: Vec::new(),
+        space: false,
+    };
+    collector.walk(root, None);
+    if collector.chars.last().is_some_and(|last| last.ch == ' ') {
+        collector.chars.pop();
+    }
+    let count = collector.chars.len();
+    (
+        collector.chars.into_iter().map(|char| char.ch).collect(),
+        collector
+            .ranges
+            .into_iter()
+            .map(|(id, start, end)| (id, start.min(count), end.min(count)))
+            .collect(),
+    )
+}
+
+const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 #[derive(Default, Clone)]
 struct Char {
@@ -112,7 +161,7 @@ fn color(paint: &SvgPaint, opacity: f32, current: Rgba) -> Option<Rgba> {
 }
 
 fn baseline_shift(kind: u8, ascent: f32, descent: f32, x_height: f32) -> f32 {
-    match kind {
+    let offset = match kind {
         2 | 8 => -descent,
         3 => x_height / 2.0,
         4 => (ascent - descent) / 2.0,
@@ -120,45 +169,130 @@ fn baseline_shift(kind: u8, ascent: f32, descent: f32, x_height: f32) -> f32 {
         6 => ascent * 0.8,
         7 => ascent,
         _ => 0.0,
+    };
+    (offset * 64.0).round() / 64.0
+}
+
+#[derive(Clone, Copy)]
+enum Curve {
+    Line([f32; 2], [f32; 2]),
+    Quad([f32; 2], [f32; 2], [f32; 2]),
+    Cubic([f32; 2], [f32; 2], [f32; 2], [f32; 2]),
+}
+
+impl Curve {
+    fn point(self, t: f32) -> [f32; 2] {
+        let u = 1.0 - t;
+        match self {
+            Self::Line(a, b) => [0, 1].map(|i| u * a[i] + t * b[i]),
+            Self::Quad(a, b, c) => [0, 1].map(|i| u * u * a[i] + 2.0 * u * t * b[i] + t * t * c[i]),
+            Self::Cubic(a, b, c, d) => [0, 1].map(|i| {
+                u * u * u * a[i]
+                    + 3.0 * u * u * t * b[i]
+                    + 3.0 * u * t * t * c[i]
+                    + t * t * t * d[i]
+            }),
+        }
     }
+
+    fn tangent(self, t: f32) -> [f32; 2] {
+        let u = 1.0 - t;
+        match self {
+            Self::Line(a, b) => [0, 1].map(|i| b[i] - a[i]),
+            Self::Quad(a, b, c) => [0, 1].map(|i| u * (b[i] - a[i]) + t * (c[i] - b[i])),
+            Self::Cubic(a, b, c, d) => [0, 1].map(|i| {
+                u * u * (b[i] - a[i]) + 2.0 * u * t * (c[i] - b[i]) + t * t * (d[i] - c[i])
+            }),
+        }
+    }
+}
+
+fn split(curve: Curve, from: f32, to: f32, depth: u8, ends: &mut Vec<f32>) {
+    let far =
+        |point: [f32; 2], x: f32, y: f32| (point[0] - x).abs().max((point[1] - y).abs()) > 0.5;
+    let lerp =
+        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let half = |a: [f32; 2], b: [f32; 2]| lerp(a, b, 0.5);
+    let curvy = match curve {
+        Curve::Line(..) => false,
+        Curve::Quad(a, b, c) => far(
+            [b[0] / 2.0, b[1] / 2.0],
+            (a[0] + c[0]) / 4.0,
+            (a[1] + c[1]) / 4.0,
+        ),
+        Curve::Cubic(a, b, c, d) => {
+            let [x1, y1] = lerp(a, d, 1.0 / 3.0);
+            let [x2, y2] = lerp(a, d, 2.0 / 3.0);
+            far(b, x1, y1) || far(c, x2, y2)
+        }
+    };
+    if depth > 20 || !curvy {
+        ends.push(to);
+        return;
+    }
+    let middle = (from + to) / 2.0;
+    let (left, right) = match curve {
+        Curve::Line(..) => (curve, curve),
+        Curve::Quad(a, b, c) => {
+            let (ab, bc) = (half(a, b), half(b, c));
+            let m = half(ab, bc);
+            (Curve::Quad(a, ab, m), Curve::Quad(m, bc, c))
+        }
+        Curve::Cubic(a, b, c, d) => {
+            let (ab, bc, cd) = (half(a, b), half(b, c), half(c, d));
+            let (abc, bcd) = (half(ab, bc), half(bc, cd));
+            let m = half(abc, bcd);
+            (Curve::Cubic(a, ab, abc, m), Curve::Cubic(m, bcd, cd, d))
+        }
+    };
+    split(left, from, middle, depth + 1, ends);
+    split(right, middle, to, depth + 1, ends);
 }
 
 struct Polyline {
     points: Vec<[f32; 2]>,
     lengths: Vec<f32>,
+    marks: Vec<Option<(usize, f32)>>,
+    curves: Vec<Curve>,
 }
 
 impl Polyline {
     fn new(data: &str) -> Self {
-        let mut points: Vec<[f32; 2]> = Vec::new();
+        let mut line = Self {
+            points: Vec::new(),
+            lengths: Vec::new(),
+            marks: Vec::new(),
+            curves: Vec::new(),
+        };
         let mut breaks = Vec::new();
         let mut current = [0.0f32; 2];
+        let add = |line: &mut Self, curve: Curve| {
+            line.curves.push(curve);
+            let index = line.curves.len() - 1;
+            let mut ends = Vec::new();
+            split(curve, 0.0, 1.0, 0, &mut ends);
+            for t in ends {
+                line.points.push(curve.point(t));
+                line.marks.push(Some((index, t)));
+            }
+        };
         for segment in svgtypes::SimplifyingPathParser::from(data) {
             let Ok(segment) = segment else { break };
-            let mut curve = |end: [f32; 2], at: &dyn Fn(f32) -> [f32; 2]| {
-                for step in 1..=16 {
-                    points.push(at(step as f32 / 16.0));
-                }
-                end
-            };
+            let point = |x: f64, y: f64| [x as f32, y as f32];
             current = match segment {
                 svgtypes::SimplePathSegment::MoveTo { x, y } => {
-                    breaks.push(points.len());
-                    let point = [x as f32, y as f32];
-                    points.push(point);
-                    point
+                    breaks.push(line.points.len());
+                    line.points.push(point(x, y));
+                    line.marks.push(None);
+                    point(x, y)
                 }
                 svgtypes::SimplePathSegment::LineTo { x, y } => {
-                    let point = [x as f32, y as f32];
-                    points.push(point);
-                    point
+                    add(&mut line, Curve::Line(current, point(x, y)));
+                    point(x, y)
                 }
                 svgtypes::SimplePathSegment::Quadratic { x1, y1, x, y } => {
-                    let (p0, p1, p2) = (current, [x1 as f32, y1 as f32], [x as f32, y as f32]);
-                    curve(p2, &|t| {
-                        let u = 1.0 - t;
-                        [0, 1].map(|i| u * u * p0[i] + 2.0 * u * t * p1[i] + t * t * p2[i])
-                    })
+                    add(&mut line, Curve::Quad(current, point(x1, y1), point(x, y)));
+                    point(x, y)
                 }
                 svgtypes::SimplePathSegment::CurveTo {
                     x1,
@@ -168,42 +302,29 @@ impl Polyline {
                     x,
                     y,
                 } => {
-                    let (p0, p1, p2, p3) = (
-                        current,
-                        [x1 as f32, y1 as f32],
-                        [x2 as f32, y2 as f32],
-                        [x as f32, y as f32],
-                    );
-                    curve(p3, &|t| {
-                        let u = 1.0 - t;
-                        [0, 1].map(|i| {
-                            u * u * u * p0[i]
-                                + 3.0 * u * u * t * p1[i]
-                                + 3.0 * u * t * t * p2[i]
-                                + t * t * t * p3[i]
-                        })
-                    })
+                    let curve = Curve::Cubic(current, point(x1, y1), point(x2, y2), point(x, y));
+                    add(&mut line, curve);
+                    point(x, y)
                 }
                 svgtypes::SimplePathSegment::ClosePath => {
-                    let start = breaks.last().and_then(|&at| points.get(at)).copied();
+                    let start = breaks.last().and_then(|&at| line.points.get(at)).copied();
                     if let Some(start) = start {
-                        points.push(start);
+                        add(&mut line, Curve::Line(current, start));
                     }
                     start.unwrap_or(current)
                 }
             };
         }
-        let mut lengths = vec![0.0];
-        for (index, pair) in points.windows(2).enumerate() {
-            let jump = breaks.contains(&(index + 1));
-            let step = if jump {
+        line.lengths.push(0.0);
+        for (index, pair) in line.points.windows(2).enumerate() {
+            let step = if breaks.contains(&(index + 1)) {
                 0.0
             } else {
                 (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1])
             };
-            lengths.push(lengths[index] + step);
+            line.lengths.push(line.lengths[index] + step);
         }
-        Self { points, lengths }
+        line
     }
 
     fn total(&self) -> f32 {
@@ -220,30 +341,35 @@ impl Polyline {
             .clamp(1, self.points.len() - 1);
         let (a, b) = (self.points[index - 1], self.points[index]);
         let span = self.lengths[index] - self.lengths[index - 1];
-        let t = if span > 0.0 {
+        let fraction = if span > 0.0 {
             (distance - self.lengths[index - 1]) / span
         } else {
             0.0
         };
-        Some((
-            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-            (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees(),
-        ))
+        let chord = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
+        let Some((curve, end)) = self.marks[index] else {
+            return Some((
+                [
+                    a[0] + (b[0] - a[0]) * fraction,
+                    a[1] + (b[1] - a[1]) * fraction,
+                ],
+                chord,
+            ));
+        };
+        let begin = match self.marks[index - 1] {
+            Some((previous, t)) if previous == curve => t,
+            _ => 0.0,
+        };
+        let t = begin + (end - begin) * fraction;
+        let curve = self.curves[curve];
+        let [dx, dy] = curve.tangent(t);
+        let angle = if dx == 0.0 && dy == 0.0 {
+            chord
+        } else {
+            dy.atan2(dx).to_degrees()
+        };
+        Some((curve.point(t), angle))
     }
-}
-
-fn find(tree: &Tree, root: NodeId, name: &str) -> Option<NodeId> {
-    for child in tree.children(root) {
-        if let Some(element) = tree.element(child) {
-            if element.id.as_deref() == Some(name) {
-                return Some(child);
-            }
-            if let Some(found) = find(tree, child, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 struct TextLength {
@@ -267,12 +393,8 @@ fn turn(ch: char, mode: u8, orientation: u8) -> Turn {
         (4, _) => Turn::Left,
         (3, _) | (_, 2) => Turn::Right,
         (_, 1) => Turn::Upright,
-        _ => match unicode_vo::char_orientation(ch) {
-            unicode_vo::Orientation::Upright | unicode_vo::Orientation::TransformedOrUpright => {
-                Turn::Upright
-            }
-            _ => Turn::Right,
-        },
+        _ if is_upright(ch) => Turn::Upright,
+        _ => Turn::Right,
     }
 }
 
@@ -306,6 +428,7 @@ struct Placed {
     scale: f32,
     stretch: [f32; 2],
     baseline: f32,
+    drop: f32,
     central: bool,
     resolved: bool,
     anchored: bool,
@@ -391,7 +514,7 @@ fn stretch(placed: &mut [Placed], flow: Flow, length: &TextLength, starts: &mut 
     starts.push(length.start);
 }
 
-fn turned(item: &Placed) -> Option<[f32; 6]> {
+fn turned(item: &Placed) -> (Option<[f32; 6]>, Option<[f32; 6]>) {
     let [x, y] = item.pos;
     let scale = item.scale;
     let rotate = item.first.rotate.filter(|&rotate| rotate != 0.0);
@@ -419,7 +542,7 @@ fn turned(item: &Placed) -> Option<[f32; 6]> {
         }
     };
     let Some(rotate) = rotate else {
-        return base;
+        return (base, None);
     };
     let [x, y] = match item.turn {
         Turn::None => center,
@@ -447,13 +570,16 @@ fn turned(item: &Placed) -> Option<[f32; 6]> {
         x - cos * x + sin * y,
         y - sin * x - cos * y,
     ];
-    Some(base.map_or(turn, |base| crate::vector::concat(&turn, &base)))
+    let Some(base) = base else {
+        return (Some(turn), None);
+    };
+    let paint = (item.turn == Turn::None).then(|| crate::vector::concat(&base, &turn));
+    (Some(crate::vector::concat(&turn, &base)), paint)
 }
 
 pub fn layout(
     tree: &Tree,
     styles: &NodeVec<Option<ComputedStyle>>,
-    root: NodeId,
     id: NodeId,
     viewport: [f32; 2],
     measurer: &dyn TextMeasurer,
@@ -484,6 +610,11 @@ pub fn layout(
     if chars.last().is_some_and(|last| last.ch == ' ') {
         chars.pop();
     }
+    let quarter = match mode {
+        0 => 0.0,
+        4 => -90.0,
+        _ => 90.0,
+    };
     let mut lengths: Vec<TextLength> = Vec::new();
     for &(element, start, end) in &ranges {
         let end = end.min(chars.len());
@@ -563,13 +694,12 @@ pub fn layout(
         .collect();
     let mut pending: Vec<Pending> = Vec::new();
     for (index, char) in chars.into_iter().enumerate() {
-        let turn = if char.on_path.is_some() {
-            Turn::None
-        } else {
-            let orientation = style_of(char.owner).map_or(0, |style| style.svg.text_orientation);
-            turn(char.ch, mode, orientation)
-        };
+        let orientation = style_of(char.owner).map_or(0, |style| style.svg.text_orientation);
+        let turn = turn(char.ch, mode, orientation);
         let separate = nested.contains(&index)
+            || lengths
+                .iter()
+                .any(|length| !length.glyphs && (length.start..length.end).contains(&index))
             || turn == Turn::Upright
             || char.x.is_some()
             || char.y.is_some()
@@ -595,6 +725,17 @@ pub fn layout(
             }),
         }
     }
+    let dominant = |mut at: NodeId| loop {
+        match style_of(at).map_or(0, |style| style.svg.baseline) {
+            10 | 11 => match tree.node(at).parent {
+                Some(parent) => at = parent,
+                None => break 0,
+            },
+            9 => break 0,
+            kind => break kind,
+        }
+    };
+    let line = dominant(id);
     let mut upright: Vec<(NodeId, ComputedStyle)> = Vec::new();
     let mut placed: Vec<Placed> = Vec::new();
     let mut cursor = 0.0f32;
@@ -620,7 +761,12 @@ pub fn layout(
         } else {
             style
         };
-        let metrics = measurer.measure(&piece.text, style);
+        let measured = measurer.measure(&piece.text, style);
+        let metrics = crate::text::Measured {
+            width: measured.width,
+            vertical: measured.vertical,
+            ..measurer.measure("", style)
+        };
         let svg = &style.svg;
         let previous = placed.last().map(|item| item.first.on_path);
         let path_start = piece.first.on_path.is_some()
@@ -629,10 +775,43 @@ pub fn layout(
             previous.is_none() || piece.first.x.is_some() || piece.first.y.is_some() || path_start;
         let chunk = anchored || previous.flatten().is_some() && piece.first.on_path.is_none();
         let sideways = mode >= 3 || svg.text_orientation == 2;
-        let kind = match svg.baseline {
-            0 if piece.turn != Turn::None && !sideways => 4,
-            kind => kind,
+        let natural = if piece.turn != Turn::None && !sideways {
+            4
+        } else {
+            0
         };
+        let own = dominant(piece.owner);
+        let kind = if own == 0 { natural } else { own };
+        let offset =
+            |kind: u8| baseline_shift(kind, metrics.ascent, metrics.descent, metrics.x_height);
+        let aligned = match (own, line) {
+            (0, 0) => natural,
+            (0, line) => line,
+            _ => kind,
+        };
+        let align = match ALIGNMENTS[usize::from(svg.alignment)].1 {
+            0 => 0.0,
+            target => offset(target) - offset(kind),
+        };
+        let mut rise = 0.0;
+        let mut at = Some(piece.owner);
+        while let Some(node) = at {
+            if let Some(style) = style_of(node) {
+                rise += match style.svg.baseline_shift {
+                    BaselineShift::Len(len) => len.resolve(style.font_size),
+                    shift => {
+                        let font = measurer.measure("", style);
+                        let half = (font.ascent + font.descent) / 2.0;
+                        if shift == BaselineShift::Sub {
+                            -half
+                        } else {
+                            half
+                        }
+                    }
+                };
+            }
+            at = (node != id).then(|| tree.node(node).parent).flatten();
+        }
         let (measured, glyph) = if piece.turn == Turn::Upright {
             let vertical = if metrics.vertical > 0.0 {
                 metrics.vertical
@@ -661,6 +840,7 @@ pub fn layout(
                 ascent: metrics.ascent,
                 descent: metrics.descent,
                 local: None,
+                paint: None,
                 family: style.font_family.to_string(),
                 size: style.font_size,
                 weight: style.font_weight,
@@ -670,6 +850,15 @@ pub fn layout(
                 fill: color(&svg.fill, svg.fill_opacity, style.color),
                 stroke: color(&svg.stroke, svg.stroke_opacity, style.color)
                     .map(|color| (color, svg.stroke_width.resolve(viewport[0]))),
+                frame: Frame {
+                    start: piece.start,
+                    transform: IDENTITY,
+                    cell: [0.0; 2],
+                    advance: 0.0,
+                    angle: piece.first.rotate.unwrap_or(0.0),
+                    sideways: quarter,
+                    letter_spacing: style.letter_spacing,
+                },
             },
             start: piece.start,
             count: 0,
@@ -682,7 +871,8 @@ pub fn layout(
             extra: 0.0,
             scale: 1.0,
             stretch: [0.0; 2],
-            baseline: baseline_shift(kind, metrics.ascent, metrics.descent, metrics.x_height),
+            baseline: offset(kind),
+            drop: offset(aligned) - offset(kind) + align - rise,
             central: kind == 4,
             resolved: false,
             anchored,
@@ -725,6 +915,11 @@ pub fn layout(
         }
         item.pos[0] += shift[0];
         item.pos[1] += shift[1];
+        match (flow.axis, mode) {
+            (0, _) => item.pos[1] += item.drop,
+            (_, 4) => item.pos[0] += item.drop,
+            _ => item.pos[0] -= item.drop,
+        }
         item.run.width = if item.turn == Turn::Upright {
             item.glyph
         } else {
@@ -774,7 +969,8 @@ pub fn layout(
             .attr("href")
             .or_else(|| node.attr("xlink:href"))
             .map(|href| href.trim().trim_start_matches('#'))
-            .and_then(|name| find(tree, root, name))
+            .and_then(|name| crate::vector::first_by_id(tree, path, name))
+            .filter(|&target| tree.element(target).is_some_and(|element| element.svg))
             .and_then(|target| style_of(target)?.svg.d.clone());
         let line = data.map(|data| Polyline::new(&data));
         let members = placed
@@ -807,40 +1003,68 @@ pub fn layout(
                 item.hidden = true;
                 continue;
             };
-            let (sin, cos) = angle.to_radians().sin_cos();
+            let upright = item.turn == Turn::Upright;
+            let (sin, cos) = (angle - if upright { 90.0 } else { 0.0 })
+                .to_radians()
+                .sin_cos();
             let turn = [cos, sin, -sin, cos, px, py];
-            item.run.local = Some(crate::vector::concat(
-                &turn,
-                &[item.scale, 0.0, 0.0, 1.0, 0.0, 0.0],
-            ));
-            item.run.x = -item.run.width / 2.0;
-            item.run.y = item.baseline + item.pos[1 - flow.axis];
+            let cross = item.pos[1 - flow.axis];
+            item.run.frame.angle = angle - quarter;
+            if upright {
+                item.run.local = Some(crate::vector::concat(
+                    &turn,
+                    &[1.0, 0.0, 0.0, item.scale, 0.0, 0.0],
+                ));
+                item.pos = [cross, -item.measured / 2.0];
+            } else {
+                item.run.local = Some(crate::vector::concat(
+                    &turn,
+                    &[item.scale, 0.0, 0.0, 1.0, 0.0, 0.0],
+                ));
+                item.run.x = -item.run.width / 2.0;
+                item.run.y = item.baseline + if flow.axis == 1 { -cross } else { cross };
+            }
         }
     }
     placed
         .into_iter()
         .filter(|item| !item.hidden)
         .map(|mut item| {
-            if item.first.on_path.is_some() {
-                return item.run;
-            }
-            item.run.local = turned(&item);
             let [x, y] = item.pos;
-            match item.turn {
-                Turn::None => {
+            if item.first.on_path.is_none() {
+                (item.run.local, item.run.paint) = turned(&item);
+            }
+            let geometry = item.run.local.unwrap_or(IDENTITY);
+            match (item.first.on_path, item.turn) {
+                (None, Turn::None) => {
                     item.run.x = x;
                     item.run.y = y + item.baseline;
                 }
-                Turn::Upright => {
+                (_, Turn::Upright) => {
                     let (ascent, descent) = (item.run.ascent, item.run.descent);
                     let center = x - item.baseline + (ascent - descent) / 2.0;
                     item.run.x = center - item.glyph / 2.0;
                     item.run.y = y + ascent;
                     item.run.descent = item.measured - ascent;
                     item.run.letter_spacing = 0.0;
+                    item.run.frame.transform =
+                        crate::vector::concat(&geometry, &[0.0, 1.0, -1.0, 0.0, x, y]);
+                    item.run.frame.cell =
+                        [x - center - item.glyph / 2.0, x - center + item.glyph / 2.0];
+                    item.run.frame.advance = item.measured;
+                    return item.run;
                 }
-                Turn::Right | Turn::Left => {}
+                _ => {}
             }
+            item.run.frame.transform = crate::vector::concat(
+                &geometry,
+                &[1.0, 0.0, 0.0, 1.0, item.run.x, item.run.y - item.baseline],
+            );
+            item.run.frame.cell = [
+                item.baseline - item.run.ascent,
+                item.baseline + item.run.descent,
+            ];
+            item.run.frame.advance = item.width();
             item.run
         })
         .collect()

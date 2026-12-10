@@ -104,7 +104,7 @@ function count(fragment: string): number {
 
 async function touchSlowLink(type: string): Promise<void> {
   await drive("eval", [
-    `(() => { const element = document.querySelector("a[href='/slow']"); const box = element.getBoundingClientRect(); return __sveltenative.dispatch(element.nodeId, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
+    `(() => { const selector = "a[href='/slow']"; const box = document.querySelector(selector).getBoundingClientRect(); const [id] = __sveltenative.query(0, selector); return __sveltenative.dispatch(id, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
   ]);
 }
 

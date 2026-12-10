@@ -6,10 +6,8 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Inline SVG
 
-- the HTML inside a `<foreignObject>` ignores the `opacity`, `clip-path`, and `mask` of its SVG ancestors, and isn't drawn inside a masked or filtered group or a `<pattern>`
 - `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
 - `<text>` takes only solid colors for `fill` and `stroke`
-- `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
 
 ## Animations
 
@@ -19,7 +17,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- there are no shadow DOM or custom elements
 - `<canvas>`, `<video>`, and `<audio>` have a few gaps, which the [canvas and media](canvas-and-media) guide lists
-- an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame. A frame's cookies are separate from the ones `fetch` uses
-- `document.styleSheets` doesn't exist, so a script that counts or reads the page's style sheets fails
+- an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame
+- `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`
+- a custom element's `formStateRestoreCallback` never runs, because nothing restores form state

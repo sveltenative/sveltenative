@@ -1,4 +1,10 @@
+import { methodProbes } from "./method-probes.ts";
+import { reflectionProbes } from "./reflection-probes.ts";
+import { styleMapProbes } from "./style-map-probes.ts";
+import { svgProbes } from "./svg-probes.ts";
+
 export const probes: Record<string, () => unknown> = {
+  ...methodProbes,
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");
@@ -2762,6 +2768,911 @@ export const probes: Record<string, () => unknown> = {
     box.remove();
     return out;
   },
+
+  selectElement() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const out: Array<unknown> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const state = (select: HTMLSelectElement): string =>
+      `${select.selectedIndex}|${select.value}|${[...select.options].map((option) => `${option.index}${option.selected ? "*" : ""}${option.defaultSelected ? "d" : ""}`).join(",")}|${select.selectedOptions.length}|${select.length}`;
+    box.innerHTML =
+      '<form><select name="s"><option>  A  b </option><option value="v2" selected>Two</option><optgroup label="G"><option id="o3" label="L3">Three</option></optgroup><option disabled>Off</option></select><select name="m" multiple size="3"><option selected>X</option><option selected>Y</option></select><select name="e"></select></form>';
+    const pick = <T>(list: ArrayLike<T>, index: number): T => {
+      const item = list[index];
+      if (item == null) throw new Error(`missing ${index}`);
+      return item;
+    };
+    const holder = document.createElement("div");
+    holder.append(new Option("Deep"));
+    box.querySelector("optgroup")?.append(holder);
+    const selects = box.querySelectorAll("select");
+    const [one, multi, empty] = [
+      pick(selects, 0),
+      pick(selects, 1),
+      pick(selects, 2),
+    ];
+    out.push(state(one), state(multi), state(empty));
+    out.push(one.type, multi.type, empty.value, empty.selectedIndex);
+    const [first, second, third] = [
+      pick(one.options, 0),
+      pick(one.options, 1),
+      pick(one.options, 2),
+    ];
+    out.push(
+      first.value,
+      first.text,
+      first.label,
+      third.label,
+      third.text,
+      third.form === one.form,
+    );
+    out.push(
+      Object.prototype.toString.call(one.options),
+      Object.prototype.toString.call(one.selectedOptions),
+    );
+    const collection = one.options;
+    out.push(
+      collection === one.options,
+      one.item(2)?.id,
+      one.namedItem("o3")?.id,
+      one.options.namedItem("o3")?.id,
+    );
+    first.selected = true;
+    out.push(
+      state(one),
+      first.getAttribute("selected"),
+      second.getAttribute("selected"),
+    );
+    second.setAttribute("selected", "");
+    out.push(state(one));
+    third.setAttribute("selected", "");
+    out.push(state(one));
+    one.value = "v2";
+    out.push(state(one));
+    one.value = "missing";
+    out.push(state(one));
+    one.selectedIndex = 2;
+    out.push(state(one));
+    one.selectedIndex = 7;
+    out.push(state(one));
+    first.selected = false;
+    out.push(state(one));
+    one.form?.reset();
+    out.push(state(one));
+    pick(multi.options, 0).selected = false;
+    out.push(state(multi));
+    multi.removeAttribute("multiple");
+    out.push(state(multi), multi.type);
+    const added = document.createElement("option");
+    added.text = "New";
+    added.selected = true;
+    one.add(added, 1);
+    out.push(state(one), added.index);
+    const before = document.createElement("option");
+    before.textContent = "Before";
+    one.options.add(before, first);
+    out.push(state(one));
+    one.remove(0);
+    out.push(state(one));
+    one.options.remove(-1);
+    out.push(state(one));
+    (one.options as unknown as Record<number, unknown>)[1] = null;
+    out.push(state(one));
+    const swapped = new Option("Swap", "sw", true, false);
+    one.options[0] = swapped;
+    out.push(state(one), swapped.defaultSelected, swapped.selected);
+    one.options[8] = new Option("Far");
+    out.push(state(one));
+    one.length = 2;
+    out.push(state(one));
+    one.options.length = 4;
+    out.push(state(one), one.getHTML());
+    out.push(one.options.selectedIndex);
+    one.options.selectedIndex = 1;
+    out.push(state(one));
+    const group = document.createElement("optgroup");
+    out.push(
+      attempt(() => one.add(group)),
+      state(one),
+      attempt(() =>
+        one.add(document.createElement("div") as unknown as HTMLOptionElement),
+      ),
+      attempt(() => one.add(new Option("x"), group)),
+      attempt(() => {
+        (one.options as unknown as Record<number, unknown>)[0] = "text";
+      }),
+      attempt(() => one.add(one as unknown as HTMLOptionElement)),
+    );
+    const lone = new Option("Lone", "l", false, true);
+    out.push(lone.index, lone.selected, lone.form, lone.outerHTML);
+    box.remove();
+    return out;
+  },
+
+  controlValues() {
+    const types = [
+      "text",
+      "search",
+      "email",
+      "url",
+      "tel",
+      "password",
+      "number",
+      "range",
+      "color",
+      "date",
+      "time",
+      "datetime-local",
+      "month",
+      "week",
+      "checkbox",
+      "radio",
+      "hidden",
+      "submit",
+      "reset",
+      "button",
+      "image",
+      "bogus",
+    ];
+    const samples = [
+      " a\nb\r ",
+      "#ABCDEF",
+      "#abc",
+      "red",
+      "12",
+      " 12 ",
+      "1e2",
+      "-5",
+      "150",
+      "2020-01-02",
+      "13:45:30.500",
+      "2020-01-02T03:04",
+      "2020-02",
+      "2020-W07",
+      "",
+    ];
+    const out: Array<unknown> = types.map((type) => {
+      const input = document.createElement("input");
+      input.type = type;
+      return [
+        type,
+        input.type,
+        input.value,
+        ...samples.map((sample) => {
+          input.value = sample;
+          return input.value;
+        }),
+      ];
+    });
+    const ranges: Array<Record<string, string>> = [
+      {},
+      { min: "10", max: "20" },
+      { min: "0", max: "10", step: "3", value: "10" },
+      { min: "0", max: "10", step: "3", value: "x" },
+      { min: "5", max: "1" },
+      { min: "5", max: "1", value: "8" },
+      { min: "0", max: "1", step: "0.1", value: "0.25" },
+      { min: "-10", max: "-2" },
+      { step: "any", value: "33.3" },
+      { min: "2", step: "5", value: "100" },
+    ];
+    const parser = document.createElement("div");
+    for (const attributes of ranges) {
+      parser.innerHTML = `<input type="range" ${Object.entries(attributes)
+        .map(([name, value]) => `${name}="${value}"`)
+        .join(" ")}>`;
+      const input = parser.firstChild as HTMLInputElement;
+      out.push([input.value, input.valueAsNumber]);
+    }
+    const change = document.createElement("input");
+    change.value = " x@y.z\n";
+    const seen: Array<unknown> = [change.value];
+    for (const type of ["email", "number", "text", "color", "text"]) {
+      change.type = type;
+      seen.push(change.value);
+    }
+    out.push(seen);
+    const area = document.createElement("textarea");
+    area.value = "a\r\nb\rc";
+    out.push([area.value, area.value.length, area.textLength, area.type]);
+    return out;
+  },
+  controlDefaults() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input name=a value="start"><input name=b type=checkbox checked><input name=c type=checkbox><input name=d type=radio value=1 checked><input name=d type=radio value=2><input name=e type=hidden value=h><textarea name=f>area</textarea><input name=g type=range value=30><input name=h type=color value="#00FF00"><output name=i>out</output>';
+    document.body.append(form);
+    type Control = HTMLInputElement & HTMLOutputElement;
+    const [a, b, c, d1, d2, e, f, g, h, i] = [...form.elements] as [
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+    ];
+    const snapshot = (): Array<unknown> =>
+      [a, b, c, d1, d2, e, f, g, h, i].map((element) => [
+        element.value,
+        element.defaultValue,
+        element.getAttribute("value"),
+        element.checked,
+        element.defaultChecked,
+        element.hasAttribute("checked"),
+      ]);
+    const out: Array<unknown> = [snapshot()];
+    a.value = "typed";
+    b.checked = false;
+    c.checked = true;
+    d2.checked = true;
+    e.value = "hidden2";
+    f.value = "changed";
+    g.value = "70";
+    h.value = "#123456";
+    i.value = "new";
+    out.push(snapshot(), i.textContent);
+    a.defaultValue = "default2";
+    b.defaultChecked = true;
+    f.defaultValue = "area2";
+    i.defaultValue = "def";
+    out.push(snapshot(), i.textContent);
+    const events: Array<string> = [];
+    form.addEventListener("reset", (event) => {
+      events.push(`${event.type}:${String(event.cancelable)}`);
+    });
+    form.reset();
+    out.push(snapshot(), events, i.textContent);
+    const fresh = document.createElement("input");
+    fresh.type = "checkbox";
+    fresh.defaultChecked = true;
+    const freshText = document.createElement("input");
+    freshText.defaultValue = "v";
+    const clone = a.cloneNode() as HTMLInputElement;
+    a.value = "dirty";
+    const dirtyClone = a.cloneNode() as HTMLInputElement;
+    out.push([
+      fresh.checked,
+      freshText.value,
+      clone.value,
+      dirtyClone.value,
+      dirtyClone.defaultValue,
+    ]);
+    form.remove();
+    return out;
+  },
+  numericControls() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const types = [
+      "text",
+      "number",
+      "range",
+      "date",
+      "time",
+      "datetime-local",
+      "month",
+      "week",
+      "color",
+      "checkbox",
+    ];
+    const out: Array<unknown> = [];
+    for (const type of types) {
+      const input = document.createElement("input");
+      input.type = type;
+      const row: Array<unknown> = [
+        type,
+        input.valueAsNumber,
+        attempt(() => {
+          input.valueAsNumber = 86_400_000 * 3 + 3_600_000;
+          return input.value;
+        }),
+        attempt(() => {
+          input.valueAsDate = new Date(Date.UTC(2021, 4, 6, 7, 8, 9));
+          return input.value;
+        }),
+        attempt(() => input.valueAsDate?.toISOString() ?? null),
+        attempt(() => {
+          input.valueAsNumber = NaN;
+          return input.value;
+        }),
+        attempt(() => {
+          input.value = "";
+          input.stepUp();
+          return input.value;
+        }),
+        attempt(() => {
+          input.stepUp(3);
+          return input.value;
+        }),
+        attempt(() => {
+          input.stepDown(2);
+          return input.value;
+        }),
+      ];
+      out.push(row);
+    }
+    const stepCases: Array<[string, Record<string, string>, number]> = [
+      ["number", { min: "5" }, 1],
+      ["number", { max: "-5" }, 1],
+      ["number", { min: "0", max: "10", step: "3", value: "9" }, 1],
+      ["number", { min: "0", max: "10", step: "3", value: "9" }, -4],
+      ["number", { step: "0.1", value: "0.2" }, 1],
+      ["number", { min: "1", step: "2", value: "4" }, 1],
+      ["number", { min: "1", step: "2", value: "4" }, -1],
+      ["number", { step: "any", value: "1" }, 1],
+      ["number", { value: "1", max: "1" }, 1],
+      ["number", { value: "5", max: "3" }, 1],
+      ["number", { value: "5", min: "8" }, -1],
+      ["range", { value: "50" }, 5],
+      ["range", { min: "0", max: "10", value: "9" }, 5],
+      ["date", { value: "2020-01-31" }, 1],
+      ["date", { value: "2020-01-31", step: "7" }, 1],
+      ["month", { value: "2020-12" }, 1],
+      ["week", { value: "2020-W52" }, 2],
+      ["time", { value: "23:59" }, 1],
+      ["time", { value: "10:00", step: "900" }, -1],
+      ["datetime-local", { value: "2020-01-01T00:00" }, -1],
+    ];
+    for (const [type, attributes, count] of stepCases) {
+      const input = document.createElement("input");
+      input.type = type;
+      for (const [name, value] of Object.entries(attributes))
+        input.setAttribute(name, value);
+      out.push([
+        type,
+        attributes,
+        count,
+        attempt(() => {
+          if (count > 0) input.stepUp(count);
+          else input.stepDown(-count);
+          return input.value;
+        }),
+      ]);
+    }
+    return out;
+  },
+  selectionSupport() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const types = [
+      "text",
+      "search",
+      "url",
+      "tel",
+      "password",
+      "email",
+      "number",
+      "range",
+      "color",
+      "date",
+      "checkbox",
+      "hidden",
+      "submit",
+      "file",
+    ];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const out = types.map((type) => {
+      const input = document.createElement("input");
+      input.type = type;
+      if (type !== "file") input.value = "hello";
+      host.append(input);
+      const row = [
+        type,
+        input.selectionStart,
+        input.selectionEnd,
+        input.selectionDirection,
+        attempt(() => {
+          input.setSelectionRange(1, 2);
+          return [input.selectionStart, input.selectionEnd];
+        }),
+        attempt(() => {
+          input.selectionStart = 0;
+          return input.selectionStart;
+        }),
+        attempt(() => {
+          input.setRangeText("X", 0, 1);
+          return input.value;
+        }),
+        attempt(() => {
+          input.select();
+          return [input.selectionStart, input.selectionEnd];
+        }),
+      ];
+      input.blur();
+      input.remove();
+      return row;
+    });
+    host.remove();
+    return out;
+  },
+  controlLists() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<input id="l1" list="dl"><input id="l2" type="range" list="dl"><input id="l3" type="checkbox" list="dl"><input id="l4" list="missing"><input id="l5" list="notalist"><input id="l6" type="hidden" list="dl"><datalist id="dl"><option value="a">A</option><option>b</option><p><option value="c" disabled></option></p></datalist><div id="notalist"></div>';
+    document.body.append(host);
+    const datalist = host.querySelector("datalist")!;
+    const out: Array<unknown> = [...host.querySelectorAll("input")].map(
+      (input) => input.list?.id ?? null,
+    );
+    out.push(
+      datalist.options.length,
+      [...datalist.options].map((option) => [
+        option.value,
+        option.label,
+        option.text,
+        option.disabled,
+      ]),
+      getComputedStyle(datalist).display,
+      datalist instanceof HTMLDataListElement,
+    );
+    const input = host.querySelector<HTMLInputElement>("#l1")!;
+    input.setAttribute("list", "missing");
+    out.push(input.list);
+    const late = document.createElement("datalist");
+    late.id = "missing";
+    host.append(late);
+    out.push(input.list === late);
+    host.remove();
+    return out;
+  },
+  labelActivation() {
+    const host = document.createElement("form");
+    host.innerHTML =
+      '<label id="wrap">Wrap <input id="box" type="checkbox"></label><label id="for" for="radio">For</label><input id="radio" type="radio" name="r"><label id="text" for="field">Text</label><input id="field"><label id="multi">A <input id="first" type="checkbox"><input id="second" type="checkbox"></label><label id="off" for="dis">Off</label><input id="dis" type="checkbox" disabled><label id="btn">Go <button type="button" id="b">B</button></label><label id="nested">N <span id="inner">inner</span><input id="nc" type="checkbox"></label>';
+    document.body.append(host);
+    const log: Array<string> = [];
+    for (const type of ["click", "input", "change", "focus", "focusin"])
+      host.addEventListener(
+        type,
+        (event) => {
+          log.push(
+            `${type}:${(event.target as Element).id}:${String(event.isTrusted)}`,
+          );
+        },
+        { capture: true },
+      );
+    const out: Array<unknown> = [];
+    for (const id of ["wrap", "for", "text", "multi", "off", "btn", "inner"]) {
+      host.querySelector<HTMLElement>(`#${id}`)!.click();
+      out.push([id, log.splice(0)]);
+    }
+    const isChecked = (id: string): boolean =>
+      host.querySelector<HTMLInputElement>(`#${id}`)!.checked;
+    out.push(
+      ["box", "radio", "first", "second", "dis", "nc"].map((id) =>
+        isChecked(id),
+      ),
+      document.activeElement?.id ?? null,
+    );
+    const labels = (id: string): Array<string> =>
+      [...(host.querySelector<HTMLInputElement>(`#${id}`)!.labels ?? [])].map(
+        (label) => label.id,
+      );
+    out.push(
+      labels("box"),
+      labels("radio"),
+      labels("second"),
+      host.querySelector<HTMLLabelElement>("#multi")!.control?.id,
+      host.querySelector<HTMLLabelElement>("#for")!.htmlFor,
+      host.querySelector<HTMLLabelElement>("#for")!.form === host,
+      Object.hasOwn(document.createElement("div"), "labels"),
+      document.createElement("input").labels?.length,
+    );
+    const hidden = document.createElement("input");
+    hidden.type = "hidden";
+    host.append(hidden);
+    out.push(hidden.labels);
+    const box = host.querySelector<HTMLInputElement>("#box")!;
+    const prevent = (event: Event): void => {
+      event.preventDefault();
+    };
+    box.addEventListener("click", prevent, { once: true });
+    box.click();
+    out.push(box.checked, log.splice(0));
+    host
+      .querySelector<HTMLElement>("#wrap")!
+      .addEventListener("click", prevent, { once: true });
+    host.querySelector<HTMLElement>("#wrap")!.click();
+    out.push(box.checked, log.splice(0));
+    (document.activeElement as HTMLElement | null)?.blur();
+    host.remove();
+    return out;
+  },
+  checkableEvents() {
+    const host = document.createElement("form");
+    host.innerHTML =
+      '<input id="c" type="checkbox"><input id="r1" type="radio" name="g" checked><input id="r2" type="radio" name="g"><input id="r3" type="radio" name="other">';
+    document.body.append(host);
+    const log: Array<string> = [];
+    for (const type of ["click", "input", "change"])
+      host.addEventListener(type, (event) => {
+        const target = event.target as HTMLInputElement;
+        log.push(
+          `${type}:${target.id}:${String(target.checked)}:${String(event.bubbles)}:${String(event.cancelable)}:${String(event.composed)}`,
+        );
+      });
+    const [c, r1, r2, r3] = [...host.querySelectorAll("input")];
+    const out: Array<unknown> = [];
+    c!.click();
+    out.push(log.splice(0));
+    c!.checked = false;
+    out.push(log.splice(0));
+    c!.indeterminate = true;
+    out.push(
+      c!.indeterminate,
+      c!.matches(":indeterminate"),
+      c!.hasAttribute("indeterminate"),
+    );
+    c!.click();
+    out.push(c!.indeterminate, c!.checked, log.splice(0));
+    c!.indeterminate = true;
+    c!.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    c!.click();
+    out.push(c!.indeterminate, c!.checked, log.splice(0));
+    r2!.click();
+    out.push(r1!.checked, r2!.checked, log.splice(0));
+    r2!.click();
+    out.push(log.splice(0));
+    r3!.click();
+    out.push(r2!.checked, r3!.checked, log.splice(0));
+    r1!.checked = true;
+    out.push(r2!.checked, host.querySelectorAll(":checked").length);
+    const loose = document.createElement("input");
+    loose.type = "radio";
+    loose.name = "g";
+    loose.checked = true;
+    out.push(r1!.checked, loose.checked);
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.indeterminate = true;
+    out.push(
+      radio.matches(":indeterminate"),
+      document.createElement("progress").matches(":indeterminate"),
+    );
+    host.remove();
+    return out;
+  },
+  submitControls() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<form id="f" action="/act" method="post"><input name="t" value="v"><button id="b1" name="go" value="1" formaction="/other" formmethod="DIALOG" formenctype="text/plain" formtarget="_blank" formnovalidate>Go</button><input id="s" type="submit" name="sub" value="Send"><input id="img" type="image" name="pic" alt="Pic"><input id="img2" type="image" alt="Nameless"><input id="rs" type="reset"><button id="plain" type="button" name="x" value="y">Plain</button><button id="weird" type="bogus">W</button></form><button id="outside" form="f" name="out" value="o">Out</button><input id="ext" form="f" name="ext" value="e">';
+    document.body.append(host);
+    const form = host.querySelector<HTMLFormElement>("#f")!;
+    const byId = <T extends HTMLElement>(id: string): T =>
+      host.querySelector<T>(`#${id}`)!;
+    const b1 = byId<HTMLButtonElement>("b1");
+    const s = byId<HTMLInputElement>("s");
+    const out: Array<unknown> = [
+      [
+        new URL(b1.formAction).pathname,
+        b1.formMethod,
+        b1.formEnctype,
+        b1.formTarget,
+        b1.formNoValidate,
+        b1.type,
+      ],
+      [
+        s.formAction === document.URL,
+        s.formMethod,
+        s.formEnctype,
+        s.formNoValidate,
+        s.type,
+      ],
+      [
+        byId<HTMLButtonElement>("weird").type,
+        byId<HTMLButtonElement>("outside").form === form,
+        byId<HTMLInputElement>("ext").form === form,
+        form.elements.length,
+        [...form.elements].map((element) => element.id || element.tagName),
+      ],
+    ];
+    const entries = (submitter?: HTMLElement): Array<string> =>
+      [...new FormData(form, submitter)].map(
+        ([name, value]) => `${name}=${String(value)}`,
+      );
+    out.push(entries(), entries(b1), entries(s), entries(byId("img")));
+    out.push(entries(byId("img2")), entries(byId("outside")));
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    out.push(
+      attempt(() => entries(byId("plain"))),
+      attempt(() => entries(byId("rs"))),
+    );
+    const log: Array<unknown> = [];
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const submitter = event.submitter;
+      log.push([
+        event.type,
+        submitter?.id ?? null,
+        event instanceof SubmitEvent,
+        event.bubbles,
+        event.cancelable,
+        event.composed,
+        event.isTrusted,
+        entries(submitter ?? undefined),
+      ]);
+    });
+    form.addEventListener("formdata", (event) => {
+      log.push(["formdata", event.formData.has("t")]);
+    });
+    form.addEventListener("reset", (event) => {
+      log.push(["reset", event.isTrusted]);
+    });
+    b1.click();
+    s.click();
+    byId<HTMLInputElement>("img").click();
+    byId<HTMLButtonElement>("outside").click();
+    byId<HTMLButtonElement>("plain").click();
+    byId<HTMLButtonElement>("weird").click();
+    byId<HTMLInputElement>("rs").click();
+    form.requestSubmit();
+    form.requestSubmit(s);
+    out.push(log.splice(0));
+    out.push(
+      attempt(() => {
+        form.requestSubmit(byId("plain"));
+      }),
+      attempt(() => {
+        form.requestSubmit(byId("t"));
+      }),
+    );
+    host.remove();
+    return out;
+  },
+  outputElement() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<output id="o" for="a  b a" name="res">1<b>2</b></output><input id="a" name="a">';
+    document.body.append(form);
+    const output = form.querySelector("output")!;
+    const out: Array<unknown> = [
+      output.value,
+      output.defaultValue,
+      String(output.htmlFor),
+      output.htmlFor.length,
+      output.type,
+      output.name,
+      output.form === form,
+      output.willValidate,
+      output.labels.length,
+      [...new FormData(form).keys()],
+    ];
+    output.value = "x";
+    out.push(output.value, output.defaultValue, output.getHTML());
+    output.htmlFor.add("c");
+    out.push(output.getAttribute("for"));
+    output.defaultValue = "d";
+    out.push(output.value, output.defaultValue, output.textContent);
+    form.reset();
+    out.push(output.value, output.defaultValue, output.textContent);
+    output.defaultValue = "e";
+    out.push(output.value, output.textContent);
+    output.textContent = "t";
+    out.push(output.value, output.defaultValue);
+    Reflect.set(output, "htmlFor", "z");
+    out.push(output.getAttribute("for"));
+    form.remove();
+    return out;
+  },
+  meterProgress() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<progress id="p1"></progress><progress id="p2" value="3" max="4"></progress><progress id="p3" value="9" max="4"></progress><progress id="p4" value="-2"></progress><progress id="p5" value="x" max="0"></progress><meter id="m1"></meter><meter id="m2" value="5" min="2" max="8" low="3" high="7" optimum="9"></meter><meter id="m3" value="-1" min="10" max="2"></meter><meter id="m4" value="0.5" low="0.8" high="0.2"></meter>';
+    document.body.append(host);
+    const out: Array<unknown> = Array.from(
+      host.querySelectorAll("progress"),
+      (progress) => [
+        progress.value,
+        progress.max,
+        progress.position,
+        progress.matches(":indeterminate"),
+        progress.labels.length,
+      ],
+    );
+    for (const meter of host.querySelectorAll("meter"))
+      out.push([
+        meter.value,
+        meter.min,
+        meter.max,
+        meter.low,
+        meter.high,
+        meter.optimum,
+        meter.labels.length,
+      ]);
+    const progress = host.querySelector<HTMLProgressElement>("#p1")!;
+    progress.value = 0.5;
+    out.push(progress.getAttribute("value"), progress.position);
+    progress.max = 0;
+    out.push(progress.max, progress.getAttribute("max"));
+    progress.max = -1;
+    out.push(progress.max, progress.getAttribute("max"));
+    progress.removeAttribute("value");
+    out.push(progress.value, progress.position);
+    const meter = host.querySelector<HTMLMeterElement>("#m1")!;
+    meter.value = 2;
+    meter.min = 1;
+    meter.optimum = 0.5;
+    out.push(
+      meter.getAttribute("value"),
+      meter.getAttribute("min"),
+      meter.value,
+      meter.optimum,
+    );
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return [(error as Error).name, (error as Error).message];
+      }
+    };
+    out.push(
+      attempt(() => {
+        progress.value = NaN;
+      }),
+      attempt(() => {
+        meter.value = Infinity;
+      }),
+    );
+    host.remove();
+    return out;
+  },
+  async detailsToggle() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<details id="d"><summary id="s">More <b id="sb">bold</b></summary><p id="body">Body</p></details><details id="n"><p>No summary</p></details><details id="g1" name="grp" open><summary>1</summary></details><details id="g2" name="grp"><summary>2</summary></details>';
+    document.body.append(host);
+    const log: Array<unknown> = [];
+    for (const details of host.querySelectorAll("details"))
+      details.addEventListener("toggle", (event) => {
+        const toggle = event;
+        log.push([
+          details.id,
+          toggle.oldState,
+          toggle.newState,
+          event instanceof ToggleEvent,
+          event.bubbles,
+          event.cancelable,
+          details.open,
+        ]);
+      });
+    const settle = async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const details = host.querySelector<HTMLDetailsElement>("#d")!;
+    const out: Array<unknown> = [details.open];
+    host.querySelector<HTMLElement>("#s")!.click();
+    out.push(details.open, log.splice(0));
+    await settle();
+    out.push(log.splice(0));
+    host.querySelector<HTMLElement>("#sb")!.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    host.querySelector<HTMLElement>("#body")!.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    details.open = true;
+    details.open = false;
+    await settle();
+    out.push(log.splice(0));
+    details.open = true;
+    details.open = false;
+    details.open = true;
+    await settle();
+    out.push(log.splice(0));
+    const summary = host.querySelector<HTMLElement>("#s")!;
+    summary.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    summary.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    const g2 = host.querySelector<HTMLDetailsElement>("#g2")!;
+    g2.open = true;
+    await settle();
+    out.push(
+      host.querySelector<HTMLDetailsElement>("#g1")!.open,
+      g2.open,
+      log.splice(0),
+      g2.name,
+    );
+    host.querySelector<HTMLElement>("#n")!.click();
+    await settle();
+    out.push(log.splice(0));
+    host.remove();
+    return out;
+  },
+  fieldsetDisabled() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<fieldset id="outer" disabled name="fs"><legend id="lg"><input id="inLegend"><fieldset id="legendSet"><input id="deep"></fieldset></legend><legend id="lg2"><input id="second"></legend><input id="plain"><button id="btn">B</button><textarea id="ta"></textarea><select id="sel"><option>a</option></select><output id="out"></output><object id="obj"></object><fieldset id="inner"><input id="innerInput"></fieldset><a id="link" href="#">a</a></fieldset><input id="after">';
+    document.body.append(form);
+    const outer = form.querySelector<HTMLFieldSetElement>("#outer")!;
+    const ids = [
+      "inLegend",
+      "deep",
+      "second",
+      "plain",
+      "btn",
+      "ta",
+      "sel",
+      "out",
+      "inner",
+      "innerInput",
+      "after",
+    ];
+    const state = (): Array<unknown> =>
+      ids.map((id) => {
+        const element = form.querySelector<HTMLInputElement>(`#${id}`)!;
+        return [
+          id,
+          element.disabled,
+          element.matches(":disabled"),
+          element.matches(":enabled"),
+          element.willValidate,
+        ];
+      });
+    const out: Array<unknown> = [
+      state(),
+      [...outer.elements].map((element) => element.id),
+      outer.type,
+      outer.name,
+      outer.form === form,
+      outer.willValidate,
+      outer.validity.valid,
+      outer.validationMessage,
+      outer.checkValidity(),
+      [...new FormData(form).keys()],
+    ];
+    form.querySelector<HTMLInputElement>("#plain")!.name = "p";
+    form.querySelector<HTMLInputElement>("#inLegend")!.name = "l";
+    out.push([...new FormData(form).keys()]);
+    const log: Array<string> = [];
+    form.addEventListener("click", (event) => {
+      log.push((event.target as Element).id);
+    });
+    form.querySelector<HTMLElement>("#btn")!.click();
+    form.querySelector<HTMLElement>("#plain")!.click();
+    out.push(log.splice(0));
+    outer.disabled = false;
+    out.push(state());
+    const inner = form.querySelector<HTMLFieldSetElement>("#inner")!;
+    inner.disabled = true;
+    form.querySelector<HTMLInputElement>("#innerInput")!.required = true;
+    out.push(state(), inner.checkValidity(), form.checkValidity());
+    form.remove();
+    return out;
+  },
   interfaceChains() {
     const svg = "http://www.w3.org/2000/svg";
     const nameOf = (value: object): string =>
@@ -3059,4 +3970,638 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  nodeLists() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const tag = (value: unknown): string =>
+      Object.prototype.toString.call(value);
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<p class="a" id="one">x</p>text<p class="a b" name="two"></p><span></span>';
+    document.body.append(box);
+    const { childNodes, children } = box;
+    const live = (
+      method: "getElementsByTagName" | "getElementsByClassName",
+      name: string,
+    ): HTMLCollection => box[method](name);
+    const byTag = live("getElementsByTagName", "p");
+    const byClass = live("getElementsByClassName", "a");
+    const query = box.querySelectorAll("p");
+    const before = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    box.append(document.createElement("p"));
+    box.firstElementChild?.classList.remove("a");
+    const after = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    const seen: Array<string> = [];
+    childNodes.forEach((node, index) => {
+      seen.push(`${index}:${node.nodeName}`);
+    });
+    const out = {
+      tags: [childNodes, children, byTag, query].map((value) => tag(value)),
+      same: [
+        box.childNodes === childNodes,
+        box.children === children,
+        live("getElementsByTagName", "p") === byTag,
+        live("getElementsByClassName", "a") === byClass,
+        box.querySelectorAll("p") === query,
+      ],
+      before,
+      after,
+      seen,
+      indexed: [
+        childNodes[0]?.nodeName,
+        children[1]?.id,
+        (Reflect.get(children, "one") as Element | undefined)?.id,
+        (Reflect.get(children, "two") as Element | undefined)?.nodeName,
+        children.namedItem("one")?.nodeName,
+      ],
+      own: [
+        Object.getOwnPropertyNames(childNodes),
+        Object.getOwnPropertyNames(children),
+      ],
+      keys: [[...childNodes.keys()], [...children].length, [...query].length],
+      types: [
+        childNodes instanceof NodeList,
+        query instanceof NodeList,
+        children instanceof HTMLCollection,
+        Array.isArray(childNodes),
+        typeof Reflect.get(childNodes, "map"),
+        typeof Reflect.get(children, "forEach"),
+        Object.is(
+          Reflect.get(NodeList.prototype, "forEach"),
+          Array.prototype.forEach,
+        ),
+        NodeList.prototype[Symbol.iterator] === Array.prototype.values,
+        HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values,
+      ],
+      errors: [
+        attempt(() => new (NodeList as unknown as new () => unknown)()),
+        attempt(() =>
+          (childNodes as unknown as { item: () => unknown }).item(),
+        ),
+        attempt(
+          () =>
+            new (class {
+              constructor() {
+                (children as unknown as Record<number, unknown>)[0] = null;
+              }
+            })(),
+        ),
+      ],
+    };
+    box.remove();
+    return out;
+  },
+  customElementAdoption() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    const xml = document.implementation.createDocument(null, "root");
+    const name = (value: unknown): string =>
+      value === document
+        ? "main"
+        : value === other
+          ? "other"
+          : value === xml
+            ? "xml"
+            : "unknown";
+    class AdoptionProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id} ${name(this.ownerDocument)}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        log.push(
+          `adopted ${this.id} ${args.length} ${name(args[0])} ${name(args[1])} ${name(this.ownerDocument)} ${this.isConnected}`,
+        );
+      }
+    }
+    customElements.define("adoption-probe", AdoptionProbe);
+    const make = (id: string): HTMLElement => {
+      const element = document.createElement("adoption-probe");
+      element.id = id;
+      return element;
+    };
+    const step = (label: string, run: () => void): void => {
+      log.push(label);
+      run();
+    };
+    const a = make("a");
+    step("detached", () => other.adoptNode(a));
+    step("same", () => other.adoptNode(a));
+    step("back", () => document.adoptNode(a));
+    step("connect", () => {
+      document.body.append(a);
+    });
+    step("connected", () => other.adoptNode(a));
+    step("main body", () => {
+      document.body.append(a);
+    });
+    const outer = make("outer");
+    outer.append(make("inner"));
+    const host = make("host");
+    host.attachShadow({ mode: "open" }).append(make("shadowed"));
+    outer.append(host);
+    document.body.append(outer);
+    step("subtree", () => other.adoptNode(outer));
+    step("xml", () => xml.adoptNode(outer));
+    step("back to main", () => {
+      document.body.append(outer);
+    });
+    step("import", () => other.importNode(make("clone"), true));
+    const fragment = document.createDocumentFragment();
+    fragment.append(make("loose"));
+    step("fragment", () => other.adoptNode(fragment));
+    a.remove();
+    outer.remove();
+    return log;
+  },
+  focusRemoval() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const run = (markup: string, act: () => void): Array<string> => {
+      box.innerHTML = markup;
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const { signal } = controller;
+      const record =
+        (where: string) =>
+        (event: Event): void => {
+          const target = event.target as Element;
+          const related = (event as FocusEvent).relatedTarget as Element | null;
+          const active = document.activeElement;
+          log.push(
+            `${where} ${event.type} ${target.id} ${related?.id ?? null} ${target.isConnected} ${active?.id === "" ? active.localName : active?.id} ${event.eventPhase} ${event.isTrusted}`,
+          );
+        };
+      for (const type of ["blur", "focusout", "focus", "focusin", "change"]) {
+        document.addEventListener(type, record("capture"), {
+          capture: true,
+          signal,
+        });
+        document.addEventListener(type, record("bubble"), { signal });
+      }
+      const target = box.querySelector("#a");
+      target?.addEventListener("blur", record("target"), { signal });
+      target?.addEventListener("focusout", record("target"), { signal });
+      (target as HTMLElement | null)?.focus();
+      log.length = 0;
+      act();
+      const active = document.activeElement;
+      log.push(`after ${active?.id === "" ? active.localName : active?.id}`);
+      controller.abort();
+      return log;
+    };
+    const $ = (id: string): HTMLElement => box.querySelector(`#${id}`)!;
+    const field =
+      '<div id="wrap"><input id="a"><input id="b"></div><div id="other"></div>';
+    const out = {
+      self: run(field, () => {
+        $("a").remove();
+      }),
+      ancestor: run(field, () => {
+        $("wrap").remove();
+      }),
+      innerHTML: run(field, () => {
+        $("wrap").innerHTML = "<p>x</p>";
+      }),
+      textContent: run(field, () => {
+        $("wrap").textContent = "x";
+      }),
+      replaceWith: run(field, () => {
+        $("a").replaceWith(document.createElement("span"));
+      }),
+      moved: run(field, () => {
+        $("other").append($("a"));
+      }),
+      movedBefore: run(field, () => {
+        Reflect.apply(
+          Reflect.get($("other"), "moveBefore") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          $("other"),
+          [$("a"), null],
+        );
+      }),
+      refocused: run(field, () => {
+        const b = $("b");
+        $("a").addEventListener("blur", () => {
+          b.focus();
+        });
+        $("a").remove();
+      }),
+      button: run('<div id="wrap"><button id="a">x</button></div>', () => {
+        $("wrap").remove();
+      }),
+      unfocused: run(field, () => {
+        $("b").remove();
+      }),
+    };
+    box.remove();
+    return out;
+  },
+  focusEventSequence() {
+    const box = document.createElement("div");
+    box.innerHTML = '<input id="x"><input id="y">';
+    document.body.append(box);
+    const log: Array<string> = [];
+    const controller = new AbortController();
+    for (const type of [
+      "blur",
+      "focusout",
+      "DOMFocusOut",
+      "focus",
+      "focusin",
+      "DOMFocusIn",
+    ])
+      document.addEventListener(
+        type,
+        (event) => {
+          const focus = event as FocusEvent;
+          const target = event.target as Element;
+          const related = focus.relatedTarget as Element | null;
+          log.push(
+            `${type} ${target.id} ${event.constructor.name} ${event.bubbles} ${event.cancelable} ${event.composed} ${related?.id ?? null} ${(focus.view as unknown) === globalThis} ${focus.detail} ${event.isTrusted}`,
+          );
+        },
+        { capture: true, signal: controller.signal },
+      );
+    box.querySelector<HTMLElement>("#x")?.focus();
+    box.querySelector<HTMLElement>("#y")?.focus();
+    box.querySelector<HTMLElement>("#y")?.blur();
+    controller.abort();
+    box.remove();
+    return log;
+  },
+  async focusFixup() {
+    const scenarios: Record<string, [string, (a: HTMLElement) => void]> = {
+      hidden: [
+        "input",
+        (a) => {
+          a.hidden = true;
+        },
+      ],
+      hiddenParent: [
+        "input",
+        (a) => {
+          a.parentElement!.hidden = true;
+        },
+      ],
+      display: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+        },
+      ],
+      visibility: [
+        "input",
+        (a) => {
+          a.style.visibility = "hidden";
+        },
+      ],
+      inert: [
+        "input",
+        (a) => {
+          a.parentElement!.inert = true;
+        },
+      ],
+      disabled: [
+        "button",
+        (a) => {
+          (a as HTMLButtonElement).disabled = true;
+        },
+      ],
+      tabindex: [
+        "div",
+        (a) => {
+          a.removeAttribute("tabindex");
+        },
+      ],
+      className: [
+        "input",
+        (a) => {
+          a.className = "gone";
+        },
+      ],
+      layoutRead: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          void a.offsetWidth;
+        },
+      ],
+      restored: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          setTimeout(() => {
+            a.style.display = "";
+          }, 0);
+        },
+      ],
+    };
+    const out: Record<string, Array<string>> = {};
+    for (const [name, [tag, act]] of Object.entries(scenarios)) {
+      const box = document.createElement("div");
+      box.innerHTML = `<style>.gone { display: none }</style><div><${tag} id="a" tabindex="0"></${tag}></div>`;
+      document.body.append(box);
+      const a = box.querySelector<HTMLElement>("#a") ?? box;
+      a.focus();
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const active = (): string => {
+        const element = document.activeElement;
+        return element?.id === "" ? element.localName : (element?.id ?? "");
+      };
+      for (const type of [
+        "blur",
+        "focusout",
+        "DOMFocusOut",
+        "focus",
+        "focusin",
+      ])
+        document.addEventListener(
+          type,
+          (event) => {
+            log.push(
+              `${type} ${(event.target as Element).id} ${active()} ${event.isTrusted}`,
+            );
+          },
+          { capture: true, signal: controller.signal },
+        );
+      log.push(`start ${active()}`);
+      act(a);
+      log.push(`sync ${active()}`);
+      await Promise.resolve();
+      log.push(`microtask ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      log.push(`task ${active()}`);
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      log.push(`frame ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      log.push(`later ${active()}`);
+      controller.abort();
+      box.remove();
+      out[name] = log;
+    }
+    return out;
+  },
+  foreignDocumentCallbacks() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    class ForeignProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(
+          `connected ${this.id} ${this.ownerDocument === document ? "main" : "other"}`,
+        );
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(): void {
+        log.push(`adopted ${this.id}`);
+      }
+    }
+    customElements.define("foreign-probe", ForeignProbe);
+    const a = document.createElement("foreign-probe");
+    a.id = "a";
+    const root = a.attachShadow({ mode: "open" });
+    const inner = document.createElement("span");
+    root.append(inner);
+    other.body.append(a);
+    log.push(
+      `in other ${a.isConnected} ${inner.isConnected} ${root.isConnected}`,
+    );
+    a.remove();
+    log.push(`removed ${a.isConnected} ${inner.isConnected}`);
+    other.body.append(a);
+    other.body.textContent = "";
+    const made = other.createElement("foreign-probe");
+    made.id = "made";
+    log.push(
+      `made ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.append(made);
+    log.push(
+      `made connected ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.innerHTML = '<foreign-probe id="parsed"></foreign-probe>';
+    const parsed = other.body.firstElementChild as HTMLElement;
+    log.push(`parsed ${parsed instanceof ForeignProbe}`);
+    document.body.append(parsed);
+    log.push(
+      `parsed in main ${parsed instanceof ForeignProbe} ${parsed.matches(":defined")}`,
+    );
+    parsed.remove();
+    const source = document.createElement("foreign-probe");
+    source.id = "source";
+    const imported = other.importNode(source);
+    const mainImport = document.importNode(source);
+    const cloned = source.cloneNode();
+    log.push(
+      `clones ${imported instanceof ForeignProbe} ${imported.matches(":defined")} ${mainImport instanceof ForeignProbe} ${cloned instanceof ForeignProbe}`,
+    );
+    document.body.append(imported);
+    log.push(`imported in main ${imported instanceof ForeignProbe}`);
+    imported.remove();
+    return log;
+  },
+  templateContentDocument() {
+    const log: Array<string> = [];
+    const documents: { inert: Document | null } = { inert: null };
+    class TemplateProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        const name = (value: unknown): string =>
+          value === document
+            ? "main"
+            : value === documents.inert
+              ? "inert"
+              : "?";
+        log.push(`adopted ${this.id} ${name(args[0])} ${name(args[1])}`);
+      }
+    }
+    customElements.define("template-probe", TemplateProbe);
+    const template = document.createElement("template");
+    const second = document.createElement("template");
+    const inertDocument = template.content.ownerDocument;
+    documents.inert = inertDocument;
+    log.push(
+      `documents ${inertDocument === document} ${inertDocument === second.content.ownerDocument} ${inertDocument.defaultView === null} ${inertDocument instanceof Document} ${inertDocument.constructor.name} ${inertDocument.contentType} ${inertDocument.childNodes.length} ${template.ownerDocument === document}`,
+    );
+    template.innerHTML =
+      '<template-probe id="parsed"></template-probe><p>x</p>';
+    const parsed = template.content.firstElementChild as HTMLElement;
+    log.push(
+      `parsed ${parsed instanceof TemplateProbe} ${parsed.ownerDocument === inertDocument}`,
+    );
+    const live = document.createElement("template-probe");
+    live.id = "live";
+    document.body.append(live);
+    template.content.append(live);
+    log.push(`moved in ${live.ownerDocument === inertDocument}`);
+    document.body.append(live);
+    log.push(`moved out ${live.ownerDocument === document}`);
+    live.remove();
+    const copy = document.importNode(template.content, true);
+    const copied = copy.firstElementChild as HTMLElement;
+    log.push(
+      `imported ${copied instanceof TemplateProbe} ${copied.ownerDocument === document}`,
+    );
+    const cloned = template.content.cloneNode(true) as DocumentFragment;
+    log.push(
+      `cloned ${(cloned.firstElementChild as HTMLElement) instanceof TemplateProbe} ${cloned.ownerDocument === inertDocument}`,
+    );
+    const shell = document.createElement("div");
+    shell.innerHTML = "<template><b>y</b></template>";
+    const nested = shell.firstElementChild as HTMLTemplateElement;
+    log.push(
+      `nested ${nested.content.ownerDocument === inertDocument} ${(nested.content.firstChild as Element).ownerDocument === inertDocument}`,
+    );
+    return log;
+  },
+  optionFactory() {
+    const out: Record<string, unknown> = {};
+    try {
+      Reflect.apply(Option as unknown as () => unknown, undefined, []);
+      out.call = "no throw";
+    } catch (error) {
+      out.call = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    const option = Reflect.construct(Option, [
+      "a",
+      "b",
+      "yes",
+      0,
+    ]) as HTMLOptionElement;
+    out.made = [
+      option.text,
+      option.value,
+      option.defaultSelected,
+      option.selected,
+      option instanceof Option,
+      option instanceof HTMLOptionElement,
+      Object.getPrototypeOf(option) === HTMLOptionElement.prototype,
+    ];
+    out.shape = [
+      Option.name,
+      Option.length,
+      Option.prototype === HTMLOptionElement.prototype,
+      Reflect.get(Option.prototype, "constructor") === HTMLOptionElement,
+      Object.getPrototypeOf(Option) === Function.prototype,
+      Object.getOwnPropertyNames(Option).toSorted(),
+      ...[
+        Object.getOwnPropertyDescriptor(Option, "prototype"),
+        Object.getOwnPropertyDescriptor(globalThis, "Option"),
+      ].map((descriptor) => [
+        descriptor?.writable,
+        descriptor?.enumerable,
+        descriptor?.configurable,
+      ]),
+    ];
+    const empty = new Option();
+    out.empty = [empty.text, empty.value, empty.hasAttribute("value")];
+    return out;
+  },
+  formCollections() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input name="pick" type="radio" value="a"><input name="pick" type="radio" value="b" checked><input name="solo" id="solo"><fieldset><button name="go"></button></fieldset><select name="s"><option>x</option><option selected>y</option><optgroup><option>z</option></optgroup></select><label for="solo">L</label>';
+    document.body.append(form);
+    const { elements } = form;
+    const select = form.querySelector("select")!;
+    const { options } = select;
+    const pick = elements.namedItem("pick") as RadioNodeList;
+    const fieldset = form.querySelector("fieldset")!;
+    const solo = form.querySelector<HTMLInputElement>("#solo")!;
+    const out: Record<string, unknown> = {
+      tags: [
+        elements,
+        options,
+        select.selectedOptions,
+        pick,
+        fieldset.elements,
+        solo.labels ?? null,
+      ].map((value) => Object.prototype.toString.call(value)),
+      same: [
+        form.elements === elements,
+        select.options === options,
+        Object.is(select.selectedOptions, select.selectedOptions),
+        Object.is(solo.labels, solo.labels),
+      ],
+      lengths: [
+        elements.length,
+        options.length,
+        select.selectedOptions.length,
+        pick.length,
+        fieldset.elements.length,
+        solo.labels?.length,
+      ],
+      pick: pick.value,
+      named: [
+        Object.prototype.toString.call(elements.namedItem("solo")),
+        elements.namedItem("nothing"),
+      ],
+      indexed: [options[1]?.textContent, options.selectedIndex],
+    };
+    pick.value = "a";
+    out.picked = [
+      pick.value,
+      form.querySelector<HTMLInputElement>('[value="a"]')!.checked,
+    ];
+    options.length = 5;
+    out.grown = [options.length, select.length];
+    Reflect.set(options, 1, null);
+    out.removed = [
+      options.length,
+      [...options].map((option) => option.textContent),
+    ];
+    const extra = document.createElement("option");
+    extra.textContent = "w";
+    options.add(extra, 0);
+    options.remove(4);
+    out.edited = [...options].map((option) => option.textContent);
+    options.length = 1;
+    out.shrunk = [options.length, select.selectedIndex];
+    form.remove();
+    return out;
+  },
+  ...styleMapProbes,
+  ...svgProbes,
+  ...reflectionProbes,
 };

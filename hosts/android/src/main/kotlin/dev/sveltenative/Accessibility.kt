@@ -673,9 +673,14 @@ internal class Accessibility(
           info.addAction(AccessibilityAction(CUSTOM_ACTION_BASE + index, action.second))
         }
       }
+      if (Build.VERSION.SDK_INT >= 36 && item.expanded != 0) {
+        info.expandedState = if (item.expanded == 2) AccessibilityNodeInfo.EXPANDED_STATE_FULL else AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED
+      }
       if (enabled && item.actions and EXPAND != 0) info.addAction(AccessibilityAction.ACTION_EXPAND)
       if (enabled && item.actions and COLLAPSE != 0) info.addAction(AccessibilityAction.ACTION_COLLAPSE)
-      if (item.kind == ADJUSTABLE || item.kind == PROGRESS) {
+      if (item.kind == PROGRESS && item.numeric.isNaN()) {
+        scrollActions(info, item)
+      } else if (item.kind == ADJUSTABLE || item.kind == PROGRESS) {
         val min = if (item.min.isNaN()) 0f else item.min.toFloat()
         val max = if (item.max.isNaN()) 100f else item.max.toFloat()
         val current = if (item.numeric.isNaN()) min else item.numeric.toFloat()
@@ -782,17 +787,25 @@ internal class Accessibility(
         val label = (if (item.kind == IMAGE || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
         out.put("label", label)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
-        info.rangeInfo?.let { out.put("value", it.current.toString()) }
+        info.rangeInfo?.let { range ->
+          val current = range.current
+          out.put("value", if (current % 1f == 0f) current.toLong().toString() else current.toString())
+        }
         if (info.isCheckable) {
           val checked = if (item.toggled == 3) "mixed" else info.isChecked.toString()
           out.put("checked", checked)
         }
         if (info.isSelected) out.put("selected", true)
+        if (item.expanded != 0) out.put("expanded", item.expanded == 2)
         if (!info.isEnabled) out.put("disabled", true)
         if (info.isAccessibilityFocused) out.put("readerFocus", true)
         val actions = JSONArray()
         if (info.isLongClickable) actions.put("long press")
-        for (action in info.actionList) if (action.id >= CUSTOM_ACTION_BASE) actions.put(action.label.toString())
+        for (action in info.actionList) {
+          if (action.id == AccessibilityNodeInfo.ACTION_EXPAND) actions.put("expand")
+          if (action.id == AccessibilityNodeInfo.ACTION_COLLAPSE) actions.put("collapse")
+        }
+        for (action in info.actionList) if (action.id in CUSTOM_ACTION_BASE until 0x0100_0000) actions.put(action.label.toString())
         if (actions.length() > 0) out.put("actions", actions)
       }
       var parent = layout(surface).parents[id]

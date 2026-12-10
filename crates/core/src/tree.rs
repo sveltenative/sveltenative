@@ -93,26 +93,36 @@ impl<T: Clone> std::ops::IndexMut<NodeId> for NodeVec<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct State(pub u16);
+pub struct State(pub u32);
 
 impl State {
-    pub const HOVER: u16 = 1;
-    pub const ACTIVE: u16 = 2;
-    pub const FOCUS: u16 = 4;
-    pub const FOCUS_VISIBLE: u16 = 8;
-    pub const VALID: u16 = 16;
-    pub const INVALID: u16 = 32;
-    pub const USER_VALIDITY: u16 = 64;
-    pub const IN_RANGE: u16 = 128;
-    pub const OUT_OF_RANGE: u16 = 256;
-    pub const CONTEXT_MENU: u16 = 512;
-    pub const UNDEFINED: u16 = 1024;
-    pub const MODAL: u16 = 2048;
-    pub const POPOVER_OPEN: u16 = 4096;
+    pub const HOVER: u32 = 1;
+    pub const ACTIVE: u32 = 2;
+    pub const FOCUS: u32 = 4;
+    pub const FOCUS_VISIBLE: u32 = 8;
+    pub const VALID: u32 = 16;
+    pub const INVALID: u32 = 32;
+    pub const USER_VALIDITY: u32 = 64;
+    pub const IN_RANGE: u32 = 128;
+    pub const OUT_OF_RANGE: u32 = 256;
+    pub const CONTEXT_MENU: u32 = 512;
+    pub const UNDEFINED: u32 = 1024;
+    pub const MODAL: u32 = 2048;
+    pub const POPOVER_OPEN: u32 = 4096;
+    pub const INDETERMINATE: u32 = 8192;
+    pub const REPORTED_INVALID: u32 = 16384;
+    pub const SELECTED: u32 = 32768;
+    pub const EXPANDED: u32 = 65536;
 
-    pub fn has(self, flag: u16) -> bool {
+    pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Natural {
+    pub size: (f32, f32),
+    pub intrinsic: Option<crate::svg_image::Intrinsic>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,7 +133,8 @@ pub struct Element {
     pub attrs: Vec<(String, String)>,
     pub style_attr: String,
     pub state: State,
-    pub natural: Option<(f32, f32)>,
+    pub natural: Option<Box<Natural>>,
+    pub broken: bool,
     pub label: Option<Box<str>>,
     pub svg: bool,
     pub namespace: Namespace,
@@ -141,7 +152,13 @@ pub enum LabeledInput {
     Reset,
     Button,
     File,
+    Calendar,
+    Clock,
 }
+
+pub const PICKER_SEGMENT: char = '\u{1f}';
+pub const PICKER_FIELD: char = '\u{1e}';
+pub const PICKER_RTL: char = '\u{1d}';
 
 pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
@@ -171,12 +188,21 @@ impl Element {
             style_attr: String::new(),
             state: State::default(),
             natural: None,
+            broken: false,
             label: None,
             shadow: None,
             assigned: Vec::new(),
             states: Vec::new(),
             aria_defaults: None,
         }
+    }
+
+    pub fn natural_size(&self) -> Option<(f32, f32)> {
+        self.natural.as_ref().map(|natural| natural.size)
+    }
+
+    pub fn intrinsic(&self) -> Option<crate::svg_image::Intrinsic> {
+        self.natural.as_ref().and_then(|natural| natural.intrinsic)
     }
 
     pub fn display_size(&self) -> u32 {
@@ -211,8 +237,22 @@ impl Element {
             "reset" => Some(LabeledInput::Reset),
             "button" => Some(LabeledInput::Button),
             "file" => Some(LabeledInput::File),
+            "date" | "datetime-local" | "month" | "week" => Some(LabeledInput::Calendar),
+            "time" => Some(LabeledInput::Clock),
             _ => None,
         }
+    }
+
+    pub fn picker_rtl(&self) -> Option<bool> {
+        matches!(
+            self.labeled_input(),
+            Some(LabeledInput::Calendar | LabeledInput::Clock)
+        )
+        .then(|| {
+            self.label
+                .as_deref()
+                .is_some_and(|label| label.starts_with(PICKER_RTL))
+        })
     }
 
     pub fn file_status(&self) -> &str {
@@ -281,6 +321,7 @@ impl Element {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum Kind {
     Element(Element),
     Text(String),
@@ -510,64 +551,35 @@ impl Tree {
 
     pub fn options(&self, select: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
-        for child in self.element_children(select) {
-            match self.element(child).map(|element| element.tag.as_str()) {
-                Some("option") => out.push(child),
-                Some("optgroup") => out.extend(self.element_children(child).filter(|&option| {
-                    self.element(option)
-                        .is_some_and(|element| element.tag == "option")
-                })),
-                _ => {}
+        let mut stack: Vec<NodeId> = self.element_children(select).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            let Some(element) = self.element(id) else {
+                continue;
+            };
+            match element.tag.as_str() {
+                "option" => out.push(id),
+                "select" | "datalist" => {}
+                _ => {
+                    let start = stack.len();
+                    stack.extend(self.element_children(id));
+                    stack[start..].reverse();
+                }
             }
         }
         out
     }
 
     pub fn selected_options(&self, select: NodeId) -> Vec<NodeId> {
-        let Some(element) = self.element(select) else {
-            return Vec::new();
-        };
-        let options = self.options(select);
-        let mut selected: Vec<NodeId> = options
-            .iter()
-            .copied()
-            .filter(|&option| {
-                self.element(option)
-                    .is_some_and(|option| option.attr("selected").is_some())
-            })
-            .collect();
-        if element.attr("multiple").is_some() {
-            return selected;
-        }
-        if selected.len() > 1 {
-            selected.drain(..selected.len() - 1);
-        }
-        if selected.is_empty()
-            && element.display_size() == 1
-            && let Some(&first) = options.iter().find(|&&option| !self.is_disabled(option))
-        {
-            selected.push(first);
-        }
-        selected
+        self.options(select)
+            .into_iter()
+            .filter(|&option| self.is_selected(option))
+            .collect()
     }
 
     pub fn is_selected(&self, option: NodeId) -> bool {
-        let mut parent = self.node(option).parent;
-        if parent
-            .and_then(|id| self.element(id))
-            .is_some_and(|element| element.tag == "optgroup")
-        {
-            parent = parent.and_then(|id| self.node(id).parent);
-        }
-        match parent.filter(|&id| {
-            self.element(id)
-                .is_some_and(|element| element.tag == "select")
-        }) {
-            Some(select) => self.selected_options(select).contains(&option),
-            None => self
-                .element(option)
-                .is_some_and(|element| element.attr("selected").is_some()),
-        }
+        self.element(option)
+            .is_some_and(|element| element.state.has(State::SELECTED))
     }
 
     pub fn option_label(&self, option: NodeId) -> String {
@@ -956,6 +968,16 @@ impl Tree {
             tree: self,
             next: self.node(id).first_child,
         }
+    }
+
+    pub fn child_text(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        for child in self.children(id) {
+            if let Kind::Text(text) = &self.node(child).kind {
+                out.push_str(text);
+            }
+        }
+        out
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

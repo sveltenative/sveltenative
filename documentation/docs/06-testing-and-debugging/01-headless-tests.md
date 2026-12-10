@@ -66,7 +66,9 @@ export default defineConfig({
 - `press(element, key)` fires a key's `keydown` and `keyup`
 - `drag(element, points)` moves a touch along a path
 - `scroll(element, x, y)` scrolls a container
+- `release(element, x, y, dx, dy)` ends a drag at `x` and `y`, flings it as far as `dx` and `dy` (both optional; they set the distance the fling travels), and settles where a device would snap
 - `tapAt(x, y)` hit-tests a point through the core and taps whatever is there
+- `dragAt(path)` moves a touch along a path of points, starting on whatever the core hit-tests at the first point (a resize grip included)
 - `tab()` and `blur()` move focus
 
 Every one of these settles before it returns: Svelte flushes its updates, the renderer hands its changes to the core, and the harness loads images and runs animation frames until nothing is left to do. You can assert right away.

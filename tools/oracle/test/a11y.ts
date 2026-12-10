@@ -2,9 +2,9 @@ import "#window";
 import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -57,7 +57,8 @@ const RANGES = new Set(["slider", "progressbar", "meter", "scrollbar"]);
 const UNVALUED = new Set(["spinbutton", ...RANGES]);
 const MAX_TABS = 200;
 
-const oracle = await startOracle("a11y");
+const oracle = await startOracle();
+const { group, test } = sharded();
 const cdp: CDPSession = await oracle.page.context().newCDPSession(oracle.page);
 
 afterAll(async () => {
@@ -91,13 +92,24 @@ function line(
   return out;
 }
 
-function shadowDom(node: DomNode, isShadow: boolean, out: Set<number>): void {
+function shadowDom(
+  node: DomNode,
+  isShadow: boolean,
+  out: Set<number>,
+  known: Set<number>,
+): void {
+  known.add(node.backendNodeId);
   if (isShadow) out.add(node.backendNodeId);
   const children = node.children ?? [];
   const roots = node.shadowRoots ?? [];
-  for (const child of children) shadowDom(child, isShadow, out);
+  for (const child of children) shadowDom(child, isShadow, out, known);
   for (const root of roots)
-    shadowDom(root, isShadow || root.shadowRootType === "user-agent", out);
+    shadowDom(
+      root,
+      isShadow || root.shadowRootType === "user-agent",
+      out,
+      known,
+    );
 }
 
 function bodyOf(node: DomNode): DomNode | null {
@@ -137,17 +149,19 @@ function chromiumStates(
 type Chromium = {
   nodes: Map<string, ChromiumNode>;
   shadow: Set<number>;
+  known: Set<number>;
   body: number;
 };
 
-function isPrinted(
+function isShadowNode(
   node: ChromiumNode,
-  role: string,
   chromium: Chromium,
+  isParentShadow: boolean,
 ): boolean {
   const dom = node.backendDOMNodeId ?? -1;
-  const isShadow = role !== "MenuListPopup" && chromium.shadow.has(dom);
-  return !node.ignored && !isShadow && dom !== chromium.body;
+  return (
+    chromium.shadow.has(dom) || (isParentShadow && !chromium.known.has(dom))
+  );
 }
 
 function chromiumLines(
@@ -155,13 +169,19 @@ function chromiumLines(
   id: string,
   depth: number,
   out: Array<string>,
+  isParentShadow = false,
 ): void {
   const node = chromium.nodes.get(id);
   if (node == null) return;
   const role = String(node.role?.value ?? "");
   if (role === "InlineTextBox") return;
   let next = depth;
-  if (isPrinted(node, role, chromium)) {
+  const isShadow = isShadowNode(node, chromium, isParentShadow);
+  const isPrinted =
+    !node.ignored &&
+    (role === "MenuListPopup" || !isShadow) &&
+    node.backendDOMNodeId !== chromium.body;
+  if (isPrinted) {
     const value = node.value?.value;
     out.push(
       line(
@@ -176,7 +196,8 @@ function chromiumLines(
     next = depth + 1;
   }
   const children = node.childIds ?? [];
-  for (const child of children) chromiumLines(chromium, child, next, out);
+  for (const child of children)
+    chromiumLines(chromium, child, next, out, isShadow);
 }
 
 async function chromiumTree(): Promise<Array<string>> {
@@ -185,13 +206,15 @@ async function chromiumTree(): Promise<Array<string>> {
     pierce: true,
   })) as { root: DomNode };
   const shadow = new Set<number>();
-  shadowDom(root, false, shadow);
+  const known = new Set<number>();
+  shadowDom(root, false, shadow, known);
   const { nodes } = (await cdp.send("Accessibility.getFullAXTree")) as {
     nodes: Array<ChromiumNode>;
   };
   const chromium: Chromium = {
     nodes: new Map(nodes.map((node) => [node.nodeId, node])),
     shadow,
+    known,
     body: bodyOf(root)?.backendNodeId ?? -1,
   };
   const tree: Array<string> = [];
@@ -208,6 +231,7 @@ async function chromiumOrder(): Promise<Array<string>> {
   for (let step = 0; step < MAX_TABS; step++) {
     await oracle.page.keyboard.press("Tab");
     const focused = await oracle.page.evaluate<string | null>("focused()");
+    if (focused != null && focused === order.at(-1)) continue;
     if (focused == null || order.includes(focused)) break;
     order.push(focused);
   }
@@ -250,7 +274,7 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   document.title = "";
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   for (let round = 0; round < 10; round++) await Promise.resolve();
   app.settle();
   const tree: Array<string> = [];
@@ -264,9 +288,9 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   return { tree, order };
 }
 
-describe("chromium accessibility oracle", () => {
+group("chromium accessibility oracle", () => {
   for (const name of fixtures.keys()) {
-    it(name, async () => {
+    test(name, async () => {
       const expected = await chromiumSnapshot(name);
       const actual = await coreSnapshot(name);
       expect(actual.tree.join("\n")).toBe(expected.tree.join("\n"));

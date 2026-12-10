@@ -16,7 +16,10 @@ import {
   shouldInsertKey,
 } from "#renderer";
 import { settleAfterHostEvents } from "#web/channel";
-import { IntersectionObserver } from "#web/intersection";
+import {
+  IntersectionObserver,
+  IntersectionObserverEntry,
+} from "#web/intersection";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
@@ -70,8 +73,15 @@ native.scrollEnded = (id) => {
   hostScrollEnded(id);
   settle();
 };
-native.loaded = (id, width, height) => {
-  hostLoaded(id, width, height);
+native.loaded = (id, width, height, intrinsicWidth, intrinsicHeight, ratio) => {
+  hostLoaded(
+    id,
+    width,
+    height,
+    ratio == null
+      ? undefined
+      : [intrinsicWidth ?? -1, intrinsicHeight ?? -1, ratio],
+  );
   settle();
 };
 native.failed = (id) => {
@@ -97,4 +107,4 @@ hermes?.enablePromiseRejectionTracker?.({
   },
   onHandled: () => {},
 });
-Object.assign(globalThis, { IntersectionObserver });
+Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });

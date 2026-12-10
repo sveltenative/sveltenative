@@ -1,14 +1,14 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 installWindow();
 
 const FIXTURE = "ScriptTimelines";
 const OFFSETS = [0, 150, 300, 500];
 
-const oracle = await startOracle("timelines");
+const oracle = await startOracle();
 const { page } = oracle;
 
 afterAll(async () => {
@@ -148,7 +148,7 @@ async function chromium(offset: number): Promise<unknown> {
 async function headless(offset: number): Promise<unknown> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const elements = [...app.elements()];
   setup(elements);

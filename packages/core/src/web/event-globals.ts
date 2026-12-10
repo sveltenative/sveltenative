@@ -2,7 +2,7 @@ import {
   AbortController,
   AbortSignal,
   CloseEvent,
-  DOMException,
+  ConstructedDOMException,
   ErrorEvent,
   Event,
   EventTarget,
@@ -11,7 +11,7 @@ import {
 } from "./events.ts";
 
 const globals = {
-  DOMException,
+  DOMException: ConstructedDOMException,
   Event,
   EventTarget,
   ErrorEvent,

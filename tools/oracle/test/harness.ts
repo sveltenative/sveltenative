@@ -2,32 +2,106 @@ import "#window";
 import type { Page } from "playwright-core";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
+import { readdirSync } from "node:fs";
+import path from "node:path";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
-import { vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
 
-export const VIEWPORT = { width: 390, height: 844 };
+const VIEWPORT = { width: 390, height: 844 };
 
 export type Oracle = {
   page: Page;
+  viewport: { width: number; height: number; scale: number };
   open: (name: string) => Promise<void>;
   close: () => Promise<void>;
 };
 
-export async function startOracle(
-  name: string,
-  deviceScaleFactor = 1,
-): Promise<Oracle> {
+function testFile(): string {
+  const file = expect.getState().testPath;
+  if (file == null) throw new Error("the oracle runs only inside a test file");
+  return file;
+}
+
+const TEST_TIMEOUT = 20_000;
+
+type Test = (name: string, body: () => Promise<void>, timeout?: number) => void;
+
+function shardOf(file: string): [part: number, parts: number] {
+  const match = /^(.+)\.(\d+)\.test\.ts$/.exec(path.basename(file));
+  if (match == null) return [0, 1];
+  const [, stem = "", part = ""] = match;
+  const parts = readdirSync(path.dirname(file)).filter(
+    (name) =>
+      name.startsWith(`${stem}.`) &&
+      /^\d+\.test\.ts$/.test(name.slice(stem.length + 1)),
+  ).length;
+  return [Number(part), parts];
+}
+
+export function sharded(): {
+  group: (name: string, register: () => void) => void;
+  test: Test;
+} {
+  const [part, parts] = shardOf(testFile());
+  let index = 0;
+  let mine: Array<() => void> = [];
+  return {
+    group: (name, register) => {
+      mine = [];
+      register();
+      const tests = mine;
+      if (tests.length > 0)
+        describe(name, () => {
+          for (const add of tests) add();
+        });
+    },
+    test: (name, body, timeout = TEST_TIMEOUT) => {
+      if (index++ % parts === part) mine.push(() => it(name, body, timeout));
+    },
+  };
+}
+
+export async function startOracle({
+  emulatedScale = 1,
+  scale = 1,
+}: { emulatedScale?: number; scale?: number } = {}): Promise<Oracle> {
+  const font = Buffer.from(ahem());
   const server = await createServer({
     root: new URL("..", import.meta.url).pathname,
-    cacheDir: new URL(`../node_modules/.vite/${name}`, import.meta.url)
-      .pathname,
+    cacheDir: new URL(
+      `../node_modules/.vite/${path.basename(testFile(), ".test.ts")}`,
+      import.meta.url,
+    ).pathname,
     configFile: false,
     logLevel: "error",
     mode: "development",
-    plugins: sveltenative(),
+    plugins: [
+      sveltenative(),
+      {
+        name: "oracle",
+        configureServer: ({ middlewares }) => {
+          middlewares.use((request, response, next) => {
+            if (request.url === "/ahem.ttf") {
+              response.setHeader("Content-Type", "font/ttf");
+              response.end(font);
+              return;
+            }
+            const setHeader = response.setHeader.bind(response);
+            response.setHeader = (name, value) =>
+              setHeader(
+                name,
+                name.toLowerCase() === "cache-control"
+                  ? "max-age=3600, immutable"
+                  : value,
+              );
+            next();
+          });
+        },
+      },
+    ],
     server: {
       port: 0,
       hmr: false,
@@ -35,12 +109,13 @@ export async function startOracle(
     },
   });
   await server.listen();
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor });
-  const font = Buffer.from(ahem());
-  await page.route("**/ahem.ttf", async (route) =>
-    route.fulfill({ body: font, contentType: "font/ttf" }),
+  const browser = await chromium.launch(
+    scale === 1 ? {} : { args: [`--force-device-scale-factor=${scale}`] },
   );
+  const page = await browser.newPage({
+    viewport: VIEWPORT,
+    deviceScaleFactor: scale === 1 ? emulatedScale : 0,
+  });
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, "fetch", {
       value: async () => new Promise<Response>(() => {}),
@@ -56,6 +131,11 @@ export async function startOracle(
   await open(first);
   return {
     page,
+    viewport: {
+      width: Math.round(VIEWPORT.width * scale) / scale,
+      height: Math.round(VIEWPORT.height * scale) / scale,
+      scale,
+    },
     open,
     close: async () => {
       await browser.close();

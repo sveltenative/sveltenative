@@ -29,6 +29,7 @@ private struct WebKey: Hashable {
 
 final class TextEngine {
   var want: (WebFace) -> Void = { _ in }
+  var scale: CGFloat = 1
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
@@ -56,8 +57,8 @@ final class TextEngine {
   func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {
     let style = TextStyle(font)
     let resolved = self.font(for: style)
-    let ascent = CTFontGetAscent(resolved).rounded()
-    let descent = CTFontGetDescent(resolved).rounded()
+    let ascent = (CTFontGetAscent(resolved) * scale).rounded() / scale
+    let descent = (CTFontGetDescent(resolved) * scale).rounded() / scale
     let string = String(text)
     let built = string.isEmpty ? nil : line(string, style: style)
     let width = built.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
@@ -65,7 +66,7 @@ final class TextEngine {
     let isVertical = style.features.split(separator: ",").contains("vert=1")
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
-      line_height: Float(ascent + descent + CTFontGetLeading(resolved).rounded()),
+      line_height: Float(ascent + descent + (CTFontGetLeading(resolved) * scale).rounded() / scale),
       x_height: Float(xHeight),
       avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
       max_char_width: Float(ascent),

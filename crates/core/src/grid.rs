@@ -826,7 +826,7 @@ pub fn css_value(grid: &Grid, name: &str) -> Option<String> {
 }
 
 fn snap(px: f32) -> f32 {
-    (px * 64.0).trunc() / 64.0
+    crate::device::trunc_unit(px)
 }
 
 pub fn used_tracks(info: &DetailedGridTracksInfo) -> String {

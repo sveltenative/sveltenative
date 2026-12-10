@@ -201,6 +201,41 @@ extension SvgDrawing {
   }
 }
 
+extension SvgDrawing {
+  static func clip(_ clip: SnClip) -> CGPath? {
+    let paths = UnsafeBufferPointer(start: clip.paths, count: clip.count)
+    var start = 0
+    var out: CGPath?
+    for count in UnsafeBufferPointer(start: clip.levels, count: clip.level_count) {
+      let level = UnsafeBufferPointer(rebasing: paths[start..<min(start + count, paths.count)])
+      start += count
+      let union = level.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let covered = union ?? CGMutablePath()
+      out = out.map { $0.intersection(covered) } ?? covered
+    }
+    return out
+  }
+
+  static func mask(_ mask: SnMask) -> (image: CGImage, rect: CGRect)? {
+    guard mask.width > 0, let alpha = mask.alpha else { return nil }
+    let (width, height) = (Int(mask.width), Int(mask.height))
+    var pixels = Data(count: width * height * 4)
+    pixels.withUnsafeMutableBytes { out in
+      for index in 0..<width * height { out[index * 4 + 3] = alpha[index] }
+    }
+    guard
+      let provider = CGDataProvider(data: pixels as CFData),
+      let image = CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    else { return nil }
+    let rect = CGRect(
+      x: CGFloat(mask.rect.0), y: CGFloat(mask.rect.1), width: CGFloat(mask.rect.2), height: CGFloat(mask.rect.3))
+    return (image, rect)
+  }
+}
+
 extension UnsafeBufferPointer<SnSvgPath> {
   fileprivate func union(_ convert: (SnSvgPath) -> CGPath) -> CGPath? {
     var union: CGPath?
@@ -314,7 +349,8 @@ extension SvgDrawing {
         }
         context.restoreGState()
       case .picture(let href, let rect, let transform, let align, let slice):
-        guard let image = pictures[href], image.width > 0, image.height > 0 else { continue }
+        guard let image = pictures[href], image.width > 0, image.height > 0, align != 0 || image !== Images.broken
+        else { continue }
         context.saveGState()
         context.concatenate(transform)
         var target = rect

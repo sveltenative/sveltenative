@@ -1,4 +1,6 @@
 #import "SNEngine.h"
+#import "SNDateFormats.h"
+#import "SNIntlData.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -358,6 +360,24 @@ static jsi::Value scrollSize(SNEngine *engine, jsi::Runtime &rt, const jsi::Valu
   return out;
 }
 
+static jsi::Value svgQuery(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args) {
+  std::string text = args[2].isString() ? args[2].asString(rt).utf8(rt) : std::string();
+  std::vector<float> values;
+  if (args[3].isObject()) {
+    jsi::Array list = args[3].getObject(rt).asArray(rt);
+    size_t count = list.size(rt);
+    for (size_t i = 0; i < count; i++) values.push_back(static_cast<float>(list.getValueAtIndex(rt, i).asNumber()));
+  }
+  SnFloats result = sn_core_svg_query(engine->_core, static_cast<uint32_t>(args[0].asNumber()),
+                                      static_cast<uint32_t>(args[1].asNumber()),
+                                      {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, values.data(),
+                                      values.size());
+  if (result.ptr == nullptr) return jsi::Value::null();
+  jsi::Array out(rt, result.len);
+  for (size_t i = 0; i < result.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(result.ptr[i]));
+  return out;
+}
+
 static NSArray<NSArray<NSString *> *> *headerList(jsi::Runtime &rt, const jsi::Value &value) {
   NSMutableArray<NSArray<NSString *> *> *out = [NSMutableArray array];
   if (!value.isObject()) return out;
@@ -473,9 +493,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   };
   auto method = [&](jsi::Object &target, const char *name, unsigned params,
                     std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
-    target.setProperty(rt, name, function(name, params, [weak, params, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    target.setProperty(rt, name, sveltenative::detail::hostFunction(rt, name, params, [weak, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       SNEngine *engine = weak;
-      if (engine == nil || count < params) return jsi::Value::undefined();
+      if (engine == nil) return jsi::Value::undefined();
       return body(engine, rt, args, count);
     }));
   };
@@ -490,6 +510,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Array languages(rt, preferred.count);
   for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
   host.setProperty(rt, "languages", languages);
+  host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, SNDateFormats.json));
+  }));
+  host.setProperty(rt, "intlData", sveltenative::detail::hostFunction(rt, "intlData", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [SNIntlData dataForKind:string(rt, args[0]) locale:string(rt, args[1]) request:string(rt, args[2])]));
+  }));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);
     return jsi::Value::undefined();
@@ -502,6 +528,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "scrollSize", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return scrollSize(engine, rt, args[0]);
+  });
+  method(host, "svgQuery", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return svgQuery(engine, rt, args);
   });
   method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
@@ -519,7 +548,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                  url:string(rt, args[2])
                              headers:headerList(rt, args[3])
                                 body:count >= 5 ? bodyData(rt, args[4]) : nil
-                         credentials:count < 6 || !args[5].isBool() || args[5].getBool()];
+                         credentials:!args[5].isBool() || args[5].getBool()];
     return jsi::Value::undefined();
   });
   __weak id<SNEngineDelegate> delegate = _delegate;
@@ -1002,12 +1031,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _batching = true;
   _appliedInBatch = false;
   enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 2 < results.count; i += 3) {
+    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
       double id = results[i].doubleValue;
       double width = results[i + 1].doubleValue;
       double height = results[i + 2].doubleValue;
+      double ratio = results[i + 5].doubleValue;
       if (width < 0) callHost(rt, "failed", id);
-      else callHost(rt, "loaded", id, width, height);
+      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
+      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
     }
   });
   _batching = false;

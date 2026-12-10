@@ -1,11 +1,16 @@
 import { ReadableStream } from "web-streams-polyfill";
+import { idl, slotted } from "./idl.ts";
 
 type BlobPart = string | ArrayBuffer | ArrayBufferView | Blob;
 type FormDataValue = string | File;
 type FormEntry = [string, FormDataValue];
 
 const encoder = new TextEncoder();
-const contents = new WeakMap<Blob, Uint8Array<ArrayBuffer>>();
+const blobs = slotted<{
+  bytes: Uint8Array<ArrayBuffer>;
+  type: string;
+  file: { name: string; lastModified: number } | null;
+}>();
 
 export function join(chunks: Array<Uint8Array>): Uint8Array<ArrayBuffer> {
   let length = 0;
@@ -37,7 +42,7 @@ export function isBufferSource(
 }
 
 export function blobBytes(blob: Blob): Uint8Array<ArrayBuffer> {
-  return contents.get(blob) ?? new Uint8Array(0);
+  return blobs.slots.get(blob)?.bytes ?? new Uint8Array(0);
 }
 
 function partBytes(part: BlobPart): Uint8Array {
@@ -46,46 +51,47 @@ function partBytes(part: BlobPart): Uint8Array {
   return encoder.encode(part);
 }
 
-export class Blob {
-  readonly type: string;
+function blobType(type: string): string {
+  return [...type].every((character) => character >= " " && character <= "~")
+    ? type.toLowerCase()
+    : "";
+}
 
+function fileOf(file: File): { name: string; lastModified: number } {
+  const fields = blobs.slot(file).file;
+  if (fields == null) throw new TypeError("Illegal invocation");
+  return fields;
+}
+
+export class Blob {
   constructor(parts: Iterable<BlobPart> = [], options: { type?: string } = {}) {
     const chunks: Array<Uint8Array> = Array.from(parts, (part) =>
       partBytes(part),
     );
-    contents.set(this, join(chunks));
-    const type = options.type ?? "";
-    this.type = [...type].every(
-      (character) => character >= " " && character <= "~",
-    )
-      ? type.toLowerCase()
-      : "";
+    blobs.slots.set(this, {
+      bytes: join(chunks),
+      type: blobType(options.type ?? ""),
+      file: null,
+    });
   }
 
   get size(): number {
-    return blobBytes(this).byteLength;
+    return blobs.slot(this).bytes.byteLength;
+  }
+
+  get type(): string {
+    return blobs.slot(this).type;
   }
 
   slice(start?: number, end?: number, type?: string): Blob {
+    const { bytes } = blobs.slot(this);
     const blob = new Blob([], type == null ? {} : { type });
-    contents.set(blob, blobBytes(this).slice(start, end));
+    blobs.slot(blob).bytes = bytes.slice(start, end);
     return blob;
   }
 
-  async arrayBuffer(): Promise<ArrayBuffer> {
-    return new Uint8Array(blobBytes(this)).buffer;
-  }
-
-  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return new Uint8Array(blobBytes(this));
-  }
-
-  async text(): Promise<string> {
-    return new TextDecoder().decode(blobBytes(this));
-  }
-
   stream(): ReadableStream<Uint8Array> {
-    const bytes = blobBytes(this);
+    const { bytes } = blobs.slot(this);
     return new ReadableStream({
       start(controller) {
         if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
@@ -94,55 +100,77 @@ export class Blob {
     });
   }
 
-  get [Symbol.toStringTag](): string {
-    return "Blob";
+  async text(): Promise<string> {
+    return new TextDecoder().decode(blobs.slot(this).bytes);
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    return new Uint8Array(blobs.slot(this).bytes).buffer;
+  }
+
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    return new Uint8Array(blobs.slot(this).bytes);
   }
 }
 
 export class File extends Blob {
-  readonly name: string;
-  readonly lastModified: number;
-
   constructor(
     parts: Iterable<BlobPart>,
     name: string,
     options: { type?: string; lastModified?: number } = {},
   ) {
     super(parts, options);
-    this.name = name;
-    this.lastModified = options.lastModified ?? Date.now();
+    blobs.slot(this).file = {
+      name,
+      lastModified: options.lastModified ?? Date.now(),
+    };
   }
 
-  override get [Symbol.toStringTag](): string {
-    return "File";
+  get name(): string {
+    return fileOf(this).name;
+  }
+
+  get lastModified(): number {
+    return fileOf(this).lastModified;
+  }
+
+  get webkitRelativePath(): string {
+    fileOf(this);
+    return "";
   }
 }
 
+const fileLists = slotted<Array<File>>();
+
 export class FileList {
-  readonly length: number;
   [index: number]: File;
 
   constructor(files: Array<File> = []) {
-    this.length = files.length;
+    fileLists.slots.set(this, files);
     for (const [index, file] of files.entries())
-      Object.defineProperty(this, index, { value: file, enumerable: true });
+      Object.defineProperty(this, index, {
+        value: file,
+        enumerable: true,
+        configurable: true,
+      });
   }
 
   item(index: number): File | null {
-    return this[index] ?? null;
+    return fileLists.slot(this)[index] ?? null;
   }
 
-  *[Symbol.iterator](): IterableIterator<File> {
-    for (let index = 0; index < this.length; index++) {
-      const file = this[index];
-      if (file != null) yield file;
-    }
+  get length(): number {
+    return fileLists.slot(this).length;
   }
 
-  get [Symbol.toStringTag](): string {
-    return "FileList";
+  [Symbol.iterator](): IterableIterator<File> {
+    return fileLists.slot(this).values();
   }
 }
+
+idl(Blob);
+idl(File);
+idl(FileList);
 
 function entry(name: unknown, value: unknown, filename?: unknown): FormEntry {
   const key = String(name);
@@ -171,91 +199,100 @@ function entry(name: unknown, value: unknown, filename?: unknown): FormEntry {
 }
 
 export const FORM_ENTRIES = Symbol("formEntries");
+export const FORM_DATA = Symbol("formData");
 
 function isForm(
   value: unknown,
-): value is { [FORM_ENTRIES]: (submitter: unknown) => Array<FormEntry> } {
+): value is {
+  [FORM_ENTRIES]: (submitter: unknown) => Array<FormEntry>;
+  [FORM_DATA]: (formData: object) => void;
+} {
   return (
     typeof value === "object" &&
     value != null &&
-    typeof Reflect.get(value, FORM_ENTRIES) === "function"
+    typeof Reflect.get(value, FORM_ENTRIES) === "function" &&
+    typeof Reflect.get(value, FORM_DATA) === "function"
   );
 }
 
-export class FormData {
-  private readonly list: Array<FormEntry> = [];
+const formLists = slotted<Array<FormEntry>>();
 
+export class FormData {
   constructor(form?: unknown, submitter?: unknown) {
+    const list: Array<FormEntry> = [];
+    formLists.slots.set(this, list);
     if (form === undefined) return;
     if (!isForm(form))
       throw new TypeError(
         "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
       );
-    this.list.push(...form[FORM_ENTRIES](submitter ?? null));
+    list.push(...form[FORM_ENTRIES](submitter ?? null));
+    form[FORM_DATA](this);
   }
 
   append(name: string, value: string | Blob, filename?: string): void {
-    this.list.push(entry(name, value, filename));
+    formLists.slot(this).push(entry(name, value, filename));
   }
 
-  set(name: string, value: string | Blob, filename?: string): void {
-    const next = entry(name, value, filename);
-    const index = this.list.findIndex(([key]) => key === next[0]);
-    if (index === -1) {
-      this.list.push(next);
-      return;
-    }
-    this.delete(next[0]);
-    this.list.splice(index, 0, next);
+  delete(name: string): void {
+    const list = formLists.slot(this);
+    const kept = list.filter(([key]) => key !== name);
+    list.splice(0, list.length, ...kept);
   }
 
   get(name: string): FormDataValue | null {
-    return this.list.find(([key]) => key === name)?.[1] ?? null;
+    return formLists.slot(this).find(([key]) => key === name)?.[1] ?? null;
   }
 
   getAll(name: string): Array<FormDataValue> {
     const values: Array<FormDataValue> = [];
-    for (const [key, value] of this.list) if (key === name) values.push(value);
+    for (const [key, value] of formLists.slot(this))
+      if (key === name) values.push(value);
     return values;
   }
 
   has(name: string): boolean {
-    return this.list.some(([key]) => key === name);
+    return formLists.slot(this).some(([key]) => key === name);
   }
 
-  delete(name: string): void {
-    const kept = this.list.filter(([key]) => key !== name);
-    this.list.splice(0, this.list.length, ...kept);
+  set(name: string, value: string | Blob, filename?: string): void {
+    const list = formLists.slot(this);
+    const next = entry(name, value, filename);
+    const index = list.findIndex(([key]) => key === next[0]);
+    if (index === -1) {
+      list.push(next);
+      return;
+    }
+    this.delete(next[0]);
+    list.splice(index, 0, next);
+  }
+
+  *entries(): IterableIterator<FormEntry> {
+    for (const [name, value] of formLists.slot(this)) yield [name, value];
+  }
+
+  *keys(): IterableIterator<string> {
+    for (const [name] of formLists.slot(this)) yield name;
+  }
+
+  *values(): IterableIterator<FormDataValue> {
+    for (const [, value] of formLists.slot(this)) yield value;
   }
 
   forEach(
     callback: (value: FormDataValue, name: string, form: FormData) => void,
     thisArg?: unknown,
   ): void {
-    for (const [name, value] of this.list)
+    for (const [name, value] of formLists.slot(this))
       callback.call(thisArg, value, name, this);
-  }
-
-  *entries(): IterableIterator<FormEntry> {
-    for (const [name, value] of this.list) yield [name, value];
-  }
-
-  *keys(): IterableIterator<string> {
-    for (const [name] of this.list) yield name;
-  }
-
-  *values(): IterableIterator<FormDataValue> {
-    for (const [, value] of this.list) yield value;
   }
 
   [Symbol.iterator](): IterableIterator<FormEntry> {
     return this.entries();
   }
-
-  get [Symbol.toStringTag](): string {
-    return "FormData";
-  }
 }
+
+idl(FormData);
 
 const BOUNDARY =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";

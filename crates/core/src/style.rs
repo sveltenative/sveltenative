@@ -412,7 +412,7 @@ pub struct ComputedStyle {
     pub svg: Rc<Svg>,
     pub generated: Rc<Generated>,
     pub collapse: bool,
-    pub pointer_events: bool,
+    pub pointer_events: u8,
     pub touch_action: u8,
     pub user_select: u8,
     pub snap: Rc<Snap>,
@@ -575,7 +575,7 @@ impl ComputedStyle {
             svg: Rc::new(Svg::default()),
             generated: Rc::new(Generated::default()),
             collapse: false,
-            pointer_events: true,
+            pointer_events: 0,
             touch_action: TOUCH_AUTO,
             user_select: 0,
             snap: Rc::new(Snap::default()),
@@ -729,6 +729,19 @@ fn touch_action_css(action: u8) -> String {
 }
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+pub const POINTER_EVENTS: [&str; 11] = [
+    "auto",
+    "none",
+    "visiblepainted",
+    "visiblefill",
+    "visiblestroke",
+    "visible",
+    "painted",
+    "fill",
+    "stroke",
+    "all",
+    "bounding-box",
+];
 
 const INHERITED: &[&str] = &[
     "color",
@@ -1206,6 +1219,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out
         }
         "background" => paint::expand_background(value, keyword),
+        "mask" => crate::mask::expand(value, keyword),
         "transition" | "animation" | "animation-range" | "scroll-timeline" | "view-timeline" => {
             motion::expand(name, value, keyword).unwrap_or_default()
         }
@@ -1804,7 +1818,7 @@ impl ComputedStyle {
                         "thick" => Some(5.0),
                         _ => len(value).filter(|l| l.pct == 0.0).map(|l| l.px.max(0.0)),
                     }
-                    .map(|v| self.border_width[i] = v)
+                    .map(|v| self.border_width[i] = crate::device::line_width(v))
                     .is_some(),
                     "style" => border_style(value)
                         .map(|v| self.border_style[i] = v)
@@ -2241,11 +2255,13 @@ impl ComputedStyle {
                 true
             }
             "pointer-events" => {
-                self.pointer_events = match value {
-                    "auto" => true,
-                    "none" => false,
-                    _ => return false,
+                let Some(index) = POINTER_EVENTS
+                    .iter()
+                    .position(|keyword| keyword.eq_ignore_ascii_case(value))
+                else {
+                    return false;
                 };
+                self.pointer_events = index as u8;
                 true
             }
             "user-select" => {
@@ -2661,7 +2677,7 @@ impl ComputedStyle {
                 (false, true) => "collapse",
             }
             .to_owned(),
-            "pointer-events" => if self.pointer_events { "auto" } else { "none" }.to_owned(),
+            "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
@@ -3363,9 +3379,8 @@ struct SharedEntry {
 }
 
 pub struct Styler {
-    dependencies: Dependencies,
+    measured: std::cell::OnceCell<(Dependencies, crate::invalidation::Map)>,
     shared: std::cell::RefCell<HashMap<u64, Vec<SharedEntry>>>,
-    invalidation: crate::invalidation::Map,
     entries: Vec<Entry>,
     layers: Layers,
     registered: HashMap<String, Registration>,
@@ -3661,9 +3676,8 @@ fn matching_context(
 impl Styler {
     pub fn new() -> Self {
         let mut styler = Self {
-            dependencies: Dependencies::default(),
+            measured: std::cell::OnceCell::new(),
             shared: std::cell::RefCell::default(),
-            invalidation: crate::invalidation::Map::default(),
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
@@ -3681,7 +3695,6 @@ impl Styler {
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
-        styler.measure_dependencies();
         styler
     }
 
@@ -3728,12 +3741,12 @@ impl Styler {
         {
             self.font_generation += 1;
         }
-        self.measure_dependencies();
+        self.measured.take();
     }
 
     pub fn remove_sheet(&mut self, id: u32) {
         self.remove_entry(id);
-        self.measure_dependencies();
+        self.measured.take();
     }
 
     fn remove_entry(&mut self, id: u32) {
@@ -3773,15 +3786,19 @@ impl Styler {
             .find(|keyframes| keyframes.name == name)
     }
 
-    fn measure_dependencies(&mut self) {
-        self.dependencies = Dependencies::default();
-        self.invalidation = crate::invalidation::Map::default();
+    fn measured(&self) -> &(Dependencies, crate::invalidation::Map) {
+        self.measured.get_or_init(|| self.measure())
+    }
+
+    fn measure(&self) -> (Dependencies, crate::invalidation::Map) {
+        let mut dependencies = Dependencies::default();
+        let mut invalidation = crate::invalidation::Map::default();
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
                 for selector in &rule.selectors {
-                    self.invalidation.add(selector);
+                    invalidation.add(selector);
                 }
-                self.dependencies.containers |= !rule.containers.is_empty()
+                dependencies.containers |= !rule.containers.is_empty()
                     || rule
                         .declarations
                         .iter()
@@ -3799,12 +3816,11 @@ impl Styler {
                         }
                         descendants
                     };
-                    let dependencies = &mut self.dependencies;
                     let mut reach = |field: fn(&mut Dependencies) -> &mut Reach,
                                      markers: &[&str],
                                      extent: Reach| {
                         if let Some(nested) = found(markers) {
-                            let slot = field(dependencies);
+                            let slot = field(&mut dependencies);
                             *slot = (*slot).max(extent);
                             dependencies.sibling_descendants |= nested;
                         }
@@ -3841,9 +3857,9 @@ impl Styler {
                         &[":nth-last-child(", ":nth-last-of-type("],
                         Reach::All,
                     );
-                    self.dependencies.relative |= text.contains(":has(");
-                    self.dependencies.focus_within |= text.contains(":focus-within");
-                    self.dependencies.ancestor_states |= [
+                    dependencies.relative |= text.contains(":has(");
+                    dependencies.focus_within |= text.contains(":focus-within");
+                    dependencies.ancestor_states |= [
                         ":active",
                         ":focus-within",
                         ":hover",
@@ -3860,14 +3876,15 @@ impl Styler {
                 }
             }
         }
+        (dependencies, invalidation)
     }
 
     pub fn dependencies(&self) -> Dependencies {
-        self.dependencies
+        self.measured().0
     }
 
     pub fn invalidation(&self) -> &crate::invalidation::Map {
-        &self.invalidation
+        &self.measured().1
     }
 
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
@@ -4158,8 +4175,11 @@ impl Styler {
             || !overrides.is_empty()
             || !hints.is_empty()
             || !inline.is_empty()
-            || self.dependencies.containers
+            || self.dependencies().containers
             || parent.display == Display::Contents
+            || tree
+                .element(id)
+                .is_some_and(|element| element.picker_rtl().is_some())
         {
             return Some(self.resolve(
                 lookup,
@@ -4624,9 +4644,11 @@ impl Styler {
             let name = m.declaration.name.as_str();
             m.origin == Origin::Author
                 && (name.starts_with("background")
-                    || (name.starts_with("border") && !name.contains("radius")))
+                    && !matches!(name, "background-repeat" | "background-blend-mode")
+                    || name.starts_with("border")
+                        && !matches!(name, "border-collapse" | "border-spacing"))
         });
-        let [cqw, cqh] = if self.dependencies.containers
+        let [cqw, cqh] = if self.dependencies().containers
             || lookup
                 .tree
                 .element(id)
@@ -4682,7 +4704,15 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
-        style.rtl = rtl;
+        style.rtl = (!is_pseudo)
+            .then(|| {
+                lookup
+                    .tree
+                    .element(id)
+                    .and_then(crate::tree::Element::picker_rtl)
+            })
+            .flatten()
+            .unwrap_or(rtl);
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

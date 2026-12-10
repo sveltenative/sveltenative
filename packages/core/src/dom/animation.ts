@@ -1,18 +1,23 @@
-import type { SNElement } from "#renderer";
 import {
   document,
   elementById,
   flush,
   nativeHost,
   setAnimator,
+  slots,
+  SNDocument,
+  SNElement,
 } from "#renderer";
 import {
   dispatch,
   DOMException,
   Event,
   EventTarget,
+  family,
+  trust,
   withEventHandlers,
 } from "#web/events";
+import { idl, slotted } from "#web/idl";
 import {
   cssNamespace,
   CSSNumericValue,
@@ -473,59 +478,71 @@ function option(options: unknown, key: string): unknown {
     : undefined;
 }
 
-class ScrollTimeline extends AnimationTimeline {
-  private readonly scroller: SNElement | null;
-  private readonly scrollAxis: ScrollAxis;
+type TimelineSlot = {
+  source: SNElement | null;
+  axis: ScrollAxis;
+  view: { subject: SNElement; inset: string } | null;
+};
 
+const timelines = slotted<TimelineSlot>();
+
+function timelineWire(timeline: object): TimelineWire {
+  const { source, axis, view } = timelines.slot(timeline);
+  return view == null
+    ? { type: "scroll", source: slots(source)?.nodeId ?? null, axis }
+    : {
+        type: "view",
+        subject: slots(view.subject).nodeId,
+        axis,
+        inset: view.inset,
+      };
+}
+
+function query(timeline: object): {
+  time: number | null;
+  source?: number | null;
+  start?: number;
+  end?: number;
+} {
+  return call({ op: "timeline", ...timelineWire(timeline) }) as {
+    time: number | null;
+  };
+}
+
+class ScrollTimeline extends AnimationTimeline {
   constructor(options: unknown = {}) {
     super();
     const source = option(options, "source");
-    this.scroller =
-      source === undefined
-        ? document.scrollingElement
-        : (source as SNElement | null);
-    this.scrollAxis = axisOf(option(options, "axis"), "ScrollTimeline");
+    timelines.slots.set(this, {
+      source:
+        source === undefined
+          ? document.scrollingElement
+          : (source as SNElement | null),
+      axis: axisOf(option(options, "axis"), "ScrollTimeline"),
+      view: null,
+    });
   }
 
   get source(): SNElement | null {
-    return this.scroller;
+    return timelines.slot(this).source;
   }
 
   get axis(): ScrollAxis {
-    return this.scrollAxis;
-  }
-
-  protected query(): {
-    time: number | null;
-    source?: number | null;
-    start?: number;
-    end?: number;
-  } {
-    return call({ op: "timeline", ...this.wire() }) as { time: number | null };
+    return timelines.slot(this).axis;
   }
 
   override get currentTime(): CSSUnitValue | null {
-    const { time } = this.query();
+    const { time } = query(this);
     return time == null ? null : percent(time);
   }
 
   override get duration(): CSSUnitValue {
+    timelines.slot(this);
     return percent(100);
-  }
-
-  wire(): TimelineWire {
-    return {
-      type: "scroll",
-      source: this.scroller?.nodeId ?? null,
-      axis: this.scrollAxis,
-    };
   }
 }
 
 class ViewTimeline extends ScrollTimeline {
-  private readonly element: SNElement;
-  private readonly inset: string;
-
   constructor(...args: Array<unknown>) {
     const prefix = "Failed to construct 'ViewTimeline': ";
     if (args.length === 0)
@@ -541,39 +558,32 @@ class ViewTimeline extends ScrollTimeline {
     if (
       typeof subject !== "object" ||
       subject == null ||
-      typeof Reflect.get(subject, "nodeId") !== "number"
+      !(subject instanceof SNElement)
     )
       throw new TypeError(
         `${prefix}Failed to read the 'subject' property from 'ViewTimelineOptions': Failed to convert value to 'Element'.`,
       );
-    this.element = subject as SNElement;
-    this.inset = insetOf(option(options, "inset"));
+    timelines.slot(this).view = {
+      subject,
+      inset: insetOf(option(options, "inset")),
+    };
   }
 
-  get subject(): SNElement {
-    return this.element;
+  get subject(): SNElement | null {
+    return timelines.slot(this).view?.subject ?? null;
   }
 
   override get source(): SNElement | null {
-    const { source } = this.query();
+    const { source } = query(this);
     return source == null ? null : (elementById(source) ?? null);
   }
 
   get startOffset(): CSSUnitValue {
-    return new CSSUnitValue(this.query().start ?? 0, "px");
+    return new CSSUnitValue(query(this).start ?? 0, "px");
   }
 
   get endOffset(): CSSUnitValue {
-    return new CSSUnitValue(this.query().end ?? 0, "px");
-  }
-
-  override wire(): TimelineWire {
-    return {
-      type: "view",
-      subject: this.element.nodeId,
-      axis: this.axis,
-      inset: this.inset,
-    };
+    return new CSSUnitValue(query(this).end ?? 0, "px");
   }
 }
 
@@ -593,20 +603,54 @@ class AnimationEffect {
   }
 }
 
-class KeyframeEffect extends AnimationEffect {
-  private element: SNElement | null;
-  private frames: Array<WireFrame>;
-  private timing: Partial<Record<string, unknown>>;
-  private localComposite: CompositeOperation = "replace";
-  owner: SNAnimation | null = null;
-  readonly pseudoElement = null;
+type EffectSlot = {
+  element: SNElement | null;
+  frames: Array<WireFrame>;
+  timing: Partial<Record<string, unknown>>;
+  composite: CompositeOperation;
+  owner: SNAnimation | null;
+};
 
+const effects = slotted<EffectSlot>();
+
+type AnimationSlot = {
+  effect: AnimationEffect | null;
+  finished: Deferred<SNAnimation>;
+  ready: Deferred<SNAnimation>;
+  coreId: number | null;
+  id: string;
+  timeline: AnimationTimeline | null;
+  range: { rangeStart?: string; rangeEnd?: string };
+  name: string;
+};
+
+const animations = slotted<AnimationSlot>();
+
+function boundId(slot: EffectSlot): number | null {
+  return slot.owner == null ? null : animations.slot(slot.owner).coreId;
+}
+
+function effectWire(effect: KeyframeEffect): {
+  target: number | null;
+  frames: Array<WireFrame>;
+  timing: Partial<Record<string, unknown>>;
+  composite: CompositeOperation;
+} {
+  const { element, frames, timing, composite } = effects.slot(effect);
+  return { target: slots(element)?.nodeId ?? null, frames, timing, composite };
+}
+
+class KeyframeEffect extends AnimationEffect {
   constructor(target: SNElement | null, keyframes: unknown, options?: unknown) {
     super();
     const { context } = creating;
-    this.element = target;
-    this.frames = framesOf(keyframes, context);
-    this.timing = timingOf(options);
+    const slot: EffectSlot = {
+      element: target,
+      frames: framesOf(keyframes, context),
+      timing: timingOf(options),
+      composite: "replace",
+      owner: null,
+    };
     const composite = option(options, "composite");
     if (composite !== undefined) {
       const found = compositeOf(composite);
@@ -614,56 +658,47 @@ class KeyframeEffect extends AnimationEffect {
         throw new TypeError(
           `${context}Failed to read the 'composite' property from 'KeyframeEffectOptions': The provided value '${String(composite)}' is not a valid enum value of type CompositeOperation.`,
         );
-      this.localComposite = found;
+      slot.composite = found;
     }
-    validate(this.frames, this.timing, context);
-  }
-
-  private bound(): number | null {
-    return this.owner?.coreId ?? null;
-  }
-
-  get composite(): CompositeOperation {
-    const id = this.bound();
-    return (id == null ? null : stateOf(id)?.composite) ?? this.localComposite;
-  }
-
-  set composite(composite: CompositeOperation) {
-    const found = compositeOf(composite);
-    if (found == null) return;
-    this.localComposite = found;
-    const id = this.bound();
-    if (id != null) call({ op: "composite", id, value: this.localComposite });
+    validate(slot.frames, slot.timing, context);
+    effects.slots.set(this, slot);
   }
 
   get target(): SNElement | null {
-    return this.element;
+    return effects.slot(this).element;
   }
 
   set target(target: SNElement | null) {
-    this.element = target;
+    effects.slot(this).element = target;
   }
 
-  wire(): {
-    target: number | null;
-    frames: Array<WireFrame>;
-    timing: Partial<Record<string, unknown>>;
-    composite: CompositeOperation;
-  } {
-    return {
-      target: this.element?.nodeId ?? null,
-      frames: this.frames,
-      timing: this.timing,
-      composite: this.localComposite,
-    };
+  get pseudoElement(): string | null {
+    effects.slot(this);
+    return null;
+  }
+
+  get composite(): CompositeOperation {
+    const slot = effects.slot(this);
+    const id = boundId(slot);
+    return (id == null ? null : stateOf(id)?.composite) ?? slot.composite;
+  }
+
+  set composite(composite: CompositeOperation) {
+    const slot = effects.slot(this);
+    const found = compositeOf(composite);
+    if (found == null) return;
+    slot.composite = found;
+    const id = boundId(slot);
+    if (id != null) call({ op: "composite", id, value: found });
   }
 
   override getTiming(): Timing {
-    const id = this.bound();
+    const slot = effects.slot(this);
+    const id = boundId(slot);
     const state = id == null ? null : stateOf(id);
     if (state == null) {
       const local = { ...DEFAULT_TIMING };
-      for (const [key, value] of Object.entries(this.timing))
+      for (const [key, value] of Object.entries(slot.timing))
         Reflect.set(local, key, decode(value as Wire) ?? value);
       return local;
     }
@@ -671,7 +706,7 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   getComputedTiming(): ComputedTiming {
-    const id = this.bound();
+    const id = boundId(effects.slot(this));
     const state = id == null ? null : stateOf(id);
     const specified = this.getTiming();
     const timing = {
@@ -704,22 +739,24 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   updateTiming(timing: Partial<Timing> = {}): void {
+    const slot = effects.slot(this);
     const context = executing("updateTiming", "AnimationEffect");
     const next = timingOf(timing);
-    const id = this.bound();
+    const id = boundId(slot);
     if (id == null) {
-      validate(this.frames, { ...this.timing, ...next }, context);
-      Object.assign(this.timing, next);
+      validate(slot.frames, { ...slot.timing, ...next }, context);
+      Object.assign(slot.timing, next);
       return;
     }
     call({ op: "timing", id, value: next }, context);
   }
 
   getKeyframes(): Array<Record<string, unknown>> {
-    const id = this.bound();
+    const slot = effects.slot(this);
+    const id = boundId(slot);
     const frames =
       id == null
-        ? this.frames.map((frame) => ({
+        ? slot.frames.map((frame) => ({
             ...frame,
             computedOffset: frame.offset,
           }))
@@ -740,204 +777,282 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   setKeyframes(keyframes: unknown): void {
+    const slot = effects.slot(this);
     const context = executing("setKeyframes", "KeyframeEffect");
     const frames = framesOf(keyframes, context);
-    const id = this.bound();
-    if (id == null) validate(frames, this.timing, context);
+    const id = boundId(slot);
+    if (id == null) validate(frames, slot.timing, context);
     else call({ op: "frames", id, value: frames }, context);
-    this.frames = frames;
+    slot.frames = frames;
   }
 }
 
 type CompositeOperation = "replace" | "add" | "accumulate";
 
-class AnimationPlaybackEvent extends Event {
-  readonly currentTime: number | null;
-  readonly timelineTime: number | null;
+const playback = family<{
+  currentTime: number | null;
+  timelineTime: number | null;
+}>("timelineTime");
 
+class AnimationPlaybackEvent extends Event {
   constructor(
     type: string,
     init: { currentTime?: number | null; timelineTime?: number | null } = {},
   ) {
     super(type);
-    this.currentTime = init.currentTime ?? null;
-    this.timelineTime = init.timelineTime ?? null;
+    playback.init(this, {
+      currentTime: init.currentTime ?? null,
+      timelineTime: init.timelineTime ?? null,
+    });
+  }
+
+  get currentTime(): number | null {
+    return playback.of(this).currentTime;
+  }
+
+  get timelineTime(): number | null {
+    return playback.of(this).timelineTime;
   }
 }
+
+type AnimationEventInit = {
+  elapsedTime?: number;
+  pseudoElement?: string;
+  bubbles?: boolean;
+  cancelable?: boolean;
+};
+
+const animationEvent = family<{
+  animationName: string;
+  elapsedTime: number;
+  pseudoElement: string;
+}>("animationName");
 
 class AnimationEvent extends Event {
-  readonly animationName: string;
-  readonly elapsedTime: number;
-  readonly pseudoElement: string;
-
   constructor(
     type: string,
-    init: {
-      animationName?: string;
-      elapsedTime?: number;
-      pseudoElement?: string;
-      bubbles?: boolean;
-      cancelable?: boolean;
-    } = {},
+    init: AnimationEventInit & { animationName?: string } = {},
   ) {
     super(type, init);
-    this.animationName = init.animationName ?? "";
-    this.elapsedTime = init.elapsedTime ?? 0;
-    this.pseudoElement = init.pseudoElement ?? "";
+    animationEvent.init(this, {
+      animationName: init.animationName ?? "",
+      elapsedTime: init.elapsedTime ?? 0,
+      pseudoElement: init.pseudoElement ?? "",
+    });
+  }
+
+  get animationName(): string {
+    return animationEvent.of(this).animationName;
+  }
+
+  get elapsedTime(): number {
+    return animationEvent.of(this).elapsedTime;
+  }
+
+  get pseudoElement(): string {
+    return animationEvent.of(this).pseudoElement;
   }
 }
 
-class TransitionEvent extends Event {
-  readonly propertyName: string;
-  readonly elapsedTime: number;
-  readonly pseudoElement: string;
+const transitionEvent = family<{
+  propertyName: string;
+  elapsedTime: number;
+  pseudoElement: string;
+}>("propertyName");
 
+class TransitionEvent extends Event {
   constructor(
     type: string,
-    init: {
-      propertyName?: string;
-      elapsedTime?: number;
-      pseudoElement?: string;
-      bubbles?: boolean;
-      cancelable?: boolean;
-    } = {},
+    init: AnimationEventInit & { propertyName?: string } = {},
   ) {
     super(type, init);
-    this.propertyName = init.propertyName ?? "";
-    this.elapsedTime = init.elapsedTime ?? 0;
-    this.pseudoElement = init.pseudoElement ?? "";
+    transitionEvent.init(this, {
+      propertyName: init.propertyName ?? "",
+      elapsedTime: init.elapsedTime ?? 0,
+      pseudoElement: init.pseudoElement ?? "",
+    });
   }
+
+  get propertyName(): string {
+    return transitionEvent.of(this).propertyName;
+  }
+
+  get elapsedTime(): number {
+    return transitionEvent.of(this).elapsedTime;
+  }
+
+  get pseudoElement(): string {
+    return transitionEvent.of(this).pseudoElement;
+  }
+}
+
+function animationState(slot: AnimationSlot): State | null {
+  return slot.coreId == null ? null : stateOf(slot.coreId);
+}
+
+function animationTimelineWire(slot: AnimationSlot): Record<string, unknown> {
+  return slot.timeline instanceof ScrollTimeline
+    ? { timeline: timelineWire(slot.timeline), ...slot.range }
+    : {};
+}
+
+function bind(animation: SNAnimation, id: number): void {
+  animations.slot(animation).coreId = id;
+  remember(animation, id);
+}
+
+function refresh(slot: AnimationSlot, state: State): void {
+  if (state.pending && slot.ready.isSettled) slot.ready = new Deferred();
+  if (state.playState !== "finished" && slot.finished.isSettled)
+    slot.finished = new Deferred();
+}
+
+function ensureCore(animation: SNAnimation, context: string): number | null {
+  const slot = animations.slot(animation);
+  if (slot.coreId != null) return slot.coreId;
+  if (!(slot.effect instanceof KeyframeEffect)) return null;
+  const state = call(
+    {
+      op: "animate",
+      play: false,
+      ...effectWire(slot.effect),
+      ...animationTimelineWire(slot),
+    },
+    context,
+  ) as State;
+  bind(animation, state.id);
+  return state.id;
+}
+
+function act(
+  animation: SNAnimation,
+  op: string,
+  context: string,
+  value?: unknown,
+): void {
+  const id = ensureCore(animation, context);
+  if (id == null) return;
+  const state = call({ op, id, value: encode(value) }, context) as State | null;
+  if (state != null) refresh(animations.slot(animation), state);
+}
+
+function coreTime(
+  slot: AnimationSlot,
+  value: Numberish | null,
+  name: string,
+): number | null {
+  if (value == null) return null;
+  if (!(value instanceof CSSUnitValue)) finiteOf(value, setting(name));
+  const state = animationState(slot);
+  const isProgress =
+    state?.timeline === "scroll" || slot.timeline instanceof ScrollTimeline;
+  if (value instanceof CSSUnitValue) {
+    if (!isProgress || value.unit !== "percent")
+      throw new TypeError(
+        `Failed to set the '${name}' property on 'Animation': Invalid ${name}. CSSNumericValue must be either a number or a time value for time based animations.`,
+      );
+    return value.value / (state == null ? 1 : scale(state));
+  }
+  if (isProgress)
+    throw new TypeError(
+      `Failed to set the '${name}' property on 'Animation': Invalid ${name}. Setting ${name} using absolute time values is not supported for progress based animations.`,
+    );
+  return value;
+}
+
+function abortFinished(animation: SNAnimation): void {
+  const slot = animations.slot(animation);
+  slot.finished.reject(
+    new DOMException("The user aborted a request.", "AbortError"),
+  );
+  slot.finished = new Deferred();
+}
+
+function abortReady(animation: SNAnimation): void {
+  const slot = animations.slot(animation);
+  slot.ready.reject(
+    new DOMException("The user aborted a request.", "AbortError"),
+  );
+  slot.ready = new Deferred();
+  slot.ready.resolve(animation);
 }
 
 class SNAnimation extends EventTarget {
-  private currentEffect: AnimationEffect | null;
-  private finishedDeferred = new Deferred<SNAnimation>();
-  private readyDeferred = new Deferred<SNAnimation>();
-  coreId: number | null = null;
-  id = "";
-  onfinish: Handler = null;
-  oncancel: Handler = null;
-  onremove: Handler = null;
-  readonly timeline: AnimationTimeline | null;
-  range: { rangeStart?: string; rangeEnd?: string } = {};
+  declare onfinish: Handler;
+  declare oncancel: Handler;
+  declare onremove: Handler;
 
   constructor(
     effect: AnimationEffect | null = null,
     timeline: AnimationTimeline | null = documentTimeline,
   ) {
     super();
-    this.currentEffect = effect;
-    this.timeline = timeline;
-    this.readyDeferred.resolve(this);
-    if (effect instanceof KeyframeEffect) effect.owner = this;
+    const ready = new Deferred<SNAnimation>();
+    animations.slots.set(this, {
+      effect,
+      finished: new Deferred(),
+      ready,
+      coreId: null,
+      id: "",
+      timeline,
+      range: {},
+      name: "",
+    });
+    ready.resolve(this);
+    if (effect instanceof KeyframeEffect) effects.slot(effect).owner = this;
   }
 
-  private state(): State | null {
-    return this.coreId == null ? null : stateOf(this.coreId);
+  get id(): string {
+    return animations.slot(this).id;
   }
 
-  private ensureCore(context: string): number | null {
-    if (this.coreId != null) return this.coreId;
-    if (!(this.currentEffect instanceof KeyframeEffect)) return null;
-    const state = call(
-      {
-        op: "animate",
-        play: false,
-        ...this.currentEffect.wire(),
-        ...this.timelineWire(),
-      },
-      context,
-    ) as State;
-    this.bind(state.id);
-    return state.id;
-  }
-
-  private act(op: string, context: string, value?: unknown): State | null {
-    const id = this.ensureCore(context);
-    if (id == null) return null;
-    const state = call(
-      { op, id, value: encode(value) },
-      context,
-    ) as State | null;
-    if (state != null) this.refresh(state);
-    return state;
-  }
-
-  private coreTime(value: Numberish | null, name: string): number | null {
-    if (value == null) return null;
-    if (!(value instanceof CSSUnitValue)) finiteOf(value, setting(name));
-    const state = this.state();
-    const isProgress =
-      state?.timeline === "scroll" || this.timeline instanceof ScrollTimeline;
-    if (value instanceof CSSUnitValue) {
-      if (!isProgress || value.unit !== "percent")
-        throw new TypeError(
-          `Failed to set the '${name}' property on 'Animation': Invalid ${name}. CSSNumericValue must be either a number or a time value for time based animations.`,
-        );
-      return value.value / (state == null ? 1 : scale(state));
-    }
-    if (isProgress)
-      throw new TypeError(
-        `Failed to set the '${name}' property on 'Animation': Invalid ${name}. Setting ${name} using absolute time values is not supported for progress based animations.`,
-      );
-    return value;
-  }
-
-  timelineWire(): Record<string, unknown> {
-    return this.timeline instanceof ScrollTimeline
-      ? { timeline: this.timeline.wire(), ...this.range }
-      : {};
-  }
-
-  bind(id: number): void {
-    this.coreId = id;
-    remember(this, id);
-  }
-
-  refresh(state: State): void {
-    if (state.pending && this.readyDeferred.isSettled)
-      this.readyDeferred = new Deferred();
-    if (state.playState !== "finished" && this.finishedDeferred.isSettled)
-      this.finishedDeferred = new Deferred();
+  set id(value: unknown) {
+    animations.slot(this).id = String(value);
   }
 
   get effect(): AnimationEffect | null {
-    return this.currentEffect;
+    return animations.slot(this).effect;
   }
 
   set effect(effect: AnimationEffect | null) {
-    if (effect === this.currentEffect) return;
-    if (effect == null && this.coreId != null) this.act("detach", "");
-    this.currentEffect = effect;
+    const slot = animations.slot(this);
+    if (effect === slot.effect) return;
+    if (effect == null && slot.coreId != null) act(this, "detach", "");
+    slot.effect = effect;
+  }
+
+  get timeline(): AnimationTimeline | null {
+    return animations.slot(this).timeline;
   }
 
   get playState(): AnimationPlayState {
-    return this.state()?.playState ?? "idle";
+    return animationState(animations.slot(this))?.playState ?? "idle";
   }
 
   get pending(): boolean {
-    return this.state()?.pending ?? false;
+    return animationState(animations.slot(this))?.pending ?? false;
   }
 
   get replaceState(): AnimationReplaceState {
-    return this.state()?.replaceState ?? "active";
+    return animationState(animations.slot(this))?.replaceState ?? "active";
   }
 
   get currentTime(): Numberish | null {
-    const state = this.state();
+    const state = animationState(animations.slot(this));
     return state == null ? null : timeOf(state, state.currentTime);
   }
 
   set currentTime(value: Numberish | null) {
-    this.act(
+    act(
+      this,
       "currentTime",
       setting("currentTime"),
-      this.coreTime(value, "currentTime"),
+      coreTime(animations.slot(this), value, "currentTime"),
     );
   }
 
   get startTime(): Numberish | null {
-    const state = this.state();
+    const state = animationState(animations.slot(this));
     if (state == null || state.timeline === "document")
       return state == null ? null : decode(state.startTime);
     return state.startTime == null || state.range == null
@@ -946,119 +1061,104 @@ class SNAnimation extends EventTarget {
   }
 
   set startTime(value: Numberish | null) {
-    this.act(
+    act(
+      this,
       "startTime",
       setting("startTime"),
-      this.coreTime(value, "startTime"),
+      coreTime(animations.slot(this), value, "startTime"),
     );
   }
 
   get playbackRate(): number {
-    const state = this.state();
+    const state = animationState(animations.slot(this));
     return state == null ? 1 : (decode(state.playbackRate) ?? 1);
   }
 
   set playbackRate(value: number) {
     const context = setting("playbackRate");
-    this.act("playbackRate", context, finiteOf(value, context));
+    act(this, "playbackRate", context, finiteOf(value, context));
   }
 
   get finished(): Promise<SNAnimation> {
-    const state = this.state();
-    if (state != null) this.refresh(state);
-    return this.finishedDeferred.promise;
+    const slot = animations.slot(this);
+    const state = animationState(slot);
+    if (state != null) refresh(slot, state);
+    return slot.finished.promise;
   }
 
   get ready(): Promise<SNAnimation> {
-    const state = this.state();
-    if (state != null) this.refresh(state);
-    return this.readyDeferred.promise;
+    const slot = animations.slot(this);
+    const state = animationState(slot);
+    if (state != null) refresh(slot, state);
+    return slot.ready.promise;
   }
 
   play(): void {
-    this.act("play", executing("play", "Animation"));
+    act(this, "play", executing("play", "Animation"));
   }
 
   pause(): void {
-    this.act("pause", executing("pause", "Animation"));
+    act(this, "pause", executing("pause", "Animation"));
   }
 
   reverse(): void {
-    this.act("reverse", executing("reverse", "Animation"));
+    act(this, "reverse", executing("reverse", "Animation"));
   }
 
   finish(): void {
-    this.act("finish", executing("finish", "Animation"));
+    act(this, "finish", executing("finish", "Animation"));
   }
 
   cancel(): void {
-    if (this.coreId != null) this.act("cancel", "");
+    if (animations.slot(this).coreId != null) act(this, "cancel", "");
   }
 
   persist(): void {
-    this.act("persist", "");
+    act(this, "persist", "");
   }
 
   updatePlaybackRate(rate: number): void {
     const context = executing("updatePlaybackRate", "Animation");
-    this.act("updatePlaybackRate", context, finiteOf(rate, context));
+    act(this, "updatePlaybackRate", context, finiteOf(rate, context));
   }
 
   commitStyles(): void {
-    const effect = this.currentEffect;
-    const target = effect instanceof KeyframeEffect ? effect.target : null;
+    const { effect } = animations.slot(this);
+    if (!(effect instanceof KeyframeEffect)) return;
+    const target = effect.target;
     const host = nativeHost();
     if (target == null || host?.computed == null) return;
     const names = new Set<string>();
-    for (const frame of (effect as KeyframeEffect).getKeyframes())
+    for (const frame of effect.getKeyframes())
       for (const key of Object.keys(frame))
         if (!["offset", "computedOffset", "easing", "composite"].includes(key))
           names.add(kebab(key));
     for (const name of names) {
-      const value = host.computed(target.nodeId, name);
+      const value = host.computed(slots(target).nodeId, name);
       if (value != null) target.style.setProperty(name, value);
     }
-  }
-
-  settleFinished(): void {
-    this.finishedDeferred.resolve(this);
-  }
-
-  abortFinished(): void {
-    this.finishedDeferred.reject(
-      new DOMException("The user aborted a request.", "AbortError"),
-    );
-    this.finishedDeferred = new Deferred();
-  }
-
-  settleReady(): void {
-    this.readyDeferred.resolve(this);
-  }
-
-  abortReady(): void {
-    this.readyDeferred.reject(
-      new DOMException("The user aborted a request.", "AbortError"),
-    );
-    this.readyDeferred = new Deferred();
-    this.readyDeferred.resolve(this);
   }
 }
 
 class CSSAnimation extends SNAnimation {
-  readonly animationName: string;
-
   constructor(effect: AnimationEffect | null, name: string) {
     super(effect);
-    this.animationName = name;
+    animations.slot(this).name = name;
+  }
+
+  get animationName(): string {
+    return animations.slot(this).name;
   }
 }
 
 class CSSTransition extends SNAnimation {
-  readonly transitionProperty: string;
-
   constructor(effect: AnimationEffect | null, property: string) {
     super(effect);
-    this.transitionProperty = property;
+    animations.slot(this).name = property;
+  }
+
+  get transitionProperty(): string {
+    return animations.slot(this).name;
   }
 }
 
@@ -1075,9 +1175,10 @@ function adopt(state: State): SNAnimation {
   if (existing != null) return existing;
   const target = state.target == null ? null : elementById(state.target);
   const animation = wrap(new KeyframeEffect(target ?? null, null), state);
-  animation.bind(state.id);
-  animation.refresh(state);
-  if (state.playState === "finished") animation.settleFinished();
+  bind(animation, state.id);
+  refresh(animations.slot(animation), state);
+  if (state.playState === "finished")
+    animations.slot(animation).finished.resolve(animation);
   return animation;
 }
 
@@ -1096,41 +1197,41 @@ function deliver(event: WireEvent): void {
     const dom = event.type.startsWith("transition")
       ? new TransitionEvent(event.type, { ...init, propertyName: event.name })
       : new AnimationEvent(event.type, { ...init, animationName: event.name });
-    dom.isTrusted = true;
+    trust(dom);
     dispatch(target, dom);
     return;
   }
   const animation = wrapperOf(event.id);
   if (animation == null) return;
-  const playback = (): AnimationPlaybackEvent => {
+  const playbackEvent = (): AnimationPlaybackEvent => {
     const out = new AnimationPlaybackEvent(event.type, {
       currentTime: decode(event.currentTime),
       timelineTime: event.timelineTime,
     });
-    out.isTrusted = true;
+    trust(out);
     return out;
   };
   switch (event.type) {
     case "ready": {
-      animation.settleReady();
+      animations.slot(animation).ready.resolve(animation);
       break;
     }
     case "abort": {
-      animation.abortReady();
+      abortReady(animation);
       break;
     }
     case "finish": {
-      animation.settleFinished();
-      dispatch(animation, playback());
+      animations.slot(animation).finished.resolve(animation);
+      dispatch(animation, playbackEvent());
       break;
     }
     case "cancel": {
-      animation.abortFinished();
-      dispatch(animation, playback());
+      abortFinished(animation);
+      dispatch(animation, playbackEvent());
       break;
     }
     case "remove": {
-      dispatch(animation, playback());
+      dispatch(animation, playbackEvent());
       break;
     }
     default: {
@@ -1173,23 +1274,24 @@ function animate(
     effect,
     timeline instanceof AnimationTimeline ? timeline : documentTimeline,
   );
+  const slot = animations.slot(animation);
   const id = option(options, "id");
-  if (typeof id === "string") animation.id = id;
+  if (typeof id === "string") slot.id = id;
   const rangeStart = rangeOf(option(options, "rangeStart"));
   const rangeEnd = rangeOf(option(options, "rangeEnd"));
-  if (rangeStart != null) animation.range.rangeStart = rangeStart;
-  if (rangeEnd != null) animation.range.rangeEnd = rangeEnd;
+  if (rangeStart != null) slot.range.rangeStart = rangeStart;
+  if (rangeEnd != null) slot.range.rangeEnd = rangeEnd;
   const state = call(
     {
       op: "animate",
       play: true,
-      ...effect.wire(),
-      ...animation.timelineWire(),
+      ...effectWire(effect),
+      ...animationTimelineWire(slot),
     },
     context,
   ) as State;
-  animation.bind(state.id);
-  animation.refresh(state);
+  bind(animation, state.id);
+  refresh(slot, state);
   return animation;
 }
 
@@ -1197,7 +1299,7 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
   if (nativeHost()?.animations == null) return [];
   const states = call({
     op: "list",
-    target: scope?.nodeId ?? null,
+    target: slots(scope)?.nodeId ?? null,
     subtree: isSubtree,
   }) as Array<State>;
   return states.map((state) => adopt(state));
@@ -1205,9 +1307,10 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
 
 export function installAnimations(): Record<string, unknown> {
   setAnimator({ animate, list });
-  Object.defineProperty(document, "timeline", {
-    value: documentTimeline,
+  Object.defineProperty(SNDocument.prototype, "timeline", {
     configurable: true,
+    enumerable: true,
+    get: () => documentTimeline,
   });
   const host = nativeHost();
   if (host != null) host.animationEvents = pumpEvents;
@@ -1239,4 +1342,19 @@ export function installAnimations(): Record<string, unknown> {
   };
 }
 
-withEventHandlers(SNAnimation);
+withEventHandlers(SNAnimation, ["finish", "cancel", "remove"]);
+idl(SNAnimation, {}, "Animation");
+for (const type of [
+  AnimationTimeline,
+  DocumentTimeline,
+  ScrollTimeline,
+  ViewTimeline,
+  AnimationEffect,
+  KeyframeEffect,
+  AnimationPlaybackEvent,
+  AnimationEvent,
+  TransitionEvent,
+  CSSAnimation,
+  CSSTransition,
+])
+  idl(type);

@@ -424,11 +424,12 @@ impl<'a> Names<'a> {
         use accesskit::Role;
         let role = role?;
         if role::is_text_field(role) {
-            return Some(text_value(self.tree, id, element));
+            return Some(text_value(self.tree, id, element)).filter(|value| !value.is_empty());
         }
         match role {
             Role::ComboBox | Role::ListBox if element.tag == "select" => Some(
-                selected_options(self.tree, id)
+                self.tree
+                    .selected_options(id)
                     .iter()
                     .map(|&option| option_text(self.tree, option))
                     .collect::<Vec<_>>()
@@ -486,11 +487,18 @@ impl<'a> Names<'a> {
             }
             Some("image") => {
                 *source = NameSource::Attribute;
-                return element
+                if let Some(text) = element
                     .attr("alt")
                     .or_else(|| element.attr("value"))
-                    .map(str::to_owned)
-                    .or_else(|| Some("Submit".to_owned()));
+                    .filter(|text| !text.is_empty())
+                {
+                    return Some(text.to_owned());
+                }
+                if let Some(title) = element.attr("title").filter(|title| has_text(Some(title))) {
+                    *source = NameSource::Title;
+                    return Some(title.to_owned());
+                }
+                return Some("Submit".to_owned());
             }
             _ => {}
         }
@@ -600,15 +608,7 @@ pub fn quick_role(element: &Element) -> Option<accesskit::Role> {
 pub fn text_value(tree: &Tree, id: NodeId, element: &Element) -> String {
     let value = match element.attr("value") {
         Some(value) => value.to_owned(),
-        None if element.tag == "textarea" => {
-            let mut out = String::new();
-            for child in tree.children(id) {
-                if let Kind::Text(text) = &tree.node(child).kind {
-                    out.push_str(text);
-                }
-            }
-            out
-        }
+        None if element.tag == "textarea" => tree.child_text(id),
         None => String::new(),
     };
     if element.tag == "input" && role::input_type(element) == "password" {
@@ -634,47 +634,6 @@ pub fn text_content(tree: &Tree, id: NodeId) -> String {
         }
     }
     out
-}
-
-pub fn options(tree: &Tree, select: NodeId) -> Vec<NodeId> {
-    let mut out = Vec::new();
-    for child in tree.element_children(select) {
-        match tree.element(child).map(|element| element.tag.as_str()) {
-            Some("option") => out.push(child),
-            Some("optgroup") => out.extend(
-                tree.element_children(child)
-                    .filter(|&option| tree.element(option).is_some_and(|e| e.tag == "option")),
-            ),
-            _ => {}
-        }
-    }
-    out
-}
-
-pub fn selected_options(tree: &Tree, select: NodeId) -> Vec<NodeId> {
-    let all = options(tree, select);
-    let selected: Vec<NodeId> = all
-        .iter()
-        .copied()
-        .filter(|&option| {
-            tree.element(option)
-                .is_some_and(|element| element.attr("selected").is_some())
-        })
-        .collect();
-    let multiple = tree.element(select).is_some_and(role::is_multiline_select);
-    if multiple {
-        return selected;
-    }
-    if let Some(&last) = selected.last() {
-        return vec![last];
-    }
-    all.into_iter()
-        .find(|&option| {
-            tree.element(option)
-                .is_some_and(|element| element.attr("disabled").is_none())
-        })
-        .into_iter()
-        .collect()
 }
 
 pub fn option_text(tree: &Tree, option: NodeId) -> String {

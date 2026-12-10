@@ -57,23 +57,27 @@ pub fn has_layout(core: &Core, id: NodeId) -> bool {
         Kind::Element(_) => core
             .style(id)
             .is_some_and(|style| !matches!(style.display, Display::None | Display::Contents)),
-        Kind::Text(text) => {
-            let Some(parent) = tree.node(id).parent else {
-                return false;
-            };
-            if core
-                .style(parent)
-                .is_none_or(|style| style.display == Display::None)
-            {
-                return false;
-            }
-            !text.is_empty() && (!is_blank(text) || blank_needs_layout(core, id, parent))
-        }
+        Kind::Text(text) => tree.node(id).parent.is_some_and(|parent| {
+            !text.is_empty()
+                && if is_blank(text) {
+                    blank_has_layout(core, parent, previous_in_flow(core, id))
+                } else {
+                    shows_text(core, parent)
+                }
+        }),
         _ => false,
     }
 }
 
-fn blank_needs_layout(core: &Core, id: NodeId, parent: NodeId) -> bool {
+fn shows_text(core: &Core, parent: NodeId) -> bool {
+    core.style(parent)
+        .is_some_and(|style| style.display != Display::None)
+}
+
+fn blank_has_layout(core: &Core, parent: NodeId, previous: Option<NodeId>) -> bool {
+    if !shows_text(core, parent) {
+        return false;
+    }
     let tree = core.tree();
     let parent_tag = tree
         .element(parent)
@@ -89,7 +93,6 @@ fn blank_needs_layout(core: &Core, id: NodeId, parent: NodeId) -> bool {
                     | Display::WebkitBox
             )
         });
-    let previous = previous_in_flow(core, id);
     if restricted {
         return previous.is_some_and(|previous| match &tree.node(previous).kind {
             Kind::Text(text) => preserves_breaks(core, parent) || !ends_blank(text),
@@ -130,19 +133,33 @@ fn ends_blank(text: &str) -> bool {
 
 fn previous_in_flow(core: &Core, id: NodeId) -> Option<NodeId> {
     let tree = core.tree();
+    let mut blanks = Vec::new();
+    let mut previous = None;
     let mut current = tree.node(id).prev;
     while let Some(sibling) = current {
-        let usable = match &tree.node(sibling).kind {
-            Kind::Element(_) => has_layout(core, sibling) && !out_of_flow(core, sibling),
-            Kind::Text(text) => !text.is_empty() && (!is_blank(text) || has_layout(core, sibling)),
-            _ => false,
-        };
-        if usable {
-            return Some(sibling);
+        match &tree.node(sibling).kind {
+            Kind::Element(_) if has_layout(core, sibling) && !out_of_flow(core, sibling) => {
+                previous = Some(sibling);
+                break;
+            }
+            Kind::Text(text) if is_blank(text) && !text.is_empty() => blanks.push(sibling),
+            Kind::Text(text) if !text.is_empty() => {
+                previous = Some(sibling);
+                break;
+            }
+            _ => {}
         }
         current = tree.node(sibling).prev;
     }
-    None
+    let Some(parent) = tree.node(id).parent else {
+        return previous;
+    };
+    for &blank in blanks.iter().rev() {
+        if blank_has_layout(core, parent, previous) {
+            previous = Some(blank);
+        }
+    }
+    previous
 }
 
 fn absolute_previous(core: &Core, id: NodeId) -> Option<NodeId> {

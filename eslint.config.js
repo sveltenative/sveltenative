@@ -117,7 +117,12 @@ export default antfu(
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    files: ["scripts/**", "apps/*/test/**"],
+    files: [
+      "scripts/**",
+      "apps/*/test/**",
+      "tools/oracle/test/**",
+      "packages/core/test/date-locales.test.ts",
+    ],
     rules: { "node/no-process-env": "off" },
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
@@ -174,6 +179,10 @@ export default antfu(
     files: [
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/style-map-probes.ts",
+      "packages/core/test/fixtures/svg-probes.ts",
+      "packages/core/test/fixtures/method-probes.ts",
+      "packages/core/test/fixtures/reflection-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",
@@ -193,7 +202,22 @@ export default antfu(
     },
   },
   {
-    files: ["packages/core/test/fixtures/error-probes.ts"],
+    files: ["packages/core/test/fixtures/reflection-probes.ts"],
+    rules: {
+      "sonarjs/cognitive-complexity": "off",
+      "unicorn/no-global-object-property-assignment": "off",
+      "unicorn/prefer-dom-node-html-methods": "off",
+      "unicorn/prefer-dom-node-text-content": "off",
+      "unicorn/prefer-global-number-constants": "off",
+    },
+  },
+  {
+    files: [
+      "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/svg-probes.ts",
+      "packages/core/test/fixtures/method-probes.ts",
+      "packages/core/test/fixtures/reflection-probes.ts",
+    ],
     rules: {
       "ts/no-deprecated": "off",
       "ts/unbound-method": "off",
@@ -201,6 +225,7 @@ export default antfu(
       "unicorn/no-invalid-fetch-options": "off",
       "unicorn/no-invalid-response-options": "off",
       "unicorn/prefer-modern-dom-apis": "off",
+      "unicorn/prefer-module": "off",
     },
   },
   {

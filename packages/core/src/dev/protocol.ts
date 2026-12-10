@@ -31,7 +31,11 @@ export const OPERATIONS = {
     summary:
       "Prints computed values for the matched element, either the properties you name or a default set.",
   },
-  screenshot: { args: "", summary: "Saves a PNG screenshot of the device." },
+  screenshot: {
+    args: "[selector] [dx] [dy]",
+    summary:
+      "Saves a PNG screenshot of the device. With a selector, it first scrolls that container by the given distances, as `scroll` does. It then takes the screenshot in the same frame, so that the image shows the page at that exact offset, even when the offset is fractional.",
+  },
   tap: {
     args: "<selector> | <x> <y>",
     summary:
@@ -107,6 +111,11 @@ export const OPERATIONS = {
     args: "<file>...",
     summary:
       "Completes a file picker that is already open with these files, the same way the host handles a user's own pick.",
+  },
+  choose: {
+    args: "<value>",
+    summary:
+      "Completes a date, time, or color picker that is already open with this value, the same way the host handles a user's own choice.",
   },
   goto: {
     args: "<url>",

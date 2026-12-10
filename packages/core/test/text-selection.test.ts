@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { nativeHost, document as root, wordBreaks } from "#renderer";
 import { render } from "@sveltenative/core/headless";
-import { own } from "@sveltenative/core/internal/headless";
+import { nodeIdOf } from "@sveltenative/core/internal/headless";
 import { NativeView } from "@sveltenative/core/internal/native";
 import TextSelection from "./fixtures/TextSelection.svelte";
 
@@ -301,7 +301,7 @@ it("leaves a press that a native context menu claimed to the menu", () => {
     });
   const menu = new NativeView(
     "menu",
-    { anchor: own(view.byText("own menu")).nodeId, mode: "context" },
+    { anchor: nodeIdOf(view.byText("own menu")), mode: "context" },
     (type) => {
       requests.push(type);
       return [];

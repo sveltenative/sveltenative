@@ -1,14 +1,15 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
 const FIXTURE = "Selection";
 
-const oracle = await startOracle("selection");
+const oracle = await startOracle();
+const { group, test } = sharded();
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -259,25 +260,25 @@ async function chromium(probe: Case): Promise<unknown> {
 async function headless(probe: Case): Promise<unknown> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const result = probe(document, tools(document));
   await app.destroy();
   return result;
 }
 
-describe("range geometry matches Chromium", () => {
+group("range geometry matches Chromium", () => {
   for (const [name, probe] of Object.entries(RECTS))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headless(probe);
       const theirs = await chromium(probe);
       expect(ours).toEqual(theirs);
     });
 });
 
-describe("selection styles and hit testing match Chromium", () => {
+group("selection styles and hit testing match Chromium", () => {
   for (const [name, probe] of Object.entries(OTHERS))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headless(probe);
       const theirs = await chromium(probe);
       expect(ours).toEqual(theirs);
@@ -357,7 +358,7 @@ async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
 async function headlessGestures(steps: Array<Step>): Promise<unknown> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   for (const step of steps) {
     const { x, y } = pointOf(document, step);
@@ -369,9 +370,9 @@ async function headlessGestures(steps: Array<Step>): Promise<unknown> {
   return result;
 }
 
-describe("touch selection matches Chromium", () => {
+group("touch selection matches Chromium", () => {
   for (const [name, steps] of Object.entries(GESTURES))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headlessGestures(steps);
       const theirs = await chromiumGestures(steps);
       expect(ours).toEqual(theirs);
@@ -465,7 +466,7 @@ async function headlessWord(
 ): Promise<string> {
   const component = fixtures.get("SelectionWords");
   if (component == null) throw new Error("unknown fixture SelectionWords");
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const host = nativeHost();
   if (host == null) throw new Error("no host");
@@ -479,9 +480,9 @@ async function headlessWord(
   return result;
 }
 
-describe("long press finds the words that Chromium finds", () => {
+group("long press finds the words that Chromium finds", () => {
   for (const [id, index, word] of WORDS)
-    it(`${id} at ${index}`, async () => {
+    test(`${id} at ${index}`, async () => {
       expect(await chromiumWord(id, index)).toBe(word);
       expect(await headlessWord(id, index, icuBreaks)).toBe(word);
       if (!DICTIONARY.test(word))
@@ -762,7 +763,7 @@ async function headlessCopy(
   const style = document.createElement("style");
   style.textContent = HARNESS_STYLE;
   document.head.append(style);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   if (copied.press != null) {
     const [id, dx, dy] = copied.press;
@@ -777,9 +778,9 @@ async function headlessCopy(
   return result;
 }
 
-describe("copying a selection matches Chromium", () => {
+group("copying a selection matches Chromium", () => {
   for (const [name, copied] of Object.entries(COPIES))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headlessCopy(copied);
       const theirs = await chromiumCopy(copied);
       expect(ours.html).toBe(theirs.html);

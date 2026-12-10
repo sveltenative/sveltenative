@@ -444,7 +444,7 @@ impl Layout<'_> {
         let font = self.state.fonts.id(style, self.measurer);
         let metrics = self.state.fonts.metrics(font);
         let line_height = line_height(style, metrics.line_height);
-        let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
+        let leading = crate::device::floor((line_height - metrics.ascent - metrics.descent) / 2.0);
         let side = |index: usize| {
             (
                 style.margin[index].unwrap_or(Len::ZERO),
@@ -1000,7 +1000,10 @@ fn source_of(
 fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
     match style.line_height {
         LineHeight::Number(number) => {
-            ((f64::from(number) * f64::from(style.font_size) * 64.0).floor() / 64.0) as f32
+            let scale = crate::device::scale();
+            let font = (style.font_size * scale * 64.0).round() / 64.0;
+            let percent = (f64::from(number) * 100.0) as f32;
+            (font * percent / 100.0 * 64.0).trunc() / 64.0 / scale
         }
         _ => floor64(style.used_line_height(normal)),
     }
@@ -1017,7 +1020,7 @@ fn spaces(text: &str) -> u32 {
 }
 
 fn round64(value: f32) -> f32 {
-    (value * 64.0).round() / 64.0
+    crate::device::round_unit(value)
 }
 
 fn shift(
@@ -1029,8 +1032,8 @@ fn shift(
 ) -> f32 {
     match align {
         VerticalAlign::Baseline | VerticalAlign::Top | VerticalAlign::Bottom => 0.0,
-        VerticalAlign::Sub => floor64(parent.font_size / 5.0 + 1.0),
-        VerticalAlign::Super => -floor64(parent.font_size / 3.0 + 1.0),
+        VerticalAlign::Sub => floor64(parent.font_size / 5.0 + 1.0 / crate::device::scale()),
+        VerticalAlign::Super => -floor64(parent.font_size / 3.0 + 1.0 / crate::device::scale()),
         VerticalAlign::TextTop => above - parent.ascent,
         VerticalAlign::TextBottom => parent.descent - below,
         VerticalAlign::Middle => snap((above - below) / 2.0) - round64(parent.x_height / 2.0),
@@ -1476,35 +1479,72 @@ impl Layout<'_> {
         let size = output.size;
         let top = margin[0];
         let bottom = top + size.height + margin[2];
-        let mut centered = || {
+        let mut centered = |floored: bool| {
             let font = self.state.fonts.id(style, self.measurer);
             let metrics = self.state.fonts.metrics(font);
             let line_height = line_height(style, metrics.line_height);
-            let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
+            let leading =
+                crate::device::floor((line_height - metrics.ascent - metrics.descent) / 2.0);
             let inner_top = style.border(0) + snap(style.padding[0].resolve(basis));
             let inner_bottom = style.border(2) + snap(style.padding[2].resolve(basis));
             let content = size.height - inner_top - inner_bottom;
-            top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
+            let start = if floored {
+                style.border(0) + crate::device::floor(style.padding[0].resolve(basis))
+            } else {
+                inner_top
+            };
+            top + start + snap((content - line_height) / 2.0) + metrics.ascent + leading
         };
         match self.state.boxes[child].content {
-            Content::Image | Content::Vector(_) => bottom,
+            Content::Image(_) | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
                 Control::TextArea => bottom,
-                Control::TextField => centered(),
+                Control::TextField => centered(false),
             },
+            _ if let Some(widget) = self
+                .tree
+                .element(element)
+                .and_then(crate::parts::Widget::of)
+                && let Some(baseline) = crate::parts::baseline(
+                    widget,
+                    size.height,
+                    style.border(0) + snap(style.padding[0].resolve(basis)),
+                    style.border(2) + snap(style.padding[2].resolve(basis)),
+                ) =>
+            {
+                top + baseline
+            }
             _ if self
                 .tree
                 .element(element)
                 .is_some_and(crate::tree::Element::is_menu_list) =>
             {
-                centered()
+                centered(false)
+            }
+            _ if self.tree.element(element).is_some_and(|element| {
+                matches!(
+                    crate::parts::fallback(element, style),
+                    Some(crate::parts::Fallback::Replaced { .. })
+                )
+            }) =>
+            {
+                top + size.height - style.border(2) - snap(style.padding[2].resolve(basis))
             }
             _ => {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self.tree.is_button(element);
+                ) || self.tree.is_button(element)
+                    || self.tree.element(element).is_some_and(|element| {
+                        matches!(
+                            element.labeled_input(),
+                            Some(
+                                crate::tree::LabeledInput::Calendar
+                                    | crate::tree::LabeledInput::Clock
+                            )
+                        )
+                    });
                 let scrolls = [style.overflow_x, style.overflow_y]
                     .into_iter()
                     .any(|overflow| {
@@ -1525,7 +1565,7 @@ impl Layout<'_> {
                             .element(element)
                             .is_some_and(|element| element.labeled_input().is_some()) =>
                     {
-                        centered()
+                        centered(true)
                     }
                     None => bottom,
                 }
@@ -2222,7 +2262,13 @@ impl Layout<'_> {
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
-                                    opacity: if style.font_blocked {
+                                    opacity: if style.font_blocked
+                                        || (style.generated.marker.is_some()
+                                            && style
+                                                .generated
+                                                .symbol()
+                                                .is_some_and(crate::generated::is_disclosure))
+                                    {
                                         0.0
                                     } else {
                                         owner_box.opacity

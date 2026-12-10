@@ -5,7 +5,7 @@ import type { HeadlessWeb } from "./headless-web.ts";
 import type { HeadlessWorkers } from "./headless-workers.ts";
 import type { CoreStats, HostEnv } from "./host.ts";
 import { decode } from "./a11y.ts";
-import { activate, nativeHost, SNElement } from "./renderer.ts";
+import { activate, nativeHost, slots, SNElement } from "./renderer.ts";
 
 export type SvgCommand = {
   kind:
@@ -41,10 +41,18 @@ export type NativeCore = {
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
   scrollSize: (id: number) => Array<number> | null;
+  svgQuery: (
+    id: number,
+    op: number,
+    text: string | null,
+    args: Array<number>,
+  ) => Array<number> | null;
   pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  resizeBegin: (x: number, y: number, surface?: number) => number | null;
+  resizeMove: (x: number, y: number) => Array<number>;
   paintLayers: () => Array<number>;
   setSurface: (
     id: number,
@@ -64,7 +72,11 @@ export type NativeCore = {
   matches: (id: number, selector: string) => boolean | null;
   mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
-  paint: (id: number, rect: Array<number>, scale: number) => Uint8Array | null;
+  paint: (
+    id: number,
+    rect: Array<number>,
+    scale: number,
+  ) => { pixels: Uint8Array; glyphEdges: Uint8Array } | null;
   a11yTree: () => Uint8Array<ArrayBuffer>;
   a11yChanges: () => Uint8Array;
   a11yFocusOrder: () => Array<number>;
@@ -80,6 +92,7 @@ export type NativeCore = {
 export const native = binding as {
   Core: new () => NativeCore;
   a11yRoles: () => Array<string>;
+  svgSize: (data: Uint8Array) => Array<number> | null;
 };
 export const roles = native.a11yRoles();
 
@@ -109,6 +122,10 @@ export function isElement(value: unknown): value is Element {
   return value instanceof SNElement;
 }
 
+export function nodeIdOf(element: Element | SNElement): number {
+  return slots(own(element)).nodeId;
+}
+
 export function own(element: Element | SNElement): SNElement {
   if (element instanceof SNElement) return element;
   throw new TypeError("the element doesn't belong to this app");
@@ -135,7 +152,7 @@ export function pseudo(
   tag: string,
 ): number | null {
   app.settle();
-  return internals(app).core.pseudo(own(element).nodeId, tag) ?? null;
+  return internals(app).core.pseudo(slots(own(element)).nodeId, tag) ?? null;
 }
 
 export function pointer(
@@ -158,7 +175,7 @@ export function scrollState(
   y: number;
 } {
   app.settle();
-  const state = internals(app).core.scroll(own(element).nodeId) ?? [];
+  const state = internals(app).core.scroll(slots(own(element)).nodeId) ?? [];
   return {
     axes: state[0] ?? 0,
     contentWidth: state[1] ?? 0,

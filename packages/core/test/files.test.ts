@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { AXNode } from "#a11y";
-import { dom, internals } from "#headless-internals";
+import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document } from "#renderer";
 import { userActivation } from "#web/events";
 import { FormData } from "#web/form-data";
@@ -23,7 +23,7 @@ it("picks files through the native picker and submits them with the form", async
     });
   app.tap(dom(input));
   expect(internals(app).web.pick).toEqual({
-    id: input.nodeId,
+    id: nodeIdOf(input),
     accept: "image/*",
     isMultiple: true,
   });
@@ -98,7 +98,7 @@ it("opens the picker from script only with transient user activation", async () 
   expect(userActivation.isActive).toBe(false);
   app.tap(dom(trigger));
   expect(userActivation).toMatchObject({ hasBeenActive: true, isActive: true });
-  expect(internals(app).web.pick?.id).toBe(input.nodeId);
+  expect(internals(app).web.pick?.id).toBe(nodeIdOf(input));
   internals(app).web.cancelPick();
   vi.spyOn(performance, "now").mockReturnValue(performance.now() + 5001);
   expect(userActivation).toMatchObject({
@@ -125,7 +125,7 @@ it("opens the picker from a label whose htmlFor a script set", async () => {
   expect(label.getAttribute("for")).toBe("documents");
   expect(label.control).toBe(input);
   app.tap(dom(label));
-  expect(internals(app).web.pick?.id).toBe(input.nodeId);
+  expect(internals(app).web.pick?.id).toBe(nodeIdOf(input));
   internals(app).web.cancelPick();
   label.remove();
   input.remove();

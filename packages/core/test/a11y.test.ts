@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { AXNode, ReaderTree } from "#a11y";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
-import { a11yChanges, own } from "#headless-internals";
+import { a11yChanges, nodeIdOf } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import A11y from "./fixtures/A11y.svelte";
 import Actions from "./fixtures/Actions.svelte";
@@ -83,7 +83,7 @@ it("reports only changed nodes after an update", async () => {
   expect([...update.nodes.values()].map((node) => node.role)).toEqual([
     "button",
   ]);
-  expect(update.nodes.get(own(menu).nodeId)?.expanded).toBe(true);
+  expect(update.nodes.get(nodeIdOf(menu))?.expanded).toBe(true);
   await app.destroy();
 });
 
@@ -160,7 +160,7 @@ it("offers a context menu and aria-actions as accessibility actions", async () =
     app.act(byClass(app, "message"), "customAction", String(archive)),
   ).toBe(true);
   expect(app.text(byClass(app, "log"))).toBe("menu 2 archive");
-  const reply = own(app.find((element) => element.id === "reply")).nodeId;
+  const reply = nodeIdOf(app.find((element) => element.id === "reply"));
   expect(app.act(byClass(app, "card"), "customAction", String(reply))).toBe(
     false,
   );
