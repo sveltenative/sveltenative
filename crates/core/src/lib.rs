@@ -56,6 +56,7 @@ pub mod op {
     pub const ASSIGN_SLOT: u32 = 20;
     pub const SET_CUSTOM_STATES: u32 = 21;
     pub const SET_DEFAULT_ARIA: u32 = 22;
+    pub const SET_TOP_LAYER: u32 = 23;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -141,6 +142,7 @@ pub struct Core {
     full_restyle: bool,
     touched: Vec<NodeId>,
     slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    top_layer: Vec<NodeId>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -181,6 +183,7 @@ impl Core {
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
             slots: rustc_hash::FxHashMap::default(),
+            top_layer: Vec::new(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -613,6 +616,7 @@ impl Core {
                 | op::REMOVE_SHEET
                 | op::DESTROY
                 | op::SET_BASE_URL
+                | op::SET_TOP_LAYER
                 | op::SET_TITLE => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
@@ -858,6 +862,12 @@ impl Core {
                         element.states = states;
                     }
                     self.state_changed(args[0]);
+                }
+                op::SET_TOP_LAYER => {
+                    self.top_layer = text(args[0])?
+                        .split_ascii_whitespace()
+                        .filter_map(|id| id.parse().ok())
+                        .collect();
                 }
                 op::SET_DEFAULT_ARIA => {
                     let defaults: Vec<(String, String)> = text(args[1])?
@@ -2804,6 +2814,7 @@ impl Core {
                             | Display::TableColumnGroup
                     )
             })
+            && !self.is_blocked(node.style_of)
         {
             let slotted = node.node != node.style_of
                 && self
@@ -2896,6 +2907,19 @@ impl Core {
         };
         let (lx, ly) = paint::unproject(placement, x, y).unwrap_or((f32::NAN, f32::NAN));
         !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
+    }
+
+    fn is_blocked(&self, id: NodeId) -> bool {
+        let Some(start) = self.top_layer.iter().rposition(|&open| {
+            self.tree
+                .element(open)
+                .is_some_and(|element| element.state.has(tree::State::MODAL))
+        }) else {
+            return false;
+        };
+        let above = &self.top_layer[start..];
+        !std::iter::successors(Some(id), |&current| self.tree.composed_parent(current))
+            .any(|current| above.contains(&current))
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {

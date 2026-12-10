@@ -591,10 +591,10 @@ function gridPoints(): Array<[number, number]> {
 
 async function chromiumPaint(name: string): Promise<Painted> {
   await oracle.open(name);
-  const hits = await page.evaluate<Array<Array<number>>>(
-    `paintHits(${JSON.stringify(gridPoints())})`,
-  );
-  const sorted = await page.evaluate<Array<boolean>>("paintSorted()");
+  const { hits, sorted } = await page.evaluate<{
+    hits: Array<Array<number>>;
+    sorted: Array<boolean>;
+  }>(`paintHits(${JSON.stringify(gridPoints())})`);
   const snapshot = (await cdp.send("DOMSnapshot.captureSnapshot", {
     computedStyles: [],
     includePaintOrder: true,

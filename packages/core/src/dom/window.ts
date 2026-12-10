@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import {
+  didRequestClose,
   document,
   flush,
   html,
@@ -16,7 +17,12 @@ import {
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
-import { deserialize, serialize, serializeMessage } from "#web/clone";
+import {
+  deserialize,
+  markPlatform,
+  serialize,
+  serializeMessage,
+} from "#web/clone";
 import { hostDataStore, StorageManager } from "#web/data-store";
 import {
   CustomEvent,
@@ -49,6 +55,7 @@ import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
+import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { HTMLElement } from "./html-element.ts";
@@ -566,19 +573,28 @@ export function getComputedStyle(
   });
 }
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
 const INTERFACES: Record<string, Array<string>> = {
   HTMLAnchorElement: ["a"],
   HTMLAreaElement: ["area"],
   HTMLAudioElement: ["audio"],
-  HTMLBRElement: ["br"],
+  HTMLBaseElement: ["base"],
   HTMLBodyElement: ["body"],
+  HTMLBRElement: ["br"],
   HTMLButtonElement: ["button"],
   HTMLCanvasElement: ["canvas"],
+  HTMLDataElement: ["data"],
+  HTMLDataListElement: ["datalist"],
   HTMLDetailsElement: ["details"],
   HTMLDialogElement: ["dialog"],
+  HTMLDirectoryElement: ["dir"],
   HTMLDivElement: ["div"],
+  HTMLDListElement: ["dl"],
   HTMLFieldSetElement: ["fieldset"],
+  HTMLFontElement: ["font"],
   HTMLFormElement: ["form"],
+  HTMLFrameSetElement: ["frameset"],
   HTMLHeadElement: ["head"],
   HTMLHeadingElement: ["h1", "h2", "h3", "h4", "h5", "h6"],
   HTMLHRElement: ["hr"],
@@ -587,34 +603,120 @@ const INTERFACES: Record<string, Array<string>> = {
   HTMLImageElement: ["img"],
   HTMLInputElement: ["input"],
   HTMLLabelElement: ["label"],
+  HTMLLegendElement: ["legend"],
   HTMLLIElement: ["li"],
   HTMLLinkElement: ["link"],
+  HTMLMapElement: ["map"],
+  HTMLMarqueeElement: ["marquee"],
   HTMLMediaElement: ["audio", "video"],
+  HTMLMenuElement: ["menu"],
   HTMLMetaElement: ["meta"],
+  HTMLMeterElement: ["meter"],
+  HTMLModElement: ["del", "ins"],
   HTMLOListElement: ["ol"],
   HTMLOptGroupElement: ["optgroup"],
   HTMLOptionElement: ["option"],
+  HTMLOutputElement: ["output"],
   HTMLParagraphElement: ["p"],
+  HTMLParamElement: ["param"],
   HTMLPictureElement: ["picture"],
-  HTMLPreElement: ["pre"],
+  HTMLPreElement: ["listing", "pre", "xmp"],
   HTMLProgressElement: ["progress"],
+  HTMLQuoteElement: ["blockquote", "q"],
   HTMLScriptElement: ["script"],
+  HTMLSelectedContentElement: ["selectedcontent"],
   HTMLSelectElement: ["select"],
   HTMLSlotElement: ["slot"],
   HTMLSourceElement: ["source"],
   HTMLSpanElement: ["span"],
   HTMLStyleElement: ["style"],
-  HTMLTableElement: ["table"],
+  HTMLTableCaptionElement: ["caption"],
   HTMLTableCellElement: ["td", "th"],
+  HTMLTableColElement: ["col", "colgroup"],
+  HTMLTableElement: ["table"],
   HTMLTableRowElement: ["tr"],
+  HTMLTableSectionElement: ["tbody", "tfoot", "thead"],
   HTMLTemplateElement: ["template"],
   HTMLTextAreaElement: ["textarea"],
+  HTMLTimeElement: ["time"],
   HTMLTitleElement: ["title"],
+  HTMLTrackElement: ["track"],
   HTMLUListElement: ["ul"],
   HTMLVideoElement: ["video"],
 };
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const INTERFACE_OF = new Map<string, string>(
+  Object.entries(INTERFACES).flatMap(([name, tags]) =>
+    name === "HTMLMediaElement" ? [] : tags.map((tag) => [tag, name] as const),
+  ),
+);
+
+const PLAIN_ELEMENTS = new Set([
+  "abbr",
+  "acronym",
+  "address",
+  "article",
+  "aside",
+  "b",
+  "basefont",
+  "bdi",
+  "bdo",
+  "big",
+  "center",
+  "cite",
+  "code",
+  "dd",
+  "dfn",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "header",
+  "hgroup",
+  "i",
+  "kbd",
+  "main",
+  "mark",
+  "nav",
+  "nobr",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+  "rb",
+  "rp",
+  "rt",
+  "rtc",
+  "ruby",
+  "s",
+  "samp",
+  "search",
+  "section",
+  "small",
+  "strike",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "tt",
+  "u",
+  "var",
+  "wbr",
+]);
+
+const UNSUPPORTED_ELEMENTS = new Set(["embed", "frame", "object"]);
+
+function interfaceNameOf(element: SNElement): string {
+  if (element.namespaceURI === SVG_NAMESPACE)
+    return element.tag === "svg" ? "SVGSVGElement" : "SVGElement";
+  const found = INTERFACE_OF.get(element.tag);
+  if (found != null) return found;
+  if (UNSUPPORTED_ELEMENTS.has(element.tag)) return "HTMLUnknownElement";
+  return PLAIN_ELEMENTS.has(element.tag) || element.tag.includes("-")
+    ? "HTMLElement"
+    : "HTMLUnknownElement";
+}
 
 function neverInstance(): object {
   return elementInterface(() => false);
@@ -634,8 +736,8 @@ function interfaces(): Record<string, unknown> {
       (element) => element.namespaceURI !== SVG_NAMESPACE,
       HTMLElement,
     ),
-    HTMLUnknownElement: elementInterface((element) =>
-      Object.values(INTERFACES).every((tags) => !tags.includes(element.tag)),
+    HTMLUnknownElement: elementInterface(
+      (element) => interfaceNameOf(element) === "HTMLUnknownElement",
     ),
     SVGElement: elementInterface(
       (element) => element.namespaceURI === SVG_NAMESPACE,
@@ -732,14 +834,36 @@ function installStorageManager(): { storage?: StorageManager } {
   return { storage: new StorageManager(store) };
 }
 
+function installInterfaceTags(): void {
+  for (const [type, name] of [
+    [SNText, "Text"],
+    [SNComment, "Comment"],
+    [SNFragment, "DocumentFragment"],
+    [SNShadowRoot, "ShadowRoot"],
+    [SNDocument, "HTMLDocument"],
+  ] as const)
+    Object.defineProperty(type.prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: name,
+    });
+  Object.defineProperty(SNElement.prototype, Symbol.toStringTag, {
+    configurable: true,
+    get(this: SNElement): string {
+      return interfaceNameOf(this);
+    },
+  });
+}
+
 export function installWindow(): void {
   const host = nativeHost();
+  installInterfaceTags();
   history.load(initialURL());
   installFrames();
   installCanvas();
   installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {
+    markPlatform(name, value);
     Object.defineProperty(globalThis, name, {
       value,
       writable: true,
@@ -875,10 +999,12 @@ export function installWindow(): void {
     ...installStyleSheets(),
     ...installTraversal(),
     ...installCustomElements(),
+    ...installDialogs(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
   host.back = () => {
+    if (didRequestClose()) return true;
     if (history.index === 0) return false;
     history.back();
     return true;

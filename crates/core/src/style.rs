@@ -3788,12 +3788,20 @@ impl Styler {
                     );
                     self.dependencies.relative |= text.contains(":has(");
                     self.dependencies.focus_within |= text.contains(":focus-within");
-                    self.dependencies.ancestor_states |=
-                        [":active", ":focus-within", ":hover"].iter().any(|state| {
-                            text.match_indices(state).any(|(at, _)| {
-                                text[at + state.len()..].contains([' ', '>', '+', '~'])
-                            })
-                        });
+                    self.dependencies.ancestor_states |= [
+                        ":active",
+                        ":focus-within",
+                        ":hover",
+                        ":modal",
+                        ":popover-open",
+                        ":defined",
+                        ":state(",
+                    ]
+                    .iter()
+                    .any(|state| {
+                        text.match_indices(state)
+                            .any(|(at, _)| text[at + state.len()..].contains([' ', '>', '+', '~']))
+                    });
                 }
             }
         }

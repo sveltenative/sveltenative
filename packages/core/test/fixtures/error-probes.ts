@@ -199,6 +199,58 @@ export const errorProbes: Record<
     element.remove();
     return out;
   },
+  async dialogErrors() {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const attached = <Tag extends "dialog" | "div">(
+      tag: Tag,
+      popover: string | null,
+    ): HTMLElementTagNameMap[Tag] => {
+      const element = document.createElement(tag);
+      if (popover != null) element.setAttribute("popover", popover);
+      document.body.append(element);
+      return element;
+    };
+    const modal = attached("dialog", null);
+    modal.showModal();
+    const plain = attached("dialog", null);
+    plain.show();
+    const popoverDialog = attached("dialog", "auto");
+    popoverDialog.showPopover();
+    const modalPopover = attached("dialog", "manual");
+    modalPopover.showModal();
+    const detached = document.createElement("div");
+    detached.popover = "auto";
+    const results = [
+      await caught(() => modal.show()),
+      await caught(() => plain.showModal()),
+      await caught(() => popoverDialog.showModal()),
+      await caught(() => popoverDialog.show()),
+      await caught(() => document.createElement("dialog").showModal()),
+      await caught(() => modalPopover.showPopover()),
+      await caught(() => modalPopover.hidePopover()),
+      await caught(() => attached("div", null).showPopover()),
+      await caught(() => attached("div", null).hidePopover()),
+      await caught(() => attached("div", null).togglePopover()),
+      await caught(() => detached.showPopover()),
+      await caught(() => detached.togglePopover()),
+      await caught(() => detached.hidePopover()),
+      await caught(() => attached("div", "auto").hidePopover()),
+      await caught(() =>
+        Reflect.apply(HTMLDialogElement.prototype.close, {}, []),
+      ),
+    ];
+    for (const element of [modal, plain, popoverDialog, modalPopover])
+      element.remove();
+    return results;
+  },
   async tokenListErrors() {
     const caught = async (run: Run): Promise<string> => {
       try {
@@ -274,7 +326,10 @@ export const errorProbes: Record<
     ];
   },
   async messagingErrors({
+    AbortController,
     BroadcastChannel,
+    Event,
+    EventTarget,
     FormData,
     MessagePort,
     structuredClone,
@@ -298,6 +353,31 @@ export const errorProbes: Record<
       await caught(() => structuredClone(Symbol("x"))),
       await caught(() => structuredClone(1, { transfer: 5 as never })),
       await caught(() => structuredClone(1, { transfer: [5 as never] })),
+      await caught(() => structuredClone({ a: document.body })),
+      await caught(() => structuredClone(document.createTextNode("x"))),
+      await caught(() => structuredClone(document.createDocumentFragment())),
+      await caught(() => structuredClone(document.createElement("x-y"))),
+      await caught(() => structuredClone(document.createElement("foo"))),
+      await caught(() => structuredClone(document.createElement("section"))),
+      await caught(() => structuredClone(document.createElement("thead"))),
+      await caught(() =>
+        structuredClone(
+          document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+        ),
+      ),
+      await caught(() => structuredClone(new Event("x"))),
+      await caught(() => structuredClone(new EventTarget())),
+      await caught(() => structuredClone(new AbortController().signal)),
+      await caught(() => structuredClone(document.body.style)),
+      await caught(() => {
+        throw new TypeError(
+          ["nav", "thead", "foo", "x-y", "body"]
+            .map((tag) =>
+              Object.prototype.toString.call(document.createElement(tag)),
+            )
+            .join(" "),
+        );
+      }),
       await caught(() => structuredClone(1, { transfer: [{} as never] })),
       await caught(() => structuredClone(1, { transfer: "ab" as never })),
       await caught(() => Reflect.apply(structuredClone, globalThis, [])),
@@ -363,6 +443,175 @@ export const errorProbes: Record<
         history.replaceState(null, "", "http://elsewhere.test/"),
       ),
       await caught(() => history.pushState(() => 1, "")),
+    ];
+  },
+  async styleErrors({ CSSStyleSheet }: typeof globalThis) {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const sheet = new CSSStyleSheet();
+    const filled = new CSSStyleSheet();
+    filled.insertRule("a {}");
+    const grouped = new CSSStyleSheet();
+    grouped.replaceSync("@media print { a {} }");
+    const media = grouped.cssRules[0] as CSSMediaRule;
+    const computed = getComputedStyle(document.body);
+    return [
+      await caught(() => media.deleteRule(5)),
+      await caught(() => media.deleteRule(-1)),
+      await caught(() => media.insertRule("b {}", 5)),
+      await caught(() => media.insertRule("garbage")),
+      await caught(() => filled.deleteRule(-1)),
+      await caught(() => sheet.deleteRule(-1)),
+      await caught(() => Reflect.apply(sheet.deleteRule, sheet, [])),
+      await caught(() => Reflect.apply(sheet.insertRule, sheet, [])),
+      await caught(() => sheet.insertRule("a {} b {}")),
+      await caught(() => sheet.insertRule("@import url(x.css);")),
+      await caught(() => filled.addRule("x", "color: red", 9)),
+      await caught(() => filled.removeRule(9)),
+      await caught(() => sheet.removeRule(9)),
+      await caught(() => sheet.insertRule("a {}", 5)),
+      await caught(() => sheet.deleteRule(5)),
+      await caught(() => filled.insertRule("b {}", 5)),
+      await caught(() => filled.insertRule("b {}", -1)),
+      await caught(() => filled.deleteRule(5)),
+      await caught(() => sheet.insertRule("garbage")),
+      await caught(() => {
+        Reflect.set(document, "adoptedStyleSheets", [5]);
+      }),
+      await caught(() => computed.setProperty("color", "red")),
+      await caught(() => computed.removeProperty("color")),
+      await caught(() => computed.setProperty("COLOR", "")),
+      await caught(() => computed.removeProperty("--x")),
+      await caught(() => {
+        computed.backgroundColor = "red";
+      }),
+      await caught(() => {
+        computed.cssFloat = "left";
+      }),
+      await caught(() => {
+        computed.cssText = "color: red";
+      }),
+    ];
+  },
+
+  async nodeErrors({ NodeFilter }: typeof globalThis) {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.append(child);
+    const stranger = document.createElement("i");
+    const detached = document.createElement("p");
+    const number = document.createElement("input");
+    number.type = "number";
+    const file = document.createElement("input");
+    file.type = "file";
+    const textarea = document.createElement("textarea");
+    const form = document.createElement("form");
+    const outside = document.createElement("button");
+    const walker = document.createTreeWalker(parent, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: () => {
+        walker.nextNode();
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    return [
+      await caught(() => child.append(parent)),
+      await caught(() => child.appendChild(parent)),
+      await caught(() => parent.insertBefore(stranger, detached)),
+      await caught(() => parent.removeChild(stranger)),
+      await caught(() => parent.replaceChild(stranger, detached)),
+      await caught(() => {
+        detached.outerHTML = "<b></b>";
+      }),
+      await caught(() =>
+        detached.insertAdjacentHTML("middle" as InsertPosition, "<b></b>"),
+      ),
+      await caught(() => detached.insertAdjacentHTML("beforebegin", "<b></b>")),
+      await caught(() => detached.insertAdjacentElement("afterend", stranger)),
+      await caught(() => detached.before("x")),
+      await caught(
+        () =>
+          detached.insertAdjacentElement(
+            "afterBegin" as InsertPosition,
+            document.createElement("u"),
+          )?.localName,
+      ),
+      await caught(() => detached.outerHTML),
+      await caught(() =>
+        detached.insertAdjacentElement("middle" as InsertPosition, stranger),
+      ),
+      await caught(() =>
+        detached.insertAdjacentText("middle" as InsertPosition, "x"),
+      ),
+      await caught(() =>
+        child.insertAdjacentElement("afterend", 5 as unknown as Element),
+      ),
+      await caught(() =>
+        child.insertAdjacentElement(
+          "afterend",
+          document.createTextNode("x") as unknown as Element,
+        ),
+      ),
+      await caught(() => child.insertAdjacentElement("afterbegin", parent)),
+      await caught(() =>
+        document.documentElement.insertAdjacentHTML("beforebegin", "<i></i>"),
+      ),
+      await caught(() => {
+        document.documentElement.outerHTML = "<i></i>";
+      }),
+      await caught(() => {
+        const fragment = document.createDocumentFragment();
+        const inner = document.createElement("div");
+        fragment.append(inner);
+        inner.append(fragment);
+      }),
+      await caught(() => {
+        const text = document.createTextNode("x");
+        parent.append(text);
+        text.before(parent);
+      }),
+      await caught(() => child.replaceWith(parent)),
+      await caught(() => child.replaceChildren(parent)),
+      await caught(() => child.prepend(parent)),
+      await caught(() => child.insertBefore(parent, null)),
+      await caught(() => {
+        const inner = document.createElement("i");
+        child.append(inner);
+        inner.replaceWith(parent);
+      }),
+      await caught(() => child.append("a", parent)),
+      await caught(() => {
+        const host = document.createElement("div");
+        host.attachShadow({ mode: "open" }).append(host);
+      }),
+      await caught(() => number.setSelectionRange(0, 1)),
+      await caught(() => number.select()),
+      await caught(() => {
+        number.selectionStart = 1;
+      }),
+      await caught(() => number.setRangeText("x")),
+      await caught(() => {
+        file.value = "x";
+      }),
+      await caught(() => textarea.setRangeText("a", 5, 2)),
+      await caught(() => form.requestSubmit(outside)),
+      await caught(() => parent.attributes.removeNamedItem("x")),
+      await caught(() => walker.nextNode()),
     ];
   },
 };
