@@ -27,6 +27,7 @@
     "./internal/headless": "./src/headless-internals.ts",
     "./internal/native": "./src/native-bridge.ts",
     "./internal/a11y": "./src/a11y.ts",
+    "./internal/binding": "./src/binding.ts",
     "./internal/dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
@@ -82,7 +83,10 @@
   "optionalDependencies": {
     "@sveltenative/core-darwin-arm64": "workspace:*",
     "@sveltenative/core-darwin-x64": "workspace:*",
-    "@sveltenative/core-linux-x64-gnu": "workspace:*"
+    "@sveltenative/core-linux-arm64-gnu": "workspace:*",
+    "@sveltenative/core-linux-arm64-musl": "workspace:*",
+    "@sveltenative/core-linux-x64-gnu": "workspace:*",
+    "@sveltenative/core-linux-x64-musl": "workspace:*"
   },
   "files": [
     "src"
