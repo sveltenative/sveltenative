@@ -628,7 +628,12 @@ pub fn layout(
         } else {
             style
         };
-        let metrics = measurer.measure(&piece.text, style);
+        let measured = measurer.measure(&piece.text, style);
+        let metrics = crate::text::Measured {
+            width: measured.width,
+            vertical: measured.vertical,
+            ..measurer.measure("", style)
+        };
         let svg = &style.svg;
         let previous = placed.last().map(|item| item.first.on_path);
         let path_start = piece.first.on_path.is_some()
