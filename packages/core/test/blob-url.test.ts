@@ -13,12 +13,14 @@ import { render } from "@sveltenative/core/headless";
 import { blobProbes } from "./fixtures/blob-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
 
+const { context: PHONE, meta: PHONE_META } = inject("phone");
+
 const ORIGIN = "http://app.test/";
 const browser = await chromium.connect(inject("chromium"));
-const page = await browser.newPage();
+const page = await browser.newPage(PHONE);
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
-    body: "<!doctype html><html><head></head><body></body></html>",
+    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
     contentType: "text/html",
   }),
 );

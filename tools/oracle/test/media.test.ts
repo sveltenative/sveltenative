@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { afterAll, describe, expect, it } from "vitest";
 import { MEDIA_SCENARIOS, runMedia } from "#media";
 import { MEDIA_RECORDINGS } from "#media-recordings";
+import { phone, PHONE_ARGS, PHONE_META } from "#phone";
 import Empty from "./Empty.svelte";
 
 const ROOT = path.resolve(
@@ -57,7 +58,7 @@ async function serve(
     response.writeHead(request.url === "/" ? 200 : 404, {
       "content-type": "text/html",
     });
-    response.end("<!doctype html><body></body>");
+    response.end(`<!doctype html>${PHONE_META}<body></body>`);
   }
 }
 
@@ -69,7 +70,7 @@ await new Promise<void>((resolve) => {
 });
 const address = server.address();
 const origin = `http://127.0.0.1:${typeof address === "object" && address != null ? address.port : 0}/`;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: PHONE_ARGS });
 
 afterAll(async () => {
   await browser.close();
@@ -83,7 +84,7 @@ describe("media events match Chromium", () => {
     const expected = normalize(MEDIA_RECORDINGS[name] ?? []);
 
     it.concurrent(`${name} in Chromium`, async () => {
-      const page = await browser.newPage();
+      const page = await browser.newPage(phone());
       await page.goto(origin);
       const log = await page.evaluate(runMedia, [name, origin] as [
         string,

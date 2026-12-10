@@ -5,6 +5,8 @@ import { afterAll, expect, inject, it } from "vitest";
 import { shell } from "#dom/frame-shell";
 import { decode, encode } from "#dom/frame-wire";
 
+const { context: PHONE } = inject("phone");
+
 type Sent = { type: string; key: string; data?: string; origin?: string };
 type Contents = {
   url: string;
@@ -31,7 +33,7 @@ async function open(
   attributes: Array<[string, string]>,
   pages: Record<string, string> = {},
 ): Promise<Page> {
-  const page = await browser.newPage();
+  const page = await browser.newPage(PHONE);
   const all: Record<string, string> = {
     ...pages,
     [url]: shell(attributes, "key", APP),

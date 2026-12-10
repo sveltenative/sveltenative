@@ -2857,7 +2857,7 @@ impl ComputedStyle {
         }
         Some(self.inert_value(name).map_or_else(
             || match name {
-                "-webkit-tap-highlight-color" => "rgba(0, 0, 0, 0.18)".to_owned(),
+                "-webkit-tap-highlight-color" => "rgba(51, 181, 229, 0.4)".to_owned(),
                 _ => "auto".to_owned(),
             },
             str::to_owned,

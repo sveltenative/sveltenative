@@ -5,6 +5,8 @@ import { render } from "@sveltenative/core/headless";
 import { RESIZER_CASES } from "./fixtures/resizer-cases.ts";
 import Resizer from "./fixtures/Resizer.svelte";
 
+const { context: PHONE, meta: PHONE_META } = inject("phone");
+
 const EVENTS = [
   "pointerdown",
   "pointermove",
@@ -33,11 +35,7 @@ function path(
 }
 
 const browser = await chromium.connect(inject("chromium"));
-const context = await browser.newContext({
-  viewport: { width: 390, height: 844 },
-  isMobile: true,
-  hasTouch: true,
-});
+const context = await browser.newContext(PHONE);
 
 afterAll(async () => {
   await browser.close();
@@ -57,7 +55,7 @@ async function chromiumResults(): Promise<Array<Result>> {
       `<textarea${item.dir == null ? "" : ` dir="${item.dir}"`} style="position: absolute; ${item.style}"></textarea>`,
   );
   await page.setContent(
-    `<!doctype html><meta name="viewport" content="width=device-width"><body>${areas.join("")}</body>`,
+    `<!doctype html>${PHONE_META}<body>${areas.join("")}</body>`,
   );
   await page.evaluate((types) => {
     const log: Array<string> = [];

@@ -18,8 +18,7 @@ import { createServer } from "vite";
 import { describe, expect, inject, it, vi } from "vitest";
 import { ahem } from "#ahem";
 import { fixtureNames, loadFixture } from "#fixtures";
-
-const VIEWPORT = { width: 390, height: 844 };
+import { phone, PHONE_ARGS, PHONE_VIEWPORT } from "#phone";
 
 export type Oracle = {
   page: Page;
@@ -174,11 +173,10 @@ export async function startOracle({
   await server.listen();
   const browser = await (scale === 1 && !hasOwnBrowser
     ? chromium.connect(inject("chromium"))
-    : chromium.launch({ args: [`--force-device-scale-factor=${scale}`] }));
-  const page = await browser.newPage({
-    viewport: VIEWPORT,
-    deviceScaleFactor: scale === 1 ? emulatedScale : 0,
-  });
+    : chromium.launch({
+        args: [...PHONE_ARGS, `--force-device-scale-factor=${scale}`],
+      }));
+  const page = await browser.newPage(phone(scale === 1 ? emulatedScale : 0));
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, "fetch", {
       value: async () => new Promise<Response>(() => {}),
@@ -195,8 +193,8 @@ export async function startOracle({
   return {
     page,
     viewport: {
-      width: Math.round(VIEWPORT.width * scale) / scale,
-      height: Math.round(VIEWPORT.height * scale) / scale,
+      width: Math.round(PHONE_VIEWPORT.width * scale) / scale,
+      height: Math.round(PHONE_VIEWPORT.height * scale) / scale,
       scale,
     },
     open,

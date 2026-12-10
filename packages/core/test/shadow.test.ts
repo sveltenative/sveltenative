@@ -6,6 +6,8 @@ import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { shadowHelpers, shadowProbes } from "./fixtures/shadow-probes.ts";
 
+const { context: PHONE, meta: PHONE_META } = inject("phone");
+
 render(Counter);
 const host = nativeHost();
 if (host == null) throw new Error("the headless host is not connected");
@@ -14,10 +16,10 @@ host.url = ORIGIN;
 installWindow();
 
 const browser = await chromium.connect(inject("chromium"));
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const page = await browser.newPage(PHONE);
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
-    body: "<!doctype html><html><head></head><body></body></html>",
+    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
     contentType: "text/html",
   }),
 );
