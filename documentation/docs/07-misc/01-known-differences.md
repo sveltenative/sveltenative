@@ -32,7 +32,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Animations
 
-- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
 ## DOM and web APIs

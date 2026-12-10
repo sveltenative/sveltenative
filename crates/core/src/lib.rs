@@ -291,6 +291,21 @@ impl Core {
         let is_batch = ops.len() != 1;
         let mut results = Vec::with_capacity(ops.len());
         for op in &ops {
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("supports") {
+                let text = |key: &str| op.get(key).and_then(serde_json::Value::as_str);
+                results.push(serde_json::json!(match (text("name"), text("value")) {
+                    (Some(name), Some(value)) => style::supports_declaration(name, value),
+                    _ => css::supports_text(
+                        text("condition").unwrap_or(""),
+                        &style::supports_declaration
+                    ),
+                }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("timeline") {
+                results.push(self.timeline_state(op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
                 let time = op
                     .get("time")
@@ -2082,13 +2097,62 @@ impl Core {
         })
     }
 
+    fn timeline_state(&self, request: &serde_json::Value) -> serde_json::Value {
+        let node = |key: &str| {
+            request
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|id| u32::try_from(id).ok())
+                .filter(|&id| self.tree.element(id).is_some())
+        };
+        let axis = request
+            .get("axis")
+            .and_then(serde_json::Value::as_str)
+            .and_then(timeline::Axis::parse)
+            .unwrap_or(timeline::Axis::Block);
+        let vertical = axis.vertical();
+        let percent = |port: &timeline::Port, range: [f32; 2]| {
+            let length = f64::from(range[1] - range[0]);
+            (length > 0.0).then(|| f64::from(port.offset - range[0]) / length * 100.0)
+        };
+        if request.get("type").and_then(serde_json::Value::as_str) == Some("view") {
+            let Some(subject_id) = node("subject") else {
+                return serde_json::json!({"time": null, "source": null, "start": 0, "end": 0});
+            };
+            let inset = request
+                .get("inset")
+                .and_then(serde_json::Value::as_str)
+                .and_then(timeline::read_inset)
+                .unwrap_or([None, None]);
+            let scroller = self.scroll_container(subject_id);
+            let port = self.port(scroller, vertical);
+            let subject = self.subject(subject_id, scroller, vertical);
+            let range = port
+                .as_ref()
+                .zip(subject.as_ref())
+                .and_then(|(port, subject)| timeline::full_range(port, Some((subject, inset))));
+            return serde_json::json!({
+                "time": port.as_ref().zip(range).and_then(|(port, range)| percent(port, range)),
+                "source": scroller,
+                "start": range.map_or(0.0, |range| range[0]),
+                "end": range.map_or(0.0, |range| range[1]),
+            });
+        }
+        let time = node("source")
+            .and_then(|scroller| self.port(scroller, vertical))
+            .and_then(|port| {
+                timeline::full_range(&port, None).and_then(|range| percent(&port, range))
+            });
+        serde_json::json!({"time": time})
+    }
+
     fn timeline_time(
         &self,
         target: NodeId,
         source: &timeline::Source,
         start: timeline::Edge,
         end: timeline::Edge,
-    ) -> Option<f64> {
+    ) -> Option<timeline::Progress> {
         let view = |subject_id: NodeId, axis: timeline::Axis, inset| {
             let scroller = self.scroll_container(subject_id);
             let port = self.port(scroller, axis.vertical())?;
@@ -2106,10 +2170,12 @@ impl Core {
                     timeline::Scroller::Nearest => self.scroll_container(target),
                     timeline::Scroller::Root => HTML,
                     timeline::Scroller::Own => target,
+                    timeline::Scroller::Node(node) => *node,
                 },
                 *axis,
             ),
             timeline::Source::View(axis, inset) => view(target, *axis, *inset),
+            timeline::Source::ViewOf(subject, axis, inset) => view(*subject, *axis, *inset),
             timeline::Source::Named(name) => {
                 let mut current = Some(target);
                 while let Some(node) = current {

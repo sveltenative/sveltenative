@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: script timelines and CSS Typed OM
+
+- `ScrollTimeline` and `ViewTimeline` are JS classes over the core's timeline sources. A script timeline names its element by node ID (`Scroller::Node` for a scroll timeline's source, `Source::ViewOf` for a view timeline's subject), so the core samples it like the timelines it builds from CSS. The core's `timeline` op returns the timeline's `currentTime`, the scroll container that a view timeline follows (its `source`), and the view timeline's `startOffset` and `endOffset`.
+- A scroll-driven animation keeps its progress through the range in the core, as before, and now also keeps where the range starts and how much of the timeline it spans. The JS facade scales by that span to report `currentTime`, `startTime`, and computed timing as percentages of the whole timeline, which Chromium does too. A script animation with time-based timing converts its delays and duration into shares of 100%, but `getTiming()` still returns the values the script passed. The `timeline` probe in the oracle compares all of this with Chromium, including its constructor errors.
+- The CSS Typed OM is only `CSSStyleValue`, `CSSNumericValue`, and `CSSUnitValue`, with `to()`, `equals()`, `type()`, and `CSSNumericValue.parse()` for a single value. The `CSS` namespace came with it because libraries test `typeof CSS` before calling `CSS.supports()`; it has `supports()` (through the core's own `@supports` parser) and `escape()` as well.
+- Prior art checked: Chromium's `ScrollTimeline`, `ViewTimeline`, and `CSSUnitValue` (probed in the oracle), the Scroll-driven Animations and Web Animations Level 2 specs (time-based timing converted to proportions of a progress-based timeline), and the CSS Typed OM spec.
+
 ### 2026-12-09: inline SVG effects, images, and text
 
 - The core rasterizes masks, filters, and pattern paints with resvg 0.51 (default features off). It draws them at the display scale, at most 4,096 px a side, into premultiplied RGBA bitmaps that the hosts draw in a rect. Because the display list still holds the geometry inside them, `getBBox` and `getBoundingClientRect` keep working. A change of display scale rebuilds every drawing. Since resvg implements every filter primitive that Chromium draws, the hosts need no filter code of their own. Prior art checked: react-native-svg (masks drawn per platform, filters limited to a few primitives), resvg and usvg, Skia's SVG module (masks and filters as Skia image filters), and Chromium (masks and filters as paint-time effects).
@@ -398,7 +405,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
-- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Android ticks every animation on the main thread, because it has no public RenderThread animator for a view's transform or opacity.
 - On iOS, a `transform` or `opacity` animation runs on the main thread when its element has a CPU filter, a backdrop filter, or a hoisted view.
