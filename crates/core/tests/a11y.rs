@@ -344,6 +344,33 @@ fn scrolling_changes_only_the_scroller() {
 }
 
 #[test]
+fn rtl_scrollers_scroll_toward_negative_offsets() {
+    let mut ops = Ops::new();
+    let scroller = ops.element(
+        BODY,
+        "div",
+        &[
+            ("dir", "rtl"),
+            ("style", "width: 100px; height: 20px; overflow-x: auto"),
+        ],
+    );
+    let wide = ops.element(scroller, "div", &[("style", "width: 250px; height: 20px")]);
+    let mut core = ops.core();
+    assert_eq!(core.scroll_size(scroller), Some([250.0, 20.0, 150.0, 0.0]));
+    let start = core.absolute_frame(wide).expect("laid out").x;
+    core.set_scroll(scroller, -150.0, 0.0);
+    assert_eq!(
+        core.absolute_frame(wide).expect("laid out").x,
+        start + 150.0
+    );
+    let a11y = core.accessibility();
+    let node = a11y.node(scroller).expect("scroller in tree");
+    assert_eq!(node.scroll_x(), Some(-150.0));
+    assert_eq!(node.scroll_x_min(), Some(-150.0));
+    assert_eq!(node.scroll_x_max(), Some(0.0));
+}
+
+#[test]
 fn incremental_updates_match_a_full_rebuild() {
     let mut ops = Ops::new();
     let list = ops.element(BODY, "ul", &[("style", "list-style: none")]);

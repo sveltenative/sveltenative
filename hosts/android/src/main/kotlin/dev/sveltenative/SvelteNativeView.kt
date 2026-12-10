@@ -491,6 +491,8 @@ class SvelteNativeView @JvmOverloads constructor(
       viewportHeight,
       extent(viewportWidth, html?.frameRight ?: 0, html?.absoluteX ?: 0f, html?.contentWidth ?: 0f, NodeView.HORIZONTAL),
       extent(viewportHeight, html?.frameBottom ?: 0, html?.absoluteY ?: 0f, html?.contentHeight ?: 0f, NodeView.VERTICAL),
+      ((html?.scrollOriginX ?: 0f) * density).roundToInt(),
+      ((html?.scrollOriginY ?: 0f) * density).roundToInt(),
     )
   }
 

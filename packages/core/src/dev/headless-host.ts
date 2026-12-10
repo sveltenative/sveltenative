@@ -327,10 +327,11 @@ export class HeadlessHost {
         );
       },
       scrollTo: (id, x, y) => {
-        const [, width = 0, height = 0, frameWidth = 0, frameHeight = 0] =
-          core.scroll(id) ?? [];
-        const left = Math.max(0, Math.min(x, width - frameWidth));
-        const top = Math.max(0, Math.min(y, height - frameHeight));
+        const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
+          core.scroll(id) ?? []
+        ).slice(5);
+        const left = Math.max(minX, Math.min(x, maxX));
+        const top = Math.max(minY, Math.min(y, maxY));
         core.setScroll(id, left, top);
         host.scrolled?.(id, left, top);
       },

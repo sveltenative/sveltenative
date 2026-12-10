@@ -146,6 +146,7 @@ pub struct SnNode {
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
+    pub scroll_origin: [f32; 2],
     pub image: SnStr,
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
@@ -546,6 +547,8 @@ pub struct SnCore {
     filters: Vec<SnFilter>,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
+    tracks: Vec<crate::compositor::Track>,
+    sn_tracks: Vec<SnTrack>,
 }
 
 #[repr(C)]
@@ -764,6 +767,7 @@ fn node_of(
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
+        scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
             image_rect(natural, node, style)
@@ -900,6 +904,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         filters: Vec::new(),
         font_data: Vec::new(),
         bytes: Vec::new(),
+        tracks: Vec::new(),
+        sn_tracks: Vec::new(),
     }))
 }
 
@@ -1290,14 +1296,14 @@ pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32
 }
 
 /// # Safety
-/// `core` must be live and `size` must point to two writable floats.
+/// `core` must be live and `size` must point to four writable floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_scroll_size(core: *mut SnCore, id: u32, size: *mut f32) -> bool {
     let core = unsafe { &mut *core };
     let Some(content) = core.core.scroll_size(id) else {
         return false;
     };
-    let out = unsafe { std::slice::from_raw_parts_mut(size, 2) };
+    let out = unsafe { std::slice::from_raw_parts_mut(size, 4) };
     out.copy_from_slice(&content);
     true
 }
@@ -1374,6 +1380,71 @@ pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     core.core.tick(now)
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SnTrack {
+    pub node: u32,
+    pub property: u8,
+    pub count: u32,
+    pub times: *const f32,
+    pub values: *const f32,
+    pub has_after: bool,
+    pub before: [f32; 9],
+    pub after: [f32; 9],
+    pub begin: f64,
+    pub period: f64,
+    pub repeat: f64,
+}
+
+#[repr(C)]
+pub struct SnTracks {
+    pub tracks: *const SnTrack,
+    pub count: usize,
+}
+
+fn padded(values: &[f32]) -> [f32; 9] {
+    let mut out = [0.0; 9];
+    for (slot, value) in out.iter_mut().zip(values) {
+        *slot = *value;
+    }
+    out
+}
+
+/// # Safety
+/// `core` must be live. Times and values are in the host's media clock, in milliseconds; a track
+/// with `count` 0 removes the node's host animation for that property. The result stays valid
+/// until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tracks(core: *mut SnCore) -> SnTracks {
+    let SnCore {
+        core,
+        tracks,
+        sn_tracks,
+        ..
+    } = unsafe { &mut *core };
+    *tracks = core.compositor();
+    sn_tracks.clear();
+    for track in tracks.iter() {
+        sn_tracks.push(SnTrack {
+            node: track.node,
+            property: track.property,
+            count: track.times.len() as u32,
+            times: track.times.as_ptr(),
+            values: track.values.as_ptr(),
+            has_after: !track.after.is_empty(),
+            before: padded(&track.before),
+            after: padded(&track.after),
+            begin: track.begin,
+            period: track.period,
+            repeat: track.repeat,
+        });
+    }
+    SnTracks {
+        tracks: sn_tracks.as_ptr(),
+        count: sn_tracks.len(),
+    }
+}
+
 /// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
@@ -1441,11 +1512,12 @@ pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnS
 }
 
 /// # Safety
-/// `core` must be live.
+/// `core` must be live. Returns true when scroll-driven animations follow the new offset, so the
+/// host should tick and render before the frame commits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) {
+pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) -> bool {
     let core = unsafe { &mut *core };
-    core.core.set_scroll(id, x, y);
+    core.core.set_scroll(id, x, y)
 }
 
 /// # Safety

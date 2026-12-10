@@ -313,10 +313,11 @@ export class Headless {
   }
 
   private scrollTo(id: number, x: number, y: number): void {
-    const [, contentWidth = 0, contentHeight = 0, width = 0, height = 0] =
-      this.core.scroll(id) ?? [];
-    const left = Math.max(0, Math.min(x, contentWidth - width));
-    const top = Math.max(0, Math.min(y, contentHeight - height));
+    const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
+      this.core.scroll(id) ?? []
+    ).slice(5);
+    const left = Math.max(minX, Math.min(x, maxX));
+    const top = Math.max(minY, Math.min(y, maxY));
     this.core.setScroll(id, left, top);
     hostScrolled(id, left, top);
   }
@@ -506,8 +507,8 @@ export class Headless {
       axes: state[0] ?? 0,
       contentWidth: state[1] ?? 0,
       contentHeight: state[2] ?? 0,
-      x: state[5] ?? 0,
-      y: state[6] ?? 0,
+      x: state[3] ?? 0,
+      y: state[4] ?? 0,
     };
   }
 
