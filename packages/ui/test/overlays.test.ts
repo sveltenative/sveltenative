@@ -1,5 +1,5 @@
 import "./setup.ts";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
+import type { HeadlessElement } from "@sveltenative/core/headless";
 import { render } from "@sveltenative/core/headless";
 import { nativeViews } from "@sveltenative/core/native";
 import { afterEach, expect, it } from "vitest";
@@ -18,7 +18,7 @@ function open(): App {
   return app;
 }
 
-function byClass(target: App, name: string): SNElement {
+function byClass(target: App, name: string): HeadlessElement {
   return target.find((element) =>
     (element.attributes.get("class") ?? "").split(" ").includes(name),
   );
