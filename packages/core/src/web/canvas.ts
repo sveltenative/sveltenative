@@ -12,7 +12,7 @@ import {
   DOMRectReadOnly,
   matrixInit,
 } from "./geometry.ts";
-import { idl, illegal, slotted } from "./idl.ts";
+import { idl, illegal, mixin, slotted } from "./idl.ts";
 
 type Matrix = [number, number, number, number, number, number];
 type Rgba = [number, number, number, number];
@@ -324,7 +324,7 @@ export class Surface {
   id = 0;
   width: number;
   height: number;
-  context: BaseContext | null = null;
+  context: object | null = null;
   element: object | null = null;
   readonly owner: SurfaceOwner | null;
   readonly isLive: boolean;
@@ -870,9 +870,9 @@ class PathBuilder {
   }
 }
 
-class Path2D extends PathBuilder {
-  constructor(path?: Path2D | string) {
-    super();
+class Path2D {
+  constructor(...args: [path?: Path2D | string]) {
+    const [path] = args;
     const sink = new PathSink();
     sinks.slots.set(this, sink);
     if (path instanceof Path2D) sink.parts.push(...partsOf(path));
@@ -891,6 +891,7 @@ class Path2D extends PathBuilder {
   }
 }
 
+mixin(Path2D, PathBuilder);
 idl(Path2D);
 
 function replay(parts: Array<PathPart>, transform: Matrix): void {
@@ -1123,23 +1124,23 @@ class Painter implements Sink {
   }
 }
 
-function painterOf(context: BaseContext): Painter {
+function painterOf(context: object): Painter {
   const sink = sinks.slot(context);
   if (!(sink instanceof Painter)) throw illegal();
   return sink;
 }
 
-export class BaseContext extends PathBuilder {
-  constructor(
-    surface?: Surface,
-    settings: Record<string, unknown> = {},
-    type = "CanvasRenderingContext2D",
-  ) {
-    super();
-    if (!(surface instanceof Surface)) throw illegalConstructor(type);
-    sinks.slots.set(this, new Painter(surface, settings, type));
-  }
+function attachPainter(
+  context: object,
+  surface: Surface | undefined,
+  settings: Record<string, unknown>,
+  type: string,
+): void {
+  if (!(surface instanceof Surface)) throw illegalConstructor(type);
+  sinks.slots.set(context, new Painter(surface, settings, type));
+}
 
+class BaseContext {
   getContextAttributes(): Record<string, unknown> {
     const painter = painterOf(this);
     return {
@@ -1859,20 +1860,33 @@ export class BaseContext extends PathBuilder {
   }
 }
 
-export class CanvasRenderingContext2D extends BaseContext {
+export class CanvasRenderingContext2D {
+  constructor(surface?: Surface, settings: Record<string, unknown> = {}) {
+    attachPainter(this, surface, settings, "CanvasRenderingContext2D");
+  }
+
   get canvas(): unknown {
     return painterOf(this).surface.element;
   }
 }
 
-export class OffscreenCanvasRenderingContext2D extends BaseContext {
+export class OffscreenCanvasRenderingContext2D {
+  constructor(surface?: Surface, settings: Record<string, unknown> = {}) {
+    attachPainter(this, surface, settings, "OffscreenCanvasRenderingContext2D");
+  }
+
   get canvas(): unknown {
     return painterOf(this).surface.element;
   }
 }
 
-idl(CanvasRenderingContext2D);
-idl(OffscreenCanvasRenderingContext2D);
+for (const context of [
+  CanvasRenderingContext2D,
+  OffscreenCanvasRenderingContext2D,
+]) {
+  mixin(context, BaseContext, PathBuilder);
+  idl(context);
+}
 
 function snapshotOf(source: CanvasSource, values: Array<number>): number {
   if (source.kind === "image")
@@ -1940,11 +1954,7 @@ export class OffscreenCanvas extends EventTarget {
       );
     }
     const surface = offscreenSurface(this, "getContext");
-    surface.context ??= new OffscreenCanvasRenderingContext2D(
-      surface,
-      options,
-      "OffscreenCanvasRenderingContext2D",
-    );
+    surface.context ??= new OffscreenCanvasRenderingContext2D(surface, options);
     surface.ensure();
     return surface.context as OffscreenCanvasRenderingContext2D;
   }

@@ -283,11 +283,7 @@ export function installCanvas(): void {
           );
         if (type !== "2d") return null;
         const { surface } = canvas;
-        surface.context ??= new CanvasRenderingContext2D(
-          surface,
-          options,
-          "CanvasRenderingContext2D",
-        );
+        surface.context ??= new CanvasRenderingContext2D(surface, options);
         surface.ensure();
         canvas.sync();
         return surface.context as CanvasRenderingContext2D;

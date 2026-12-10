@@ -1,5 +1,6 @@
 import type { SNElement, SNNode } from "#renderer";
 import { setOptionAt, setOptionCount } from "#renderer";
+import { unsupportedIndex, unsupportedName } from "#web/idl";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("list");
@@ -105,18 +106,22 @@ function wrap<T extends object>(target: T, kind: Kind, state: ListState): T {
     },
     set(target, key, value, receiver) {
       if (isIndex(key)) {
-        if (kind.setIndex == null)
-          throw new TypeError(
-            `Failed to set an indexed property [${key}] on '${kind.name}': Indexed property setter is not supported.`,
-          );
+        if (kind.setIndex == null) throw unsupportedIndex(kind.name, key);
         kind.setIndex(receiver as object, Number(key), value);
         return true;
       }
+      if (typeof key === "string" && named(key) != null)
+        throw unsupportedName(kind.name, key);
       return Reflect.set(target, key, value, receiver);
     },
     deleteProperty(target, key) {
-      if (isIndex(key)) return Number(key) >= refresh(state).length;
-      if (named(key) != null) return false;
+      if (isIndex(key)) {
+        if (Number(key) < refresh(state).length)
+          throw unsupportedIndex(kind.name, key, true);
+        return true;
+      }
+      if (typeof key === "string" && named(key) != null)
+        throw unsupportedName(kind.name, key, true);
       return Reflect.deleteProperty(target, key);
     },
     defineProperty(target, key, descriptor) {

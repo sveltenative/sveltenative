@@ -58,6 +58,8 @@ function isNamed(property: PropertyKey): property is string {
 }
 
 export class Storage {
+  [name: string]: unknown;
+
   constructor(token?: symbol, backend: StorageBackend | null = null) {
     if (token !== STORAGE)
       throw new TypeError("Failed to construct 'Storage': Illegal constructor");

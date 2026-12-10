@@ -614,6 +614,17 @@ impl Core {
                 }));
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("hits") {
+                let number = |key: &str| {
+                    op.get(key)
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(f64::NAN) as f32
+                };
+                results.push(serde_json::json!(
+                    self.hit_test_all(number("x"), number("y"))
+                ));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("timeline") {
                 results.push(self.timeline_state(op));
                 continue;
@@ -4431,16 +4442,37 @@ impl Core {
         false
     }
 
+    fn in_viewport(&self, x: f32, y: f32) -> bool {
+        let within = |at: f32, extent: f32| at.round() >= 0.0 && at.round() < extent.floor();
+        within(x, self.env.width) && within(y, self.env.height)
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        let scale = device::scale();
-        let within = |at: f32, extent: f32| {
-            at * scale > -1.0 && at.round() >= 0.0 && at.round() < extent.floor()
-        };
-        if !within(x, self.env.width) || !within(y, self.env.height) {
+        if !self.in_viewport(x, y) {
             return None;
         }
         self.hit_test_in(HTML, x, y).or(Some(HTML))
+    }
+
+    pub fn hit_test_all(&mut self, x: f32, y: f32) -> Vec<NodeId> {
+        self.update();
+        if !self.in_viewport(x, y) {
+            return Vec::new();
+        }
+        let mut sink = Some(Vec::new());
+        self.hit_walk(HTML, x, y, &mut sink);
+        let mut found: Vec<NodeId> = Vec::new();
+        for id in sink.unwrap_or_default() {
+            let id = self.tree.originating(id);
+            if !found.contains(&id) {
+                found.push(id);
+            }
+        }
+        if !found.contains(&HTML) {
+            found.push(HTML);
+        }
+        found
     }
 
     pub fn touch_action(&mut self, id: NodeId) -> u8 {
@@ -4541,6 +4573,27 @@ impl Core {
     }
 
     fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_walk(root, x, y, &mut None)
+            .map(|id| self.tree.originating(id))
+    }
+
+    fn report(sink: &mut Option<Vec<NodeId>>, hit: NodeId) -> Option<NodeId> {
+        match sink {
+            Some(list) => {
+                list.push(hit);
+                None
+            }
+            None => Some(hit),
+        }
+    }
+
+    fn hit_walk(
+        &self,
+        root: NodeId,
+        x: f32,
+        y: f32,
+        sink: &mut Option<Vec<NodeId>>,
+    ) -> Option<NodeId> {
         let (x, y) = (device::layout_unit(x), device::layout_unit(y));
         let cached = self.hits.borrow().get(&root).cloned();
         let plan = match cached {
@@ -4555,8 +4608,7 @@ impl Core {
         tree.roots
             .iter()
             .rev()
-            .find_map(|&root| self.hit_node(tree, root, x, y, placements))
-            .map(|id| self.tree.originating(id))
+            .find_map(|&root| self.hit_node(tree, root, x, y, placements, sink))
     }
 
     fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
@@ -4585,6 +4637,7 @@ impl Core {
         Some(HitPlan { tree, placements })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn hit_node(
         &self,
         tree: &stack::PaintTree,
@@ -4592,6 +4645,7 @@ impl Core {
         x: f32,
         y: f32,
         placements: &[paint::Projective],
+        sink: &mut Option<Vec<NodeId>>,
     ) -> Option<NodeId> {
         let node = &self.render[index];
         if tree.is_hidden(index)
@@ -4673,17 +4727,19 @@ impl Core {
                 return None;
             }
             let list = self.drawn(*svg)?;
-            return list.hit(
-                &run_commands(list, pieces),
-                lx + frame.x,
-                ly + frame.y,
-                |shape| self.hit_rule(shape),
-            );
+            return list
+                .hit(
+                    &run_commands(list, pieces),
+                    lx + frame.x,
+                    ly + frame.y,
+                    |shape| self.hit_rule(shape),
+                )
+                .and_then(|hit| Self::report(sink, hit));
         }
         let children = if clipped { &[] } else { tree.children(index) };
         let split = children.partition_point(|&child| tree.layer(child).order < 0);
         let (below, above) = children.split_at(split);
-        let search = |list: &[usize]| {
+        let search = |list: &[usize], sink: &mut Option<Vec<NodeId>>| {
             let mut end = list.len();
             while end > 0 {
                 let key = tree.key(list[end - 1]);
@@ -4694,19 +4750,34 @@ impl Core {
                 let run = &list[begin..end];
                 end = begin;
                 if run.len() > 1 && run.iter().any(|&child| tree.plane(child).is_some()) {
-                    let mut best: Option<(f64, NodeId)> = None;
-                    for &child in run.iter().rev() {
-                        let Some(hit) = self.hit_node(tree, child, x, y, placements) else {
-                            continue;
-                        };
-                        let depth = tree.plane(child).map_or(0.0, |plane| {
+                    let depth = |child: usize| {
+                        tree.plane(child).map_or(0.0, |plane| {
                             let (lx, ly) = paint::unproject(&placements[child - tree.start], x, y)
                                 .unwrap_or((0.0, 0.0));
                             let (lx, ly) = (f64::from(lx), f64::from(ly));
                             let z = plane[2] * lx + plane[6] * ly + plane[14];
                             let w = plane[3] * lx + plane[7] * ly + plane[15];
                             if w > 1e-9 { z / w } else { f64::NEG_INFINITY }
-                        });
+                        })
+                    };
+                    if sink.is_some() {
+                        let mut order: Vec<(f64, usize)> = run
+                            .iter()
+                            .rev()
+                            .map(|&child| (depth(child), child))
+                            .collect();
+                        order.sort_by(|left, right| right.0.total_cmp(&left.0));
+                        for (_, child) in order {
+                            self.hit_node(tree, child, x, y, placements, sink);
+                        }
+                        continue;
+                    }
+                    let mut best: Option<(f64, NodeId)> = None;
+                    for &child in run.iter().rev() {
+                        let Some(hit) = self.hit_node(tree, child, x, y, placements, sink) else {
+                            continue;
+                        };
+                        let depth = depth(child);
                         if best.is_none_or(|(top, _)| depth > top) {
                             best = Some((depth, hit));
                         }
@@ -4719,18 +4790,18 @@ impl Core {
                 if let Some(hit) = run
                     .iter()
                     .rev()
-                    .find_map(|&child| self.hit_node(tree, child, x, y, placements))
+                    .find_map(|&child| self.hit_node(tree, child, x, y, placements, sink))
                 {
                     return Some(hit);
                 }
             }
             None
         };
-        if let Some(hit) = search(above) {
+        if let Some(hit) = search(above, sink) {
             return Some(hit);
         }
         let stacking = tree.layer(index).stacking;
-        if stacking && let Some(hit) = search(below) {
+        if stacking && let Some(hit) = search(below, sink) {
             return Some(hit);
         }
         if !clipped
@@ -4740,8 +4811,9 @@ impl Core {
             && drawing.members.is_empty()
             && let Some(list) = self.drawn(node.id)
             && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.hit_rule(shape))
+            && let Some(hit) = Self::report(sink, shape)
         {
-            return Some(shape);
+            return Some(hit);
         }
         if inside
             && !node.hidden
@@ -4773,13 +4845,16 @@ impl Core {
                     .tree
                     .get(node.node)
                     .is_some_and(|text| text.slot.is_some());
-            return Some(if slotted {
+            let hit = if slotted {
                 self.tree.dom_parent(node.node).unwrap_or(node.style_of)
             } else {
                 node.style_of
-            });
+            };
+            if let Some(hit) = Self::report(sink, hit) {
+                return Some(hit);
+            }
         }
-        if stacking { None } else { search(below) }
+        if stacking { None } else { search(below, sink) }
     }
 
     fn hit_rule(&self, shape: NodeId) -> Option<vector::HitRule> {
