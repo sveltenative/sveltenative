@@ -117,7 +117,12 @@ export default antfu(
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    files: ["scripts/**", "apps/*/test/**", "tools/oracle/test/**"],
+    files: [
+      "scripts/**",
+      "apps/*/test/**",
+      "tools/oracle/test/**",
+      "packages/core/test/date-locales.test.ts",
+    ],
     rules: { "node/no-process-env": "off" },
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
