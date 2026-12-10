@@ -297,6 +297,30 @@
       <input type="radio" checked />
       <fieldset disabled><input type="checkbox" /></fieldset>
     </div>
+  {:else if page === "decorations"}
+    <div class="decorations">
+      <p class="deco-outer">
+        Outer <span class="deco-strike">inner</span>
+        <span class="deco-wavy">wavy</span>
+      </p>
+      <div class="deco-flex">
+        flex <span class="deco-chip">item</span>
+        <span class="deco-pinned">pinned</span>
+      </div>
+      <p class="deco-under">
+        a <span class="deco-chip">chip</span> b
+        <span class="deco-pinned">abs</span>
+      </p>
+      <div class="deco-under">
+        block
+        <div>nested block</div>
+      </div>
+      <p>
+        <a href="/">link <span class="deco-gray">gray</span></a>
+        <del>deleted <span class="deco-gray">gray</span></del>
+      </p>
+      <p class="deco-plain">Default font</p>
+    </div>
   {:else if page === "scroll"}
     {#each rows as row (row)}
       <article class="row">
@@ -345,6 +369,56 @@
 </main>
 
 <style>
+  .decorations {
+    position: relative;
+    display: grid;
+    gap: 12px;
+    font-family: sans-serif;
+    font-size: 22px;
+  }
+
+  .deco-outer {
+    text-decoration: underline red;
+  }
+
+  .deco-strike {
+    color: blue;
+    text-decoration: line-through;
+  }
+
+  .deco-wavy {
+    text-decoration: underline wavy green;
+  }
+
+  .deco-flex {
+    display: flex;
+    gap: 8px;
+    text-decoration: underline;
+  }
+
+  .deco-chip {
+    display: inline-block;
+    padding: 0 4px;
+    background: #e0e7ff;
+  }
+
+  .deco-pinned {
+    position: absolute;
+    right: 0;
+  }
+
+  .deco-under {
+    text-decoration: underline overline;
+  }
+
+  .deco-gray {
+    color: #9ca3af;
+  }
+
+  .deco-plain {
+    font-family: initial;
+  }
+
   .draw {
     padding: 70px 12px 24px;
     background: #ffffff;

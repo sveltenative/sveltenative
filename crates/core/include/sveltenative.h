@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef struct Applied Applied;
+
 typedef struct SnCore SnCore;
 
 typedef struct {
@@ -53,6 +55,12 @@ typedef struct {
 } SnColor;
 
 typedef struct {
+  uint8_t lines;
+  uint8_t style;
+  SnColor color;
+} SnDecoration;
+
+typedef struct {
   uint32_t id;
   uint32_t parent;
   uint32_t index;
@@ -91,8 +99,7 @@ typedef struct {
   SnColor caret_color;
   bool dark;
   uint8_t decoration;
-  uint8_t decoration_style;
-  SnColor decoration_color;
+  SnDecoration decorations[3];
   uint8_t scroll;
   float content_width;
   float content_height;
@@ -367,6 +374,8 @@ void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
+
+SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 

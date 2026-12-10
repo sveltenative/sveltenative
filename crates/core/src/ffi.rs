@@ -141,8 +141,7 @@ pub struct SnNode {
     pub caret_color: SnColor,
     pub dark: bool,
     pub decoration: u8,
-    pub decoration_style: u8,
-    pub decoration_color: SnColor,
+    pub decorations: [SnDecoration; 3],
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
@@ -163,6 +162,14 @@ pub struct SnNode {
     pub effects_key: u64,
     pub blend: u8,
     pub svg: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnDecoration {
+    pub lines: u8,
+    pub style: u8,
+    pub color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -348,10 +355,10 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.accent,
         node.placeholder_color,
         node.caret_color,
-        node.decoration_color,
         node.outline_color,
     ]
     .into_iter()
+    .chain(node.decorations.map(|item| item.color))
     .chain(node.border_color)
     .chain(node.border_inner_color)
     .chain(node.outline_shades)
@@ -374,7 +381,12 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.appearance),
         u8::from(node.dark),
         node.decoration,
-        node.decoration_style,
+        node.decorations[0].lines,
+        node.decorations[0].style,
+        node.decorations[1].lines,
+        node.decorations[1].style,
+        node.decorations[2].lines,
+        node.decorations[2].style,
         node.scroll,
         u8::from(node.pointer_events),
         node.outline_style,
@@ -793,8 +805,11 @@ fn node_of(
             .into(),
         dark: style.dark,
         decoration: decoration.lines,
-        decoration_style: decoration.style,
-        decoration_color: decoration.color.into(),
+        decorations: decoration.applied.map(|item| SnDecoration {
+            lines: item.lines,
+            style: item.style,
+            color: item.color.into(),
+        }),
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
@@ -1589,6 +1604,32 @@ pub unsafe extern "C" fn sn_core_decode_font(
     SnStr {
         ptr: core.font_data.as_ptr(),
         len: core.font_data.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live and `data` must point to `len` readable bytes of an OpenType font. The
+/// result lists the covered code points as inclusive start and end pairs and stays valid until
+/// the next call on `core`; `valid` is false when the font has no usable `cmap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_font_coverage(
+    core: *mut SnCore,
+    data: *const u8,
+    len: usize,
+) -> SnIds {
+    let core = unsafe { &mut *core };
+    let bytes = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    let ranges = crate::font::coverage(bytes);
+    let valid = ranges.is_some();
+    core.ids = ranges.unwrap_or_default().into_iter().flatten().collect();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid,
     }
 }
 

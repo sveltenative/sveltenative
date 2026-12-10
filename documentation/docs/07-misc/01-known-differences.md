@@ -21,12 +21,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - `<text>` takes only solid colors for `fill` and `stroke`, and ignores `textLength`, `lengthAdjust`, and vertical writing modes
 - `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
 
-## Text and fonts
-
-- text decorations still reach into inline-blocks and out-of-flow descendants, where Chromium stops them
-- on Android, a web font's character coverage comes from its `cmap` only for format 4 and 12 tables, and for other fonts, every character in the `unicode-range` counts as covered
-- an element with no `font-family` draws `system-ui`, and buttons inherit `font-family` from their parent instead of getting Chromium's `Arial`
-
 ## Animations
 
 - `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`

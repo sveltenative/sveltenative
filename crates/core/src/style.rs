@@ -432,13 +432,32 @@ impl ObjectFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Decoration {
+pub struct Applied {
     pub lines: u8,
     pub style: u8,
     pub color: Rgba,
 }
 
+impl Applied {
+    pub const NONE: Self = Self {
+        lines: 0,
+        style: 0,
+        color: Rgba::TRANSPARENT,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    pub lines: u8,
+    pub applied: [Applied; Decoration::DEPTH],
+}
+
 impl Decoration {
+    pub const DEPTH: usize = 3;
+    pub const NONE: Self = Self {
+        lines: 0,
+        applied: [Applied::NONE; Self::DEPTH],
+    };
     pub const UNDERLINE: u8 = 1;
     pub const OVERLINE: u8 = 2;
     pub const LINE_THROUGH: u8 = 4;
@@ -535,11 +554,7 @@ impl ComputedStyle {
             text_decoration_line: 0,
             text_decoration_style: 0,
             text_decoration_color: ColorValue::Current,
-            decoration: Decoration {
-                lines: 0,
-                style: 0,
-                color: Rgba::TRANSPARENT,
-            },
+            decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
             grid: Rc::new(Grid::default()),
@@ -618,10 +633,22 @@ impl ComputedStyle {
         if self.text_decoration_line == 0 {
             return self.decoration;
         }
-        Decoration {
-            lines: self.decoration.lines | self.text_decoration_line,
+        let mut applied = self.decoration.applied;
+        let used = applied.iter().filter(|item| item.lines != 0).count();
+        let own = Applied {
+            lines: self.text_decoration_line,
             style: self.text_decoration_style,
             color: self.text_decoration_color.resolve(self.color),
+        };
+        if used < Decoration::DEPTH {
+            applied[used] = own;
+        } else {
+            applied.rotate_left(1);
+            applied[Decoration::DEPTH - 1] = own;
+        }
+        Decoration {
+            lines: applied.iter().fold(0, |lines, item| lines | item.lines),
+            applied,
         }
     }
 
@@ -4208,17 +4235,6 @@ impl Styler {
             }
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
-        if is_out_of_flow
-            || matches!(
-                style.display,
-                Display::InlineBlock
-                    | Display::InlineFlex
-                    | Display::InlineGrid
-                    | Display::InlineTable
-            )
-        {
-            style.decoration = initial.decoration;
-        }
         let blockifies = is_root
             || matches!(
                 parent.display,
@@ -4234,6 +4250,17 @@ impl Styler {
                 Display::InlineGrid => Display::Grid,
                 other => other,
             };
+        }
+        if is_out_of_flow
+            || matches!(
+                style.display,
+                Display::InlineBlock
+                    | Display::InlineFlex
+                    | Display::InlineGrid
+                    | Display::InlineTable
+            )
+        {
+            style.decoration = initial.decoration;
         }
         (style, important)
     }

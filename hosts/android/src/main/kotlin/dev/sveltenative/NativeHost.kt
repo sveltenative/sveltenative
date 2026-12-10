@@ -54,6 +54,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
 
+  fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
+
   fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
 
   fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
@@ -277,6 +279,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+
+  private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)

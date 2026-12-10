@@ -326,7 +326,7 @@ fn font_family(value: &str) -> String {
         .filter_map(|item| family(item.trim()))
         .collect();
     if families.is_empty() {
-        "system-ui".to_owned()
+        "Times".to_owned()
     } else {
         families.join(", ")
     }
