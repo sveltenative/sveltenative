@@ -806,7 +806,7 @@ fn computed_values_cover_every_supported_property() {
             "background",
             "rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
         ),
-        (m, "font", "16px system-ui"),
+        (m, "font", "16px Times"),
         (r, "padding-inline-end", "4px"),
         (r, "padding-inline", "0px 4px"),
         (r, "inline-size", "380px"),
@@ -1601,4 +1601,76 @@ fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
         let color = node.background;
         assert_eq!((color.r, color.g, color.b), (1.0, 0.0, 0.0));
     });
+}
+
+#[test]
+fn text_decorations_reach_blockified_flex_items() {
+    let mut b = Builder::new();
+    b.sheet(".u { display: flex; text-decoration: underline; }");
+    let parent = b.element(BODY, "div", &[("class", "u")]);
+    let item = b.element(parent, "span", &[("style", "display: inline-block")]);
+    let absolute = b.element(parent, "span", &[("style", "position: absolute")]);
+    let mut core = b.core();
+    core.update();
+    let lines = |id: u32| core.style(id).expect("style").used_decoration().lines;
+    assert_eq!(lines(item), 1);
+    assert_eq!(lines(absolute), 0);
+}
+
+#[test]
+fn each_decorating_box_keeps_its_own_style_and_color() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".outer { text-decoration: underline red; } .inner { color: blue; text-decoration: line-through; } .wavy { text-decoration: underline wavy green; }",
+    );
+    let outer = b.element(BODY, "p", &[("class", "outer")]);
+    let inner = b.element(outer, "span", &[("class", "inner")]);
+    let wavy = b.element(inner, "span", &[("class", "wavy")]);
+    let mut core = b.core();
+    core.update();
+    let applied = core.style(wavy).expect("style").used_decoration();
+    assert_eq!(applied.lines, 5);
+    let summary: Vec<(u8, u8, [u8; 3])> = applied
+        .applied
+        .iter()
+        .map(|item| {
+            let color = item.color;
+            let byte = |value: f32| (value * 255.0).round() as u8;
+            (
+                item.lines,
+                item.style,
+                [byte(color.r), byte(color.g), byte(color.b)],
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1, 0, [255, 0, 0]),
+            (4, 0, [0, 0, 255]),
+            (1, 4, [0, 128, 0])
+        ]
+    );
+    assert_eq!(core.style(inner).expect("style").used_decoration().lines, 5);
+}
+
+#[test]
+fn fonts_default_to_times_and_controls_to_arial() {
+    let mut b = Builder::new();
+    b.sheet(".p { font-family: Inter; }");
+    let div = b.element(BODY, "div", &[]);
+    let p = b.element(BODY, "div", &[("class", "p")]);
+    let button = b.element(p, "button", &[]);
+    let input = b.element(p, "input", &[]);
+    let select = b.element(p, "select", &[]);
+    let area = b.element(p, "textarea", &[]);
+    let mut core = b.core();
+    core.update();
+    assert_eq!(value(&mut core, div, "font"), "16px Times");
+    assert_eq!(value(&mut core, div, "font-family"), "Times");
+    assert_eq!(value(&mut core, p, "font-family"), "Inter");
+    for id in [button, input, select] {
+        assert_eq!(value(&mut core, id, "font"), "13.3333px Arial");
+    }
+    assert_eq!(value(&mut core, area, "font"), "13.3333px monospace");
 }

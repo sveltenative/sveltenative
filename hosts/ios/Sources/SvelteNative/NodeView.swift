@@ -107,7 +107,7 @@ struct Node {
     placeholderColor = node.placeholder_color
     caretColor = node.caret_color
     isDark = node.dark
-    decoration = TextDecoration(lines: node.decoration, style: node.decoration_style, color: node.decoration_color)
+    decoration = TextDecoration(node.decorations)
     scroll = node.scroll
     contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
     image = String(node.image)
@@ -628,7 +628,7 @@ final class NodeView: UIView {
           baseline: node.baseline, in: CGRect(origin: .zero, size: size),
           overhang: (node.textStyle.size / 2).rounded(.up),
           rtl: node.rtl,
-          space: node.color.isNarrow && node.decoration.color.isNarrow ? Self.narrowSpace : Self.wideSpace)
+          space: node.color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
       }
     }
 
@@ -937,13 +937,25 @@ final class ClipTextLayer: CALayer {
 }
 
 struct TextDecoration: Equatable {
-  var lines: UInt8
-  var style: UInt8
-  var color: SnColor
+  struct Line: Equatable {
+    var lines: UInt8
+    var style: UInt8
+    var color: SnColor
 
-  static func == (a: TextDecoration, b: TextDecoration) -> Bool {
-    a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
+    static func == (a: Line, b: Line) -> Bool {
+      a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
+    }
   }
+
+  var applied: Array<Line>
+
+  init(_ list: (SnDecoration, SnDecoration, SnDecoration)) {
+    applied = [list.0, list.1, list.2].filter { $0.lines != 0 }.map {
+      Line(lines: $0.lines, style: $0.style, color: $0.color)
+    }
+  }
+
+  var isNarrow: Bool { applied.allSatisfy { $0.color.isNarrow } }
 }
 
 struct TextKey: Equatable {
@@ -978,7 +990,7 @@ final class TextLayer: CALayer {
     self.rtl = rtl
     self.font = font
     self.color = color
-    self.decoration = decoration.lines == 0 ? nil : decoration
+    self.decoration = decoration.applied.isEmpty ? nil : decoration
     self.baseline = baseline
     self.contentWidth = content.width
     self.overhang = overhang
@@ -1016,12 +1028,14 @@ final class TextLayer: CALayer {
     context.textPosition = CGPoint(x: overhang / 2 + start, y: y)
     CTLineDraw(line, context)
     if let decoration, contentWidth > 0 {
-      decorate(context, decoration, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
+      for line in decoration.applied {
+        decorate(context, line, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
+      }
     }
   }
 
   private func decorate(
-    _ context: CGContext, _ decoration: TextDecoration, font: CTFont, from x: CGFloat, width: CGFloat,
+    _ context: CGContext, _ decoration: TextDecoration.Line, font: CTFont, from x: CGFloat, width: CGFloat,
     baseline: CGFloat, fallback: CGColor
   ) {
     let thickness = max(1 / contentsScale, CTFontGetUnderlineThickness(font))

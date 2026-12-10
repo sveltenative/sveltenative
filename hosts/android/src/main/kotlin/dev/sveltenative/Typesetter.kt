@@ -166,7 +166,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
       resolve(name)?.let { return Typeface.create(it, weight.coerceIn(1, 1000), italic) }
     }
-    return Typeface.create(Typeface.DEFAULT, weight.coerceIn(1, 1000), italic)
+    return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic)
   }
 
   private fun segments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {

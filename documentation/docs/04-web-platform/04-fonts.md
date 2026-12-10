@@ -2,7 +2,7 @@
 title: Fonts
 ---
 
-On iOS and Android, the platform's own text engine (Core Text on iOS) draws your text in the system fonts by default. To use your own typeface, declare it with `@font-face`, the same way you would on the web:
+On iOS and Android, the platform's own text engine (Core Text on iOS) draws your text with the same default fonts as Chromium: text with no `font-family` draws in Times, and form controls draw in Arial. To use your own typeface, declare it with `@font-face`, just as you would on the web:
 
 ```css
 @font-face {
@@ -90,11 +90,12 @@ With `font-optical-sizing: auto`, the `opsz` axis follows the font size, while `
 The generic families map to each platform's own fonts:
 
 - `system-ui`, `-apple-system`, `BlinkMacSystemFont`, `sans-serif`, and `ui-sans-serif` draw San Francisco on iOS and Roboto on Android
-- `serif` and `ui-serif` draw the system serif (New York on iOS)
+- `serif` and `Times` draw Times New Roman on iOS and Noto Serif on Android
+- `ui-serif` draws New York on iOS and Noto Serif on Android
 - `monospace` and `ui-monospace` draw the system monospace font
-- `ui-rounded` draws SF Pro Rounded on iOS, and falls through to the next family on Android
+- `ui-rounded` draws SF Pro Rounded on iOS and falls through to the next family on Android
 
-Any other name matches a font family the device has installed. An element with no `font-family` at all draws `system-ui`, which is also what `getComputedStyle` reports (Chromium reports its own default font there). Buttons inherit `font-family` from their parent rather than getting Chromium's `Arial`.
+Any other name matches a font family that the device has installed. As in Chromium, an element with no `font-family` draws in Times (which is also what `getComputedStyle` reports), and so does text whose families are all missing from the device. Buttons, inputs, and selects get Chromium's `13.3333px Arial` from the user-agent stylesheet, and text areas get `13.3333px monospace`. If you want the system font everywhere, set `font-family: system-ui` on `:root`.
 
 Font sizes in `rem` follow the system text size (see [units and safe areas](units-and-safe-areas)).
 

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: default fonts, decoration propagation, and font coverage
+
+- An element with no `font-family` draws and reports `Times`, as Chromium on macOS does (the oracle's Chromium). The core keeps the initial family empty and `getComputedStyle` serializes it as `Times`. iOS draws `Times`, `Times New Roman`, `serif`, the empty family, and a list with no installed match in Times New Roman (Safari and Chromium on Apple platforms use Times for `serif`); `ui-serif` stays New York. Android draws them in `Typeface.SERIF` (Noto Serif), and its `times` alias already points there. NOTES held no product decision behind the old `system-ui` default, only a deferred bug. Form controls already had Chromium's `13.3333px Arial` and textareas `monospace` from the user-agent stylesheet. The counter, todo, feed, and native apps and the create templates set `system-ui` themselves, and the lab gets its family from Tailwind's preflight, so only the kit app (which sets no family) now draws in Times.
+- Decorations propagate per CSS Text Decoration 3: each element carries the decorations applied by its decorating ancestors, each with its own line kinds, style, and color resolved on the decorating box, as Chromium's `AppliedTextDecoration` list does. Hosts draw each one, so an outer red underline stays red under a blue inner line-through. Propagation stops at atomic inlines and out-of-flow boxes after blockification, so an inline-block flex item keeps its parent's underline, as in Chromium. The wire holds the innermost three decorating boxes.
+- Web font coverage comes from the core: `sn_core_font_coverage` reads the `cmap` with ttf-parser (formats 0, 4, 6, 10, 12, and 13 from Unicode subtables, the Windows symbol subtable with its U+F0xx mirror, and the Macintosh Roman subtable mapped to Unicode), and a font with a format 14 subtable covers the variation selectors. Android uses it when choosing a face per character; iOS asks Core Text for glyphs instead. We ruled out `Paint.hasGlyph`, because a `Typeface.Builder` font falls back to system fonts, so it reports nearly every character as covered.
+- Prior art checked: Chromium's `StyleAdjuster` (`StopPropagateTextDecorations` after display adjustment) and `AppliedTextDecoration`, Chromium's default font settings and `html.css` (`font: -webkit-small-control`), HarfBuzz's `cmap` subtable choice (UCS-4, then BMP, then symbol and Mac Roman), and ttf-parser's `cmap` module.
+
 ### 2026-12-09: inline SVG effects, images, and text
 
 - The core rasterizes masks, filters, and pattern paints with resvg 0.51 (default features off). It draws them at the display scale, at most 4,096 px a side, into premultiplied RGBA bitmaps that the hosts draw in a rect. Because the display list still holds the geometry inside them, `getBBox` and `getBoundingClientRect` keep working. A change of display scale rebuilds every drawing. Since resvg implements every filter primitive that Chromium draws, the hosts need no filter code of their own. Prior art checked: react-native-svg (masks drawn per platform, filters limited to a few primitives), resvg and usvg, Skia's SVG module (masks and filters as Skia image filters), and Chromium (masks and filters as paint-time effects).
@@ -375,7 +382,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
 - An RTL horizontal scroller keeps its origin on the left: the core clips negative overflow and the hosts start at offset 0, so `scrollLeft` never goes negative. A fix shifts the scroller's content by its negative overflow, starts the host scroll view at that offset, and maps `scrollLeft` to offset minus overflow.
-- On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
@@ -394,7 +400,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - A relatively positioned inline element ignores a percentage `top` or `bottom`.
-- An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
 - The core ignores images in `content` and `@counter-style` rules.
 - An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.
 - When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
