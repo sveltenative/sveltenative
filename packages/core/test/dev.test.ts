@@ -119,6 +119,30 @@ it("drives the app over the hub", async () => {
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
+it("drags a finger through the host's touch handling", async () => {
+  await drive("eval", [
+    "globalThis.dragged = []; for (const type of ['pointerdown', 'pointermove', 'pointerup']) document.body.addEventListener(type, (event) => dragged.push(event.type + ' ' + Math.round(event.clientX))); 0",
+  ]);
+  const rect = (await drive("layout", ["h1"])) as {
+    x: number;
+    y: number;
+    height: number;
+  };
+  const y = String(rect.y + rect.height / 2);
+  const x = rect.x + 2;
+  await drive("drag", [String(x), y, String(x + 40), y, "64"]);
+  expect(await drive("eval", ["dragged"])).toEqual([
+    `pointerdown ${Math.round(x)}`,
+    `pointermove ${Math.round(x + 10)}`,
+    `pointermove ${Math.round(x + 20)}`,
+    `pointermove ${Math.round(x + 30)}`,
+    `pointerup ${Math.round(x + 40)}`,
+  ]);
+  await expect(drive("drag", ["1", "2"])).rejects.toThrow(
+    "drag needs <x1> <y1> <x2> <y2>",
+  );
+});
+
 it("runs timers on the seekable clock", async () => {
   await drive("clock", ["pause"]);
   await drive("eval", ["setTimeout(() => console.log('fired'), 1000), 0"]);

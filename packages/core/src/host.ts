@@ -94,6 +94,14 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
+  drag?: (
+    x: number,
+    y: number,
+    toX: number,
+    toY: number,
+    duration: number,
+    surface?: number,
+  ) => void;
   native?: (
     handle: number,
     name: string,

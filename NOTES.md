@@ -183,6 +183,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
 - Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
 - Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
 - iOS presents lists flat, without list containers.

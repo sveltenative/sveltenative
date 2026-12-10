@@ -331,6 +331,24 @@ export class HeadlessHost {
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       mediaMatches: (query) => core.mediaMatches(query),
+      drag: (x, y, toX, toY, duration) => {
+        const id = core.hitTest(x, y);
+        if (id == null) return;
+        const steps = Math.max(2, Math.trunc(duration / 16));
+        core.press(id);
+        host.dispatch?.(id, "pointerdown", x, y);
+        for (let step = 1; step <= steps; step++) {
+          const progress = step / steps;
+          const type = step < steps ? "pointermove" : "pointerup";
+          if (step === steps) core.press(null);
+          host.dispatch?.(
+            id,
+            type,
+            x + (toX - x) * progress,
+            y + (toY - y) * progress,
+          );
+        }
+      },
       tap: (x, y, surface) => {
         const id =
           surface == null
