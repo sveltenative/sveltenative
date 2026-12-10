@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <vector>
 
 using namespace facebook;
 
@@ -73,6 +74,28 @@ jsi::Array pairs(jsi::Runtime &rt, NSArray<NSArray<NSString *> *> *items) {
     pair.setValueAtIndex(rt, 1, jsString(rt, items[i][1]));
     out.setValueAtIndex(rt, i, pair);
   }
+  return out;
+}
+
+jsi::Array wordBreaks(jsi::Runtime &rt, NSString *text) {
+  if (text.length == 0) return jsi::Array(rt, 0);
+  CFStringRef source = (__bridge CFStringRef)text;
+  CFRange whole = CFRangeMake(0, static_cast<CFIndex>(text.length));
+  NSString *language = (__bridge_transfer NSString *)CFStringTokenizerCopyBestStringLanguage(source, whole);
+  CFLocaleRef locale = CFLocaleCreate(kCFAllocatorDefault, (__bridge CFStringRef)(language ?: @""));
+  CFStringTokenizerRef tokenizer =
+      CFStringTokenizerCreate(kCFAllocatorDefault, source, whole, kCFStringTokenizerUnitWordBoundary, locale);
+  std::vector<CFIndex> breaks{0};
+  while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+    CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+    if (token.location > breaks.back()) breaks.push_back(token.location);
+    if (token.location + token.length > breaks.back()) breaks.push_back(token.location + token.length);
+  }
+  if (breaks.back() < whole.length) breaks.push_back(whole.length);
+  CFRelease(tokenizer);
+  if (locale != nullptr) CFRelease(locale);
+  jsi::Array out(rt, breaks.size());
+  for (size_t i = 0; i < breaks.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(breaks[i]));
   return out;
 }
 
@@ -218,6 +241,7 @@ static void wakePorts(void *context) {
   std::unordered_set<uint32_t> _cancelledFrames;
   uint32_t _nextFrame;
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
+  std::vector<uint32_t> _pendingScrollEnd;
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
   double _frameLag;
@@ -650,6 +674,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                url:string(rt, args[3])];
     return jsi::Value::undefined();
   });
+  method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return wordBreaks(rt, string(rt, args[0]));
+  });
   method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));
   });
@@ -799,6 +826,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 - (void)tick:(CADisplayLink *)link {
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
+  auto ends = std::move(_pendingScrollEnd);
+  _pendingScrollEnd.clear();
   auto frames = std::move(_frames);
   _frames.clear();
   _cancelledFrames.clear();
@@ -810,11 +839,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
     });
   }
+  for (uint32_t id : ends) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrollEnded", static_cast<double>(id)); });
+  }
   for (auto &[id, callback] : frames) {
     if (_cancelledFrames.contains(id)) continue;
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
-  if (_frames.empty() && _pendingScroll.empty() && !sn_core_animating(_core)) link.paused = YES;
+  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
+    link.paused = YES;
 }
 
 - (void)advance:(double)now {
@@ -940,6 +973,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
   _pendingScroll[target] = {x, y};
+  [self wake];
+}
+
+- (void)scrollEnded:(uint32_t)target {
+  _pendingScrollEnd.push_back(target);
   [self wake];
 }
 

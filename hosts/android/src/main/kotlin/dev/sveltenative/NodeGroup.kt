@@ -15,24 +15,11 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     }
     addViewInLayout(view, low, view.layoutParams ?: PARAMS, true)
     invalidate()
-    childrenChanged()
   }
 
   fun detach(view: NodeView) {
     removeViewInLayout(view)
     invalidate()
-    childrenChanged()
-  }
-
-  var skipsNegative = false
-  private var drawingHoisted = false
-
-  open fun childrenChanged() {}
-
-  fun drawHoisted(canvas: Canvas, child: NodeView) {
-    drawingHoisted = true
-    drawChild(canvas, child, drawingTime)
-    drawingHoisted = false
   }
 
   fun reorder() {
@@ -49,16 +36,26 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     for (node in nodes) detachViewFromParent(node)
     for (node in nodes) attachViewToParent(node, -1, node.layoutParams ?: PARAMS)
     invalidate()
-    childrenChanged()
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-    if (skipsNegative && !drawingHoisted && child is NodeView && child.paintOrder < 0) return false
-    val matrix = (child as? NodeView)?.placedTransform() ?: return super.drawChild(canvas, child, drawingTime)
-    canvas.save()
-    canvas.concat(matrix)
+    val node = child as? NodeView ?: return super.drawChild(canvas, child, drawingTime)
+    val matrix = node.placedTransform()
+    val cuts = node.cuts
+    if (matrix == null && node.proxies == 0 && cuts == null) return super.drawChild(canvas, child, drawingTime)
+    val count = canvas.save()
+    if (node.proxies > 0 && !node.clipProxies(canvas, this)) {
+      canvas.restoreToCount(count)
+      return false
+    }
+    matrix?.let(canvas::concat)
+    if (cuts != null) {
+      canvas.translate(node.left.toFloat(), node.top.toFloat())
+      canvas.clipOutPath(cuts)
+      canvas.translate(-node.left.toFloat(), -node.top.toFloat())
+    }
     val more = super.drawChild(canvas, child, drawingTime)
-    canvas.restore()
+    canvas.restoreToCount(count)
     return more
   }
 

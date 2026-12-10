@@ -99,7 +99,12 @@ impl Core {
         })
     }
 
-    pub fn text_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Frame> {
+    fn text_pieces(
+        &mut self,
+        node: NodeId,
+        start: u32,
+        end: u32,
+    ) -> Vec<(Frame, usize, usize, usize)> {
         self.update();
         let runs = self.runs_of(node);
         let mut out = Vec::new();
@@ -118,10 +123,40 @@ impl Core {
             let from = run.source[..count].iter().filter(|&&at| at < start).count();
             let to = run.source[..count].iter().filter(|&&at| at < end).count();
             if let Some(frame) = self.part(run, self.edge(run, from), self.edge(run, to)) {
-                out.push(frame);
+                out.push((frame, run.index, from, to));
             }
         }
         out
+    }
+
+    pub fn text_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Frame> {
+        self.text_pieces(node, start, end)
+            .into_iter()
+            .map(|(frame, ..)| frame)
+            .collect()
+    }
+
+    fn piece_of(&self, frame: Frame, index: usize, from: usize, to: usize) -> Option<Value> {
+        if self.render[index].hidden {
+            return None;
+        }
+        let run = self.run(index)?;
+        let whole = self.part(&run, 0.0, run.width)?;
+        let Paint::Text { baseline, .. } = self.render[index].paint else {
+            return None;
+        };
+        let text: String = run.text.chars().skip(from).take(to - from).collect();
+        Some(json!([
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            self.render[index].id,
+            whole.x,
+            whole.y,
+            baseline,
+            text
+        ]))
     }
 
     fn is_culled(&self, id: NodeId) -> bool {
@@ -440,20 +475,7 @@ impl Core {
         let number = |key: &str| parsed.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let result = match parsed.get("op").and_then(Value::as_str) {
             Some("rects") => {
-                let parts: Vec<Vec<f64>> = parsed
-                    .get("parts")
-                    .and_then(Value::as_array)
-                    .map(|parts| {
-                        parts
-                            .iter()
-                            .map(|part| {
-                                part.as_array()
-                                    .map(|values| values.iter().filter_map(Value::as_f64).collect())
-                                    .unwrap_or_default()
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let parts = parts_of(&parsed);
                 let is_clipped = parsed.get("clip").and_then(Value::as_bool) == Some(true);
                 let mut out = Vec::with_capacity(parts.len());
                 for part in parts {
@@ -486,6 +508,28 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("pieces") => {
+                let mut out = Vec::new();
+                for part in parts_of(&parsed) {
+                    let [id, start, end] = part[..] else {
+                        out.push(json!([]));
+                        continue;
+                    };
+                    let clip = self.clip_of(id as NodeId);
+                    let pieces: Vec<Value> = self
+                        .text_pieces(id as NodeId, start as u32, end as u32)
+                        .into_iter()
+                        .filter_map(|(frame, index, from, to)| {
+                            let frame = clip.map_or(frame, |clip| intersect(frame, clip));
+                            (frame.width > 0.0 && frame.height > 0.0)
+                                .then(|| self.piece_of(frame, index, from, to))
+                                .flatten()
+                        })
+                        .collect();
+                    out.push(json!(pieces));
+                }
+                json!(out)
+            }
             Some("caret") => {
                 let (x, y) = (number("x") as f32, number("y") as f32);
                 self.caret_at(x, y)
@@ -506,18 +550,27 @@ impl Core {
                     .get("text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let mut out = Vec::new();
+                let mut out = vec![0usize];
                 let mut at = 0usize;
                 for segment in unicode_segmentation::UnicodeSegmentation::split_word_bounds(text) {
-                    let length: usize = segment.chars().map(char::len_utf16).sum();
-                    if !segment.chars().all(char::is_whitespace) {
-                        out.push(at);
-                        out.push(at + length);
-                    }
-                    at += length;
+                    at += segment.chars().map(char::len_utf16).sum::<usize>();
+                    out.push(at);
+                }
+                if text.is_empty() {
+                    out.clear();
                 }
                 json!(out)
             }
+            Some("rendered") => {
+                self.update();
+                let runs = self.runs_of(number("node") as NodeId);
+                json!(
+                    runs.iter()
+                        .map(|run| json!([run.text, run.source]))
+                        .collect::<Vec<Value>>()
+                )
+            }
+            Some("declared") => self.declared(number("node") as NodeId),
             Some("highlight") => {
                 self.update();
                 let id = number("node") as NodeId;
@@ -529,6 +582,8 @@ impl Core {
                         background
                             .unwrap_or(crate::values::Rgba::TRANSPARENT)
                             .to_css(),
+                        color.is_some() || background.is_some(),
+                        style.dark,
                     ])
                 })
             }
@@ -536,6 +591,23 @@ impl Core {
         };
         result.to_string()
     }
+}
+
+fn parts_of(parsed: &Value) -> Vec<Vec<f64>> {
+    parsed
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .map(|part| {
+                    part.as_array()
+                        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+                        .unwrap_or_default()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn intersect(a: Frame, b: Frame) -> Frame {

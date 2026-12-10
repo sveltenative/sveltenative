@@ -89,6 +89,23 @@
       ></div>
     {/each}
   </div>
+  <div class="port pairs" data-scroll>
+    {#each [1, 2, 3, 4] as row (row)}
+      <div class="pair">
+        {#each ["a", "b"] as side (side)}
+          <div
+            class="item"
+            id={`r${row}${side}`}
+            data-name={`r${row}${side}`}
+            data-target={row === 3 && side === "a" ? "" : null}
+            data-focus={row === 2 && side === "b" ? "" : null}
+            data-hash={row === 2 && side === "b" ? "" : null}
+            tabindex="0"
+          ></div>
+        {/each}
+      </div>
+    {/each}
+  </div>
 </div>
 
 <style>
@@ -220,6 +237,32 @@
   .proximity > .item {
     height: 50px;
     scroll-snap-align: start;
+  }
+
+  .pairs {
+    scroll-snap-type: y mandatory;
+  }
+
+  .pair {
+    display: flex;
+  }
+
+  .pair > .item {
+    width: 50px;
+    height: 70px;
+    scroll-snap-align: start;
+  }
+
+  [data-hide] > [data-target] {
+    display: none;
+  }
+
+  [data-unalign] > [data-target] {
+    scroll-snap-align: none;
+  }
+
+  [data-plain] {
+    scroll-snap-type: none;
   }
 
   [data-grow] > .item:first-child {

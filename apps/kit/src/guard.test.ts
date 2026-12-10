@@ -25,7 +25,8 @@ const server: {
   skew: string | null;
   removed: Set<string>;
   isOffline: boolean;
-} = { skew: null, removed: new Set(), isOffline: false };
+  dropped: number;
+} = { skew: null, removed: new Set(), isOffline: false, dropped: 0 };
 const running: { http: Server | null; host: HeadlessHost | null } = {
   http: null,
   host: null,
@@ -46,6 +47,13 @@ function host(): HeadlessHost {
   return running.host;
 }
 
+async function reload(): Promise<void> {
+  host().evaluate(
+    "globalThis.isStale = true; setTimeout(() => location.reload(), 0)",
+  );
+  await until(() => host().evaluate("globalThis.isStale") !== true);
+}
+
 function read(selector: string): unknown {
   return host().evaluate(
     `document.querySelector(${JSON.stringify(selector)})?.textContent`,
@@ -59,6 +67,7 @@ async function serve(): Promise<string> {
   const http = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
     if (server.isOffline && pathname.endsWith("/__data.json")) {
+      server.dropped += 1;
       request.socket.destroy();
       return;
     }
@@ -122,13 +131,11 @@ describe("the release bundle", () => {
     await until(() => read("main h1") === "Offline");
     const visits = read(".visits");
     server.isOffline = true;
-    host().evaluate("setTimeout(() => location.reload(), 0)");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await until(() => read("main h1") === "Offline");
+    await reload();
+    await until(() => read("main h1") === "Offline" && server.dropped > 0);
     expect(read(".visits")).toBe(visits);
     server.isOffline = false;
-    host().evaluate("setTimeout(() => location.reload(), 0)");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await reload();
     await until(() => read(".visits") === String(Number(visits) + 1));
   });
 

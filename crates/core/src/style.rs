@@ -3906,8 +3906,7 @@ impl Styler {
                 }
                 self.starting |= rule.starting;
                 self.highlights |= rule.selectors.iter().any(|selector| {
-                    selector.pseudo_element().copied()
-                        == Some(PseudoElement::Unrendered("selection"))
+                    selector.pseudo_element().copied() == Some(PseudoElement::Selection)
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
@@ -4215,7 +4214,7 @@ impl Styler {
         initial: &ComputedStyle,
         env: &Env,
     ) -> Option<[Option<Rgba>; 2]> {
-        let pseudo = PseudoElement::Unrendered("selection");
+        let pseudo = PseudoElement::Selection;
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), false, &mut matched);
         if matched.is_empty() {
@@ -4242,6 +4241,23 @@ impl Styler {
             color.then_some(resolved.color),
             background.then(|| resolved.background_color.resolve(resolved.color)),
         ])
+    }
+
+    pub fn declared(&self, lookup: &Lookup, id: NodeId) -> Vec<(bool, &Declaration)> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, None, false, &mut matched);
+        matched.sort_by(|a, b| {
+            a.origin
+                .cmp(&b.origin)
+                .then_with(|| b.context.cmp(&a.context))
+                .then_with(|| a.rank.cmp(b.rank))
+                .then(a.specificity.cmp(&b.specificity))
+                .then(a.order.cmp(&b.order))
+        });
+        matched
+            .into_iter()
+            .map(|m| (m.origin == Origin::Agent, m.declaration))
+            .collect()
     }
 
     pub fn compute_pseudo(

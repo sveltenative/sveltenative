@@ -52,6 +52,7 @@ private let measure: SnMeasure = { context, text, font in
   private var isEvaluated = false
   private var isDrawn = false
   private var reported: Dictionary<UInt32, CGPoint> = [:]
+  private var settling: Set<UInt32> = []
   private var env: SnEnv?
   private var fontScale: Float?
   private var reducedMotion: Bool?
@@ -107,6 +108,8 @@ private let measure: SnMeasure = { context, text, font in
       return result
     }
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    selectionOverlay.fragment = { [unowned self] id in renderer.node(id) }
+    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -274,6 +277,25 @@ private let measure: SnMeasure = { context, text, font in
 
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
+  }
+
+  func cuts(_ id: UInt32) -> CGPath? {
+    let list = sn_core_cuts(core, id)
+    guard list.len > 0, let base = list.ptr else { return nil }
+    let values = UnsafeBufferPointer(start: base, count: list.len)
+    let holes = CGMutablePath()
+    var at = 0
+    while at < values.count {
+      let count = Int(values[at])
+      let start = at + 1
+      holes.addLines(between: (0..<count).map {
+        CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
+      })
+      holes.closeSubpath()
+      at = start + count * 2
+    }
+    return CGPath(rect: CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000), transform: nil)
+      .subtracting(holes)
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {
@@ -619,7 +641,29 @@ private let measure: SnMeasure = { context, text, font in
       return
     }
     targetContentOffset.pointee = scroller.contentOffset
+    guard target != scroller.contentOffset else { return }
+    settling.insert(scroller.nodeID)
     DispatchQueue.main.async { scroller.setContentOffset(target, animated: true) }
+  }
+
+  public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    settling.remove(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    guard let scroller = scrollView as? Scroller, !decelerate, !settling.contains(scroller.nodeID) else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller, settling.remove(scroller.nodeID) != nil else { return }
+    engine?.scrollEnded(scroller.nodeID)
   }
 
   private func reportable(_ scroller: Scroller) -> CGPoint {
@@ -681,7 +725,7 @@ private let measure: SnMeasure = { context, text, font in
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y])
+    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y, "claimed": overlays.claims(point)])
   }
 
   public func gestureRecognizer(

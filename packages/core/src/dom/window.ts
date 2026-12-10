@@ -1,11 +1,13 @@
 import type { Host } from "#host";
 import {
+  beginFrame,
   didRequestClose,
   document,
   flush,
   html,
   nativeHost,
   onLayout,
+  scrollToFragment,
   selection,
   SNComment,
   SNDocument,
@@ -98,6 +100,8 @@ function initialURL(): URL {
   return new URL(host?.url ?? host?.baseURL ?? "about:blank");
 }
 
+const framed = new WeakSet<(callback: FrameRequestCallback) => number>();
+
 function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
 }
@@ -107,16 +111,13 @@ function fireOnWindow(event: Event): void {
   dispatch(windowTarget, event);
 }
 
-function scrollToFragment(url: URL): void {
+function followFragment(url: URL): void {
   const id = decodeURIComponent(url.hash.slice(1));
-  if (id === "" || id === "top") {
-    html.scrollTo(0, 0);
-    return;
-  }
-  document
-    .querySelectorAll("[id]")
-    .find((element) => element.id === id)
-    ?.scrollIntoView();
+  const target =
+    id === ""
+      ? undefined
+      : document.querySelectorAll("[id]").find((element) => element.id === id);
+  scrollToFragment(target ?? null, id === "" || id === "top");
 }
 
 class History {
@@ -308,7 +309,7 @@ function navigate(href: string, isReplace: boolean): void {
   }
   if (withoutHash(next) === withoutHash(current) && next.hash !== "") {
     history.add(null, next, isReplace);
-    scrollToFragment(next);
+    followFragment(next);
     fireOnWindow(new PopStateEvent("popstate", { state: null }));
     if (next.hash !== current.hash) queueHashChange(current, next);
     return;
@@ -1022,6 +1023,16 @@ export function installWindow(): void {
     define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
       clearTimeout(handle);
     });
+  }
+  const frame = requestAnimationFrame;
+  if (!framed.has(frame)) {
+    const startingFrame = (callback: FrameRequestCallback): number =>
+      frame((time) => {
+        beginFrame();
+        callback(time);
+      });
+    framed.add(startingFrame);
+    define("requestAnimationFrame", startingFrame);
   }
   define("matchMedia", matchMedia);
   define("getComputedStyle", getComputedStyle);

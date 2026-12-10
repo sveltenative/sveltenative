@@ -48,6 +48,8 @@ const RTL_SCROLL_FIXTURES = new Map([
 
 const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
 
+const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
+
 const oracle = await startOracle("oracle");
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
@@ -545,7 +547,8 @@ describe("chromium oracle", () => {
       SEEK_FIXTURES.includes(name) ||
       SCROLL_FIXTURES.includes(name) ||
       RTL_SCROLL_FIXTURES.has(name) ||
-      POSITIONED_SCROLL_FIXTURES.has(name)
+      POSITIONED_SCROLL_FIXTURES.has(name) ||
+      FALLBACK_FONT_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {

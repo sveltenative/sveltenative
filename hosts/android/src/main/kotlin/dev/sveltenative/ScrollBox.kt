@@ -9,10 +9,13 @@ import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
 import android.widget.ScrollView
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 
 internal const val TOUCH_AUTO = 15
+internal var isRevealing = false
 private const val TOUCH_PAN_X = 1
 private const val TOUCH_PAN_Y = 2
 
@@ -35,8 +38,14 @@ private class Horizontal(context: Context) : HorizontalScrollView(context) {
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
 
+  override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
+    if (isRevealing) super.computeScrollDeltaToGetChildRectOnScreen(rect) else 0
+
   override fun fling(velocityX: Int) {
-    if ((parent as? ScrollBox)?.snap(flingDistance(scrollX, velocityX), 0) == true) return
+    val box = parent as? ScrollBox
+    val distance = flingDistance(scrollX, velocityX)
+    if (box?.snap(distance, 0) == true) return
+    box?.flung(distance, 0)
     val focusability = descendantFocusability
     descendantFocusability = FOCUS_BLOCK_DESCENDANTS
     super.fling(velocityX)
@@ -62,10 +71,6 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
       for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
-    }
-
-    override fun childrenChanged() {
-      (this@ScrollBox.parent as? NodeView)?.syncHoist()
     }
   }
 
@@ -142,6 +147,11 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     }
   }
 
+  fun advance() {
+    computeScroll()
+    horizontal.computeScroll()
+  }
+
   fun scrollByOffset(dx: Int, dy: Int) {
     horizontal.scrollBy(dx, 0)
     scrollBy(0, dy)
@@ -150,21 +160,45 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   private var dragX = 0
   private var dragY = 0
   private var isFlung = false
+  private var isDragging = false
+  var settleX = 0
+  var settleY = 0
+
+  val isSettled: Boolean
+    get() =
+      !isDragging &&
+        (abs(offsetX - settleX) <= 1 || !horizontal.canScrollHorizontally((settleX - offsetX).sign)) &&
+        (abs(offsetY - settleY) <= 1 || !canScrollVertically((settleY - offsetY).sign))
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       dragX = offsetX
       dragY = offsetY
       isFlung = false
+      isDragging = true
+    }
+    val isEnd = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+    if (isEnd) {
+      isDragging = false
+      settleX = offsetX
+      settleY = offsetY
     }
     val isHandled = isTouchable && super.dispatchTouchEvent(event)
-    val isEnd = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
     if (isEnd && !isFlung && (offsetX != dragX || offsetY != dragY)) snap(0, 0)
     return isHandled
   }
 
   override fun fling(velocityY: Int) {
-    if (!snap(0, flingDistance(scrollY, velocityY))) super.fling(velocityY)
+    val distance = flingDistance(scrollY, velocityY)
+    if (snap(0, distance)) return
+    flung(0, distance)
+    super.fling(velocityY)
+  }
+
+  fun flung(dx: Int, dy: Int) {
+    isFlung = true
+    settleX += dx
+    settleY += dy
   }
 
   fun snap(dx: Int, dy: Int): Boolean {
@@ -172,6 +206,8 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     var current = parent
     while (current != null && current !is SvelteNativeView) current = current.parent
     val target = (current as? SvelteNativeView)?.snap(this, dx, dy) ?: return false
+    settleX = target[0]
+    settleY = target[1]
     horizontal.smoothScrollTo(target[0] + originX, 0)
     smoothScrollTo(0, target[1] + originY)
     return true
@@ -190,7 +226,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   }
 
   override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
-    if (childCount == 0) return 0
+    if (!isRevealing || childCount == 0) return 0
     val visibleTop = scrollY
     val visibleBottom = scrollY + height - paddingBottom
     val delta =

@@ -201,6 +201,18 @@ it("opens a context menu from the platform's long press", () => {
   expect(target.text(byClass(target, "log"))).toBe("copy");
 });
 
+it("opens only the context menu when a long press lands on its text", () => {
+  const target = open();
+  const area = byClass(target, "area");
+  const box = target.rect(area);
+  document.getSelection()?.removeAllRanges();
+  expect(target.longPressAt(box.x + 2, box.y + box.height / 2)).toBe(false);
+  expect(target.surfaces()).toHaveLength(1);
+  expect(target.surfaces()[0]?.items).toMatchObject([{ title: "Copy" }]);
+  expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
+  expect(target.textSelection()).toBeNull();
+});
+
 it("offers a context menu and its items to the screen reader", () => {
   const target = open();
   const area = byClass(target, "area");

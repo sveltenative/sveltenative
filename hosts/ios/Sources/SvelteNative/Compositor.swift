@@ -53,7 +53,7 @@ final class Compositor {
   }
 
   private func layer(for track: Track, _ renderer: Renderer) -> CALayer? {
-    guard let entry = renderer.entries[track.node], let view = entry.view, view.lower == nil,
+    guard let entry = renderer.entries[track.node], let view = entry.view,
       entry.effects.filters.isEmpty, entry.effects.backdrop.isEmpty
     else { return nil }
     return view.layer
