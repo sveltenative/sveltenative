@@ -1,9 +1,11 @@
+import type { StatementSync } from "node:sqlite";
 import { statfsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Entry, Estimate, StoreOp } from "./web/data-store.ts";
 
 class DataStore {
   private readonly database: DatabaseSync;
+  private readonly reads = new Map<string, StatementSync>();
 
   constructor(path: string) {
     this.database = new DatabaseSync(path);
@@ -12,12 +14,21 @@ class DataStore {
     );
   }
 
-  read(origin: string, lower: Uint8Array, upper: Uint8Array): Array<Entry> {
-    const rows = this.database
-      .prepare(
-        "SELECT key, value FROM entries WHERE origin = ? AND key >= ? AND key < ? ORDER BY key",
-      )
-      .all(origin, lower, upper);
+  read(
+    origin: string,
+    lower: Uint8Array,
+    upper: Uint8Array,
+    limit = -1,
+    isReverse = false,
+  ): Array<Entry> {
+    const order = isReverse ? "DESC" : "ASC";
+    const statement =
+      this.reads.get(order) ??
+      this.database.prepare(
+        `SELECT key, value FROM entries WHERE origin = ? AND key >= ? AND key < ? ORDER BY key ${order} LIMIT ?`,
+      );
+    this.reads.set(order, statement);
+    const rows = statement.all(origin, lower, upper, limit);
     return rows.map((row) => [
       Uint8Array.from(row.key as Uint8Array),
       Uint8Array.from(row.value as Uint8Array),
