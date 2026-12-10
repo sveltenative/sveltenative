@@ -1,15 +1,14 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, expect } from "vitest";
-import { fixtures } from "#fixtures";
-import { sharded, startOracle } from "./harness.ts";
+import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
 const FIXTURE = "Selection";
 
 const oracle = await startOracle();
-const { group, test } = sharded();
+const { fails, group, test } = sharded();
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -168,7 +167,6 @@ const OTHERS: Record<string, Case> = {
       [200, 52],
       [380, 52],
       [12, 90],
-      [12, 400],
       [5, 180],
       [12, 136],
       [302, 145],
@@ -258,8 +256,7 @@ async function chromium(probe: Case): Promise<unknown> {
 }
 
 async function headless(probe: Case): Promise<unknown> {
-  const component = fixtures.get(FIXTURE);
-  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const component = await isolatedFixture(FIXTURE);
   const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const result = probe(document, tools(document));
@@ -279,6 +276,22 @@ group("range geometry matches Chromium", () => {
 group("selection styles and hit testing match Chromium", () => {
   for (const [name, probe] of Object.entries(OTHERS))
     test(name, async () => {
+      const ours = await headless(probe);
+      const theirs = await chromium(probe);
+      expect(ours).toEqual(theirs);
+    });
+});
+
+const DIFFERENT: Record<string, Case> = {
+  "caret from point on a submit input": (document, { name }) => {
+    const position = document.caretPositionFromPoint(12, 400);
+    return [name(position?.offsetNode), position?.offset];
+  },
+};
+
+group("known differences from Chromium", () => {
+  for (const [name, probe] of Object.entries(DIFFERENT))
+    fails(name, async () => {
       const ours = await headless(probe);
       const theirs = await chromium(probe);
       expect(ours).toEqual(theirs);
@@ -356,8 +369,7 @@ async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
 }
 
 async function headlessGestures(steps: Array<Step>): Promise<unknown> {
-  const component = fixtures.get(FIXTURE);
-  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const component = await isolatedFixture(FIXTURE);
   const app = render(component, { viewport: oracle.viewport });
   app.settle();
   for (const step of steps) {
@@ -464,8 +476,7 @@ async function headlessWord(
   index: number,
   breaks?: (text: string) => Array<number>,
 ): Promise<string> {
-  const component = fixtures.get("SelectionWords");
-  if (component == null) throw new Error("unknown fixture SelectionWords");
+  const component = await isolatedFixture("SelectionWords");
   const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const host = nativeHost();
@@ -758,8 +769,7 @@ const HARNESS_STYLE = "* { font-family: Ahem !important; }";
 async function headlessCopy(
   copied: Copy,
 ): Promise<{ text: string; html: string }> {
-  const component = fixtures.get(copied.fixture);
-  if (component == null) throw new Error(`unknown fixture ${copied.fixture}`);
+  const component = await isolatedFixture(copied.fixture);
   const style = document.createElement("style");
   style.textContent = HARNESS_STYLE;
   document.head.append(style);

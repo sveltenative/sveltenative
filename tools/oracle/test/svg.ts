@@ -5,10 +5,10 @@ import { internals, nodeIdOf, own } from "@sveltenative/core/internal/headless";
 import { Buffer } from "node:buffer";
 import { afterAll, expect } from "vitest";
 import type { Image } from "#pixels";
-import { fixtures } from "#fixtures";
+import { fixtureNames } from "#fixtures";
 import { mismatch } from "#pixels";
 import { SVG_PIXEL_SKIPPED } from "#properties";
-import { sharded, startOracle } from "./harness.ts";
+import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
 const SCALE = 3;
 const HTML_PIXELS = new Set([
@@ -119,7 +119,7 @@ function overWhite(premultiplied: Uint8Array): Array<number> {
   return out;
 }
 
-const names = [...fixtures.keys()].filter(
+const names = [...fixtureNames].filter(
   (name) =>
     (name.startsWith("Svg") || HTML_PIXELS.has(name)) &&
     SVG_PIXEL_SKIPPED[name] == null,
@@ -128,8 +128,7 @@ const names = [...fixtures.keys()].filter(
 group("svg pixels against Chromium", () => {
   for (const name of names) {
     test(name, async () => {
-      const component = fixtures.get(name);
-      if (component == null) throw new Error(`unknown fixture ${name}`);
+      const component = await isolatedFixture(name);
       const app = render(component, { viewport: oracle.viewport });
       const { core } = internals(app);
       const crops: Array<Crop> = [];

@@ -410,6 +410,10 @@ class Bridge {
     return id;
   }
 
+  styles(): ReadonlyMap<number, { css: string; scope: number | undefined }> {
+    return this.sheets;
+  }
+
   removeSheet(id: number): void {
     if (!this.sheets.delete(id)) return;
     this.emit(OP.removeSheet, id);
@@ -515,6 +519,13 @@ export function appendStyles(
     insertNode(style, createText(css.code), null);
     insertNode(target, style, null);
   });
+}
+
+export function styles(): ReadonlyMap<
+  number,
+  { css: string; scope: number | undefined }
+> {
+  return bridge.styles();
 }
 
 export function removeStyle(id: number): void {

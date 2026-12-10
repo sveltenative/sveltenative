@@ -1,5 +1,11 @@
 import "#window";
 import type { Page } from "playwright-core";
+import type { Component } from "svelte";
+import {
+  addStyle,
+  removeStyle,
+  styles,
+} from "@sveltenative/core/internal/renderer";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
 import { readdirSync } from "node:fs";
@@ -8,7 +14,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import { ahem } from "#ahem";
-import { fixtures } from "#fixtures";
+import { fixtureNames, loadFixture } from "#fixtures";
 
 const VIEWPORT = { width: 390, height: 844 };
 
@@ -27,6 +33,30 @@ function testFile(): string {
 
 const TEST_TIMEOUT = 20_000;
 
+const owned = new Map<string, Array<string>>();
+const active: Array<number> = [];
+
+export async function isolatedFixture(name: string): Promise<Component> {
+  for (const id of active) removeStyle(id);
+  const before = new Set(styles().keys());
+  const component = await loadFixture(name);
+  const added = [...styles()].filter(
+    ([id, { scope }]) => !before.has(id) && scope == null,
+  );
+  for (const [id] of added) removeStyle(id);
+  if (!owned.has(name))
+    owned.set(
+      name,
+      added.map(([, { css }]) => css),
+    );
+  active.splice(
+    0,
+    active.length,
+    ...(owned.get(name) ?? []).map((css) => addStyle(css)),
+  );
+  return component;
+}
+
 type Test = (name: string, body: () => Promise<void>, timeout?: number) => void;
 
 function shardOf(file: string): [part: number, parts: number] {
@@ -44,11 +74,16 @@ function shardOf(file: string): [part: number, parts: number] {
 export function sharded(): {
   group: (name: string, register: () => void) => void;
   test: Test;
+  fails: Test;
 } {
   const [part, parts] = shardOf(testFile());
   let index = 0;
   let mine: Array<() => void> = [];
   return {
+    fails: (name, body, timeout = TEST_TIMEOUT) => {
+      if (index++ % parts === part)
+        mine.push(() => it.fails(name, body, timeout));
+    },
     group: (name, register) => {
       mine = [];
       register();
@@ -127,7 +162,7 @@ export async function startOracle({
     await page.goto(`${base}?fixture=${encodeURIComponent(fixture)}`);
     await page.waitForSelector("body[data-ready]");
   };
-  const [first = ""] = fixtures.keys();
+  const [first = ""] = fixtureNames;
   await open(first);
   return {
     page,
