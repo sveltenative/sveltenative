@@ -1395,7 +1395,12 @@ impl Accessibility {
         let parent = names.tree.node(id).parent;
         let visible = parent
             .is_some_and(|parent| names.core.style(parent).is_some_and(|style| style.visible));
-        let text = if ctx.leaf || ctx.label_text || !visible || in_closed_details(names.tree, id) {
+        let text = if ctx.leaf
+            || ctx.label_text
+            || !visible
+            || in_closed_details(names.tree, id)
+            || names.core.is_blocked(id)
+        {
             String::new()
         } else {
             match generated(names.core, names.tree, id) {
@@ -1436,7 +1441,10 @@ impl Accessibility {
         let tag = element.tag.as_str();
         let style = core.style(id);
         let option_like = ctx.in_select.is_some() && matches!(tag, "option" | "optgroup");
+        let blocked = core.is_blocked(id);
         if ctx.leaf
+            || blocked && !core.holds_modal(id)
+            || tag == "::backdrop"
             || !option_like && style.is_none_or(|style| style.display == Display::None)
             || element
                 .aria("aria-hidden")
@@ -1454,7 +1462,7 @@ impl Accessibility {
         }
         let disabled = natively_disabled(tree, id, element, ctx);
         let visible = option_like || shown(style);
-        let focusable = !disabled && visible && self.focusable(names, id, element, ctx);
+        let focusable = !blocked && !disabled && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
@@ -1534,6 +1542,9 @@ impl Accessibility {
             } else if tag == "aside" && ctx.sectioning_content {
                 role = Some(Role::GenericContainer);
             }
+        }
+        if blocked {
+            role = None;
         }
         let included = visible
             && tag != "body"
@@ -2040,7 +2051,9 @@ impl Accessibility {
         if atomic {
             node.set_live_atomic();
         }
-        if matches!(role, Role::Dialog | Role::AlertDialog) && is_true(element, "aria-modal") {
+        if matches!(role, Role::Dialog | Role::AlertDialog)
+            && (is_true(element, "aria-modal") || element.state.has(crate::tree::State::MODAL))
+        {
             node.set_modal();
         }
         if tag == "select" && role::is_multiline_select(element)
@@ -2146,11 +2159,15 @@ impl Accessibility {
             {
                 continue;
             }
+            let blocked = core.is_blocked(id);
+            if blocked && !core.holds_modal(id) {
+                continue;
+            }
             let tag = element.tag.as_str();
             let disabled =
                 is_form_control(tag) && (element.attr("disabled").is_some() || fieldset_disabled);
             let visible = core.style(id).is_some_and(|style| style.visible);
-            if visible && !disabled {
+            if visible && !disabled && !blocked {
                 let index = tabindex(element);
                 let tabbable = match index {
                     Some(index) => index >= 0,

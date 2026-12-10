@@ -1,4 +1,4 @@
-import type { DialogHooks } from "#renderer";
+import type { DialogHooks, Point } from "#renderer";
 import {
   activeElement,
   autofocusDelegate,
@@ -147,11 +147,7 @@ function blocker(): SNElement | null {
 
 function isBlocked(element: SNElement): boolean {
   const modal = blocker();
-  if (modal == null) return false;
-  const start = layer.indexOf(modal);
-  for (const open of layer.slice(start))
-    if (isComposedInclusiveAncestor(open, element)) return false;
-  return true;
+  return modal != null && !isComposedInclusiveAncestor(modal, element);
 }
 
 function show(dialog: SNElement): void {
@@ -435,7 +431,30 @@ function didRequestClose(): boolean {
   return false;
 }
 
-const light: { target: SNElement | null } = { target: null };
+const light: { target: SNElement | null; dialog: SNElement | null } = {
+  target: null,
+  dialog: null,
+};
+
+function clickedDialog(target: SNElement, point: Point): SNElement | null {
+  if (modals.has(target)) {
+    const rect = target.getBoundingClientRect();
+    if (
+      point.x < rect.left ||
+      point.x > rect.right ||
+      point.y < rect.top ||
+      point.y > rect.bottom
+    )
+      return null;
+  }
+  for (
+    let current: SNElement | null = target;
+    current != null;
+    current = composedParentElement(current)
+  )
+    if (isDialog(current) && current.attributes.has("open")) return current;
+  return null;
+}
 
 function topmostPopoverFor(target: SNElement | null): SNElement | null {
   let found: SNElement | null = null;
@@ -458,16 +477,14 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
   return found;
 }
 
-function lightDismiss(target: SNElement | null): void {
-  if (autoPopovers().length > 0)
-    hideAutoPopoversUntil(topmostPopoverFor(target));
+function lightDismissDialogs(dialog: SNElement | null): void {
   const top = layer.at(-1) ?? watchers.at(-1);
   if (
     top != null &&
+    top !== dialog &&
     isDialog(top) &&
     top.attributes.has("open") &&
-    closedBy(top) === "any" &&
-    (target == null || !isComposedInclusiveAncestor(top, target))
+    closedBy(top) === "any"
   )
     requestClose(top, null);
 }
@@ -488,15 +505,21 @@ const hooks: DialogHooks = {
   isBlocked,
   didInvoke,
   didRequestClose,
-  pointerDown: (target) => {
+  pointerDown: (target, point) => {
     light.target = target;
+    light.dialog = clickedDialog(target, point);
   },
-  pointerUp: (target) => {
+  pointerUp: (target, point) => {
     const down = light.target;
     light.target = null;
     if (down == null) return;
-    if (topmostPopoverFor(down) === topmostPopoverFor(target))
-      lightDismiss(target);
+    const dialog = clickedDialog(target, point);
+    if (
+      autoPopovers().length > 0 &&
+      topmostPopoverFor(down) === topmostPopoverFor(target)
+    )
+      hideAutoPopoversUntil(topmostPopoverFor(target));
+    if (dialog === light.dialog) lightDismissDialogs(dialog);
   },
   submitDialog: (form, submitter) => {
     let dialog: SNElement | null = form;

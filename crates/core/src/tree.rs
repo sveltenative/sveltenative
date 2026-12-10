@@ -9,16 +9,18 @@ pub enum Pseudo {
     Marker,
     Before,
     After,
+    Backdrop,
 }
 
 impl Pseudo {
-    pub const ALL: [Self; 3] = [Self::Marker, Self::Before, Self::After];
+    pub const ALL: [Self; 4] = [Self::Marker, Self::Before, Self::After, Self::Backdrop];
 
     pub fn tag(self) -> &'static str {
         match self {
             Self::Marker => "::marker",
             Self::Before => "::before",
             Self::After => "::after",
+            Self::Backdrop => "::backdrop",
         }
     }
 
@@ -441,11 +443,15 @@ impl Tree {
     pub fn pseudo(&self, id: NodeId, pseudo: Pseudo) -> Option<NodeId> {
         let node = self.get(id)?;
         let candidates = match pseudo {
-            Pseudo::After => [node.last_child, None],
-            Pseudo::Marker | Pseudo::Before => [
-                node.first_child,
-                node.first_child.and_then(|first| self.node(first).next),
-            ],
+            Pseudo::After => [node.last_child, None, None],
+            Pseudo::Marker | Pseudo::Before | Pseudo::Backdrop => {
+                let second = node.first_child.and_then(|first| self.node(first).next);
+                [
+                    node.first_child,
+                    second,
+                    second.and_then(|second| self.node(second).next),
+                ]
+            }
         };
         candidates.into_iter().flatten().find(|&child| {
             is_pseudo(child)

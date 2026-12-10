@@ -163,8 +163,8 @@ export type DialogHooks = {
   isBlocked: (element: SNElement) => boolean;
   didInvoke: (button: SNElement) => boolean;
   didRequestClose: () => boolean;
-  pointerDown: (target: SNElement) => void;
-  pointerUp: (target: SNElement) => void;
+  pointerDown: (target: SNElement, point: Point) => void;
+  pointerUp: (target: SNElement, point: Point) => void;
   submitDialog: (form: SNElement, submitter: SNElement | null) => void;
   removed: () => void;
   retarget: (target: SNElement) => SNElement;
@@ -1032,10 +1032,11 @@ const FORM_CONTROLS = new Set([
   "fieldset",
 ]);
 
-const focus: { element: SNElement | null; isEdited: boolean } = {
-  element: null,
-  isEdited: false,
-};
+const focus: {
+  element: SNElement | null;
+  isEdited: boolean;
+  isPointer: boolean;
+} = { element: null, isEdited: false, isPointer: false };
 
 const BODY_ID = 1;
 
@@ -4547,9 +4548,10 @@ function focusElement(
   if (next == null || focus.element != null) return;
   focus.element = next;
   focus.isEdited = false;
+  if (isKeyboard) focus.isPointer = false;
   setFocusState(
     next,
-    FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
+    FOCUS | (!focus.isPointer || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
   hostFocus(next, FOCUS);
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
@@ -4824,8 +4826,8 @@ function press(target: SNElement, type: string, point: Point): Event {
     buttons: isPressed ? 1 : 0,
   });
   const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
-  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured);
-  else if (type === "pointerup") dialogs.hooks?.pointerUp(target);
+  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured, point);
+  else if (type === "pointerup") dialogs.hooks?.pointerUp(target, point);
   if (type === "pointerdown" && event.defaultPrevented)
     pointer.isMouseSuppressed = true;
   if (type !== "pointermove" && touch.defaultPrevented)
@@ -4886,6 +4888,7 @@ function clickFocusTarget(target: SNElement): SNElement | null {
 }
 
 function moveFocus(target: SNElement): void {
+  focus.isPointer = true;
   const focusable = clickFocusTarget(target);
   const label = closest(target, (element) => element.tag === "label");
   const isOwnLabel =
