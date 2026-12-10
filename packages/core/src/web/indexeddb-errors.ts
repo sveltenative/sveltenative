@@ -12,6 +12,7 @@ import {
 import type { IDBErrorCode } from "./idb-errors.ts";
 import { DOMException } from "./events.ts";
 import {
+  checkDurability,
   DIRECTIONS,
   enforceRange,
   evaluateKeyPath,
@@ -217,11 +218,15 @@ const CHECKS: Record<string, Check> = {
     if (enforceRange(version, context, type, Number.MAX_SAFE_INTEGER) === 0)
       throw idbError("versionZero", context);
   },
-  transaction([, mode], context) {
-    if (mode === undefined) return;
-    if (mode === "versionchange") throw idbError("upgradeMode", context);
-    if (!MODES.has(String(mode)))
+  transaction([, mode, options], context) {
+    if (
+      mode !== undefined &&
+      mode !== "versionchange" &&
+      !MODES.has(String(mode))
+    )
       throw idbError("enumValue", context, String(mode), "IDBTransactionMode");
+    checkDurability(options, context);
+    if (mode === "versionchange") throw idbError("upgradeMode", context);
   },
   openCursor: checkDirection,
   openKeyCursor: checkDirection,
