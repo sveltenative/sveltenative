@@ -107,6 +107,7 @@ export interface Headless {
   select(title: string): void;
   longPress(element: Element): void;
   tapAt(x: number, y: number, surface?: Element): HTMLElement | null;
+  dragAt(path: Array<{ x: number; y: number }>): void;
   longPressAt(x: number, y: number): boolean;
   dragHandle(
     handle: "start" | "end",

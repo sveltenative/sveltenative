@@ -78,16 +78,8 @@ fn decode_gif(data: &[u8]) -> Option<Pixmap> {
 }
 
 fn decode_svg(data: &[u8]) -> Option<Pixmap> {
-    let tree =
-        usvg::Tree::from_data(data, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
-    let size = tree.size().to_int_size();
-    let mut pixmap = Pixmap::new(size.width(), size.height())?;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
-    Some(pixmap)
+    let natural = crate::svg_image::intrinsic(data)?.natural();
+    crate::svg_image::render(data, natural, natural.map(|length| length as u32))
 }
 
 pub fn decode(data: &[u8]) -> Option<Pixmap> {

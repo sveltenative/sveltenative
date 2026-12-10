@@ -386,6 +386,19 @@ impl Core {
     }
 
     #[napi]
+    pub fn resize_begin(&mut self, x: f64, y: f64, surface: Option<u32>) -> Option<u32> {
+        self.inner.resize_begin(surface, x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn resize_move(&mut self, x: f64, y: f64) -> Vec<f64> {
+        self.inner
+            .resize_move(x as f32, y as f32)
+            .map(|size| size.map_or(f64::NAN, f64::from))
+            .to_vec()
+    }
+
+    #[napi]
     pub fn set_surface(&mut self, id: u32, width: Option<f64>, insets: Option<Vec<f64>>) {
         let insets = insets.map_or([0.0; 4], |sides| {
             std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
@@ -635,6 +648,23 @@ pub fn blobs_read(url: String) -> Option<StoredBlob> {
         kind: blob.kind,
         data: Buffer::from(blob.bytes.to_vec()),
     })
+}
+
+#[napi]
+pub fn svg_size(data: Buffer) -> Option<Vec<f64>> {
+    let intrinsic = sveltenative_core::svg_image::intrinsic(&data)?;
+    let [natural_width, natural_height] = intrinsic.natural();
+    Some(
+        [
+            natural_width,
+            natural_height,
+            intrinsic.width.unwrap_or(-1.0),
+            intrinsic.height.unwrap_or(-1.0),
+            intrinsic.ratio.unwrap_or(0.0),
+        ]
+        .map(f64::from)
+        .to_vec(),
+    )
 }
 
 #[napi]

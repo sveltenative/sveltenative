@@ -486,7 +486,11 @@ impl<'a> Names<'a> {
             }
             Some("image") => {
                 *source = NameSource::Attribute;
-                if let Some(text) = element.attr("alt").or_else(|| element.attr("value")) {
+                if let Some(text) = element
+                    .attr("alt")
+                    .or_else(|| element.attr("value"))
+                    .filter(|text| !text.is_empty())
+                {
                     return Some(text.to_owned());
                 }
                 if let Some(title) = element.attr("title").filter(|title| has_text(Some(title))) {

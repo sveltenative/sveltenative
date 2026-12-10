@@ -84,8 +84,16 @@ struct Background {
   mutating func place(_ image: CGImage?) {
     self.image = image
     guard let image else { return }
+    fit(Float(image.width), Float(image.height), Float(image.width) / Float(image.height))
+  }
+
+  mutating func place(_ vector: Vector) {
+    fit(vector.width, vector.height, vector.ratio)
+  }
+
+  private mutating func fit(_ width: Float, _ height: Float, _ ratio: Float) {
     var out = Array(repeating: Float(0), count: 6)
-    withUnsafePointer(to: raw) { sn_layer_tile($0, Float(image.width), Float(image.height), &out) }
+    withUnsafePointer(to: raw) { sn_layer_tile($0, width, height, ratio, &out) }
     tile = CGRect(x: CGFloat(out[0]), y: CGFloat(out[1]), width: CGFloat(out[2]), height: CGFloat(out[3]))
     step = CGSize(width: CGFloat(out[4]), height: CGFloat(out[5]))
   }

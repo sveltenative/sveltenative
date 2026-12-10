@@ -45,6 +45,8 @@ export type NativeCore = {
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  resizeBegin: (x: number, y: number, surface?: number) => number | null;
+  resizeMove: (x: number, y: number) => Array<number>;
   paintLayers: () => Array<number>;
   setSurface: (
     id: number,
@@ -79,6 +81,7 @@ export type NativeCore = {
 export const native = binding as {
   Core: new () => NativeCore;
   a11yRoles: () => Array<string>;
+  svgSize: (data: Uint8Array) => Array<number> | null;
 };
 export const roles = native.a11yRoles();
 

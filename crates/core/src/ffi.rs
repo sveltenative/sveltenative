@@ -162,6 +162,7 @@ pub struct SnNode {
     pub outline_shades: [SnColor; 2],
     pub outline_offset: f32,
     pub overscroll: [u8; 2],
+    pub resizer: u8,
     pub effects: u8,
     pub effects_key: u64,
     pub blend: u8,
@@ -411,6 +412,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.outline_style,
         node.overscroll[0],
         node.overscroll[1],
+        node.resizer,
         node.effects,
         node.blend,
     ]);
@@ -420,29 +422,31 @@ fn fingerprint(node: &SnNode) -> u64 {
 }
 
 fn image_rect(
-    natural: Option<(f32, f32)>,
+    intrinsic: Option<crate::svg_image::Intrinsic>,
     node: &crate::layout::RenderNode,
     style: &ComputedStyle,
 ) -> [f32; 4] {
-    let Some((natural_width, natural_height)) = natural else {
+    let Some(intrinsic) = intrinsic else {
         return [0.0; 4];
     };
     let left = style.border(3) + node.padding[3];
     let top = style.border(0) + node.padding[0];
     let width = (node.frame.width - left - style.border(1) - node.padding[1]).max(0.0);
     let height = (node.frame.height - top - style.border(2) - node.padding[2]).max(0.0);
-    let contain = (width / natural_width).min(height / natural_height);
-    let (drawn_width, drawn_height) = match style.object_fit {
-        ObjectFit::Fill => (width, height),
-        ObjectFit::Contain => (natural_width * contain, natural_height * contain),
-        ObjectFit::Cover => {
-            let cover = (width / natural_width).max(height / natural_height);
-            (natural_width * cover, natural_height * cover)
-        }
-        ObjectFit::None => (natural_width, natural_height),
+    let area = [width, height];
+    let [drawn_width, drawn_height] = match style.object_fit {
+        ObjectFit::Fill => area,
+        ObjectFit::Contain => intrinsic.fit(area, false),
+        ObjectFit::Cover => intrinsic.fit(area, true),
+        ObjectFit::None => intrinsic.concrete([None, None], area),
         ObjectFit::ScaleDown => {
-            let scale = contain.min(1.0);
-            (natural_width * scale, natural_height * scale)
+            let none = intrinsic.concrete([None, None], area);
+            let contain = intrinsic.fit(area, false);
+            if none[0] <= contain[0] && none[1] <= contain[1] {
+                none
+            } else {
+                contain
+            }
         }
     };
     let [x, y] = style.object_position;
@@ -724,9 +728,14 @@ fn node_of(
         } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
         _ => (None, 0.0, false, 0.0, 1.0),
     };
-    let natural = element
-        .and_then(|element| element.natural)
-        .filter(|&(width, height)| width > 0.0 && height > 0.0);
+    let intrinsic = element.and_then(|element| {
+        element.intrinsic().or_else(|| {
+            element
+                .natural_size()
+                .filter(|&(width, height)| width > 0.0 && height > 0.0)
+                .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
+        })
+    });
     let image = element
         .filter(|element| {
             element.tag == "img"
@@ -897,7 +906,7 @@ fn node_of(
         scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
-            image_rect(natural, node, style)
+            image_rect(intrinsic, node, style)
         } else {
             [0.0; 4]
         },
@@ -920,6 +929,7 @@ fn node_of(
         outline_shades: paint::bevel(outline_color).map(Into::into),
         outline_offset: style.paint.outline_offset,
         overscroll: style.paint.overscroll,
+        resizer: if is_box { core.resizer(node.id) } else { 0 },
         effects,
         effects_key,
         blend: if is_text { 0 } else { style.paint.blend },
@@ -1596,6 +1606,52 @@ pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnS
 }
 
 /// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_resizer_at(
+    core: *mut SnCore,
+    surface: u32,
+    x: f32,
+    y: f32,
+) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core
+        .resizer_at((surface != u32::MAX).then_some(surface), x, y)
+        .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_resize_begin(
+    core: *mut SnCore,
+    surface: u32,
+    x: f32,
+    y: f32,
+) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core
+        .resize_begin((surface != u32::MAX).then_some(surface), x, y)
+        .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `core` must be live and `out` must hold two floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_resize_move(
+    core: *mut SnCore,
+    x: f32,
+    y: f32,
+    out: *mut f32,
+) -> bool {
+    let core = unsafe { &mut *core };
+    let sizes = core.core.resize_move(x, y);
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out.copy_from_slice(&sizes.map(|size| size.unwrap_or(f32::NAN)));
+    sizes.iter().any(Option::is_some)
+}
+
+/// # Safety
 /// `core` must be live and `out` must hold two floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_snap(
@@ -1989,12 +2045,14 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
 /// # Safety
 /// `layer` must point to a layer from `sn_core_paint`, and `out` to six writable floats: the
 /// anchor tile's rect, then the step between tiles on each axis, which is 0 when the axis does
-/// not repeat.
+/// not repeat. `width` and `height` are the image's natural size, negative where it has none,
+/// and `ratio` its natural aspect ratio, or 0 when it has none.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_layer_tile(
     layer: *const SnLayer,
-    natural_width: f32,
-    natural_height: f32,
+    width: f32,
+    height: f32,
+    ratio: f32,
     out: *mut f32,
 ) {
     let layer = unsafe { &*layer };
@@ -2019,7 +2077,11 @@ pub unsafe extern "C" fn sn_layer_tile(
         layer.size.map(|value| (value >= 0.0).then_some(value)),
         fit,
         layer.repeat,
-        Some([natural_width, natural_height]),
+        Some(crate::svg_image::Intrinsic {
+            width: (width >= 0.0).then_some(width),
+            height: (height >= 0.0).then_some(height),
+            ratio: (ratio > 0.0).then_some(ratio),
+        }),
     );
     let out = unsafe { std::slice::from_raw_parts_mut(out, 6) };
     out[..4].copy_from_slice(&tile);
@@ -2730,6 +2792,78 @@ pub unsafe extern "C" fn sn_canvas_put_image(
     }
     let bytes = unsafe { std::slice::from_raw_parts(pixels, stride * height as usize) };
     crate::canvas::put_image(id, width, height, bytes, stride)
+}
+
+#[repr(C)]
+pub struct SnImageSize {
+    pub natural_width: f32,
+    pub natural_height: f32,
+    pub width: f32,
+    pub height: f32,
+    pub ratio: f32,
+}
+
+fn bytes_of<'a>(data: *const u8, len: usize) -> &'a [u8] {
+    if data.is_null() || len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    }
+}
+
+/// # Safety
+/// `data` must point to `len` readable bytes and `out` to one writable `SnImageSize`. Returns
+/// false when `data` isn't an SVG document. `natural_width` and `natural_height` are what
+/// `naturalWidth` and `naturalHeight` report; `width` and `height` are the document's own size,
+/// or -1 where it has none, and `ratio` its aspect ratio, or 0 when it has none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_size(data: *const u8, len: usize, out: *mut SnImageSize) -> bool {
+    let Some(intrinsic) = crate::svg_image::intrinsic(bytes_of(data, len)) else {
+        return false;
+    };
+    let [natural_width, natural_height] = intrinsic.natural();
+    if !out.is_null() {
+        unsafe {
+            *out = SnImageSize {
+                natural_width,
+                natural_height,
+                width: intrinsic.width.unwrap_or(-1.0),
+                height: intrinsic.height.unwrap_or(-1.0),
+                ratio: intrinsic.ratio.unwrap_or(0.0),
+            };
+        }
+    }
+    true
+}
+
+/// # Safety
+/// `data` must point to `len` readable bytes and `target` to `pixel_width * pixel_height * 4`
+/// writable bytes. Draws the SVG document in `data` as an image whose concrete object size is
+/// `width` by `height`, into `pixel_width` by `pixel_height` premultiplied RGBA pixels. Returns
+/// false when `data` isn't an SVG document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_svg_render(
+    data: *const u8,
+    len: usize,
+    width: f32,
+    height: f32,
+    pixel_width: u32,
+    pixel_height: u32,
+    target: *mut u8,
+) -> bool {
+    if target.is_null() {
+        return false;
+    }
+    let Some(pixmap) = crate::svg_image::render(
+        bytes_of(data, len),
+        [width, height],
+        [pixel_width, pixel_height],
+    ) else {
+        return false;
+    };
+    let target = unsafe { std::slice::from_raw_parts_mut(target, pixmap.data().len()) };
+    target.copy_from_slice(pixmap.data());
+    true
 }
 
 /// # Safety

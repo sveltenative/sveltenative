@@ -20,12 +20,14 @@ pub mod paint;
 pub mod parts;
 pub mod ports;
 mod pseudo;
+pub mod resizer;
 pub mod select;
 mod selection;
 pub mod snap;
 pub mod stack;
 pub mod style;
 pub mod svg;
+pub mod svg_image;
 pub mod svg_text;
 pub mod text;
 pub mod theme;
@@ -65,6 +67,7 @@ pub mod op {
     pub const SET_DEFAULT_ARIA: u32 = 22;
     pub const SET_TOP_LAYER: u32 = 23;
     pub const CREATE_ELEMENT_NS: u32 = 24;
+    pub const SET_INTRINSIC_SIZE: u32 = 25;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -189,6 +192,7 @@ pub struct Core {
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
+    resizing: Option<resizer::Drag>,
 }
 
 impl Core {
@@ -240,6 +244,7 @@ impl Core {
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             spinners: rustc_hash::FxHashMap::default(),
+            resizing: None,
         }
     }
 
@@ -757,6 +762,7 @@ impl Core {
                 | op::SET_NATURAL_SIZE
                 | op::ADD_SCOPED_SHEET
                 | op::CREATE_ELEMENT_NS => 3,
+                op::SET_INTRINSIC_SIZE => 4,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -768,6 +774,7 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_NATURAL_SIZE
+                | op::SET_INTRINSIC_SIZE
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA
                 | op::ASSIGN_SLOT
@@ -933,12 +940,33 @@ impl Core {
                 op::SET_NATURAL_SIZE => {
                     let mut is_image = false;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.natural =
-                            (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
+                        element.natural = (args[1] > 0 || args[2] > 0).then(|| {
+                            Box::new(tree::Natural {
+                                size: (args[1] as f32, args[2] as f32),
+                                intrinsic: None,
+                            })
+                        });
                         is_image = parts::Widget::of(element) == Some(parts::Widget::Image);
                     }
                     if is_image {
                         self.invalidate(args[0], RESTYLE_SELF);
+                    }
+                    self.changes.attributes.push(args[0]);
+                    self.layout.invalidate(&self.tree, args[0]);
+                }
+                op::SET_INTRINSIC_SIZE => {
+                    let length =
+                        |bits: u32| Some(f32::from_bits(bits)).filter(|value| *value >= 0.0);
+                    if let Some(natural) = self
+                        .tree
+                        .element_mut(args[0])
+                        .and_then(|element| element.natural.as_mut())
+                    {
+                        natural.intrinsic = Some(svg_image::Intrinsic {
+                            width: length(args[1]),
+                            height: length(args[2]),
+                            ratio: length(args[3]).filter(|ratio| *ratio > 0.0),
+                        });
                     }
                     self.changes.attributes.push(args[0]);
                     self.layout.invalidate(&self.tree, args[0]);
@@ -3374,6 +3402,78 @@ impl Core {
         self.hit_test_in(surface, x, y)
     }
 
+    pub fn resizer(&self, id: NodeId) -> u8 {
+        if id == HTML
+            || id == tree::BODY
+                && self.style(HTML).is_some_and(|html| {
+                    (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
+                })
+        {
+            return 0;
+        }
+        self.style(id).map_or(0, |style| {
+            resizer::flags(style, self.tag(id) == Some("iframe"))
+        })
+    }
+
+    fn resizer_hit(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<resizer::Drag> {
+        let hit = match surface {
+            Some(surface) => self.hit_test_surface(surface, x, y),
+            None => self.hit_test(x, y),
+        }?;
+        let owner =
+            std::iter::successors(Some(hit), |&id| self.render_node(id)?.parent).find(|&id| {
+                id == HTML
+                    || self.style(id).is_some_and(|style| {
+                        style.position != style::Position::Static
+                            || style.overflow_x != Overflow::Visible
+                            || style.overflow_y != Overflow::Visible
+                            || style.paint.has_transform()
+                            || style.opacity < 1.0
+                    })
+            })?;
+        let flags = self.resizer(owner);
+        let index = *self.render_index.get(&owner)?;
+        let size = [
+            self.render[index].frame.width,
+            self.render[index].frame.height,
+        ];
+        let borders =
+            [0, 1, 2, 3].map(|side| self.style(owner).map_or(0.0, |style| style.border(side)));
+        let placement = self.matrix(index, true)?;
+        let (lx, ly) = paint::unproject(&placement, x.floor(), y.floor())?;
+        (flags != 0 && resizer::touches(flags, size, borders, [lx, ly]))
+            .then(|| resizer::Drag::new(owner, flags, placement, [x, y], size))
+    }
+
+    pub fn resizer_at(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
+        self.resizer_hit(surface, x, y).map(|drag| drag.id)
+    }
+
+    pub fn resize_begin(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
+        self.resizing = self.resizer_hit(surface, x, y);
+        self.resizing.as_ref().map(|drag| drag.id)
+    }
+
+    pub fn resize_move(&mut self, x: f32, y: f32) -> [Option<f32>; 2] {
+        self.update();
+        let Some(drag) = &self.resizing else {
+            return [None; 2];
+        };
+        let (Some(node), Some(style)) = (self.render_node(drag.id), self.style(drag.id)) else {
+            return [None; 2];
+        };
+        let extra = if style.box_sizing == taffy::style::BoxSizing::BorderBox {
+            [0.0; 2]
+        } else {
+            [
+                style.border(1) + style.border(3) + node.padding[1] + node.padding[3],
+                style.border(0) + style.border(2) + node.padding[0] + node.padding[2],
+            ]
+        };
+        drag.sizes([x, y], [node.frame.width, node.frame.height], extra)
+    }
+
     fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
         let range = self.range_of(root)?;
         let tree = self.paint_tree(range.clone());
@@ -3957,15 +4057,19 @@ impl Core {
             .collect()
     }
 
-    fn absolute(&self, mut index: usize, scrolled: bool) -> Option<Frame> {
-        let node = &self.render[index];
-        let (width, height) = (node.frame.width, node.frame.height);
+    fn matrix(&self, mut index: usize, scrolled: bool) -> Option<paint::Projective> {
         let mut matrix = self.step(index, scrolled);
         while let Some(parent) = self.render[index].parent {
             index = *self.render_index.get(&parent)?;
             matrix = paint::project(&self.step(index, scrolled), &matrix);
         }
-        let [x, y, width, height] = paint::extent(&matrix, width, height);
+        Some(matrix)
+    }
+
+    fn absolute(&self, index: usize, scrolled: bool) -> Option<Frame> {
+        let frame = &self.render[index].frame;
+        let [x, y, width, height] =
+            paint::extent(&self.matrix(index, scrolled)?, frame.width, frame.height);
         Some(Frame {
             x,
             y,

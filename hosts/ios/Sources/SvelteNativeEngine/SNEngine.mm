@@ -1,4 +1,5 @@
 #import "SNEngine.h"
+#import "SNDateFormats.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -490,6 +491,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Array languages(rt, preferred.count);
   for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
   host.setProperty(rt, "languages", languages);
+  host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, SNDateFormats.json));
+  }));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);
     return jsi::Value::undefined();
@@ -1002,12 +1006,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _batching = true;
   _appliedInBatch = false;
   enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 2 < results.count; i += 3) {
+    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
       double id = results[i].doubleValue;
       double width = results[i + 1].doubleValue;
       double height = results[i + 2].doubleValue;
+      double ratio = results[i + 5].doubleValue;
       if (width < 0) callHost(rt, "failed", id);
-      else callHost(rt, "loaded", id, width, height);
+      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
+      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
     }
   });
   _batching = false;

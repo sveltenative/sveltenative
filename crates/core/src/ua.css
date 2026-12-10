@@ -664,6 +664,7 @@ textarea {
   overflow-wrap: break-word;
   appearance: auto;
   overflow: auto;
+  resize: auto;
 }
 
 button {

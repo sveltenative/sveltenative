@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.icu.text.DateFormatSymbols
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.DatePicker
@@ -17,8 +18,8 @@ import android.widget.NumberPicker
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TimePicker
-import java.text.DateFormatSymbols
 import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -66,13 +67,13 @@ internal class ValuePicker(
   private fun day(text: String): Calendar? {
     val parts = numbers(text)
     if (parts.size < 3) return null
-    return Calendar.getInstance().apply {
+    return GregorianCalendar().apply {
       clear()
       set(parts[0], parts[1] - 1, parts[2], parts.getOrElse(3) { 0 }, parts.getOrElse(4) { 0 })
     }
   }
 
-  private fun today(): Calendar = Calendar.getInstance()
+  private fun today(): Calendar = GregorianCalendar()
 
   private fun limit(picker: DatePicker) {
     day(low)?.let { picker.minDate = it.timeInMillis }
@@ -162,7 +163,8 @@ internal class ValuePicker(
       NumberPicker(context).apply {
         minValue = 0
         maxValue = 11
-        displayedValues = DateFormatSymbols.getInstance().shortMonths.copyOfRange(0, 12)
+        displayedValues =
+          DateFormatSymbols(DateFormats.locale()).getMonths(DateFormatSymbols.STANDALONE, DateFormatSymbols.ABBREVIATED).copyOfRange(0, 12)
         value = (parts.getOrNull(1) ?: (now.get(Calendar.MONTH) + 1)) - 1
       }
     val years = yearPicker(parts.getOrNull(0) ?: now.get(Calendar.YEAR))
@@ -170,7 +172,7 @@ internal class ValuePicker(
   }
 
   private fun weeksIn(year: Int): Int =
-    Calendar.getInstance().apply {
+    GregorianCalendar().apply {
       clear()
       firstDayOfWeek = Calendar.MONDAY
       minimalDaysInFirstWeek = 4
@@ -180,7 +182,7 @@ internal class ValuePicker(
   private fun weekDialog(): Dialog {
     val parts = numbers(initial)
     val now =
-      Calendar.getInstance().apply {
+      GregorianCalendar().apply {
         firstDayOfWeek = Calendar.MONDAY
         minimalDaysInFirstWeek = 4
       }

@@ -1637,3 +1637,97 @@ fn destroying_a_shadow_root_before_its_host_is_safe() {
         assert!(core.absolute_frame(id).is_none());
     }
 }
+
+#[test]
+fn resize_computes_like_chromium_and_flags_resizable_scrollers() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".auto { resize: auto } .x { resize: horizontal; overflow: auto } .y { resize: vertical; overflow: hidden } \
+         .block { resize: block; overflow: scroll } .inline { resize: inline; overflow: auto } .bad { resize: sideways } \
+         .visible { resize: both } .clip { resize: both; overflow: clip } .span { resize: both; overflow: auto } \
+         .none { resize: none } .cut { resize: both; overflow-x: hidden }",
+    );
+    let area = b.element(BODY, "textarea", &[]);
+    let rtl = b.element(BODY, "textarea", &[("dir", "rtl")]);
+    let none = b.element(BODY, "textarea", &[("class", "none")]);
+    let plain = b.element(BODY, "div", &[]);
+    let auto = b.element(BODY, "div", &[("class", "auto")]);
+    let x = b.element(BODY, "div", &[("class", "x")]);
+    let y = b.element(BODY, "div", &[("class", "y")]);
+    let block = b.element(BODY, "div", &[("class", "block")]);
+    let inline = b.element(BODY, "div", &[("class", "inline")]);
+    let bad = b.element(BODY, "div", &[("class", "bad")]);
+    let visible = b.element(BODY, "div", &[("class", "visible")]);
+    let clip = b.element(BODY, "div", &[("class", "clip")]);
+    let span = b.element(BODY, "span", &[("class", "span")]);
+    let cut = b.element(BODY, "div", &[("class", "cut")]);
+    let mut core = b.core();
+    for (id, value, flags) in [
+        (area, "both", 3),
+        (rtl, "both", 7),
+        (none, "none", 0),
+        (plain, "none", 0),
+        (auto, "both", 0),
+        (x, "horizontal", 1),
+        (y, "vertical", 2),
+        (block, "block", 2),
+        (inline, "inline", 1),
+        (bad, "none", 0),
+        (visible, "both", 0),
+        (clip, "both", 0),
+        (span, "both", 0),
+        (cut, "both", 3),
+    ] {
+        assert_eq!(core.css_value(id, "resize").as_deref(), Some(value));
+        assert_eq!(core.resizer(id), flags);
+    }
+}
+
+#[test]
+fn resizer_drags_write_chromium_sizes() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".box { position: absolute; left: 100px; top: 100px; width: 100px; height: 50px; border: 3px solid; \
+         padding: 2px; overflow: auto; resize: both } .border { box-sizing: border-box } .tall { resize: vertical }",
+    );
+    let content = b.element(BODY, "div", &[("class", "box")]);
+    let mut core = b.core();
+    assert_eq!(core.resizer_at(None, 200.0, 150.0), Some(content));
+    assert_eq!(core.resizer_at(None, 177.5, 127.5), Some(content));
+    assert_eq!(core.resizer_at(None, 176.5, 150.0), None);
+    assert_eq!(core.resizer_at(None, 207.5, 150.0), None);
+    assert_eq!(core.resizer_at(None, 150.0, 120.0), None);
+    assert_eq!(core.resize_begin(None, 200.0, 150.0), Some(content));
+    assert_eq!(core.resize_move(200.0, 150.0), [None, None]);
+    assert_eq!(core.resize_move(250.0, 200.0), [Some(150.0), Some(100.0)]);
+    assert_eq!(core.resize_move(220.7, 140.2), [Some(121.0), Some(40.0)]);
+    assert_eq!(core.resize_move(220.4, 140.6), [Some(120.0), Some(41.0)]);
+    assert_eq!(core.resize_move(0.0, 0.0), [Some(5.0), Some(5.0)]);
+
+    let mut b = Builder::new();
+    b.sheet(
+        ".box { position: absolute; left: 100px; top: 100px; width: 100px; height: 50px; border: 3px solid; \
+         padding: 2px; overflow: auto; resize: both } .border { box-sizing: border-box } .tall { resize: vertical }",
+    );
+    let border = b.element(BODY, "div", &[("class", "box border")]);
+    let tall = b.element(
+        BODY,
+        "div",
+        &[("class", "box tall"), ("style", "top: 300px")],
+    );
+    let rtl = b.element(
+        BODY,
+        "div",
+        &[("class", "box"), ("dir", "rtl"), ("style", "top: 500px")],
+    );
+    let mut core = b.core();
+    assert_eq!(core.resize_begin(None, 196.0, 146.0), Some(border));
+    assert_eq!(core.resize_move(246.0, 196.0), [Some(150.0), Some(100.0)]);
+    assert_eq!(core.resize_move(0.0, 0.0), [Some(15.0), Some(15.0)]);
+    assert_eq!(core.resize_begin(None, 200.0, 350.0), Some(tall));
+    assert_eq!(core.resize_move(250.0, 400.0), [None, Some(100.0)]);
+    assert_eq!(core.resizer_at(None, 200.0, 550.0), None);
+    assert_eq!(core.resize_begin(None, 105.0, 550.0), Some(rtl));
+    assert_eq!(core.resize_move(55.0, 600.0), [Some(150.0), Some(100.0)]);
+    assert_eq!(core.resize_move(155.0, 600.0), [Some(50.0), Some(100.0)]);
+}

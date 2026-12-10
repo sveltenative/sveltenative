@@ -101,6 +101,34 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_CanvasBridge_read(JNIEnv* env, jcl
   return static_cast<jlong>(sn_canvas_read(static_cast<uint32_t>(id), address, static_cast<size_t>(capacity)));
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_size(JNIEnv* env, jclass, jbyteArray data, jfloatArray out) {
+  jsize length = env->GetArrayLength(data);
+  jbyte* bytes = env->GetByteArrayElements(data, nullptr);
+  SnImageSize size{};
+  bool found = sn_svg_size(reinterpret_cast<const uint8_t*>(bytes), static_cast<size_t>(length), &size);
+  env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+  if (!found) return JNI_FALSE;
+  float values[5] = {size.natural_width, size.natural_height, size.width, size.height, size.ratio};
+  env->SetFloatArrayRegion(out, 0, 5, values);
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_render(JNIEnv* env, jclass, jbyteArray data, jfloat width,
+                                                                 jfloat height, jint pixelWidth, jint pixelHeight,
+                                                                 jobject target) {
+  auto* address = static_cast<uint8_t*>(env->GetDirectBufferAddress(target));
+  jlong capacity = env->GetDirectBufferCapacity(target);
+  if (address == nullptr || pixelWidth <= 0 || pixelHeight <= 0 ||
+      capacity < static_cast<jlong>(pixelWidth) * pixelHeight * 4)
+    return JNI_FALSE;
+  jsize length = env->GetArrayLength(data);
+  jbyte* bytes = env->GetByteArrayElements(data, nullptr);
+  bool drawn = sn_svg_render(reinterpret_cast<const uint8_t*>(bytes), static_cast<size_t>(length), width, height,
+                             static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight), address);
+  env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+  return drawn ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_CanvasBridge_putImage(JNIEnv* env, jclass, jint id, jint width, jint height,
                                                                    jobject pixels) {
   auto* address = static_cast<const uint8_t*>(env->GetDirectBufferAddress(pixels));
