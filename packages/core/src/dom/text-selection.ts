@@ -6,8 +6,10 @@ import {
   flush,
   highlightPieces,
   highlightStyle,
+  isTextControl,
   letterPoint,
   nativeHost,
+  nodesOf,
   onLayout,
   selection,
   SNElement,
@@ -128,7 +130,7 @@ function userSelect(element: SNElement | null): string {
 
 function isControl(element: SNElement | null): boolean {
   for (let current = element; current != null; current = current.parentElement)
-    if (current.isTextControl || current.tag === "select") return true;
+    if (isTextControl(current) || current.tag === "select") return true;
   return false;
 }
 
@@ -140,7 +142,7 @@ function wholeOf(element: SNElement | null): SNElement | null {
 }
 
 function* textsIn(node: SNElement): Generator<SNText> {
-  for (const child of node.nodes()) {
+  for (const child of nodesOf(node)) {
     if (child instanceof SNText) yield child;
     else if (child instanceof SNElement) yield* textsIn(child);
   }
@@ -178,7 +180,7 @@ function collectRun(
   element: SNElement,
   pieces: Array<[SNText | null, string]>,
 ): void {
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNText) {
       const isSkipped = userSelect(child.parentElement) === "none";
       pieces.push(isSkipped ? [null, "\n"] : [child, child.data]);
@@ -356,7 +358,7 @@ function current(): Range | null {
   if (selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   const owner = elementOf(range.startContainer);
-  if (owner?.isTextControl === true || range.collapsed) return null;
+  if ((owner != null && isTextControl(owner)) || range.collapsed) return null;
   return range;
 }
 

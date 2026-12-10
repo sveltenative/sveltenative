@@ -3,6 +3,7 @@ import {
   computedOf,
   document,
   flush,
+  nodesOf,
   SNComment,
   SNElement,
   SNText,
@@ -158,7 +159,7 @@ function parentOf(node: Node): SNElement | null {
 }
 
 function childrenOf(node: Node): Array<SNChild> {
-  return node instanceof SNElement ? [...node.nodes()] : [];
+  return node instanceof SNElement ? [...nodesOf(node)] : [];
 }
 
 function nextSkippingChildren(node: Node): Node | null {
@@ -255,7 +256,7 @@ class Layout {
     if (this.texts != null) return this.texts;
     const out: Array<SNText> = [];
     const walk = (parent: SNElement): void => {
-      for (const child of parent.nodes()) {
+      for (const child of nodesOf(parent)) {
         if (child instanceof SNText) {
           this.textIndex.set(child, out.length);
           out.push(child);

@@ -51,6 +51,7 @@ import renderer, {
   hostScrollEnded,
   html,
   nativeHost,
+  nodesOf,
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
@@ -129,7 +130,7 @@ export type HeadlessOptions = {
 };
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     if (child.shadow != null) yield* elements(child.shadow);
@@ -139,7 +140,7 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }

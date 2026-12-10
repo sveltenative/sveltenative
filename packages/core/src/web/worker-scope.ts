@@ -4,6 +4,7 @@ import { define } from "./common.ts";
 import {
   dispatch,
   DOMException,
+  EVENT_OWNER,
   EventTarget,
   uncaughtEvent,
 } from "./events.ts";
@@ -30,7 +31,7 @@ import {
 type Handler = (...args: Array<unknown>) => unknown;
 
 class WorkerGlobalScope extends EventTarget {
-  override eventOwner(): object {
+  override [EVENT_OWNER](): object {
     return globalThis;
   }
 }

@@ -11,6 +11,15 @@ import type { DOMRectList } from "./web/geometry.ts";
 import { AttributeMap } from "./dom/attributes.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import {
+  defineInterface,
+  ELEMENT_EVENTS,
+  GLOBAL_EVENTS,
+  HTML_NAMESPACE,
+  Interfaces,
+  isPlaced,
+  SVG_NAMESPACE,
+} from "./dom/interfaces.ts";
+import {
   keepObserving,
   queueAttribute,
   queueCharacterData,
@@ -53,10 +62,12 @@ import {
   dispatch,
   DOMException,
   Event,
+  EVENT_PARENT,
   EventTarget,
   FocusEvent,
   InputEvent,
   KeyboardEvent,
+  LISTENER_CHANGED,
   MouseEvent,
   PointerEvent,
   resetActivation,
@@ -69,7 +80,7 @@ import {
   userActivation,
   withEventHandlers,
 } from "./web/events.ts";
-import { File, FileList, FormData } from "./web/form-data.ts";
+import { File, FileList, FORM_ENTRIES, FormData } from "./web/form-data.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 
 export type Backend = {
@@ -390,7 +401,7 @@ export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
   attachChannel(backend);
-  for (const child of roots().head.nodes()) detach(child);
+  for (const child of nodesOf(roots().head)) detach(child);
   bridge.connect(backend);
   bridge.emit(OP.createElement, roots().head.nodeId, bridge.string("head"));
   bridge.emit(
@@ -450,13 +461,18 @@ export function removeStyle(id: number): void {
   bridge.removeSheet(id);
 }
 
+function listenerState(element: SNElement): number {
+  const [bubbling, capturing] = element.contextMenuListeners;
+  return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
+}
+
 function emitState(element: SNElement): void {
   bridge.emit(
     OP.setState,
     element.nodeId,
     element.focusState |
       element.validityState |
-      element.listenerState |
+      listenerState(element) |
       element.definedState |
       element.layerState,
   );
@@ -518,22 +534,28 @@ const COMMENT_NODE = 8;
 const DOCUMENT_NODE = 9;
 const DOCUMENT_FRAGMENT_NODE = 11;
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-
 type NodeLike = SNChild | string;
 
-function elementChildren(node: SNContainer): Array<SNElement> {
-  return [...node.nodes()].filter(
+export function* nodesOf(node: SNNode): Generator<SNChild> {
+  let child = node.first;
+  while (child != null) {
+    const { next } = child;
+    yield child;
+    child = next;
+  }
+}
+
+function elementChildren(node: SNNode): Array<SNElement> {
+  return [...nodesOf(node)].filter(
     (child): child is SNElement => child instanceof SNElement,
   );
 }
 
 function textOf(node: SNNode): string {
   if (node instanceof SNText) return node.data;
-  if (!(node instanceof SNContainer)) return "";
+  if (node instanceof SNComment) return "";
   let text = "";
-  for (const child of node.nodes())
+  for (const child of nodesOf(node))
     if (!(child instanceof SNComment)) text += textOf(child);
   return text;
 }
@@ -602,17 +624,14 @@ function asParent(node: unknown, method: string): SNParent {
 }
 
 export abstract class SNNode extends EventTarget {
-  static readonly ELEMENT_NODE = ELEMENT_NODE;
-  static readonly TEXT_NODE = TEXT_NODE;
-  static readonly COMMENT_NODE = COMMENT_NODE;
-  static readonly DOCUMENT_NODE = DOCUMENT_NODE;
-  static readonly DOCUMENT_FRAGMENT_NODE = DOCUMENT_FRAGMENT_NODE;
   readonly nodeId: number;
   parent: SNParent | null = null;
   next: SNChild | null = null;
   prev: SNChild | null = null;
   assignedTo: SNElement | null = null;
   manualSlot: SNElement | null = null;
+  first: SNChild | null = null;
+  last: SNChild | null = null;
   abstract readonly kind: "element" | "text" | "comment" | "fragment";
 
   constructor(nodeId: number) {
@@ -639,6 +658,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   get nodeName(): string {
+    if (this instanceof SNElement) return this.tagName;
     switch (this.kind) {
       case "text": {
         return "#text";
@@ -711,15 +731,15 @@ export abstract class SNNode extends EventTarget {
   }
 
   get firstChild(): SNChild | null {
-    return this instanceof SNContainer ? this.first : null;
+    return this.first;
   }
 
   get lastChild(): SNChild | null {
-    return this instanceof SNContainer ? this.last : null;
+    return this.last;
   }
 
   get childNodes(): Array<SNChild> {
-    return this instanceof SNContainer ? [...this.nodes()] : [];
+    return [...nodesOf(this)];
   }
 
   hasChildNodes(): boolean {
@@ -838,26 +858,24 @@ export abstract class SNNode extends EventTarget {
     replaceNode(parent, items, asChild(this));
   }
 
-  override eventParent(_event: Event): EventTarget | null {
-    if (shadows.count > 0) {
-      settleSlots();
-      if (this.assignedTo != null) return this.assignedTo;
-    }
-    return this.parentNode;
+  get children(): Array<SNElement> {
+    return [...this.childNodes].filter(
+      (child): child is SNElement => child instanceof SNElement,
+    );
   }
-}
 
-abstract class SNContainer extends SNNode {
-  first: SNChild | null = null;
-  last: SNChild | null = null;
+  get nextElementSibling(): SNElement | null {
+    let current = this.next;
+    while (current != null && !(current instanceof SNElement))
+      current = current.next;
+    return current;
+  }
 
-  *nodes(): Generator<SNChild> {
-    let child = this.first;
-    while (child != null) {
-      const { next } = child;
-      yield child;
-      child = next;
-    }
+  get previousElementSibling(): SNElement | null {
+    let current = this.prev;
+    while (current != null && !(current instanceof SNElement))
+      current = current.prev;
+    return current;
   }
 
   get firstElementChild(): SNElement | null {
@@ -874,35 +892,55 @@ abstract class SNContainer extends SNNode {
 
   append(...nodes: Array<NodeLike>): void {
     const context = executing("append", interfaceOf(this));
-    insertChecked(this as SNParent, convertNodes(nodes), null, context);
+    insertChecked(asParent(this, "append"), convertNodes(nodes), null, context);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
     const context = executing("prepend", interfaceOf(this));
-    insertChecked(this as SNParent, convertNodes(nodes), this.first, context);
+    insertChecked(
+      asParent(this, "prepend"),
+      convertNodes(nodes),
+      this.first,
+      context,
+    );
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
     const items = convertNodes(nodes);
     const context = executing("replaceChildren", interfaceOf(this));
-    assertInsertable(this as SNParent, items, context);
-    replaceAll(this as SNParent, items);
+    assertInsertable(asParent(this, "replaceChildren"), items, context);
+    replaceAll(asParent(this, "replaceChildren"), items);
   }
 
   querySelector(selector: string): SNElement | null {
-    return queryAll(this as SNParent, selector, "querySelector")[0] ?? null;
+    return (
+      queryAll(asParent(this, "querySelector"), selector, "querySelector")[0] ??
+      null
+    );
   }
 
   querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(this as SNParent, selector, "querySelectorAll");
+    return queryAll(
+      asParent(this, "querySelectorAll"),
+      selector,
+      "querySelectorAll",
+    );
   }
 
   getElementsByTagName(name: string): Array<SNElement> {
-    return elementsByTag(this as SNParent, name);
+    return elementsByTag(asParent(this, "getElementsByTagName"), name);
   }
 
   getElementsByClassName(names: string): Array<SNElement> {
-    return elementsByClass(this as SNParent, names);
+    return elementsByClass(asParent(this, "getElementsByClassName"), names);
+  }
+
+  override [EVENT_PARENT](_event: Event): EventTarget | null {
+    if (shadows.count > 0) {
+      settleSlots();
+      if (this.assignedTo != null) return this.assignedTo;
+    }
+    return this.parentNode;
   }
 }
 
@@ -1082,6 +1120,22 @@ const NOT_TEXT = new Set([
   "range",
 ]);
 
+const INPUT_TYPES = new Set([
+  ...NOT_TEXT,
+  "date",
+  "datetime-local",
+  "email",
+  "month",
+  "number",
+  "password",
+  "search",
+  "tel",
+  "text",
+  "time",
+  "url",
+  "week",
+]);
+
 const FORM_CONTROLS = new Set([
   "button",
   "input",
@@ -1124,27 +1178,99 @@ function animator(): Animator {
   return animation.animator;
 }
 
-export class SNElement extends SNContainer {
+function selectionOf(
+  element: SNElement,
+  action: string,
+): { start: number; end: number; direction: string } {
+  if (!isSelectable(element))
+    throw new DOMException(
+      `Failed to ${action} 'HTMLInputElement': The input element's type ('${element.type}') does not support selection.`,
+      "InvalidStateError",
+    );
+  return { ...controlSelection(element) };
+}
+
+function setFiles(element: SNElement, list: FileList | null): void {
+  const label = fileLabel(element.fileList);
+  element.fileList = list;
+  markValidity();
+  const next = fileLabel(list);
+  if (next !== label)
+    bridge.emit(OP.setLabel, element.nodeId, bridge.string(next));
+}
+
+function adjacentPlace(
+  element: SNElement,
+  position: string,
+  method: string,
+): { parent: SNParent; anchor: SNChild | null } | null {
+  switch (position.toLowerCase()) {
+    case "beforebegin": {
+      return element.parent == null
+        ? null
+        : { parent: element.parent, anchor: element };
+    }
+    case "afterbegin": {
+      return { parent: element, anchor: element.first };
+    }
+    case "beforeend": {
+      return { parent: element, anchor: null };
+    }
+    case "afterend": {
+      return element.parent == null
+        ? null
+        : { parent: element.parent, anchor: element.next };
+    }
+    default: {
+      throw new DOMException(
+        `${executing(method, "Element")}The value provided ('${position}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
+        "SyntaxError",
+      );
+    }
+  }
+}
+
+export function templateContent(element: SNElement): SNFragment | undefined {
+  if (element.tag !== "template") return undefined;
+  element.templateFragment ??= createFragment();
+  return element.templateFragment;
+}
+
+export function isTextControl(element: SNElement): boolean {
+  return (
+    element.tag === "textarea" ||
+    (element.tag === "input" && !NOT_TEXT.has(element.type))
+  );
+}
+
+export function isSelectable(element: SNElement): boolean {
+  return (
+    element.tag === "textarea" ||
+    (element.tag === "input" && SELECTABLE.has(element.type))
+  );
+}
+
+export class SNElement extends SNNode {
   private styleDeclaration: CSSStyleDeclaration | null = null;
-  private readonly contextMenuListeners = [
-    new Set<object>(),
-    new Set<object>(),
-  ] as const;
   private tokenList: DOMTokenList | null = null;
   private relations: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
-  private templateContent: SNFragment | null = null;
   private validityObject: ValidityState | null = null;
-  private fileList: FileList | null = null;
+  readonly contextMenuListeners = [
+    new Set<object>(),
+    new Set<object>(),
+  ] as const;
+  templateFragment: SNFragment | null = null;
+  fileList: FileList | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string | null;
   readonly attributes = new AttributeMap(this);
   scrollPosition = { x: 0, y: 0 };
-  naturalWidth = 0;
-  naturalHeight = 0;
-  complete = true;
-  currentSrc = "";
+  imageWidth = 0;
+  imageHeight = 0;
+  isImageComplete = true;
+  sourceURL = "";
   focusState = 0;
   definedState = 0;
   layerState = 0;
@@ -1168,102 +1294,20 @@ export class SNElement extends SNContainer {
     super(nodeId);
     this.tag = tag;
     this.namespaceURI = namespace;
-    if (tag === "template")
-      Object.defineProperty(this, "content", {
-        get: () => this.templateFragment(),
-        enumerable: true,
-      });
   }
 
-  private selection(action: string): {
-    start: number;
-    end: number;
-    direction: string;
-  } {
-    if (!this.isSelectable)
-      throw new DOMException(
-        `Failed to ${action} 'HTMLInputElement': The input element's type ('${this.type}') does not support selection.`,
-        "InvalidStateError",
-      );
-    return { ...controlSelection(this) };
-  }
-
-  private setFiles(list: FileList | null): void {
-    const label = fileLabel(this.fileList);
-    this.fileList = list;
-    markValidity();
-    const next = fileLabel(list);
-    if (next !== label)
-      bridge.emit(OP.setLabel, this.nodeId, bridge.string(next));
-  }
-
-  private adjacent(
-    position: string,
-    method: string,
-  ): { parent: SNParent; anchor: SNChild | null } | null {
-    switch (position.toLowerCase()) {
-      case "beforebegin": {
-        return this.parent == null
-          ? null
-          : { parent: this.parent, anchor: this };
-      }
-      case "afterbegin": {
-        return { parent: this, anchor: this.first };
-      }
-      case "beforeend": {
-        return { parent: this, anchor: null };
-      }
-      case "afterend": {
-        return this.parent == null
-          ? null
-          : { parent: this.parent, anchor: this.next };
-      }
-      default: {
-        throw new DOMException(
-          `${executing(method, "Element")}The value provided ('${position}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
-          "SyntaxError",
-        );
-      }
-    }
-  }
-
-  private trackContextMenu(
-    listener: object,
-    options: boolean | { capture?: boolean } | undefined,
+  override [LISTENER_CHANGED](
+    type: string,
+    callback: object,
+    isCapture: boolean,
     isAdded: boolean,
   ): void {
-    const isCapture =
-      typeof options === "boolean" ? options : options?.capture === true;
+    if (type !== "contextmenu") return;
     const listeners = this.contextMenuListeners[isCapture ? 1 : 0];
-    const before = this.listenerState;
-    if (isAdded) listeners.add(listener);
-    else listeners.delete(listener);
-    if (before !== this.listenerState) emitState(this);
-  }
-
-  override addEventListener(
-    ...[type, listener, options]: Parameters<EventTarget["addEventListener"]>
-  ): void {
-    super.addEventListener(type, listener, options);
-    if (type === "contextmenu" && listener != null)
-      this.trackContextMenu(listener, options, true);
-  }
-
-  override removeEventListener(
-    ...[type, listener, options]: Parameters<EventTarget["removeEventListener"]>
-  ): void {
-    super.removeEventListener(type, listener, options);
-    if (type === "contextmenu" && listener != null)
-      this.trackContextMenu(listener, options, false);
-  }
-
-  get listenerState(): number {
-    const [bubbling, capturing] = this.contextMenuListeners;
-    return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
-  }
-
-  override get nodeName(): string {
-    return this.tagName;
+    const before = listenerState(this);
+    if (isAdded) listeners.add(callback);
+    else listeners.delete(callback);
+    if (before !== listenerState(this)) emitState(this);
   }
 
   get tagName(): string {
@@ -1326,26 +1370,6 @@ export class SNElement extends SNContainer {
     return this.datasetProxy;
   }
 
-  get children(): Array<SNElement> {
-    return [...this.childNodes].filter(
-      (child): child is SNElement => child instanceof SNElement,
-    );
-  }
-
-  get nextElementSibling(): SNElement | null {
-    let current = this.next;
-    while (current != null && !(current instanceof SNElement))
-      current = current.next;
-    return current;
-  }
-
-  get previousElementSibling(): SNElement | null {
-    let current = this.prev;
-    while (current != null && !(current instanceof SNElement))
-      current = current.prev;
-    return current;
-  }
-
   get innerText(): string {
     return renderedText(this);
   }
@@ -1354,26 +1378,24 @@ export class SNElement extends SNContainer {
     this.textContent = value;
   }
 
-  templateFragment(): SNFragment | undefined {
-    if (this.tag !== "template") return undefined;
-    this.templateContent ??= createFragment();
-    return this.templateContent;
+  get content(): SNFragment | undefined {
+    return templateContent(this);
   }
 
   get innerHTML(): string {
-    return childrenHTML(this.templateFragment() ?? this);
+    return childrenHTML(templateContent(this) ?? this);
   }
 
   set innerHTML(value: string) {
-    replaceAll(this.templateFragment() ?? this, [parseHTML(this, value)]);
+    replaceAll(templateContent(this) ?? this, [parseHTML(this, value)]);
   }
 
   getHTML(options?: HTMLOptions): string {
-    return `${shadowHTML(this, options)}${childrenHTML(this.templateFragment() ?? this, options)}`;
+    return `${shadowHTML(this, options)}${childrenHTML(templateContent(this) ?? this, options)}`;
   }
 
   setHTMLUnsafe(value: string): void {
-    replaceAll(this.templateFragment() ?? this, [
+    replaceAll(templateContent(this) ?? this, [
       parseHTML(this, value, "body", true),
     ]);
   }
@@ -1442,7 +1464,7 @@ export class SNElement extends SNContainer {
   }
 
   insertAdjacentHTML(position: string, value: string): void {
-    const place = this.adjacent(position, "insertAdjacentHTML");
+    const place = adjacentPlace(this, position, "insertAdjacentHTML");
     if (place == null)
       throw new DOMException(
         `${executing("insertAdjacentHTML", "Element")}The element has no parent.`,
@@ -1460,14 +1482,14 @@ export class SNElement extends SNContainer {
     const context = executing("insertAdjacentElement", "Element");
     if (!(element instanceof SNElement))
       throw new TypeError(`${context}parameter 2 is not of type 'Element'.`);
-    const place = this.adjacent(position, "insertAdjacentElement");
+    const place = adjacentPlace(this, position, "insertAdjacentElement");
     if (place == null) return null;
     insertChecked(place.parent, [element], place.anchor, context);
     return element;
   }
 
   insertAdjacentText(position: string, data: unknown): void {
-    const place = this.adjacent(position, "insertAdjacentText");
+    const place = adjacentPlace(this, position, "insertAdjacentText");
     if (place != null)
       insertNode(place.parent, createText(String(data)), place.anchor);
   }
@@ -1516,8 +1538,23 @@ export class SNElement extends SNContainer {
   }
 
   get src(): string {
-    const src = this.attributes.get("src") ?? "";
-    return src === "" ? "" : resolveURL(src);
+    return sourceOf(this);
+  }
+
+  get naturalWidth(): number {
+    return this.imageWidth;
+  }
+
+  get naturalHeight(): number {
+    return this.imageHeight;
+  }
+
+  get complete(): boolean {
+    return this.isImageComplete;
+  }
+
+  get currentSrc(): string {
+    return this.sourceURL;
   }
 
   set src(next: string) {
@@ -1618,7 +1655,9 @@ export class SNElement extends SNContainer {
   }
 
   get length(): number {
-    return formControls(this).length;
+    return this.tag === "select"
+      ? this.options.length
+      : formControls(this).length;
   }
 
   submit(): void {
@@ -1669,12 +1708,6 @@ export class SNElement extends SNContainer {
     return willValidate(this);
   }
 
-  collectFormEntries(
-    submitter: SNElement | null,
-  ): Array<[string, string | File]> {
-    return formEntries(this, submitter);
-  }
-
   get htmlFor(): string {
     return this.attributes.get("for") ?? "";
   }
@@ -1694,9 +1727,30 @@ export class SNElement extends SNContainer {
   }
 
   get type(): string {
-    const fallback =
-      this.tag === "input" ? "text" : this.tag === "button" ? "submit" : "";
-    return (this.attributes.get("type") ?? fallback).toLowerCase();
+    const type = this.attributes.get("type") ?? "";
+    switch (this.tag) {
+      case "input": {
+        const lower = type.toLowerCase();
+        return INPUT_TYPES.has(lower) ? lower : "text";
+      }
+      case "button": {
+        const lower = type.toLowerCase();
+        return lower === "reset" || lower === "button" ? lower : "submit";
+      }
+      case "select": {
+        return this.attributes.has("multiple")
+          ? "select-multiple"
+          : "select-one";
+      }
+      case "fieldset":
+      case "output":
+      case "textarea": {
+        return this.tag;
+      }
+      default: {
+        return type;
+      }
+    }
   }
 
   set type(value: string) {
@@ -1704,6 +1758,7 @@ export class SNElement extends SNContainer {
   }
 
   get value(): string {
+    if (this.tag === "output") return textOf(this);
     if (this.tag === "select") {
       const selected = this.selectedOptions[0];
       return selected?.value ?? "";
@@ -1722,6 +1777,10 @@ export class SNElement extends SNContainer {
   }
 
   set value(next: string) {
+    if (this.tag === "output") {
+      this.textContent = next;
+      return;
+    }
     if (this.tag === "select") {
       for (const option of this.options)
         option.selected = option.value === next;
@@ -1733,7 +1792,7 @@ export class SNElement extends SNContainer {
           "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.",
           "InvalidStateError",
         );
-      this.setFiles(null);
+      setFiles(this, null);
       return;
     }
     const previous = this.value;
@@ -1745,7 +1804,7 @@ export class SNElement extends SNContainer {
       next,
       this.tag !== "input" && this.tag !== "textarea",
     );
-    if (this.isSelectable && this.value !== previous) moveCaretToEnd(this);
+    if (isSelectable(this) && this.value !== previous) moveCaretToEnd(this);
   }
 
   get defaultValue(): string {
@@ -1817,7 +1876,7 @@ export class SNElement extends SNContainer {
   }
 
   get disabled(): boolean {
-    return FORM_CONTROLS.has(this.tag) && this.attributes.has("disabled");
+    return hasDisabledFlag(this);
   }
 
   set disabled(next: boolean) {
@@ -1826,13 +1885,6 @@ export class SNElement extends SNContainer {
 
   get form(): SNElement | null {
     return formOwner(this);
-  }
-
-  get isTextControl(): boolean {
-    return (
-      this.tag === "textarea" ||
-      (this.tag === "input" && !NOT_TEXT.has(this.type))
-    );
   }
 
   get files(): FileList | null {
@@ -1848,26 +1900,16 @@ export class SNElement extends SNContainer {
       !(list instanceof FileList)
     )
       return;
-    this.setFiles(list);
-  }
-
-  get isSelectable(): boolean {
-    return (
-      this.tag === "textarea" ||
-      (this.tag === "input" && SELECTABLE.has(this.type))
-    );
-  }
-
-  get isFocused(): boolean {
-    return focus.element === this;
+    setFiles(this, list);
   }
 
   get selectionStart(): number | null {
-    return this.isSelectable ? controlSelection(this).start : null;
+    return isSelectable(this) ? controlSelection(this).start : null;
   }
 
   set selectionStart(value: number | null) {
-    const { end, direction } = this.selection(
+    const { end, direction } = selectionOf(
+      this,
       "set the 'selectionStart' property on",
     );
     const start = Number(value) >>> 0;
@@ -1875,29 +1917,31 @@ export class SNElement extends SNContainer {
   }
 
   get selectionEnd(): number | null {
-    return this.isSelectable ? controlSelection(this).end : null;
+    return isSelectable(this) ? controlSelection(this).end : null;
   }
 
   set selectionEnd(value: number | null) {
-    const { start, direction } = this.selection(
+    const { start, direction } = selectionOf(
+      this,
       "set the 'selectionEnd' property on",
     );
     this.setSelectionRange(start, Number(value) >>> 0, direction);
   }
 
   get selectionDirection(): string | null {
-    return this.isSelectable ? controlSelection(this).direction : null;
+    return isSelectable(this) ? controlSelection(this).direction : null;
   }
 
   set selectionDirection(value: string | null) {
-    const { start, end } = this.selection(
+    const { start, end } = selectionOf(
+      this,
       "set the 'selectionDirection' property on",
     );
     this.setSelectionRange(start, end, String(value));
   }
 
   setSelectionRange(start: number, end: number, direction = "none"): void {
-    this.selection("execute 'setSelectionRange' on");
+    selectionOf(this, "execute 'setSelectionRange' on");
     selectControl(this, start >>> 0, end >>> 0, direction);
   }
 
@@ -1907,7 +1951,7 @@ export class SNElement extends SNContainer {
     to?: number,
     mode = "preserve",
   ): void {
-    const current = this.selection("execute 'setRangeText' on");
+    const current = selectionOf(this, "execute 'setRangeText' on");
     const start = from == null ? current.start : from >>> 0;
     const end = to == null ? current.end : to >>> 0;
     if (start > end)
@@ -1949,9 +1993,9 @@ export class SNElement extends SNContainer {
   }
 
   select(): void {
-    const wasFocused = this.isFocused;
+    const wasFocused = focus.element === this;
     this.focus();
-    if (!this.isSelectable) return;
+    if (!isSelectable(this)) return;
     const { start, end } = controlSelection(this);
     if (!wasFocused && start === 0 && end === this.value.length)
       queueSelectionChange(this);
@@ -2160,7 +2204,7 @@ export class SNElement extends SNContainer {
   }
 
   click(): void {
-    if (this.disabled) return;
+    if (hasDisabledFlag(this)) return;
     click(this, false);
   }
 
@@ -2192,7 +2236,6 @@ reflect(SNElement.prototype, {
   step: "string",
   pattern: "string",
   accept: "string",
-  capture: "string",
   hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",
@@ -2232,7 +2275,7 @@ type HTMLOptions = {
 };
 
 function childrenHTML(node: SNParent, options?: HTMLOptions): string {
-  return [...node.nodes()].map((child) => serialize(child, options)).join("");
+  return [...nodesOf(node)].map((child) => serialize(child, options)).join("");
 }
 
 function escapeText(text: string): string {
@@ -2280,11 +2323,21 @@ function serialize(node: SNChild, options?: HTMLOptions): string {
   if (node instanceof SNComment) return `<!--${node.data}-->`;
   const open = openTag(node);
   if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${shadowHTML(node, options)}${childrenHTML(node.templateFragment() ?? node, options)}</${node.tag}>`;
+  return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${node.tag}>`;
 }
 
-export class SNFragment extends SNContainer {
+export class SNFragment extends SNNode {
   readonly kind = "fragment";
+
+  getElementById(id: string): SNElement | null {
+    return elementWithId(this, id);
+  }
+}
+
+function elementWithId(root: SNParent, id: string): SNElement | null {
+  for (const element of descendants(root))
+    if (element.attributes.get("id") === id) return element;
+  return null;
 }
 
 type ShadowRootInit = {
@@ -2337,12 +2390,6 @@ export class SNShadowRoot extends SNFragment {
     return found instanceof SNElement && rootOf(found) === this ? found : null;
   }
 
-  getElementById(id: string): SNElement | null {
-    for (const element of descendants(this))
-      if (element.attributes.get("id") === id) return element;
-    return null;
-  }
-
   elementFromPoint(x: number, y: number): SNElement | null {
     const hit = hitElement(x, y);
     if (hit == null) return null;
@@ -2350,7 +2397,7 @@ export class SNShadowRoot extends SNFragment {
     return found instanceof SNElement && rootOf(found) === this ? found : null;
   }
 
-  override eventParent(event: Event): EventTarget | null {
+  override [EVENT_PARENT](event: Event): EventTarget | null {
     const origin = event.dispatchTarget;
     return !event.composed &&
       origin instanceof SNNode &&
@@ -2510,7 +2557,7 @@ function flattened(slot: SNElement): Array<SNChild> {
   const assigned =
     slot.slotNodes.length > 0
       ? slot.slotNodes
-      : [...slot.nodes()].filter(
+      : [...nodesOf(slot)].filter(
           (node) => node instanceof SNElement || node instanceof SNText,
         );
   const found: Array<SNChild> = [];
@@ -2567,7 +2614,7 @@ function slotAssignments(
   root: SNShadowRoot,
   slots: Array<SNElement>,
 ): Map<SNElement, Array<SNChild>> {
-  const slottables = [...root.host.nodes()].filter(
+  const slottables = [...nodesOf(root.host)].filter(
     (node) => slotName(node) != null,
   );
   const next = new Map<SNElement, Array<SNChild>>();
@@ -2659,7 +2706,7 @@ function hostsOf(element: SNElement | null): Array<SNElement> {
 export function* shadowIncluding(root: SNParent): Generator<SNElement> {
   if (root instanceof SNElement && root.shadow != null)
     yield* shadowIncluding(root.shadow);
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* shadowIncluding(child);
@@ -2668,24 +2715,29 @@ export function* shadowIncluding(root: SNParent): Generator<SNElement> {
 
 flushStarting.add(settleSlots);
 
-export class SNText extends SNNode {
-  private value: string;
-  readonly kind = "text";
+export abstract class SNCharacterData extends SNNode {
+  protected characters: string;
+  abstract override readonly kind: "text" | "comment";
 
   constructor(nodeId: number, data: string) {
     super(nodeId);
-    this.value = data;
+    this.characters = data;
   }
 
   get data(): string {
-    return this.value;
+    return this.characters;
   }
 
   set data(text: unknown) {
     const next = String(text);
-    queueCharacterData(this, this.value);
-    if (next === this.value) return;
-    this.value = next;
+    queueCharacterData(this, this.characters);
+    if (this.kind === "comment") {
+      this.characters = next;
+      rangesChanged(this, next.length);
+      return;
+    }
+    if (next === this.characters) return;
+    this.characters = next;
     rangesChanged(this, next.length);
     bridge.emit(OP.setText, this.nodeId, bridge.string(next));
     if (this.parent instanceof SNElement && this.parent.tag === "option")
@@ -2694,41 +2746,188 @@ export class SNText extends SNNode {
   }
 
   get length(): number {
-    return this.value.length;
+    return this.characters.length;
   }
+}
+
+export class SNText extends SNCharacterData {
+  readonly kind = "text";
 
   get wholeText(): string {
-    return this.value;
+    return this.characters;
   }
 }
 
-export class SNComment extends SNNode {
-  private value: string;
+export class SNComment extends SNCharacterData {
   readonly kind = "comment";
+}
 
-  constructor(nodeId: number, data: string) {
-    super(nodeId);
-    this.value = data;
-  }
+for (const [type, name] of [
+  [SNNode, "Node"],
+  [SNElement, "Element"],
+  [SNCharacterData, "CharacterData"],
+  [SNText, "Text"],
+  [SNComment, "Comment"],
+  [SNFragment, "DocumentFragment"],
+  [SNShadowRoot, "ShadowRoot"],
+] as const) {
+  Object.defineProperty(type, "name", { value: name });
+  Object.defineProperty(type.prototype, Symbol.toStringTag, {
+    configurable: true,
+    value: name,
+  });
+}
 
-  get data(): string {
-    return this.value;
-  }
-
-  set data(text: unknown) {
-    queueCharacterData(this, this.value);
-    this.value = String(text);
-    rangesChanged(this, this.value.length);
-  }
-
-  get length(): number {
-    return this.data.length;
+function moveMembers(
+  from: object,
+  members: string,
+  targets: Array<object>,
+): void {
+  for (const member of members.split(" ")) {
+    const descriptor = Object.getOwnPropertyDescriptor(from, member);
+    if (descriptor == null) throw new Error(`no member ${member}`);
+    for (const target of targets)
+      Object.defineProperty(target, member, descriptor);
+    Reflect.deleteProperty(from, member);
   }
 }
 
-export const html = bridge.register(new SNElement(0, "html"));
-export const body = bridge.register(new SNElement(BODY_ID, "body"));
-export const head = bridge.register(new SNElement(bridge.id(), "head"));
+moveMembers(
+  SNNode.prototype,
+  "after before nextElementSibling previousElementSibling remove replaceWith",
+  [SNElement.prototype, SNCharacterData.prototype],
+);
+moveMembers(SNNode.prototype, "assignedSlot", [
+  SNElement.prototype,
+  SNText.prototype,
+]);
+moveMembers(
+  SNNode.prototype,
+  "append childElementCount children firstElementChild lastElementChild prepend querySelector querySelectorAll replaceChildren",
+  [SNElement.prototype, SNFragment.prototype],
+);
+moveMembers(SNNode.prototype, "getElementsByClassName getElementsByTagName", [
+  SNElement.prototype,
+]);
+
+export const interfaces = new Interfaces(SNElement);
+const placed: PropertyDescriptorMap = {};
+const elementMembers = Object.getOwnPropertyDescriptors(SNElement.prototype);
+for (const [member, descriptor] of Object.entries(elementMembers)) {
+  if (!isPlaced(member)) continue;
+  placed[member] = descriptor;
+  Reflect.deleteProperty(SNElement.prototype, member);
+}
+interfaces.define({
+  ...placed,
+  getElementById: {
+    configurable: true,
+    writable: true,
+    value(this: SNElement, id: string): SNElement | null {
+      return elementWithId(this, id);
+    },
+  },
+});
+Object.defineProperty(
+  interfaces.named("HTMLFormElement").prototype,
+  FORM_ENTRIES,
+  {
+    configurable: true,
+    value(this: SNElement, submitter: SNElement | null) {
+      return formEntries(this, submitter);
+    },
+  },
+);
+
+const NODE_CONSTANTS = {
+  ELEMENT_NODE,
+  ATTRIBUTE_NODE: 2,
+  TEXT_NODE,
+  CDATA_SECTION_NODE: 4,
+  ENTITY_REFERENCE_NODE: 5,
+  ENTITY_NODE: 6,
+  PROCESSING_INSTRUCTION_NODE: 7,
+  COMMENT_NODE,
+  DOCUMENT_NODE,
+  DOCUMENT_TYPE_NODE: 10,
+  DOCUMENT_FRAGMENT_NODE,
+  NOTATION_NODE: 12,
+  DOCUMENT_POSITION_DISCONNECTED: 1,
+  DOCUMENT_POSITION_PRECEDING: 2,
+  DOCUMENT_POSITION_FOLLOWING: 4,
+  DOCUMENT_POSITION_CONTAINS: 8,
+  DOCUMENT_POSITION_CONTAINED_BY: 16,
+  DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32,
+};
+for (const [name, value] of Object.entries(NODE_CONSTANTS))
+  for (const target of [SNNode, SNNode.prototype])
+    Object.defineProperty(target, name, { enumerable: true, value });
+
+for (const prototype of [
+  SNNode.prototype,
+  SNElement.prototype,
+  SNCharacterData.prototype,
+  SNText.prototype,
+  SNFragment.prototype,
+  SNShadowRoot.prototype,
+]) {
+  const own = Object.getOwnPropertyDescriptors(prototype);
+  for (const [member, descriptor] of Object.entries(own))
+    if (member !== "constructor" && descriptor.enumerable !== true)
+      Object.defineProperty(prototype, member, { enumerable: true });
+}
+
+const eventHandlers = new WeakMap<object, Map<string, unknown>>();
+
+function handlerDescriptors(events: string): PropertyDescriptorMap {
+  const descriptors: PropertyDescriptorMap = {};
+  for (const event of events.split(" "))
+    descriptors[`on${event}`] = {
+      configurable: true,
+      enumerable: true,
+      get(this: object): unknown {
+        return eventHandlers.get(this)?.get(event) ?? null;
+      },
+      set(this: object, value: unknown) {
+        const handlers = eventHandlers.get(this) ?? new Map<string, unknown>();
+        eventHandlers.set(this, handlers);
+        handlers.set(
+          event,
+          typeof value === "function" ||
+            (typeof value === "object" && value != null)
+            ? value
+            : null,
+        );
+      },
+    };
+  return descriptors;
+}
+
+Object.defineProperties(
+  SNElement.prototype,
+  handlerDescriptors(ELEMENT_EVENTS),
+);
+for (const name of ["HTMLElement", "SVGElement", "MathMLElement"])
+  Object.defineProperties(
+    interfaces.named(name).prototype,
+    handlerDescriptors(GLOBAL_EVENTS),
+  );
+
+function newElement(
+  nodeId: number,
+  tag: string,
+  namespace: string | null = HTML_NAMESPACE,
+): SNElement {
+  return Reflect.construct(
+    SNElement,
+    [nodeId, tag, namespace],
+    interfaces.of(tag, namespace),
+  );
+}
+
+export const html = bridge.register(newElement(0, "html"));
+export const body = bridge.register(newElement(BODY_ID, "body"));
+export const head = bridge.register(newElement(bridge.id(), "head"));
 html.first = head;
 html.last = body;
 head.parent = html;
@@ -2738,7 +2937,7 @@ body.prev = head;
 
 export const selection = new Selection(() => {
   const element = focus.element;
-  return element?.isSelectable === true ? element : null;
+  return element != null && isSelectable(element) ? element : null;
 });
 
 function treeNode(node: object): TreeNode {
@@ -2755,7 +2954,7 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   const parent =
     parentId === html.nodeId ? html : bridge.element(parentId ?? -1);
   if (parent == null) return null;
-  for (const child of parent.nodes()) if (child.nodeId === id) return child;
+  for (const child of nodesOf(parent)) if (child.nodeId === id) return child;
   return null;
 }
 
@@ -2779,11 +2978,11 @@ export function caretPoint(x: number, y: number): [TreeNode, number] | null {
   if (node == null) return null;
   if (placement === 0 || !(node instanceof SNElement))
     return [treeNode(node), offset];
-  if (placement === 2) return [treeNode(node), [...node.nodes()].length];
+  if (placement === 2) return [treeNode(node), [...nodesOf(node)].length];
   const parent = node.parent;
   return parent == null
     ? null
-    : [treeNode(parent), [...parent.nodes()].indexOf(node)];
+    : [treeNode(parent), [...nodesOf(parent)].indexOf(node)];
 }
 
 export function letterPoint(x: number, y: number): [SNText, number] | null {
@@ -2905,7 +3104,7 @@ onHostEvent("file.picked", (id, { files }, data) => {
 
 onHostEvent("selection", (id, detail) => {
   const element = bridge.element(id);
-  if (element?.isSelectable !== true) return;
+  if (element == null || !isSelectable(element)) return;
   const anchor = Number(detail.anchor);
   const focus = Number(detail.focus);
   const start = Math.min(anchor, focus);
@@ -2917,17 +3116,37 @@ onHostEvent("selection", (id, detail) => {
 });
 
 export class SNDocument extends EventTarget {
-  static readonly DOCUMENT_NODE = DOCUMENT_NODE;
   private titleText = "";
   declare readonly fonts: FontFaceSet;
-  readonly nodeType = DOCUMENT_NODE;
-  readonly nodeName = "#document";
-  readonly parentNode = null;
-  readonly parentElement = null;
-  readonly readyState = "complete";
-  readonly compatMode = "CSS1Compat";
-  readonly contentType = "text/html";
   visibilityState: "visible" | "hidden" = "visible";
+
+  get readyState(): string {
+    return "complete";
+  }
+
+  get compatMode(): string {
+    return "CSS1Compat";
+  }
+
+  get contentType(): string {
+    return "text/html";
+  }
+
+  get nodeType(): number {
+    return DOCUMENT_NODE;
+  }
+
+  get nodeName(): string {
+    return "#document";
+  }
+
+  get parentNode(): null {
+    return null;
+  }
+
+  get parentElement(): null {
+    return null;
+  }
 
   get documentElement(): SNElement {
     return html;
@@ -2951,6 +3170,51 @@ export class SNDocument extends EventTarget {
 
   get firstChild(): SNElement {
     return html;
+  }
+
+  get lastChild(): SNElement {
+    return html;
+  }
+
+  get firstElementChild(): SNElement {
+    return html;
+  }
+
+  get lastElementChild(): SNElement {
+    return html;
+  }
+
+  get childElementCount(): number {
+    return 1;
+  }
+
+  get nextSibling(): null {
+    return null;
+  }
+
+  get previousSibling(): null {
+    return null;
+  }
+
+  get textContent(): null {
+    return null;
+  }
+
+  set textContent(_value: unknown) {}
+
+  get nodeValue(): null {
+    return null;
+  }
+
+  set nodeValue(_value: unknown) {}
+
+  hasChildNodes(): boolean {
+    return true;
+  }
+
+  compareDocumentPosition(other: SNNode | SNDocument): number {
+    if (other === this) return 0;
+    return other instanceof SNNode && isConnectedNode(other) ? 20 : 1 | 32;
   }
 
   get childNodes(): Array<SNElement> {
@@ -2987,7 +3251,7 @@ export class SNDocument extends EventTarget {
   }
 
   get baseURI(): string {
-    for (const node of head.nodes()) {
+    for (const node of nodesOf(head)) {
       const base =
         node instanceof SNElement && node.tag === "base"
           ? node.getAttribute("href")
@@ -3147,7 +3411,7 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  override eventParent(event: Event): EventTarget | null {
+  override [EVENT_PARENT](event: Event): EventTarget | null {
     return event.type === "load" ? null : windowTarget;
   }
 }
@@ -3196,7 +3460,7 @@ export function createBareElement(
   name: string,
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
-  const element = bridge.register(new SNElement(bridge.id(), name, namespace));
+  const element = bridge.register(newElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
@@ -3291,8 +3555,7 @@ function fromParsed(
         child.content.childNodes,
         true,
       );
-    else
-      buildInto(element.templateFragment() ?? element, [child], isDeclarative);
+    else buildInto(templateContent(element) ?? element, [child], isDeclarative);
   }
   return element;
 }
@@ -3336,23 +3599,40 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     }
     if (!isDeep) return copy;
     copyChildren(node, copy);
-    const content = node.templateFragment();
-    if (content != null) copyChildren(content, copy.templateFragment() ?? copy);
+    const content = templateContent(node);
+    if (content != null) copyChildren(content, templateContent(copy) ?? copy);
     return copy;
   }
   const copy = createFragment();
-  if (isDeep && node instanceof SNContainer) copyChildren(node, copy);
+  if (isDeep) copyChildren(node, copy);
   return copy;
 }
 
-function copyChildren(from: SNContainer, to: SNElement | SNFragment): void {
-  for (const child of from.nodes()) insertNode(to, cloneOf(child, true), null);
+function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
+  for (const child of nodesOf(from)) insertNode(to, cloneOf(child, true), null);
 }
 
 withEventHandlers(SNNode);
 withEventHandlers(SNDocument);
 
-export const document = new SNDocument();
+Object.setPrototypeOf(SNDocument.prototype, SNNode.prototype);
+Object.defineProperty(SNDocument, "name", { value: "Document" });
+Object.defineProperty(SNDocument.prototype, Symbol.toStringTag, {
+  configurable: true,
+  value: "Document",
+});
+export const HTMLDocument = defineInterface("HTMLDocument", SNDocument);
+Object.defineProperties(
+  SNDocument.prototype,
+  handlerDescriptors(
+    `${GLOBAL_EVENTS} ${ELEMENT_EVENTS} freeze pointerlockchange pointerlockerror prerenderingchange readystatechange resume visibilitychange`,
+  ),
+);
+export const document = Reflect.construct<[], SNDocument>(
+  SNDocument,
+  [],
+  HTMLDocument,
+);
 attachRangeDocument(document);
 
 function roots(): {
@@ -3887,7 +4167,7 @@ function collectText(
   }
   const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
   out.lineBreaks(breaks);
-  for (const child of node.nodes()) collectText(child, out, node, range);
+  for (const child of nodesOf(node)) collectText(child, out, node, range);
   if (display === "table-cell" && node.nextElementSibling != null)
     out.endLine("\t");
   out.lineBreaks(breaks);
@@ -3918,7 +4198,7 @@ function rangeText(range: Range): string {
   )
     out.continueLine();
   if (root instanceof SNElement)
-    for (const child of root.nodes()) collectText(child, out, root, range);
+    for (const child of nodesOf(root)) collectText(child, out, root, range);
   else collectText(root, out, parent, range);
   return out.text;
 }
@@ -3928,12 +4208,12 @@ selectionHooks.text = (range) => rangeText(range);
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
   const out = new TextBuilder();
-  for (const child of element.nodes()) collectText(child, out, element);
+  for (const child of nodesOf(element)) collectText(child, out, element);
   return out.text;
 }
 
 function* descendants(root: SNParent): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* descendants(child);
@@ -4017,7 +4297,8 @@ function writeRawAttribute(
   element.attributes.set(name, text);
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
-  if (name === "src" && element.tag === "img") element.complete = text === "";
+  if (name === "src" && element.tag === "img")
+    element.isImageComplete = text === "";
   if (name === "style") bridge.syncBase();
   bridge.emit(
     OP.setAttribute,
@@ -4039,7 +4320,7 @@ function settersOf(element: SNElement): Set<string> {
   while (
     typeof current === "object" &&
     current != null &&
-    current !== SNElement.prototype
+    !interfaces.isBuiltin(current)
   ) {
     const descriptors = Object.entries(
       Object.getOwnPropertyDescriptors(current),
@@ -4167,7 +4448,7 @@ function insertNodesNow(
       nodes.push(item);
       continue;
     }
-    const children = [...item.nodes()];
+    const children = [...nodesOf(item)];
     queueChildList(item, [], children, null, null);
     emptied.add(item);
     nodes.push(...children);
@@ -4197,7 +4478,7 @@ function replaceAll(
   items: Array<SNChild | SNFragment>,
 ): void {
   reacting(() => {
-    const removed = [...parent.nodes()];
+    const removed = [...nodesOf(parent)];
     for (const child of removed) removeNode(child, false);
     const added = insertNodes(parent, items, null, false);
     queueChildList(parent, added, removed, null, null);
@@ -4230,7 +4511,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
     const lost = focus.element;
     focus.element = null;
     hostFocus(lost, 0);
-    if (lost.isTextControl) nativeHost()?.blur?.(lost.nodeId);
+    if (isTextControl(lost)) nativeHost()?.blur?.(lost.nodeId);
   }
   const { parent } = node;
   if (parent != null) {
@@ -4302,7 +4583,10 @@ function associatedEntries(
 }
 
 function formControls(form: SNElement): Array<SNElement> {
-  return [...descendants(html)].filter(
+  const root = rootOf(form);
+  const scope =
+    root instanceof SNElement || root instanceof SNFragment ? root : html;
+  return [...descendants(scope)].filter(
     (element) =>
       formOwner(element) === form &&
       (element.association != null ||
@@ -4314,7 +4598,8 @@ function formControls(form: SNElement): Array<SNElement> {
           "output",
           "select",
           "textarea",
-        ].includes(element.tag)),
+        ].includes(element.tag)) &&
+      !(element.tag === "input" && element.type === "image"),
   );
 }
 
@@ -4527,7 +4812,7 @@ function followLink(anchor: SNElement): void {
 
 function* nodesInOrder(root: SNParent): Generator<SNNode> {
   yield root;
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (child instanceof SNElement) yield* nodesInOrder(child);
     else yield child;
   }
@@ -4695,6 +4980,10 @@ function attributeChanged(
     markValidity();
 }
 
+function hasDisabledFlag(element: SNElement): boolean {
+  return FORM_CONTROLS.has(element.tag) && element.attributes.has("disabled");
+}
+
 export function isDisabledControl(element: SNElement): boolean {
   if (element.attributes.has("disabled")) return true;
   let child: SNElement = element;
@@ -4844,7 +5133,9 @@ function syncValidity(): void {
   }
   for (const owner of owners) {
     const isInvalid = invalid.some((control) =>
-      owner.tag === "form" ? control.form === owner : isInside(owner, control),
+      owner.tag === "form"
+        ? formOwner(control) === owner
+        : isInside(owner, control),
     );
     updateValidityState(owner, isInvalid ? INVALID : VALID);
   }
@@ -4916,7 +5207,7 @@ export function activeElement(): SNElement {
 
 function isFocusable(element: SNElement): boolean {
   if (
-    element.disabled ||
+    hasDisabledFlag(element) ||
     !isConnectedNode(element) ||
     closest(element, (ancestor) => ancestor.attributes.has("inert")) != null ||
     dialogs.hooks?.isBlocked(element) === true
@@ -5056,7 +5347,7 @@ function fireChange(element: SNElement): void {
 }
 
 function commitChange(element: SNElement): void {
-  if (!element.isTextControl || !focus.isEdited) return;
+  if (!isTextControl(element) || !focus.isEdited) return;
   focus.isEdited = false;
   fireChange(element);
 }
@@ -5159,7 +5450,11 @@ function focusElement(
     focus.element = null;
     setFocusState(previous, 0);
     hostFocus(previous, 0);
-    if (!isFromHost && previous.isTextControl && next?.isTextControl !== true)
+    if (
+      !isFromHost &&
+      isTextControl(previous) &&
+      (next == null || !isTextControl(next))
+    )
       host?.blur?.(previous.nodeId);
     fire(previous, "blur", { relatedTarget: next });
     fire(previous, "focusout", { bubbles: true, relatedTarget: next });
@@ -5170,10 +5465,10 @@ function focusElement(
   if (isKeyboard) focus.isPointer = false;
   setFocusState(
     next,
-    FOCUS | (!focus.isPointer || next.isTextControl ? FOCUS_VISIBLE : 0),
+    FOCUS | (!focus.isPointer || isTextControl(next) ? FOCUS_VISIBLE : 0),
   );
   hostFocus(next, FOCUS);
-  if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
+  if (!isFromHost && isTextControl(next)) host?.focus?.(next.nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
 }
@@ -5189,7 +5484,11 @@ function labeledControl(label: SNElement): SNElement | null {
     return found != null && isLabelable(found) ? found : null;
   }
   for (const element of descendants(label)) {
-    if (isLabelable(element) && element.type !== "hidden") return element;
+    if (
+      isLabelable(element) &&
+      !(element.tag === "input" && element.type === "hidden")
+    )
+      return element;
   }
   return null;
 }
@@ -5234,10 +5533,10 @@ function radioGroup(radio: SNElement): Array<SNElement> {
 function submitButtons(form: SNElement): Array<SNElement> {
   return [...descendants(html)].filter(
     (element) =>
-      element.form === form &&
       ((element.tag === "button" && element.type === "submit") ||
         (element.tag === "input" &&
-          (element.type === "submit" || element.type === "image"))),
+          (element.type === "submit" || element.type === "image"))) &&
+      formOwner(element) === form,
   );
 }
 
@@ -5267,10 +5566,13 @@ function reset(form: SNElement): void {
       custom.hooks?.formReset(element);
       continue;
     }
-    if (element.isTextControl)
+    if (isTextControl(element))
       element.value =
         element.tag === "input" ? (element.valueDefault ?? "") : "";
-    if (element.type === "checkbox" || element.type === "radio")
+    if (
+      element.tag === "input" &&
+      (element.type === "checkbox" || element.type === "radio")
+    )
       element.checked = false;
     element.isValueDirty = false;
     element.hasUserValidity = false;
@@ -5319,7 +5621,7 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
   if (activator.tag === "label") {
     const control = labeledControl(activator);
     if (control == null || isInside(control, target)) return;
-    if (control.isTextControl) focusElement(control, false);
+    if (isTextControl(control)) focusElement(control, false);
     else click(control);
     return;
   }
@@ -5343,7 +5645,7 @@ function click(
   isTrusted = true,
   at: FireInit = {},
 ): Event | null {
-  if (target.disabled) return null;
+  if (hasDisabledFlag(target)) return null;
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
   const event = new MouseEvent("click", {
@@ -5470,7 +5772,7 @@ export function activate(
   point?: Point,
 ): Event | null {
   const target = dialogs.hooks?.retarget(hit) ?? hit;
-  if (target.disabled) return null;
+  if (hasDisabledFlag(target)) return null;
   if (type.startsWith("pointer"))
     return press(target, type, point ?? centerOf(pointer.target ?? target));
   if (type !== "click")
@@ -5536,7 +5838,9 @@ function implicitSubmit(input: SNElement): void {
   }
   const fields = [...descendants(html)].filter(
     (element) =>
-      element.form === form && element.tag === "input" && element.isTextControl,
+      element.form === form &&
+      element.tag === "input" &&
+      isTextControl(element),
   );
   if (fields.length <= 1) submit(form, null);
 }
@@ -5552,7 +5856,7 @@ export function hostInput(id: number, value: string): void {
   };
   fire(element, "keydown", key);
   if (bubble.id === id) hideBubble();
-  const selected = element.isSelectable
+  const selected = isSelectable(element)
     ? { ...controlSelection(element) }
     : null;
   const previous = element.value.length;
@@ -5600,7 +5904,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
   }
   if (isDefault && key === "Enter" && element.tag === "input") {
     isDefault = false;
-    if (element.isTextControl) {
+    if (isTextControl(element)) {
       commitChange(element);
       implicitSubmit(element);
     }
@@ -5634,7 +5938,7 @@ export function emulateTyping(
 export function clear(): void {
   focus.element = null;
   resetActivation();
-  for (const child of body.nodes()) {
+  for (const child of nodesOf(body)) {
     detach(child);
     bridge.emit(OP.remove, child.nodeId);
     styleChanged(child);
@@ -5749,7 +6053,7 @@ function didFocus(element: SNElement): boolean {
 }
 
 function didClick(element: SNElement): boolean {
-  if (element.isTextControl) return didFocus(element);
+  if (isTextControl(element)) return didFocus(element);
   if (element.disabled) return false;
   accessibilityClick(element);
   return true;
@@ -5760,7 +6064,7 @@ function didToggle(element: SNElement, isExpand: boolean): boolean {
     element.tag === "summary"
       ? (detailsOf(element)?.attributes.has("open") ?? false)
       : element.attributes.get("aria-expanded") === "true";
-  if (isOpen === isExpand || element.disabled) return false;
+  if (isOpen === isExpand || hasDisabledFlag(element)) return false;
   accessibilityClick(element);
   return true;
 }
@@ -5769,7 +6073,7 @@ function didSetValue(element: SNElement, value: string): boolean {
   if (
     element.disabled ||
     element.attributes.has("readonly") ||
-    !(element.isTextControl || element.type === "range")
+    !(isTextControl(element) || element.type === "range")
   )
     return false;
   setControlValue(element, value);
@@ -5799,7 +6103,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       return true;
     },
     showContextMenu: (element) => {
-      if (element.listenerState === 0) return false;
+      if (listenerState(element) === 0) return false;
       fire(element, "contextmenu", {
         ...coordinates(centerOf(element)),
         bubbles: true,
@@ -5811,7 +6115,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     customAction: (element, value) => {
       const target = bridge.element(Number(value));
       const ids = (element.attributes.get("aria-actions") ?? "").split(/\s+/);
-      if (target == null || target.disabled || !ids.includes(target.id))
+      if (target == null || hasDisabledFlag(target) || !ids.includes(target.id))
         return false;
       accessibilityClick(target);
       return true;
@@ -5837,7 +6141,7 @@ const BUTTON_INPUTS = new Set([
 const keyboard: { spaced: SNElement | null } = { spaced: null };
 
 function keyRole(element: SNElement): string | null {
-  if (element.disabled) return null;
+  if (hasDisabledFlag(element)) return null;
   switch (element.tag) {
     case "button": {
       return "button";
@@ -5940,7 +6244,7 @@ export function didHostKey(
   const codes = HARDWARE_KEYS[key];
   if (codes == null) return false;
   const target = focus.element ?? body;
-  if (key !== "Tab" && (target.isTextControl || target.tag === "select"))
+  if (key !== "Tab" && (isTextControl(target) || target.tag === "select"))
     return false;
   const init = {
     bubbles: true,
@@ -5981,13 +6285,18 @@ function resolveURL(url: string): string {
   }
 }
 
+function sourceOf(element: SNElement): string {
+  const src = element.attributes.get("src") ?? "";
+  return src === "" ? "" : resolveURL(src);
+}
+
 export function hostLoaded(id: number, width: number, height: number): void {
   const element = bridge.element(id);
   if (element == null) return;
-  element.naturalWidth = width;
-  element.naturalHeight = height;
-  element.complete = true;
-  element.currentSrc = element.src;
+  element.imageWidth = width;
+  element.imageHeight = height;
+  element.isImageComplete = true;
+  element.sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
   fire(element, "load");
 }
@@ -5995,10 +6304,10 @@ export function hostLoaded(id: number, width: number, height: number): void {
 export function hostFailed(id: number): void {
   const element = bridge.element(id);
   if (element == null) return;
-  element.naturalWidth = 0;
-  element.naturalHeight = 0;
-  element.complete = true;
-  element.currentSrc = element.src;
+  element.imageWidth = 0;
+  element.imageHeight = 0;
+  element.isImageComplete = true;
+  element.sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, 0, 0);
   fire(element, "error");
 }
