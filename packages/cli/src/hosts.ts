@@ -10,7 +10,7 @@ import {
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const SKIPPED = /^main\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
 
 export const DEV_APP = "dev.sveltenative.devapp";
 

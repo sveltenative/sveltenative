@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
@@ -335,6 +336,19 @@ export class HeadlessHost {
       send: (text) => socket?.send(text),
       share: (id) => {
         setTimeout(() => host.shared?.(id, true), 0);
+      },
+      load: (url) => {
+        const { context } = this;
+        if (context == null || this.script == null) return false;
+        const file = path.join(
+          path.dirname(this.script),
+          path.normalize(new URL(url).pathname),
+        );
+        if (!existsSync(file)) return false;
+        vm.runInContext(readFileSync(file, "utf8"), context, {
+          filename: file,
+        });
+        return true;
       },
       reload: (url) => {
         if (!isCurrent()) return;

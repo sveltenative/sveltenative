@@ -23,10 +23,15 @@ import {
 
 type IntlPolyfill = {
   name: string;
-  isNeeded: boolean;
+  isStubbed: boolean;
   after: Array<string>;
-  run: Array<() => void>;
   triggers: Array<readonly [object, string]>;
+};
+
+type Payload = {
+  checks: Record<string, () => boolean>;
+  runs: Record<string, Array<() => void>>;
+  tables: Tables;
 };
 
 type IntlHost = { languages?: Array<string>; intlData?: Call };
@@ -234,6 +239,25 @@ function unmarkDates(): void {
   }
 }
 
+type ZoneRow = [
+  start: number,
+  name: string,
+  offset: number,
+  isDaylight: boolean,
+];
+
+function zoneRows(call: Call, zone: string): Array<ZoneRow> {
+  const text = call("zoneOffsets", "", JSON.stringify({ zone }));
+  if (text === "") return [[-Infinity, "", 0, false]];
+  const rows = JSON.parse(text) as Array<[number | null, number, number]>;
+  return rows.map(([start, offset, isDaylight]) => [
+    start ?? -Infinity,
+    "",
+    offset,
+    isDaylight === 1,
+  ]);
+}
+
 function constructorOf(name: string): Polyfilled {
   return Reflect.get(Intl, name) as Polyfilled;
 }
@@ -247,13 +271,20 @@ function hasLocale(name: string, tag: string): boolean {
 
 export function installIntl(
   polyfills: Array<IntlPolyfill>,
-  tables: Tables,
+  loadPayload: () => Payload | undefined,
 ): void {
   const pending = new Map(
     polyfills
-      .filter((polyfill) => polyfill.isNeeded)
+      .filter((polyfill) => polyfill.isStubbed)
       .map((polyfill) => [polyfill.name, polyfill]),
   );
+  let payload: Payload | undefined;
+  const loaded = (): Payload => {
+    payload ??= loadPayload();
+    if (payload == null)
+      throw new TypeError("the Intl polyfills could not be loaded");
+    return payload;
+  };
   const restores = new Map<string, Array<() => void>>();
   const stubs = new Map<string, unknown>();
   const bundled = new Map<string, Map<string, LocaleEntry>>();
@@ -261,7 +292,7 @@ export function installIntl(
   const device = defaultLocale(deviceLanguage());
 
   const isAliased = (name: string, tag: string): boolean => {
-    if (tables.regional.includes(tag)) return false;
+    if (loaded().tables.regional.includes(tag)) return false;
     const target = maximized(tag);
     const entries = bundled.get(name) ?? new Map<string, LocaleEntry>();
     for (const [locale, entry] of entries)
@@ -325,7 +356,7 @@ export function installIntl(
     const text = call(
       name,
       tag,
-      JSON.stringify(factsRequest(name, tables, tag, type)),
+      JSON.stringify(factsRequest(name, loaded().tables, tag, type)),
     );
     return text === "" ? null : (JSON.parse(text) as unknown);
   };
@@ -336,7 +367,7 @@ export function installIntl(
     const base = hostFacts(call, name, tag);
     if (base == null) return null;
     return assemble(name, base, {
-      tables,
+      tables: loaded().tables,
       tag,
       zone: (zone: string): unknown => {
         const named = call("zone", tag, JSON.stringify({ zone }));
@@ -403,7 +434,9 @@ export function installIntl(
 
   const isSynthesized = (name: string, tag: string): boolean => {
     const data =
-      name === "PluralRules" ? pluralData(tables, tag) : fromHost(name, tag);
+      name === "PluralRules"
+        ? pluralData(loaded().tables, tag)
+        : fromHost(name, tag);
     if (data == null) return false;
     if (name !== "DateTimeFormat") {
       constructorOf(name).__addLocaleData({ data, locale: tag });
@@ -572,11 +605,47 @@ export function installIntl(
     });
   };
 
+  const hostZones = (installed: object): void => {
+    const call = host()?.intlData;
+    if (call == null) return;
+    const zones: Record<string, unknown> = {};
+    const define = (zone: string, rows: Array<ZoneRow>): void => {
+      Object.defineProperty(zones, zone, {
+        value: rows,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    };
+    for (const zone of loaded().tables.zones)
+      Object.defineProperty(zones, zone, {
+        enumerable: true,
+        configurable: true,
+        get: (): Array<ZoneRow> => {
+          const rows = zoneRows(call, zone);
+          define(zone, rows);
+          return rows;
+        },
+      });
+    for (let hour = -12; hour <= 14; hour++) {
+      const zone = hour < 0 ? `Etc/GMT+${-hour}` : `Etc/GMT-${hour}`;
+      if (hour !== 0 && !Object.hasOwn(zones, zone))
+        define(zone, [
+          [
+            -Infinity,
+            hour < 0 ? `GMT${hour}` : `GMT+${hour}`,
+            hour * 3600,
+            false,
+          ],
+        ]);
+    }
+    Reflect.set(installed, "tzData", zones);
+  };
+
   const install = (name: string): void => {
     const polyfill = pending.get(name);
     if (polyfill == null) return;
     pending.delete(name);
-    for (const dependency of polyfill.after) install(dependency);
     const current: unknown = Reflect.get(Intl, name);
     const undo = restores.get(name) ?? [];
     for (const restore of undo) restore();
@@ -588,8 +657,11 @@ export function installIntl(
       });
       return;
     }
+    const { checks, runs } = loaded();
+    if (checks[name]?.() !== true) return;
+    for (const dependency of polyfill.after) install(dependency);
     Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
-    const [first, ...rest] = polyfill.run;
+    const [first, ...rest] = runs[name] ?? [];
     first?.();
     const installed = constructorOf(name);
     const add = installed.__addLocaleData;
@@ -603,6 +675,7 @@ export function installIntl(
     }
     for (const run of rest) run();
     if (typeof add === "function") installed.__addLocaleData = add;
+    if (name === "DateTimeFormat") hostZones(installed);
     if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
     if (name === "DateTimeFormat") unmarkDates();
     wrap(name);

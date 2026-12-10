@@ -379,3 +379,100 @@ it("derives interval patterns from the formatted samples a platform gives back",
     ),
   ).toBe("d MMMM – d MMMM y");
 });
+
+const NativeDateTimeFormat = Intl.DateTimeFormat;
+
+function byName(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
+function offsetAt(zone: Intl.DateTimeFormat, time: number): number {
+  const name =
+    zone.formatToParts(time).find((part) => part.type === "timeZoneName")
+      ?.value ?? "";
+  const match = /GMT(?:([+-])(\d\d):(\d\d)(?::(\d\d))?)?/.exec(name);
+  if (match?.[1] == null) return 0;
+  const seconds =
+    Number(match[2]) * 3600 + Number(match[3]) * 60 + Number(match[4] ?? 0);
+  return match[1] === "-" ? -seconds : seconds;
+}
+
+function platformOffsets(name: string, from: number, to: number): string {
+  const zone = new NativeDateTimeFormat("en-US", {
+    timeZone: name,
+    timeZoneName: "longOffset",
+  });
+  const rows: Array<[number | null, number, number]> = [
+    [null, offsetAt(zone, from), 0],
+  ];
+  const week = 7 * 86_400_000;
+  for (let time = from; time < to; time += week) {
+    const before = offsetAt(zone, time);
+    if (offsetAt(zone, time + week) === before) continue;
+    let low = time;
+    let high = time + week;
+    while (high - low > 1000) {
+      const middle = Math.floor((low + high) / 2000) * 1000;
+      if (offsetAt(zone, middle) === before) low = middle;
+      else high = middle;
+    }
+    const offset = offsetAt(zone, high);
+    rows.push([high / 1000, offset, offset > before ? 1 : 0]);
+  }
+  return JSON.stringify(rows);
+}
+
+it("takes time zone offsets from the platform instead of bundled zone data", async () => {
+  const zones = ["America/New_York", "Asia/Kolkata", "Australia/Lord_Howe"];
+  const times = [
+    Date.UTC(1880, 0, 1, 12),
+    Date.UTC(1944, 5, 6, 9, 30),
+    Date.UTC(2026, 0, 15, 15, 5),
+    Date.UTC(2026, 6, 15, 15, 5),
+    Date.UTC(2150, 6, 1, 1, 0),
+  ];
+  const options = {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  } as const;
+  const format = (zone: string, time: number): string =>
+    new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone }).format(
+      time,
+    );
+  const expected = zones.flatMap((zone) =>
+    times.map((time) => format(zone, time)),
+  );
+  const asked: Array<string> = [];
+  const raw = rawDate("en");
+  await withHost(
+    ["en-US"],
+    (kind, _, request) => {
+      const parsed = JSON.parse(request) as {
+        zone: string;
+        skeletons: Array<string>;
+      };
+      if (kind === "zoneOffsets") {
+        asked.push(parsed.zone);
+        return platformOffsets(
+          parsed.zone,
+          Date.UTC(1800, 0, 1),
+          Date.UTC(2200, 0, 1),
+        );
+      }
+      if (kind === "DateTimeFormat")
+        return JSON.stringify(factsFrom(raw, parsed));
+      return "";
+    },
+    () => {
+      expect(
+        zones.flatMap((zone) => times.map((time) => format(zone, time))),
+      ).toEqual(expected);
+      expect(asked.toSorted(byName)).toEqual(zones.toSorted(byName));
+    },
+  );
+}, 60_000);
