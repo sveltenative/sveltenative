@@ -295,6 +295,7 @@ describe("workers", () => {
 
   it("fetches through the page's network", async () => {
     const server = createServer((_, response) => {
+      response.setHeader("access-control-allow-origin", "*");
       response.end("from server");
     });
     await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -310,6 +311,12 @@ describe("workers", () => {
 
   it("sends synchronous XMLHttpRequests as Chromium does in a worker", async () => {
     const server = createServer((request, response) => {
+      for (const name of [
+        "access-control-allow-origin",
+        "access-control-allow-headers",
+        "access-control-expose-headers",
+      ])
+        response.setHeader(name, "*");
       const chunks: Array<Buffer> = [];
       request.on("data", (chunk: Buffer) => {
         chunks.push(chunk);

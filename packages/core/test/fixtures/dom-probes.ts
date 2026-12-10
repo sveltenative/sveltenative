@@ -1,4 +1,154 @@
 export const probes: Record<string, () => unknown> = {
+  documentAll() {
+    const all: HTMLAllCollection = Reflect.get(document, "all");
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<a id="x" name="n1">a</a><img name="x"><form name="f"></form><span name="s"></span><input id="dup"><b id="dup"></b>';
+    document.body.append(box);
+    const describe = (value: unknown): string => {
+      if (value == null) return String(value);
+      const { length, id, tagName } = value as {
+        length?: number;
+        id?: string;
+        tagName?: string;
+      };
+      const size =
+        length === undefined || value instanceof Element ? "" : `:${length}`;
+      return `${Object.prototype.toString.call(value)}${size}${id == null || id === "" ? "" : `#${id}`}${tagName == null ? "" : ` ${tagName}`}`;
+    };
+    const attempt = (run: () => unknown): string => {
+      try {
+        return describe(run());
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const call = (...args: Array<unknown>): unknown =>
+      Reflect.apply(all as unknown as () => unknown, null, args);
+    const read = (key: string): unknown => Reflect.get(all, key);
+    const assignment = attempt(
+      () =>
+        new (class {
+          constructor() {
+            (all as unknown as Record<number, unknown>)[0] = 1;
+          }
+        })(),
+    );
+    const collection = read("dup");
+    const before = all.length;
+    const extra = document.createElement("i");
+    document.body.append(extra);
+    const grown = all.length - before;
+    extra.remove();
+    const out = {
+      tag: Object.prototype.toString.call(all),
+      same: all === Reflect.get(document, "all"),
+      isInstance: all instanceof HTMLAllCollection,
+      length: all.length === document.querySelectorAll("*").length,
+      first: [0, 1, 2].map((index) => describe(read(String(index)))),
+      items: [0, "0", "x", "dup", "nope", null, undefined].map((key) =>
+        attempt(() => all.item(key as string)),
+      ),
+      noItem: attempt(() =>
+        Reflect.apply(Reflect.get(all, "item") as () => unknown, all, []),
+      ),
+      named: ["x", "dup", "s", "f", "nope"].map((key) =>
+        attempt(() => all.namedItem(key)),
+      ),
+      noName: attempt(() =>
+        Reflect.apply(Reflect.get(all, "namedItem") as () => unknown, all, []),
+      ),
+      calls: [[0], ["x"], ["dup"], [], [null], [undefined], ["x", 0]].map(
+        (args) => attempt(() => call(...args)),
+      ),
+      props: ["x", "dup", "n1", "s", "1", "call", "apply"].map((key) =>
+        describe(read(key)),
+      ),
+      keys: Object.keys(all).slice(0, 3),
+      hasOwnName: Object.getOwnPropertyNames(all).includes("x"),
+      has: ["x", "s", "0", "item"].map((key) => Reflect.has(all, key)),
+      prototype: Object.getOwnPropertyNames(HTMLAllCollection.prototype).sort(),
+      lengths: [all.item.length, all.namedItem.length],
+      name: HTMLAllCollection.name,
+      construct: attempt(() => Reflect.construct(HTMLAllCollection, [])),
+      iterates:
+        [...(all as unknown as Iterable<Element>)].length === all.length,
+      set: assignment,
+      dup: [
+        Object.prototype.toString.call(collection),
+        (collection as HTMLCollection).length,
+        collection === read("dup"),
+      ],
+      grown,
+      proto: Object.getPrototypeOf(all) === HTMLAllCollection.prototype,
+    };
+    box.remove();
+    return out;
+  },
+  foreignNamespaces() {
+    const SVG = "http://www.w3.org/2000/svg";
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<svg viewBox="0 0 10 10"><a href="#x" id="sa" class="k"><title>T</title><text>hi</text></a><style>.c{}</style><script>void 0</script><linearGradient id="lg"></linearGradient><foreignObject><a href="#y" id="ha">h</a><title>ht</title><svg><a id="inner"></a></svg></foreignObject><div id="breakout"></div></svg><a id="after" href="#z"></a>';
+    document.body.append(box);
+    const describe = (element: Element): Array<unknown> => [
+      element.tagName,
+      element.localName,
+      element.namespaceURI,
+      Object.prototype.toString.call(element),
+      element instanceof HTMLElement,
+      element instanceof SVGElement,
+      element instanceof HTMLAnchorElement,
+      element instanceof SVGAElement,
+      element instanceof HTMLTitleElement,
+      element instanceof HTMLStyleElement,
+      element instanceof HTMLScriptElement,
+      typeof Reflect.get(element, "href"),
+      typeof Reflect.get(element, "className"),
+      element.parentElement?.localName,
+    ];
+    const all = [...box.querySelectorAll("*")].map((element) =>
+      describe(element),
+    );
+    const selectors = [
+      "a",
+      "svg a",
+      "svg > a",
+      "foreignObject a",
+      "foreignobject a",
+      "linearGradient",
+      "lineargradient",
+      "title",
+      "[viewBox]",
+      "[viewbox]",
+      "A",
+    ].map((selector) => [selector, box.querySelectorAll(selector).length]);
+    const created = [
+      document.createElementNS(SVG, "a"),
+      document.createElementNS(SVG, "title"),
+      document.createElementNS(SVG, "foreignObject"),
+      document.createElement("path"),
+      document.createElement("svg"),
+      document.createElementNS("http://www.w3.org/1999/xhtml", "a"),
+    ].map((element) => describe(element));
+    const svgAnchor = box.querySelector("#sa");
+    const clone = svgAnchor?.cloneNode(true) as Element;
+    const viewBox = box.querySelector("svg")?.getAttribute("viewBox");
+    const links = [...document.links].map((link) => link.id);
+    const outer = svgAnchor?.outerHTML;
+    box.remove();
+    return {
+      all,
+      selectors,
+      created,
+      clone: describe(clone),
+      cloneChild: clone.firstElementChild?.namespaceURI,
+      viewBox,
+      links,
+      outer,
+    };
+  },
   documentCollections() {
     const names = [
       "images",

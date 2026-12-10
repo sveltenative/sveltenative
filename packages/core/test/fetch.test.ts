@@ -100,10 +100,13 @@ it("sends resolved requests with the navigator user agent and streams the respon
 });
 
 it("marks redirects and keeps error statuses as responses", async () => {
-  const { fetch, respond, complete } = transport();
+  const { fetch, sent, canceled, respond, complete } = transport();
   const pending = fetch("/old");
-  respond(1, 404, "http://localhost:5173/new");
-  complete(1);
+  respond(1, 302, "http://localhost:5173/old", [["location", "/new"]]);
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(canceled).toEqual([1]);
+  respond(2, 404, "http://localhost:5173/new");
+  complete(2);
   const response = await pending;
   expect(response.ok).toBe(false);
   expect(response.status).toBe(404);
@@ -426,28 +429,6 @@ it("streams a request body to a host that takes uploads, chunk by chunk", async 
   native.completed?.(1, null);
   const response = await pending;
   expect(response.status).toBe(201);
-});
-
-it("sends Origin only on same-origin requests that are not GET or HEAD", () => {
-  const { fetch, sent } = transport();
-  void fetch("/form", { method: "POST", body: "a" });
-  void fetch("/page");
-  void fetch("/page", { method: "HEAD" });
-  void fetch("/item", { method: "DELETE" });
-  void fetch("https://api.example.com/form", { method: "POST", body: "a" });
-  expect(
-    sent.map(({ method, url, headers }) => [
-      method,
-      url,
-      headers.find(([name]) => name === "origin")?.[1] ?? null,
-    ]),
-  ).toEqual([
-    ["POST", "http://localhost:5173/form", "http://localhost:5173"],
-    ["GET", "http://localhost:5173/page", null],
-    ["HEAD", "http://localhost:5173/page", null],
-    ["DELETE", "http://localhost:5173/item", "http://localhost:5173"],
-    ["POST", "https://api.example.com/form", null],
-  ]);
 });
 
 type FileLike = {

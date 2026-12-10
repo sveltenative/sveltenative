@@ -23,9 +23,19 @@ private final class SyncResult: @unchecked Sendable {
   var error: (any Error)?
 }
 
+private final class ManualRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}
+
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
-  private nonisolated static let syncSession = URLSession(configuration: .default)
+  private nonisolated static let syncSession = URLSession(
+    configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
   weak var engine: SNEngine?
   var local: (URL) -> URL? = { _ in nil }
   private var session: URLSession?
@@ -227,6 +237,13 @@ final class Transport: NSObject, URLSessionDataDelegate {
   ) {
     MainActor.assumeIsolated { responded(dataTask, response) }
     completionHandler(.allow)
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
   }
 
   nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

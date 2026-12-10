@@ -520,29 +520,6 @@ const DOCUMENT_FRAGMENT_NODE = 11;
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const SVG_TAGS = new Set([
-  "svg",
-  "path",
-  "g",
-  "circle",
-  "ellipse",
-  "line",
-  "polygon",
-  "polyline",
-  "rect",
-  "defs",
-  "use",
-  "symbol",
-  "text",
-  "tspan",
-  "clipPath",
-  "mask",
-  "linearGradient",
-  "radialGradient",
-  "stop",
-  "pattern",
-  "foreignObject",
-]);
 
 type NodeLike = SNChild | string;
 
@@ -1016,8 +993,72 @@ function reflect(
   }
 }
 
+const HREF_TAGS = new Set(["a", "area", "base", "link"]);
+const URI_REFERENCES = new Set([
+  "a",
+  "feImage",
+  "filter",
+  "image",
+  "linearGradient",
+  "mpath",
+  "pattern",
+  "radialGradient",
+  "script",
+  "textPath",
+  "use",
+]);
+const animatedStrings = new WeakMap<
+  SNElement,
+  Map<string, SVGAnimatedString>
+>();
+
+const ANIMATED = Symbol("animated");
+
+export class SVGAnimatedString {
+  readonly #element: SNElement;
+  readonly #name: string;
+
+  constructor(token?: symbol, element?: SNElement, name?: string) {
+    if (token !== ANIMATED || element == null || name == null)
+      throw new TypeError("Illegal constructor");
+    this.#element = element;
+    this.#name = name;
+  }
+
+  get baseVal(): string {
+    const attributes = this.#element.attributes;
+    if (this.#name !== "href") return attributes.get(this.#name) ?? "";
+    return attributes.get("href") ?? attributes.get("xlink:href") ?? "";
+  }
+
+  set baseVal(value: string) {
+    writeAttribute(this.#element, this.#name, value);
+  }
+
+  get animVal(): string {
+    return this.baseVal;
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "SVGAnimatedString";
+  }
+}
+
+function animated(element: SNElement, name: string): SVGAnimatedString {
+  const map =
+    animatedStrings.get(element) ?? new Map<string, SVGAnimatedString>();
+  animatedStrings.set(element, map);
+  const found = map.get(name) ?? new SVGAnimatedString(ANIMATED, element, name);
+  map.set(name, found);
+  return found;
+}
+
 function urlPart(element: SNElement): URL | null {
-  const href = element.attributes.get("href");
+  const href =
+    element.attributes.get("href") ??
+    (element.namespaceURI === SVG_NAMESPACE
+      ? element.attributes.get("xlink:href")
+      : undefined);
   if (href == null) return null;
   try {
     return new URL(href, roots().document.baseURI);
@@ -1097,7 +1138,7 @@ export class SNElement extends SNContainer {
   private fileList: FileList | null = null;
   readonly kind = "element";
   readonly tag: string;
-  readonly namespaceURI: string;
+  readonly namespaceURI: string | null;
   readonly attributes = new AttributeMap(this);
   scrollPosition = { x: 0, y: 0 };
   naturalWidth = 0;
@@ -1119,10 +1160,14 @@ export class SNElement extends SNContainer {
   slotNodes: Array<SNChild> = [];
   manualNodes: Array<SNChild> = [];
 
-  constructor(nodeId: number, tag: string) {
+  constructor(
+    nodeId: number,
+    tag: string,
+    namespace: string | null = HTML_NAMESPACE,
+  ) {
     super(nodeId);
     this.tag = tag;
-    this.namespaceURI = SVG_TAGS.has(tag) ? SVG_NAMESPACE : HTML_NAMESPACE;
+    this.namespaceURI = namespace;
     if (tag === "template")
       Object.defineProperty(this, "content", {
         get: () => this.templateFragment(),
@@ -1239,12 +1284,14 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "id", value);
   }
 
-  get className(): string {
+  get className(): string | SVGAnimatedString {
+    if (this.namespaceURI === SVG_NAMESPACE) return animated(this, "class");
     return this.attributes.get("class") ?? "";
   }
 
   set className(value: string) {
-    writeAttribute(this, "class", value);
+    if (this.namespaceURI !== SVG_NAMESPACE)
+      writeAttribute(this, "class", value);
   }
 
   get classList(): DOMTokenList {
@@ -1477,12 +1524,17 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "src", next);
   }
 
-  get href(): string {
+  get href(): string | SVGAnimatedString | undefined {
+    if (this.namespaceURI === SVG_NAMESPACE)
+      return URI_REFERENCES.has(this.tag) ? animated(this, "href") : undefined;
+    if (this.namespaceURI !== HTML_NAMESPACE || !HREF_TAGS.has(this.tag))
+      return undefined;
     return urlPart(this)?.href ?? this.attributes.get("href") ?? "";
   }
 
   set href(value: string) {
-    writeAttribute(this, "href", value);
+    if (this.namespaceURI !== SVG_NAMESPACE)
+      writeAttribute(this, "href", value);
   }
 
   get origin(): string {
@@ -2995,11 +3047,15 @@ export class SNDocument extends EventTarget {
   createElement(name: string, options?: string | { is?: string }): SNElement {
     const customName =
       typeof options === "object" ? (options.is ?? null) : null;
-    return reacting(() => createElement(name.toLowerCase(), true, customName));
+    return reacting(() =>
+      createElement(name.toLowerCase(), true, customName, HTML_NAMESPACE),
+    );
   }
 
-  createElementNS(_namespace: string | null, name: string): SNElement {
-    return createElement(name);
+  createElementNS(namespace: string | null, name: string): SNElement {
+    const resolved = namespace === "" ? null : namespace;
+    const tag = resolved === HTML_NAMESPACE ? name.toLowerCase() : name;
+    return reacting(() => createElement(tag, true, null, resolved));
   }
 
   createTextNode(data: string): SNText {
@@ -3128,15 +3184,19 @@ function createElement(
   name: string,
   isSynchronous = true,
   customName: string | null = null,
+  namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
-  const element = createBareElement(name);
+  const element = createBareElement(name, namespace);
   element.customName = customName;
   custom.hooks?.created(element, isSynchronous);
   return element;
 }
 
-export function createBareElement(name: string): SNElement {
-  const element = bridge.register(new SNElement(bridge.id(), name));
+export function createBareElement(
+  name: string,
+  namespace: string | null = HTML_NAMESPACE,
+): SNElement {
+  const element = bridge.register(new SNElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
@@ -3212,7 +3272,12 @@ function fromParsed(
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const customName =
     node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
-  const element = createElement(node.tagName, false, customName);
+  const element = createElement(
+    node.tagName,
+    false,
+    customName,
+    node.namespaceURI,
+  );
   watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
@@ -3257,7 +3322,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNText) return createText(node.data);
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
-    const copy = createElement(node.tag, false, node.customName);
+    const copy = createElement(
+      node.tag,
+      false,
+      node.customName,
+      node.namespaceURI,
+    );
     for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
     if (node.shadow?.clonable === true) {
@@ -4426,7 +4496,10 @@ function download(anchor: SNElement, url: URL): void {
 }
 
 function followLink(anchor: SNElement): void {
-  const href = anchor.href;
+  const href =
+    anchor.namespaceURI === SVG_NAMESPACE
+      ? (urlPart(anchor)?.href ?? "")
+      : String(anchor.href);
   if (href === "") return;
   let url: URL;
   try {
@@ -4462,7 +4535,12 @@ function* nodesInOrder(root: SNParent): Generator<SNNode> {
 
 function titleElement(): SNElement | undefined {
   for (const node of nodesInOrder(head)) {
-    if (node instanceof SNElement && node.localName === "title") return node;
+    if (
+      node instanceof SNElement &&
+      node.localName === "title" &&
+      node.namespaceURI === HTML_NAMESPACE
+    )
+      return node;
   }
   return undefined;
 }
@@ -5969,7 +6047,8 @@ export default createRenderer<{
   comment: SNComment;
 }>({
   createFragment,
-  createElement,
+  createElement: (name: string, namespace?: string) =>
+    createElement(name, true, null, namespace ?? HTML_NAMESPACE),
   createText,
   createComment,
   getNodeType(node) {

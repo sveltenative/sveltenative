@@ -1,0 +1,122 @@
+async (a, b) => {
+  const out = {};
+  const query = (headers, extra = {}) => {
+    const params = new URLSearchParams(extra);
+    for (const [name, value] of Object.entries(headers))
+      params.append("h", `${name}:${value}`);
+    return params.toString();
+  };
+  const describe = async (response) => {
+    const names = [...response.headers.keys()].filter(
+      (name) =>
+        !["date", "connection", "keep-alive", "transfer-encoding"].includes(
+          name,
+        ),
+    );
+    return {
+      type: response.type,
+      status: response.status,
+      statusText: response.statusText,
+      ok: response.ok,
+      url: response.url.replace(a, "A").replace(b, "B"),
+      redirected: response.redirected,
+      headers: names.map((name) => `${name}: ${response.headers.get(name)}`),
+      body: await response.text(),
+    };
+  };
+  const run = async (name, url, init = {}) => {
+    try {
+      out[name] = await describe(await fetch(url, init));
+    } catch (error) {
+      const { name: kind, message } = error;
+      out[name] = `${kind}: ${message}`;
+    }
+  };
+  const star = { "access-control-allow-origin": "*" };
+  const mine = {
+    "access-control-allow-origin": a,
+    "access-control-allow-credentials": "true",
+  };
+  const extra = { "x-hidden": "1", "content-language": "en", "set-cookie": "k=v" };
+  await fetch(`${a}/reset`);
+
+  await run("same", `${a}/x?${query(extra, { n: "same" })}`);
+  await run("cors", `${b}/x?${query({ ...star, ...extra, "access-control-expose-headers": "x-shown, set-cookie", "x-shown": "2" }, { n: "cors" })}`);
+  await run("corsExposeAll", `${b}/x?${query({ ...star, ...extra, "access-control-expose-headers": "*" }, { n: "exposeAll" })}`);
+  await run("corsMissing", `${b}/x?${query(extra, { n: "missing" })}`);
+  await run("corsWrong", `${b}/x?${query({ "access-control-allow-origin": "http://other.test" }, { n: "wrong" })}`);
+  await run("credentialsStar", `${b}/x?${query(star, { n: "credStar" })}`, { credentials: "include" });
+  await run("credentials", `${b}/x?${query({ ...mine, ...extra, "access-control-expose-headers": "*" }, { n: "cred" })}`, { credentials: "include" });
+  await run("credentialsNoAllow", `${b}/x?${query({ "access-control-allow-origin": a }, { n: "credNoAllow" })}`, { credentials: "include" });
+  await run("noCors", `${b}/x?${query(extra, { n: "noCors" })}`, { mode: "no-cors" });
+  await run("noCorsSame", `${a}/x?${query(extra, { n: "noCorsSame" })}`, { mode: "no-cors" });
+  await run("sameOriginMode", `${b}/x?${query(star, { n: "sameMode" })}`, { mode: "same-origin" });
+  try {
+    out.noCorsPut = String(new Request(`${b}/x`, { mode: "no-cors", method: "PUT" }));
+  } catch (error) {
+    out.noCorsPut = `${error.name}: ${error.message}`;
+  }
+  const to = (target, headers = {}) =>
+    `${a}/redirect?${query({ ...headers, location: target }, { status: "302" })}`;
+  const crossTo = (target, headers = star) =>
+    `${b}/redirect?${query({ ...headers, location: target }, { status: "302" })}`;
+  await run("manualSame", to(`${a}/x?n=afterManual`), { redirect: "manual" });
+  await run("manualCross", crossTo(`${b}/x?n=afterManualCross`), { redirect: "manual" });
+  await run("manualCrossNoCors", crossTo(`${b}/x?n=x`, {}), { redirect: "manual" });
+  await run("errorRedirect", to(`${a}/x?n=afterError`), { redirect: "error" });
+  await run("followSame", to(`${a}/x?${query(extra, { n: "followSame" })}`));
+  await run("followToCross", to(`${b}/x?${query(star, { n: "followToCross" })}`));
+  await run("followCrossToCross", crossTo(`${b}/x?${query(star, { n: "followCrossToCross" })}`));
+  await run("followCrossNoAllow", crossTo(`${b}/x?n=x`, {}));
+  await run("followCrossToSame", crossTo(`${a}/x?${query(star, { n: "followCrossToSame" })}`));
+  await run("followCrossToSameNoAllow", crossTo(`${a}/x?n=crossToSameNoAllow`));
+  await run("see", `${a}/redirect?${query({ location: `${a}/x?n=seeTarget` }, { status: "303", n: "see" })}`, { method: "POST", body: "data" });
+  await run("moved", `${a}/redirect?${query({ location: `${a}/x?n=movedTarget` }, { status: "301", n: "moved" })}`, { method: "POST", body: "data" });
+  await run("temporary", `${a}/redirect?${query({ location: `${a}/x?n=temporaryTarget` }, { status: "307", n: "temporary" })}`, { method: "POST", body: "data" });
+  await run("loop", `${a}/loop?n=loop`);
+  const preflight = {
+    ...mine,
+    "access-control-allow-methods": "PUT",
+    "access-control-allow-headers": "x-token, content-type",
+  };
+  await run("preflight", `${b}/x?${query(mine, { n: "put", pre: JSON.stringify(preflight) })}`, { method: "PUT", body: "x" });
+  await run("preflightDenied", `${b}/x?${query(mine, { n: "putDenied", pre: JSON.stringify(mine) })}`, { method: "PUT", body: "x" });
+  await run("customHeader", `${b}/x?${query(star, { n: "custom", pre: JSON.stringify({ ...star, "access-control-allow-headers": "x-token" }) })}`, { headers: { "x-token": "t" } });
+  await run("simplePost", `${b}/x?${query(star, { n: "simplePost" })}`, { method: "POST", body: "plain" });
+  await run("jsonPost", `${b}/x?${query(star, { n: "jsonPost", pre: JSON.stringify({ ...star, "access-control-allow-headers": "content-type" }) })}`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
+  await run("samePost", `${a}/x?n=samePost`, { method: "POST", body: "plain" });
+  await run("noCorsPost", `${b}/x?n=noCorsPost`, { method: "POST", body: "plain", mode: "no-cors" });
+  const cached = `${b}/x?${query(star, { n: "cached", pre: JSON.stringify({ ...star, "access-control-allow-methods": "PUT" }) })}`;
+  await run("cachedFirst", cached, { method: "PUT" });
+  await run("cachedSecond", cached, { method: "PUT" });
+  const uncached = `${b}/x?${query(star, { n: "uncached", pre: JSON.stringify({ ...star, "access-control-allow-methods": "PUT", "access-control-max-age": "0" }) })}`;
+  await run("uncachedFirst", uncached, { method: "PUT" });
+  await run("uncachedSecond", uncached, { method: "PUT" });
+  await run("noLocation", `${a}/redirect?status=302&n=noLocation`);
+  await run("fragment", `${a}/x?n=fragment#part`);
+  await run("fragmentRedirect", `${to(`${a}/x?n=fragmentTarget`)}#keep`);
+  try {
+    const response = await fetch(`${b}/x?n=noCorsClone`, { mode: "no-cors" });
+    const copy = response.clone();
+    out.clone = [copy.type, copy.status, copy.url, [...copy.headers].length];
+  } catch (error) {
+    out.clone = `${error.name}: ${error.message}`;
+  }
+  const requests = [
+    () => new Request(`${b}/x`, { mode: "navigate" }),
+    () => [...new Request(`${b}/x`, { mode: "no-cors", headers: { "x-a": "1", accept: "text/html", "content-type": "application/json", "content-language": "en" } }).headers],
+    () => new Request(`${b}/x`, { mode: "no-cors", method: "post" }).method,
+  ];
+  out.requests = requests.map((make) => {
+    try {
+      return make();
+    } catch (error) {
+      return `${error.name}: ${error.message}`;
+    }
+  });
+  const log = (await (await fetch(`${a}/log`)).json());
+  out.log = log.map((entry) =>
+    entry.map((part) => part.replace(a, "A").replace(b, "B")),
+  );
+  return out;
+}
