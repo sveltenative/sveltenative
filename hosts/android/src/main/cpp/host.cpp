@@ -32,7 +32,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 98;
+constexpr int STRIDE = 93;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -314,6 +314,25 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
   out.push_back(static_cast<float>(paint.clip_count));
   for (size_t i = 0; i < paint.clip_count; ++i) out.insert(out.end(), paint.clips[i], paint.clips[i] + 4);
+  return out;
+}
+
+std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
+  std::vector<float> out{static_cast<float>(paint.line_count)};
+  for (size_t i = 0; i < paint.line_count; ++i) {
+    const SnTextLine& line = paint.lines[i];
+    out.insert(out.end(), {static_cast<float>(line.kind), line.over_text ? 1.0f : 0.0f, static_cast<float>(line.skip),
+                           line.round ? 1.0f : 0.0f});
+    encodeColor(out, line.color);
+    out.insert(out.end(), line.rect, line.rect + 4);
+    out.insert(out.end(), line.dash, line.dash + 2);
+    out.insert(out.end(), {line.phase, line.center, line.band[0], line.band[1], line.dilation, line.thickness});
+  }
+  out.push_back(static_cast<float>(paint.shadow_count));
+  for (size_t i = 0; i < paint.shadow_count; ++i) encodeShadow(out, paint.shadows[i]);
+  encodeColor(out, paint.mark_color);
+  out.insert(out.end(), {paint.mark_size, paint.mark_y, static_cast<float>(paint.mark.len)});
+  for (size_t byte = 0; byte < paint.mark.len; ++byte) out.push_back(paint.mark.ptr[byte]);
   return out;
 }
 
@@ -1023,12 +1042,6 @@ struct Host {
       out[35] = node.scroll;
       out[36] = bits(node.content_width);
       out[37] = bits(node.content_height);
-      const SnDecoration* decorations = node.decorations;
-      out[38] = decorations[0].lines | decorations[0].style << 8 | decorations[1].lines << 16 | decorations[1].style << 24;
-      out[39] = decorations[2].lines | decorations[2].style << 8;
-      out[40] = argb(decorations[0].color);
-      out[89] = argb(decorations[1].color);
-      out[90] = argb(decorations[2].color);
       out[41] = static_cast<int32_t>(node.index);
       out[87] = bits(node.scroll_origin[0]);
       out[88] = bits(node.scroll_origin[1]);
@@ -1061,11 +1074,11 @@ struct Host {
       out[86] = node.blend;
       out[91] = static_cast<int32_t>(node.layer_parent);
       out[92] = static_cast<int32_t>(node.chain);
-      out[93] = node.proxies;
-      out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
-      out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
-      out[96] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
-      out[97] = node.resizer;
+      out[38] = node.proxies;
+      out[39] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
+      out[40] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
+      out[89] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
+      out[90] = node.resizer;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -2006,9 +2019,9 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   e->DeleteLocalRef(features);
-  float out[7] = {0, 0, 0, 0, 0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 7, out);
-  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6]};
+  float out[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 10, out);
+  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6], 0, out[7], out[8], out[9]};
 }
 
 Host* from(jlong handle) {
@@ -2398,6 +2411,14 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JN
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
   std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeTextPaint(JNIEnv* env, jobject, jlong handle,
+                                                                                jint id) {
+  std::vector<float> values = encodeTextPaint(sn_core_text_paint(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;

@@ -84,6 +84,9 @@ pub struct SnMeasured {
     pub avg_char_width: f32,
     pub max_char_width: f32,
     pub vertical: f32,
+    pub float_ascent: f32,
+    pub underline_position: f32,
+    pub underline_thickness: f32,
 }
 
 pub type SnMeasure =
@@ -145,8 +148,6 @@ pub struct SnNode {
     pub placeholder_font: SnFont,
     pub caret_color: SnColor,
     pub dark: bool,
-    pub decoration: u8,
-    pub decorations: [SnDecoration; 3],
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
@@ -179,10 +180,31 @@ pub struct SnNode {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SnDecoration {
-    pub lines: u8,
-    pub style: u8,
+pub struct SnTextLine {
+    pub kind: u8,
+    pub over_text: bool,
+    pub skip: u8,
+    pub round: bool,
     pub color: SnColor,
+    pub rect: [f32; 4],
+    pub dash: [f32; 2],
+    pub phase: f32,
+    pub center: f32,
+    pub band: [f32; 2],
+    pub dilation: f32,
+    pub thickness: f32,
+}
+
+#[repr(C)]
+pub struct SnTextPaint {
+    pub lines: *const SnTextLine,
+    pub line_count: usize,
+    pub shadows: *const SnShadow,
+    pub shadow_count: usize,
+    pub mark: SnStr,
+    pub mark_color: SnColor,
+    pub mark_size: f32,
+    pub mark_y: f32,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -194,6 +216,7 @@ pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
 pub const SN_EFFECT_BACKDROP: u8 = 8;
 pub const SN_EFFECT_TABLE: u8 = 16;
+pub const SN_EFFECT_TEXT: u8 = 32;
 
 pub const SN_FILTER_SVG: u8 = 10;
 
@@ -388,7 +411,6 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.outline_color,
     ]
     .into_iter()
-    .chain(node.decorations.map(|item| item.color))
     .chain(node.border_color)
     .chain(node.border_inner_color)
     .chain(node.outline_shades)
@@ -412,13 +434,6 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.readonly),
         u8::from(node.appearance),
         u8::from(node.dark),
-        node.decoration,
-        node.decorations[0].lines,
-        node.decorations[0].style,
-        node.decorations[1].lines,
-        node.decorations[1].style,
-        node.decorations[2].lines,
-        node.decorations[2].style,
         node.scroll,
         u8::from(node.pointer_events),
         node.outline_style,
@@ -515,6 +530,9 @@ impl TextMeasurer for Callback {
             avg_char_width: measured.avg_char_width,
             max_char_width: measured.max_char_width,
             vertical: measured.vertical,
+            float_ascent: measured.float_ascent,
+            underline_position: measured.underline_position,
+            underline_thickness: measured.underline_thickness,
         }
     }
 }
@@ -614,6 +632,7 @@ pub struct SnCore {
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
     paint: PaintBuffers,
+    text: TextBuffers,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
     tracks: Vec<crate::compositor::Track>,
@@ -742,7 +761,6 @@ fn node_of(
     let frame = node.frame;
     let pin = core.pin(position, true);
     let transform = core.host_transform(position, &slot);
-    let decoration = style.used_decoration();
     let is_text = matches!(node.paint, Paint::Text { .. });
     let cut = match node.paint {
         Paint::Inline { cut } => cut,
@@ -836,7 +854,11 @@ fn node_of(
                 || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
         })
         .and_then(|element| element.attr("src"));
-    let (mut effects, mut effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    let (mut effects, mut effects_key) = if is_text {
+        text_effects(core, position, style)
+    } else {
+        effects_of(style)
+    };
     let filter_key = core.html_filter_key(node.node);
     if filter_key != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1006,12 +1028,6 @@ fn node_of(
             .resolve(style.color)
             .into(),
         dark: style.dark,
-        decoration: decoration.lines,
-        decorations: decoration.applied.map(|item| SnDecoration {
-            lines: item.lines,
-            style: item.style,
-            color: item.color.into(),
-        }),
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
@@ -1093,7 +1109,6 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
     out.pressed = false;
     out.focused = false;
     out.appearance = false;
-    out.decoration = 0;
     out.scroll = 0;
     out.image = SnStr::EMPTY;
     out.image_rect = [0.0; 4];
@@ -1141,6 +1156,15 @@ pub(crate) fn corner_radii(
         }
     }
     radii
+}
+
+fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64) {
+    if !crate::decoration::is_decorated(style) {
+        return (0, 0);
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", crate::decoration::text_paint(core, position)).hash(&mut hasher);
+    (SN_EFFECT_TEXT, hasher.finish())
 }
 
 fn effects_of(style: &ComputedStyle) -> (u8, u64) {
@@ -1208,6 +1232,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
         paint: PaintBuffers::default(),
+        text: TextBuffers::default(),
         font_data: Vec::new(),
         bytes: Vec::new(),
         tracks: Vec::new(),
@@ -2100,6 +2125,75 @@ pub unsafe extern "C" fn sn_core_svg_filter(
 pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
     let SnCore { core, paint, .. } = unsafe { &mut *core };
     paint_of(core, paint, id)
+}
+
+#[derive(Default)]
+pub(crate) struct TextBuffers {
+    lines: Vec<SnTextLine>,
+    shadows: Vec<SnShadow>,
+    mark: String,
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the
+/// decoration lines, shadows, and emphasis marks of a text node whose `effects` include
+/// `SN_EFFECT_TEXT`, in the node's coordinates. Shadows are listed topmost first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTextPaint {
+    let SnCore { core, text, .. } = unsafe { &mut *core };
+    core.update();
+    let paint = core
+        .render_position(id)
+        .and_then(|position| crate::decoration::text_paint(core, position))
+        .unwrap_or(crate::decoration::TextPaint {
+            lines: Vec::new(),
+            shadows: Vec::new(),
+            mark: None,
+            mark_color: Rgba::TRANSPARENT,
+            mark_size: 0.0,
+            mark_y: 0.0,
+        });
+    text.lines = paint
+        .lines
+        .iter()
+        .map(|line| SnTextLine {
+            kind: line.kind,
+            over_text: line.over_text,
+            skip: line.skip,
+            round: line.round,
+            color: line.color.into(),
+            rect: line.rect,
+            dash: line.dash,
+            phase: line.phase,
+            center: line.center,
+            band: line.band,
+            dilation: line.dilation,
+            thickness: line.thickness,
+        })
+        .collect();
+    text.shadows = paint
+        .shadows
+        .iter()
+        .map(|shadow| SnShadow {
+            x: shadow.x,
+            y: shadow.y,
+            blur: shadow.blur,
+            spread: 0.0,
+            color: shadow.color.into(),
+            inset: false,
+        })
+        .collect();
+    text.mark = paint.mark.unwrap_or_default();
+    SnTextPaint {
+        lines: text.lines.as_ptr(),
+        line_count: text.lines.len(),
+        shadows: text.shadows.as_ptr(),
+        shadow_count: text.shadows.len(),
+        mark: SnStr::of(&text.mark),
+        mark_color: paint.mark_color.into(),
+        mark_size: paint.mark_size,
+        mark_y: paint.mark_y,
+    }
 }
 
 #[derive(Default)]

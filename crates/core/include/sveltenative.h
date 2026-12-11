@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct Applied Applied;
+typedef struct FontBox FontBox;
 
 typedef struct SnCore SnCore;
 
@@ -50,6 +50,9 @@ typedef struct {
   float avg_char_width;
   float max_char_width;
   float vertical;
+  float float_ascent;
+  float underline_position;
+  float underline_thickness;
 } SnMeasured;
 
 typedef struct {
@@ -88,12 +91,6 @@ typedef struct {
   float b;
   float a;
 } SnColor;
-
-typedef struct {
-  uint8_t lines;
-  uint8_t style;
-  SnColor color;
-} SnDecoration;
 
 typedef struct {
   uint32_t id;
@@ -135,8 +132,6 @@ typedef struct {
   SnFont placeholder_font;
   SnColor caret_color;
   bool dark;
-  uint8_t decoration;
-  SnDecoration decorations[3];
   uint8_t scroll;
   float content_width;
   float content_height;
@@ -302,6 +297,32 @@ typedef struct {
   const float (*clips)[4];
   size_t clip_count;
 } SnPaint;
+
+typedef struct {
+  uint8_t kind;
+  bool over_text;
+  uint8_t skip;
+  bool round;
+  SnColor color;
+  float rect[4];
+  float dash[2];
+  float phase;
+  float center;
+  float band[2];
+  float dilation;
+  float thickness;
+} SnTextLine;
+
+typedef struct {
+  const SnTextLine *lines;
+  size_t line_count;
+  const SnShadow *shadows;
+  size_t shadow_count;
+  SnStr mark;
+  SnColor mark_color;
+  float mark_size;
+  float mark_y;
+} SnTextPaint;
 
 typedef struct {
   uint8_t kind;
@@ -523,6 +544,8 @@ bool sn_core_svg_filter(SnCore *core,
                         uint8_t *pixels);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
+
+SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 

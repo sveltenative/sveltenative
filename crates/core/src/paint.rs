@@ -314,7 +314,7 @@ fn color(value: &str, dark: bool) -> Option<ColorValue> {
     values::color(value, Rgba::BLACK, dark)
 }
 
-fn shadow(value: &str, units: &Units, dark: bool, filter: bool) -> Option<Shadow> {
+pub(crate) fn shadow(value: &str, units: &Units, dark: bool, filter: bool) -> Option<Shadow> {
     let mut lengths = Vec::new();
     let mut color_value = None;
     let mut inset = false;

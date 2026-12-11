@@ -110,7 +110,7 @@ private let measure: SnMeasure = { context, text, font in
       return result
     }
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
-    selectionOverlay.fragment = { [unowned self] id in renderer.node(id) }
+    selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
     selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
@@ -324,6 +324,10 @@ private let measure: SnMeasure = { context, text, font in
           width, height, bytes)
       }
     }
+  }
+
+  func textPaint(_ id: UInt32) -> TextPaint {
+    TextPaint(sn_core_text_paint(core, id))
   }
 
   func setImage(_ source: String, _ image: CGImage) {

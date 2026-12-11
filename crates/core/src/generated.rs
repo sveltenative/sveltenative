@@ -374,7 +374,7 @@ pub fn copy(generated: &mut Generated, name: &str, from: &Generated) {
     }
 }
 
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {
         match ch {

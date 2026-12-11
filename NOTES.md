@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: text decoration, shadows, and emphasis marks
+
+- The core computes all decoration geometry in `decoration.rs` and hands each text node's lines, shadows, and emphasis marks to the hosts through `sn_core_text_paint`, flagged by the `SN_EFFECT_TEXT` effects bit. The hosts and the reference painter only draw. `SnNode.decoration` and `decorations` are gone.
+- The math runs in device pixels, because Blink lays out with the device scale folded into zoom. A `2px` underline at 2.625 is 5.25 device pixels, floored to 5 when painted, not 2 CSS pixels rounded. Thickness, offsets, wave sizes, dash gaps, and the mark size all follow Blink's formulas in device pixels and convert back at the end.
+- Wavy lines center on the underline's top plus thickness plus 1. Dotted lines over 3 device pixels thick pick their gap from the full line length, before the round caps move the ends in. The wave's start snaps to a device pixel.
+- The measure callback reports the font's unrounded ascent, underline position, and underline thickness for `from-font`.
+- Emphasis marks use the mark font's ascent and descent, not the glyph's ink. They don't change line box metrics. Like Blink's annotation overflow, a line moves down by however far its marks reach past it, less the space the previous line left; the first line's overflow first uses the block's padding-top (the last line's uses padding-bottom). Chromium also lends a block the space left by its previous sibling and the margins above it. The core doesn't, which is a known difference.
+- Oracle fixtures separate emphasis cases with plain blocks, because of that sibling borrowing. At 2.625, the emphasis line box is half a device pixel taller than Chromium's when the half leading is negative. Wavy lines 4px thick or more have a slightly smaller amplitude than Chromium's. At scale 3, wavy lines sit about a device pixel off Chromium's. The overline of a 13px span also shows above the glyphs, where Chromium's hides it under them. So `TextDecorationPaint` is an expected pixel failure at 3 (it passes at 1 and 2.625).
+- Prior art checked: Blink's `TextDecorationInfo`, `StyledStrokeData`, `InlineLayoutAlgorithm::SetAnnotationOverflow`, `InlineBoxState::ComputeEmphasisMarkOutsets`, and `Font::EmphasisMarkHeight`, plus the oracle's Chromium at 1 and 2.625.
+
 ### 2026-12-10: `-webkit-` aliases
 
 - The core resolves Chromium's `-webkit-` aliases through one sorted table in `style.rs`. The cascade, `getComputedStyle`, and `supports()` all read the standard name. Chromium's alias list comes from the inventory, because web-gaps can't list aliases (`getComputedStyle` doesn't enumerate them).

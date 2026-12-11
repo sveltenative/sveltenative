@@ -95,6 +95,9 @@ impl Builder {
                 avg_char_width: size,
                 max_char_width: size,
                 vertical: 0.0,
+                float_ascent: 0.0,
+                underline_position: 0.0,
+                underline_thickness: 0.0,
             }
         }
         let strings: Vec<SnStr> = self

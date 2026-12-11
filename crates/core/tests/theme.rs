@@ -20,6 +20,9 @@ extern "C" fn measure(_: *mut c_void, text: SnStr, font: *const SnFont) -> SnMea
         avg_char_width: font.size,
         max_char_width: font.size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
