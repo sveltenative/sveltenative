@@ -1,0 +1,1070 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:18:28 -0500
+Subject: [PATCH] Add a shared global lexical environment for scripts
+
+Each script evaluated with evaluateJavaScript gets its own top-level lexical
+scope, so a top-level let, const, or class from one script is not visible to a
+later script, and redeclaring it doesn't throw. ECMAScript gives all scripts
+in a realm one global lexical environment (GlobalDeclarationInstantiation).
+
+RuntimeConfig::GlobalLexicalScope (and -Xglobal-lexical-scope in the CLI)
+turns it on for source that the runtime compiles. The runtime keeps the
+bindings in a prototype-less record object, with an empty value for a binding
+in its temporal dead zone and a read-only property for const.
+
+- A script's top-level let, const, and class compile to global references
+  instead of frame variables. HermesBuiltin.declareGlobals runs
+  GlobalDeclarationInstantiation's checks against the record and the global
+  object before anything is created, then creates the bindings
+  uninitialized; HermesBuiltin.initGlobalLexical initializes them.
+- TryGetById and TryPutById consult the record before the global object on
+  their slow path and never cache a lexical hit. Declaring a binding that
+  shadows a property reachable from the global object clears the property
+  caches, so no stale entry can bypass the record.
+- typeof of an undeclared name and sloppy-mode assignment to one go through
+  HermesBuiltin.loadGlobal and HermesBuiltin.storeGlobalLoose, which check the
+  record first.
+- eval and the Function constructor see the record but keep their own
+  lexical declarations, as the spec requires. $262.evalScript compiles a real
+  Script when the option is on, which turns on 7 test262 global-code tests.
+---
+ API/hermes/hermes.cpp                       |   4 +
+ include/hermes/AST/Context.h                |   5 +
+ include/hermes/BCGen/HBC/HBC.h              |   6 +
+ include/hermes/FrontEndDefs/Builtins.def    |   5 +
+ include/hermes/IR/IR.h                      |  12 ++
+ include/hermes/Utils/CompilerRuntimeFlags.h |   7 +
+ include/hermes/VM/CodeBlock.h               |  10 ++
+ include/hermes/VM/JSLib.h                   |   8 +-
+ include/hermes/VM/PredefinedStrings.def     |   4 +
+ include/hermes/VM/Runtime.h                 |  38 ++++++
+ include/hermes/VM/RuntimePHVFields.def      |   2 +
+ lib/BCGen/HBC/BCProviderFromSrc.cpp         |   3 +
+ lib/CompilerDriver/CompilerDriver.cpp       |   4 +
+ lib/ConsoleHost/ConsoleHost.cpp             |  42 +++++-
+ lib/IRGen/ESTreeIRGen-func.cpp              |  48 +++++++
+ lib/IRGen/ESTreeIRGen.cpp                   |  25 ++++
+ lib/IRGen/ESTreeIRGen.h                     |   5 +
+ lib/VM/Interpreter-slowpaths.cpp            |  17 +++
+ lib/VM/JSLib/HermesBuiltin.cpp              | 109 ++++++++++++++++
+ lib/VM/JSLib/eval.cpp                       |  20 ++-
+ lib/VM/Runtime.cpp                          | 135 ++++++++++++++++++++
+ public/hermes/Public/RuntimeConfig.h        |   4 +
+ test/hermes/global-lexical-scope.js         |  54 ++++++++
+ tools/hermes/hermes.cpp                     |   1 +
+ unittests/API/APITest.cpp                   |  34 +++++
+ utils/testsuite/hermes.py                   |   3 +-
+ utils/testsuite/skiplist.json               |   7 -
+ 27 files changed, 597 insertions(+), 15 deletions(-)
+ create mode 100644 test/hermes/global-lexical-scope.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 19a648a..5052e3b 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -323,6 +323,10 @@ class HermesRuntimeImpl final : public HermesRuntime,
+     compileFlags_.enableGenerator = runtimeConfig.getEnableGenerator();
+     compileFlags_.enableES6BlockScoping = runtimeConfig.getES6BlockScoping();
+     compileFlags_.enableTDZ = runtimeConfig.getEnableTDZ();
++    compileFlags_.globalLexicalReferences =
++        runtimeConfig.getGlobalLexicalScope();
++    compileFlags_.globalLexicalDeclarations =
++        runtimeConfig.getGlobalLexicalScope();
+     compileFlags_.enableAsyncGenerators =
+         runtimeConfig.getEnableAsyncGenerators();
+     compileFlags_.emitAsyncBreakCheck =
+diff --git a/include/hermes/AST/Context.h b/include/hermes/AST/Context.h
+index 1b704c5..2165778 100644
+--- a/include/hermes/AST/Context.h
++++ b/include/hermes/AST/Context.h
+@@ -34,6 +34,11 @@ struct CodeGenerationSettings {
+   bool test262{false};
+   /// Whether we should emit TDZ checks.
+   bool enableTDZ{false};
++  /// Whether global references check the global lexical environment.
++  bool globalLexicalReferences{false};
++  /// Whether top-level lexical declarations go to the global lexical
++  /// environment.
++  bool globalLexicalDeclarations{false};
+   /// Whether we should emit fast (non-compliant) array destructuring.
+   bool enableFastDestructure{false};
+   /// Dump register liveness intervals.
+diff --git a/include/hermes/BCGen/HBC/HBC.h b/include/hermes/BCGen/HBC/HBC.h
+index 428ca5d..ac68532 100644
+--- a/include/hermes/BCGen/HBC/HBC.h
++++ b/include/hermes/BCGen/HBC/HBC.h
+@@ -71,6 +71,12 @@ struct CompileFlags {
+   /// Throw a ReferenceError when a let, const, or class binding is read
+   /// before its declaration runs (the temporal dead zone).
+   bool enableTDZ{false};
++  /// Resolve global references through the runtime's global lexical
++  /// environment (ES2024 9.1.1.4) before the global object.
++  bool globalLexicalReferences{false};
++  /// Declare top-level let, const, and class bindings in the runtime's
++  /// global lexical environment instead of the script's own scope.
++  bool globalLexicalDeclarations{false};
+   /// Enable async generators support
+   bool enableAsyncGenerators{false};
+   /// Enable TypeScript support.
+diff --git a/include/hermes/FrontEndDefs/Builtins.def b/include/hermes/FrontEndDefs/Builtins.def
+index 70c7973..29c4cfa 100644
+--- a/include/hermes/FrontEndDefs/Builtins.def
++++ b/include/hermes/FrontEndDefs/Builtins.def
+@@ -156,6 +156,11 @@ PRIVATE_BUILTIN(setFunctionName)
+ PRIVATE_BUILTIN(functionPrototypeApply)
+ PRIVATE_BUILTIN(functionPrototypeCall)
+ 
++PRIVATE_BUILTIN(declareGlobals)
++PRIVATE_BUILTIN(initGlobalLexical)
++PRIVATE_BUILTIN(loadGlobal)
++PRIVATE_BUILTIN(storeGlobalLoose)
++
+ JS_BUILTIN(spawnAsync)
+ MARK_FIRST_JS_BUILTIN(spawnAsync)
+ JS_BUILTIN(makeAsyncIterator)
+diff --git a/include/hermes/IR/IR.h b/include/hermes/IR/IR.h
+index efb7277..5880787 100644
+--- a/include/hermes/IR/IR.h
++++ b/include/hermes/IR/IR.h
+@@ -1454,6 +1454,9 @@ class GlobalObjectProperty : public Value, public llvh::FoldingSetNode {
+   /// Was it explicitly declared (which means that it is non-configurable).
+   bool declared_ = false;
+ 
++  /// Is it a let, const, or class binding in the global lexical environment.
++  bool lexical_ = false;
++
+  public:
+   GlobalObjectProperty(LiteralString *name)
+       : Value(ValueKind::GlobalObjectPropertyKind), name_(name) {}
+@@ -1474,6 +1477,15 @@ class GlobalObjectProperty : public Value, public llvh::FoldingSetNode {
+     declared_ |= declared;
+   }
+ 
++  /// \return true if this is a binding in the global lexical environment.
++  bool isLexical() const {
++    return lexical_;
++  }
++
++  void setLexical() {
++    lexical_ = true;
++  }
++
+   static void Profile(llvh::FoldingSetNodeID &ID, LiteralString *name) {
+     ID.AddPointer(name);
+   }
+diff --git a/include/hermes/Utils/CompilerRuntimeFlags.h b/include/hermes/Utils/CompilerRuntimeFlags.h
+index 4ba3fed..67c1d4d 100644
+--- a/include/hermes/Utils/CompilerRuntimeFlags.h
++++ b/include/hermes/Utils/CompilerRuntimeFlags.h
+@@ -49,6 +49,13 @@ struct CompilerRuntimeFlags {
+       llvh::cl::desc("Enable support for ES6 block scoping"),
+       llvh::cl::Hidden};
+ 
++  llvh::cl::opt<bool> GlobalLexicalScope{
++      "Xglobal-lexical-scope",
++      llvh::cl::init(false),
++      llvh::cl::desc(
++          "Share one global lexical environment between scripts"),
++      llvh::cl::Hidden};
++
+   llvh::cl::opt<bool> EnableAsyncGenerators{
+       "Xasync-generators",
+       llvh::cl::init(false),
+diff --git a/include/hermes/VM/CodeBlock.h b/include/hermes/VM/CodeBlock.h
+index 449b9c1..5b58b87 100644
+--- a/include/hermes/VM/CodeBlock.h
++++ b/include/hermes/VM/CodeBlock.h
+@@ -139,6 +139,16 @@ class CodeBlock final : private llvh::TrailingObjects<
+     return getTrailingObjects<WritePropertyCacheEntry>();
+   }
+ 
++  /// Reset every read and write property cache entry.
++  void clearPropertyCaches() {
++    for (uint32_t i = 0; i < readPropertyCacheSize_; ++i) {
++      readPropertyCache()[i].clazz = CompressedPointer(nullptr);
++      readPropertyCache()[i].negMatchClazz = CompressedPointer(nullptr);
++    }
++    for (uint32_t i = 0; i < writePropertyCacheSize_; ++i)
++      writePropertyCache()[i].clazz = CompressedPointer(nullptr);
++  }
++
+   /// \return the base pointer of the private name cache.
+   PrivateNameCacheEntry *privateNameCache() {
+     return getTrailingObjects<PrivateNameCacheEntry>();
+diff --git a/include/hermes/VM/JSLib.h b/include/hermes/VM/JSLib.h
+index 231db4a..366dc06 100644
+--- a/include/hermes/VM/JSLib.h
++++ b/include/hermes/VM/JSLib.h
+@@ -65,7 +65,13 @@ CallResult<HermesValue> evalInEnvironment(
+     Handle<> thisArg,
+     Handle<> newTarget,
+     bool singleFunction,
+-    OptValue<uint32_t> lexicalScopeIdxInParentFunction);
++    OptValue<uint32_t> lexicalScopeIdxInParentFunction,
++    bool isScript = false);
++
++/// Evaluate \p utf8code as a new Script (ES2024 16.1.6), so its top-level
++/// lexical declarations go to the global lexical environment when the
++/// runtime has one.
++CallResult<HermesValue> evalScript(Runtime &runtime, llvh::StringRef utf8code);
+ 
+ /// If the target CJS module is not initialized, execute it.
+ /// \param context the RequireContext to pass through the require.
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 8fc09bd..a61549a 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -472,6 +472,10 @@ STR(exportAll, "exportAll")
+ STR(exponentiationOperator, "exponentiationOperator")
+ STR(initRegexNamedGroups, "initRegexNamedGroups")
+ STR(setFunctionName, "setFunctionName")
++STR(declareGlobals, "declareGlobals")
++STR(initGlobalLexical, "initGlobalLexical")
++STR(loadGlobal, "loadGlobal")
++STR(storeGlobalLoose, "storeGlobalLoose")
+ STR(getFunctionLocation, "getFunctionLocation")
+ STR(isNative, "isNative")
+ STR(lineNumber, "lineNumber")
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index a970c92..0fc0545 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -627,6 +627,36 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Return the global object.
+   Handle<JSObject> getGlobal();
+ 
++  /// Find \p name in the global lexical environment.
++  /// \return true and fill \p desc if the binding exists.
++  bool findGlobalLexical(SymbolID name, NamedPropertyDescriptor &desc);
++
++  /// Read the global lexical binding \p name described by \p desc, throwing
++  /// a ReferenceError if it is not initialized yet.
++  CallResult<HermesValue> getGlobalLexical(
++      SymbolID name,
++      const NamedPropertyDescriptor &desc);
++
++  /// Write \p value to the global lexical binding \p name described by
++  /// \p desc. Unless \p isInit, throw for an uninitialized binding or a
++  /// const one.
++  ExecutionStatus putGlobalLexical(
++      SymbolID name,
++      const NamedPropertyDescriptor &desc,
++      Handle<> value,
++      bool isInit);
++
++  /// Run the checks of GlobalDeclarationInstantiation (ES2024 16.1.7) for the
++  /// names in \p lexicals, \p consts, and \p vars, then create the lexical
++  /// bindings uninitialized.
++  ExecutionStatus declareGlobals(
++      Handle<JSObject> lexicals,
++      Handle<JSObject> consts,
++      Handle<JSObject> vars);
++
++  /// Clear the property caches of every loaded code block.
++  void clearPropertyCaches();
++
+   /// Return the JIT context.
+   JITContext &getJITContext() {
+     return jitContext_;
+@@ -1001,6 +1031,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+     return hasTDZ_;
+   }
+ 
++  bool hasGlobalLexicalScope() const {
++    return hasGlobalLexicalScope_;
++  }
++
+   bool hasIntl() const {
+     return hasIntl_;
+   }
+@@ -1248,6 +1282,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Set to true if source compiled at runtime checks the temporal dead zone.
+   const bool hasTDZ_;
+ 
++  /// Set to true if scripts compiled from source share one global lexical
++  /// environment.
++  const bool hasGlobalLexicalScope_;
++
+   /// Set to true if we should enable ECMA-402 Intl APIs.
+   const bool hasIntl_;
+ 
+diff --git a/include/hermes/VM/RuntimePHVFields.def b/include/hermes/VM/RuntimePHVFields.def
+index 1842e38..5bb7123 100644
+--- a/include/hermes/VM/RuntimePHVFields.def
++++ b/include/hermes/VM/RuntimePHVFields.def
+@@ -11,5 +11,7 @@
+ // Fields to store temporary handles without allocating a Locals structure.
+ 
+ RUNTIME_PHV_FIELD(hvStorageTmp)
++// The global lexical environment's bindings, created on first use.
++RUNTIME_PHV_FIELD(globalLexicalRecord)
+ 
+ #undef RUNTIME_PHV_FIELD
+diff --git a/lib/BCGen/HBC/BCProviderFromSrc.cpp b/lib/BCGen/HBC/BCProviderFromSrc.cpp
+index e70a89c..ea2ca58 100644
+--- a/lib/BCGen/HBC/BCProviderFromSrc.cpp
++++ b/lib/BCGen/HBC/BCProviderFromSrc.cpp
+@@ -105,6 +105,9 @@ BCProviderFromSrc::create(
+   CodeGenerationSettings codeGenOpts{};
+   codeGenOpts.test262 = compileFlags.test262;
+   codeGenOpts.enableTDZ = compileFlags.enableTDZ;
++  codeGenOpts.globalLexicalReferences = compileFlags.globalLexicalReferences;
++  codeGenOpts.globalLexicalDeclarations =
++      compileFlags.globalLexicalDeclarations;
+ 
+   OptimizationSettings optSettings;
+   // If the optional value is not set, the parser will automatically detect
+diff --git a/lib/CompilerDriver/CompilerDriver.cpp b/lib/CompilerDriver/CompilerDriver.cpp
+index 1802dc0..cbe6a2c 100644
+--- a/lib/CompilerDriver/CompilerDriver.cpp
++++ b/lib/CompilerDriver/CompilerDriver.cpp
+@@ -1112,6 +1112,10 @@ std::shared_ptr<Context> createContext(
+   CodeGenerationSettings codeGenOpts;
+   codeGenOpts.test262 = cl::compilerRuntimeFlags.Test262;
+   codeGenOpts.enableTDZ = !cl::EnableFastNoncompliant && cl::EnableTDZ;
++  codeGenOpts.globalLexicalReferences =
++      cl::compilerRuntimeFlags.GlobalLexicalScope;
++  codeGenOpts.globalLexicalDeclarations =
++      cl::compilerRuntimeFlags.GlobalLexicalScope;
+   codeGenOpts.enableFastDestructure =
+       cl::EnableFastNoncompliant || cl::EnableFastDestructure;
+   codeGenOpts.dumpRegisterInterval = cl::DumpRegisterInterval;
+diff --git a/lib/ConsoleHost/ConsoleHost.cpp b/lib/ConsoleHost/ConsoleHost.cpp
+index 123a51e..4007952 100644
+--- a/lib/ConsoleHost/ConsoleHost.cpp
++++ b/lib/ConsoleHost/ConsoleHost.cpp
+@@ -21,6 +21,8 @@
+ #include "hermes/VM/Profiler/SamplingProfiler.h"
+ #include "hermes/VM/Runtime.h"
+ #include "hermes/VM/StringPrimitive.h"
++#include "hermes/VM/JSLib.h"
++#include "hermes/VM/SmallXString.h"
+ #include "hermes/VM/StringView.h"
+ #include "hermes/VM/TimeLimitMonitor.h"
+ #include "hermes/VM/instrumentation/PerfEvents.h"
+@@ -393,11 +395,41 @@ static void initTest262Harness(vm::Runtime &runtime) {
+   };
+ 
+   // Define $262.evalScript
+-  tryCopyProperty(
+-      global,
+-      vm::Predefined::getSymbolID(vm::Predefined::eval),
+-      test262Obj,
+-      vm::Predefined::getSymbolID(vm::Predefined::evalScript));
++  if (runtime.hasGlobalLexicalScope()) {
++    auto evalScript = vm::NativeFunction::create(
++        runtime,
++        runtime.functionPrototype,
++        vm::Runtime::makeNullHandle<vm::Environment>(),
++        nullptr,
++        [](void *, vm::Runtime &runtime) -> vm::CallResult<vm::HermesValue> {
++          vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++          if (!args.getArg(0).isString())
++            return args.getArg(0);
++          std::string code;
++          vm::SmallU16String<32> allocator;
++          auto view = vm::StringPrimitive::createStringView(
++              runtime, args.dyncastArg<vm::StringPrimitive>(0));
++          convertUTF16ToUTF8WithReplacements(
++              code, view.getUTF16Ref(allocator));
++          return vm::evalScript(runtime, code);
++        },
++        vm::Predefined::getSymbolID(vm::Predefined::evalScript),
++        1,
++        vm::Runtime::makeNullHandle<vm::JSObject>());
++    runtime.ignoreAllocationFailure(
++        vm::JSObject::defineOwnProperty(
++            test262Obj,
++            runtime,
++            vm::Predefined::getSymbolID(vm::Predefined::evalScript),
++            nonEnumerableDPF,
++            evalScript));
++  } else {
++    tryCopyProperty(
++        global,
++        vm::Predefined::getSymbolID(vm::Predefined::eval),
++        test262Obj,
++        vm::Predefined::getSymbolID(vm::Predefined::evalScript));
++  }
+ 
+   // Define $262.detachArrayBuffer
+   auto prop = tryGetDefinedProperty(
+diff --git a/lib/IRGen/ESTreeIRGen-func.cpp b/lib/IRGen/ESTreeIRGen-func.cpp
+index 605b63a..6e848cd 100644
+--- a/lib/IRGen/ESTreeIRGen-func.cpp
++++ b/lib/IRGen/ESTreeIRGen-func.cpp
+@@ -999,17 +999,65 @@ void ESTreeIRGen::emitFunctionDeclarations(ESTree::FunctionLikeNode *funcNode) {
+   }
+ }
+ 
++void ESTreeIRGen::emitGlobalDeclarations(sema::LexicalScope *scope) {
++  AllocArrayInst::ArrayValueList names[3];
++  for (sema::Decl *decl : scope->decls) {
++    unsigned list;
++    switch (decl->kind) {
++      case sema::Decl::Kind::Let:
++      case sema::Decl::Kind::Class:
++        list = 0;
++        break;
++      case sema::Decl::Kind::Const:
++        list = 1;
++        break;
++      case sema::Decl::Kind::GlobalProperty:
++        list = 2;
++        break;
++      default:
++        continue;
++    }
++    names[list].push_back(Builder.getLiteralString(decl->name));
++    if (list < 2 && !decl->customData) {
++      auto *prop = Builder.createGlobalObjectProperty(decl->name, false);
++      prop->setLexical();
++      setDeclData(decl, prop);
++    }
++  }
++  if (names[0].empty() && names[1].empty() && names[2].empty())
++    return;
++  Value *arrays[3];
++  for (unsigned i = 0; i < 3; ++i)
++    arrays[i] = Builder.createAllocArrayInst(names[i], names[i].size());
++  Builder.createCallBuiltinInst(
++      BuiltinMethod::HermesBuiltin_declareGlobals,
++      {arrays[0], arrays[1], arrays[2]});
++}
++
+ void ESTreeIRGen::emitScopeDeclarations(sema::LexicalScope *scope) {
+   if (!scope)
+     return;
+   setLexicalScopeData(scope, curFunction()->curScope()->getVariableScope());
+ 
+   bool tdz = Mod->getContext().getCodeGenerationSettings().enableTDZ;
++  bool globalLexical =
++      Mod->getContext()
++          .getCodeGenerationSettings()
++          .globalLexicalDeclarations &&
++      curFunction()->function->isGlobalScope() &&
++      scope == curFunction()->getSemInfo()->getFunctionBodyScope();
++  if (globalLexical)
++    emitGlobalDeclarations(scope);
+   for (sema::Decl *decl : scope->decls) {
+     if (decl->generic) {
+       // Skip generics that aren't specialized.
+       continue;
+     }
++    if (globalLexical &&
++        (decl->kind == sema::Decl::Kind::Let ||
++         decl->kind == sema::Decl::Kind::Const ||
++         decl->kind == sema::Decl::Kind::Class))
++      continue;
+ 
+     Variable *var = nullptr;
+     bool init = false;
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index 52c93e3..47f7808 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -1390,6 +1390,15 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
+ 
+     return res;
+   } else if (auto *globalProp = llvh::dyn_cast<GlobalObjectProperty>(from)) {
++    if (globalProp->isLexical())
++      return Builder.createTryLoadGlobalPropertyInst(globalProp);
++    if (!globalProp->isDeclared() && inhibitThrow &&
++        Mod->getContext()
++            .getCodeGenerationSettings()
++            .globalLexicalReferences) {
++      return Builder.createCallBuiltinInst(
++          BuiltinMethod::HermesBuiltin_loadGlobal, {globalProp->getName()});
++    }
+     if (globalProp->isDeclared() || inhibitThrow) {
+       return Builder.createLoadPropertyInst(
+           Builder.getGlobalObject(), globalProp->getName());
+@@ -1463,6 +1472,22 @@ ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+ 
+     return Builder.createStoreFrameInst(RSI, storedValue, var);
+   } else if (auto *globalProp = llvh::dyn_cast<GlobalObjectProperty>(ptr)) {
++    if (globalProp->isLexical()) {
++      if (declInit) {
++        return Builder.createCallBuiltinInst(
++            BuiltinMethod::HermesBuiltin_initGlobalLexical,
++            {globalProp->getName(), storedValue});
++      }
++      return Builder.createTryStoreGlobalPropertyInst(storedValue, globalProp);
++    }
++    if (!globalProp->isDeclared() && !Builder.getFunction()->isStrictMode() &&
++        Mod->getContext()
++            .getCodeGenerationSettings()
++            .globalLexicalReferences) {
++      return Builder.createCallBuiltinInst(
++          BuiltinMethod::HermesBuiltin_storeGlobalLoose,
++          {globalProp->getName(), storedValue});
++    }
+     if (globalProp->isDeclared() || !Builder.getFunction()->isStrictMode()) {
+       return Builder.createStorePropertyInst(
+           storedValue, Builder.getGlobalObject(), globalProp->getName());
+diff --git a/lib/IRGen/ESTreeIRGen.h b/lib/IRGen/ESTreeIRGen.h
+index 079438e..3196cb9 100644
+--- a/lib/IRGen/ESTreeIRGen.h
++++ b/lib/IRGen/ESTreeIRGen.h
+@@ -1409,6 +1409,11 @@ class ESTreeIRGen {
+   ///     nothing.
+   void emitScopeDeclarations(sema::LexicalScope *scope);
+ 
++  /// Declare a script's top-level let, const, and class bindings in the
++  /// global lexical environment, after checking them and its var and function
++  /// names against the bindings that earlier scripts declared.
++  void emitGlobalDeclarations(sema::LexicalScope *scope);
++
+   /// Declare all private names in the class' scope. This will setup the
+   /// customData for all private name decls to point to the required state
+   /// needed for IRGen to handle usages involving that private name.
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index fa585f1..e005cff 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -1439,6 +1439,17 @@ ExecutionStatus doGetByIdSlowPath_RJS(
+     return ExecutionStatus::RETURNED;
+   }
+ 
++  if (tryProp) {
++    NamedPropertyDescriptor lexicalDesc;
++    if (LLVM_UNLIKELY(runtime.findGlobalLexical(id, lexicalDesc))) {
++      auto res = runtime.getGlobalLexical(id, lexicalDesc);
++      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      O1REG(GetById) = *res;
++      return ExecutionStatus::RETURNED;
++    }
++  }
++
+   auto *obj = vmcast<JSObject>(O2REG(GetById));
+   auto cacheIdx = ip->iGetById.op3;
+   auto *cacheEntry = curCodeBlock->getReadCacheEntry(cacheIdx);
+@@ -1768,6 +1779,12 @@ ExecutionStatus Interpreter::putByIdSlowPath_RJS(
+     return ExecutionStatus::RETURNED;
+   }
+ 
++  if (tryProp) {
++    NamedPropertyDescriptor lexicalDesc;
++    if (LLVM_UNLIKELY(runtime.findGlobalLexical(id, lexicalDesc)))
++      return runtime.putGlobalLexical(id, lexicalDesc, Handle<>(value), false);
++  }
++
+   auto shv = SmallHermesValue::encodeHermesValue(*value, runtime);
+   auto *obj = vmcast<JSObject>(*base);
+   auto *cacheEntry = curCodeBlock->getWriteCacheEntry(cacheIdx);
+diff --git a/lib/VM/JSLib/HermesBuiltin.cpp b/lib/VM/JSLib/HermesBuiltin.cpp
+index ee64551..313b49f 100644
+--- a/lib/VM/JSLib/HermesBuiltin.cpp
++++ b/lib/VM/JSLib/HermesBuiltin.cpp
+@@ -207,6 +207,97 @@ CallResult<HermesValue> hermesBuiltinThrowReferenceError(
+   return runtime.raiseReferenceError(args.getArgHandle(0));
+ }
+ 
++/// \code
++///   HermesBuiltin.declareGlobals = function(lexicals, consts, vars) {}
++/// \endcode
++/// Check a script's global declarations against the global lexical
++/// environment and the global object, then create its lexical bindings.
++CallResult<HermesValue> hermesBuiltinDeclareGlobals(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  if (runtime.declareGlobals(
++          args.dyncastArg<JSObject>(0),
++          args.dyncastArg<JSObject>(1),
++          args.dyncastArg<JSObject>(2)) == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
++static CallResult<Handle<SymbolID>> globalName(
++    Runtime &runtime,
++    NativeArgs args) {
++  return runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
++      runtime, createPseudoHandle(args.getArg(0).getString()));
++}
++
++/// \code
++///   HermesBuiltin.initGlobalLexical = function(name, value) {}
++/// \endcode
++/// Initialize the global lexical binding \p name to \p value.
++CallResult<HermesValue> hermesBuiltinInitGlobalLexical(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto nameRes = globalName(runtime, args);
++  if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  NamedPropertyDescriptor desc;
++  bool found = runtime.findGlobalLexical(**nameRes, desc);
++  assert(found && "initialized global lexical binding must be declared");
++  (void)found;
++  if (runtime.putGlobalLexical(**nameRes, desc, args.getArgHandle(1), true) ==
++      ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
++/// \code
++///   HermesBuiltin.loadGlobal = function(name) {}
++/// \endcode
++/// Read the global reference \p name without throwing if it doesn't exist,
++/// as typeof does.
++CallResult<HermesValue> hermesBuiltinLoadGlobal(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto nameRes = globalName(runtime, args);
++  if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  NamedPropertyDescriptor desc;
++  if (runtime.findGlobalLexical(**nameRes, desc))
++    return runtime.getGlobalLexical(**nameRes, desc);
++  auto res = JSObject::getNamed_RJS(runtime.getGlobal(), runtime, **nameRes);
++  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return res->get();
++}
++
++/// \code
++///   HermesBuiltin.storeGlobalLoose = function(name, value) {}
++/// \endcode
++/// Assign \p value to the global reference \p name in sloppy mode code.
++CallResult<HermesValue> hermesBuiltinStoreGlobalLoose(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto nameRes = globalName(runtime, args);
++  if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  NamedPropertyDescriptor desc;
++  if (runtime.findGlobalLexical(**nameRes, desc)) {
++    if (runtime.putGlobalLexical(
++            **nameRes, desc, args.getArgHandle(1), false) ==
++        ExecutionStatus::EXCEPTION)
++      return ExecutionStatus::EXCEPTION;
++    return HermesValue::encodeUndefinedValue();
++  }
++  if (JSObject::putNamed_RJS(
++          runtime.getGlobal(),
++          runtime,
++          **nameRes,
++          args.getArgHandle(1),
++          PropOpFlags()) == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
+ namespace {
+ 
+ CallResult<HermesValue> copyDataPropertiesSlowPath_RJS(
+@@ -1110,6 +1201,24 @@ void createHermesBuiltins(Runtime &runtime) {
+       hermesBuiltinSetFunctionName,
+       3);
+ 
++  defineInternMethod(
++      B::HermesBuiltin_declareGlobals,
++      P::declareGlobals,
++      hermesBuiltinDeclareGlobals,
++      3);
++  defineInternMethod(
++      B::HermesBuiltin_initGlobalLexical,
++      P::initGlobalLexical,
++      hermesBuiltinInitGlobalLexical,
++      2);
++  defineInternMethod(
++      B::HermesBuiltin_loadGlobal, P::loadGlobal, hermesBuiltinLoadGlobal, 1);
++  defineInternMethod(
++      B::HermesBuiltin_storeGlobalLoose,
++      P::storeGlobalLoose,
++      hermesBuiltinStoreGlobalLoose,
++      2);
++
+   // Define the 'requireFast' function, which takes a number argument.
+   defineInternMethod(
+       B::HermesBuiltin_requireFast, P::requireFast, requireFast, 1);
+diff --git a/lib/VM/JSLib/eval.cpp b/lib/VM/JSLib/eval.cpp
+index 6999487..c70ec8a 100644
+--- a/lib/VM/JSLib/eval.cpp
++++ b/lib/VM/JSLib/eval.cpp
+@@ -30,7 +30,8 @@ CallResult<HermesValue> evalInEnvironment(
+     Handle<> thisArg,
+     Handle<> newTarget,
+     bool singleFunction,
+-    OptValue<uint32_t> lexicalScopeIdxInParentFunction) {
++    OptValue<uint32_t> lexicalScopeIdxInParentFunction,
++    bool isScript) {
+   if (!runtime.enableEval) {
+     return runtime.raiseEvalUnsupported(utf8code);
+   }
+@@ -44,6 +45,9 @@ CallResult<HermesValue> evalInEnvironment(
+       utf8code.size() >= compileFlags.preemptiveFileCompilationThreshold;
+   compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
+   compileFlags.enableTDZ = runtime.hasTDZ();
++  compileFlags.globalLexicalReferences = runtime.hasGlobalLexicalScope();
++  compileFlags.globalLexicalDeclarations =
++      isScript && runtime.hasGlobalLexicalScope();
+   compileFlags.enableAsyncGenerators = runtime.hasAsyncGenerators();
+   compileFlags.test262 = runtime.test262;
+   compileFlags.requireSingleFunction = singleFunction;
+@@ -127,6 +131,20 @@ CallResult<HermesValue> evalInEnvironment(
+       newTarget);
+ }
+ 
++CallResult<HermesValue> evalScript(Runtime &runtime, llvh::StringRef utf8code) {
++  return evalInEnvironment(
++      runtime,
++      utf8code,
++      false,
++      Runtime::makeNullHandle<Environment>(),
++      nullptr,
++      runtime.getGlobal(),
++      Runtime::getUndefinedValue(),
++      false,
++      llvh::None,
++      true);
++}
++
+ CallResult<HermesValue> directEval(
+     Runtime &runtime,
+     Handle<StringPrimitive> str,
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index f9c7e71..2a9020a 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -301,6 +301,7 @@ Runtime::Runtime(
+       hasAsyncGenerators_(runtimeConfig.getEnableAsyncGenerators()),
+       hasES6BlockScoping_(runtimeConfig.getES6BlockScoping()),
+       hasTDZ_(runtimeConfig.getEnableTDZ()),
++      hasGlobalLexicalScope_(runtimeConfig.getGlobalLexicalScope()),
+       hasIntl_(runtimeConfig.getIntl()),
+       hasMicrotaskQueue_(runtimeConfig.getMicrotaskQueue()),
+       shouldRandomizeMemoryLayout_(runtimeConfig.getRandomizeMemoryLayout()),
+@@ -1557,6 +1558,140 @@ ExecutionStatus Runtime::raiseReferenceError(Handle<> message) {
+       *this, Handle<JSObject>::vmcast(&ReferenceErrorPrototype), message);
+ }
+ 
++bool Runtime::findGlobalLexical(
++    SymbolID name,
++    NamedPropertyDescriptor &desc) {
++  if (LLVM_LIKELY(!globalLexicalRecord.isObject()))
++    return false;
++  return JSObject::getOwnNamedDescriptor(
++      Handle<JSObject>::vmcast(&globalLexicalRecord), *this, name, desc);
++}
++
++CallResult<HermesValue> Runtime::getGlobalLexical(
++    SymbolID name,
++    const NamedPropertyDescriptor &desc) {
++  HermesValue value = JSObject::getNamedSlotValueUnsafe(
++                          vmcast<JSObject>(globalLexicalRecord), *this, desc)
++                          .unboxToHV(*this);
++  if (LLVM_UNLIKELY(value.isEmpty())) {
++    return raiseReferenceError(
++        TwineChar16("Cannot access '") +
++        getIdentifierTable().getStringViewForDev(*this, name) +
++        "' before initialization");
++  }
++  return value;
++}
++
++ExecutionStatus Runtime::putGlobalLexical(
++    SymbolID name,
++    const NamedPropertyDescriptor &desc,
++    Handle<> value,
++    bool isInit) {
++  if (!isInit) {
++    if (LLVM_UNLIKELY(JSObject::getNamedSlotValueUnsafe(
++                          vmcast<JSObject>(globalLexicalRecord), *this, desc)
++                          .isEmpty())) {
++      return raiseReferenceError(
++          TwineChar16("Cannot access '") +
++          getIdentifierTable().getStringViewForDev(*this, name) +
++          "' before initialization");
++    }
++    if (LLVM_UNLIKELY(!desc.flags.writable))
++      return raiseTypeError("Assignment to constant variable.");
++  }
++  auto shv = SmallHermesValue::encodeHermesValue(*value, *this);
++  JSObject::setNamedSlotValueUnsafe(
++      vmcast<JSObject>(globalLexicalRecord), *this, desc.slot, shv);
++  return ExecutionStatus::RETURNED;
++}
++
++ExecutionStatus Runtime::declareGlobals(
++    Handle<JSObject> lexicals,
++    Handle<JSObject> consts,
++    Handle<JSObject> vars) {
++  GCScope gcScope{*this};
++  Handle<JSObject> global = getGlobal();
++  Handle<JSObject> lists[] = {lexicals, consts, vars};
++
++  auto nameAt = [this](Handle<JSObject> list, uint32_t i)
++      -> CallResult<Handle<SymbolID>> {
++    auto *arr = vmcast<JSArray>(*list);
++    HermesValue str = arr->at(*this, i).unboxToHV(*this);
++    return getIdentifierTable().getSymbolHandleFromPrimitive(
++        *this, createPseudoHandle(str.getString()));
++  };
++
++  for (unsigned l = 0; l < 3; ++l) {
++    uint32_t len = JSArray::getLength(vmcast<JSArray>(*lists[l]), *this);
++    for (uint32_t i = 0; i < len; ++i) {
++      GCScopeMarkerRAII marker{*this};
++      auto nameRes = nameAt(lists[l], i);
++      if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      SymbolID name = **nameRes;
++      NamedPropertyDescriptor desc;
++      bool conflict = findGlobalLexical(name, desc);
++      if (l < 2 && !conflict &&
++          JSObject::getOwnNamedDescriptor(global, *this, name, desc))
++        conflict = !desc.flags.configurable;
++      if (LLVM_UNLIKELY(conflict)) {
++        return raiseSyntaxError(
++            TwineChar16("Identifier '") +
++            getIdentifierTable().getStringViewForDev(*this, name) +
++            "' has already been declared");
++      }
++    }
++  }
++
++  bool shadows = false;
++  for (unsigned l = 0; l < 2; ++l) {
++    uint32_t len = JSArray::getLength(vmcast<JSArray>(*lists[l]), *this);
++    for (uint32_t i = 0; i < len; ++i) {
++      GCScopeMarkerRAII marker{*this};
++      if (!globalLexicalRecord.isObject()) {
++        globalLexicalRecord =
++            JSObject::create(*this, makeNullHandle<JSObject>()).getHermesValue();
++      }
++      auto nameRes = nameAt(lists[l], i);
++      if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      SymbolID name = **nameRes;
++      NamedPropertyDescriptor desc;
++      if (JSObject::getNamedDescriptorUnsafe(global, *this, name, desc))
++        shadows = true;
++      PropertyFlags flags{};
++      flags.writable = l == 0;
++      if (LLVM_UNLIKELY(
++              JSObject::defineNewOwnProperty(
++                  Handle<JSObject>::vmcast(&globalLexicalRecord),
++                  *this,
++                  name,
++                  flags,
++                  HandleRootOwner::getUndefinedValue()) ==
++              ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      findGlobalLexical(name, desc);
++      JSObject::setNamedSlotValueUnsafe(
++          vmcast<JSObject>(globalLexicalRecord),
++          *this,
++          desc.slot,
++          SmallHermesValue::encodeEmptyValue());
++    }
++  }
++  if (shadows)
++    clearPropertyCaches();
++  return ExecutionStatus::RETURNED;
++}
++
++void Runtime::clearPropertyCaches() {
++  for (auto &rm : runtimeModuleList_) {
++    for (auto &cb : rm.getFunctionMap()) {
++      if (cb)
++        cb->clearPropertyCaches();
++    }
++  }
++}
++
+ ExecutionStatus Runtime::raiseURIError(const TwineChar16 &msg) {
+   return raisePlaceholder(
+       *this, Handle<JSObject>::vmcast(&URIErrorPrototype), msg);
+diff --git a/public/hermes/Public/RuntimeConfig.h b/public/hermes/Public/RuntimeConfig.h
+index 1d578db..66cbb03 100644
+--- a/public/hermes/Public/RuntimeConfig.h
++++ b/public/hermes/Public/RuntimeConfig.h
+@@ -71,6 +71,10 @@ class PinnedHermesValue;
+   /* Check the temporal dead zone in source compiled at runtime. */    \
+   F(constexpr, bool, EnableTDZ, false)                                 \
+                                                                        \
++  /* Give scripts evaluated from source one shared global lexical */  \
++  /* environment for their top-level let, const, and class. */       \
++  F(constexpr, bool, GlobalLexicalScope, false)                        \
++                                                                       \
+   /* Support for async generators in eval. */                          \
+   F(constexpr, bool, EnableAsyncGenerators, false)                     \
+                                                                        \
+diff --git a/test/hermes/global-lexical-scope.js b/test/hermes/global-lexical-scope.js
+new file mode 100644
+index 0000000..50ba519
+--- /dev/null
++++ b/test/hermes/global-lexical-scope.js
+@@ -0,0 +1,54 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -lazy -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++
++// Scripts share one global lexical environment (ES2024 9.1.1.4), so a later
++// script sees an earlier script's let, const, and class bindings, and
++// redeclaring them is a SyntaxError.
++
++var out = [];
++function t(label, f) { try { out.push(label + "=" + f()); } catch (e) { out.push(label + "!" + e.name + ":" + e.message); } }
++let a = 1; const b = 2; class K {} var v = 3;
++t("own", () => [a, b, typeof K, v, "a" in globalThis, globalThis.b].join());
++t("script2", () => $262.evalScript("[a, b, typeof K, v].join()"));
++t("redeclLet", () => $262.evalScript("let a = 9;"));
++t("redeclVar", () => $262.evalScript("var b = 9;"));
++t("varThenLet", () => $262.evalScript("let v = 9;"));
++t("atomic", () => { try { $262.evalScript("let fresh = 1; let a = 2;"); } catch (e) {} return typeof fresh; });
++t("tdz", () => $262.evalScript("let late = late0(); function late0() { return typeof late; }"));
++t("tdzAfterThrow", () => { try { $262.evalScript("let dead = (() => { throw 1 })();"); } catch (e) {} return $262.evalScript("dead"); });
++t("assignConst", () => $262.evalScript("b = 5"));
++t("assignLet", () => { $262.evalScript("a = 7"); return a; });
++t("sloppyNew", () => { $262.evalScript("fresh2 = 4"); return globalThis.fresh2; });
++t("typeofUndeclared", () => $262.evalScript("typeof nope"));
++t("undeclaredRead", () => $262.evalScript("nope"));
++t("shadow", () => { globalThis.sh = "global"; var f = () => sh; f(); f(); $262.evalScript("let sh = 'lexical';"); return f() + "," + globalThis.sh; });
++t("closure", () => { $262.evalScript("let counter = 0; function inc() { return ++counter; }"); inc(); inc(); return $262.evalScript("counter"); });
++t("indirectEval", () => { (0, eval)("let evalLocal = 1;"); return typeof evalLocal; });
++t("fnCtor", () => { $262.evalScript("let fc = 11;"); return Function("return fc + (typeof fc)")(); });
++print(out.join("\n"));
++
++// CHECK: own=1,2,function,3,false,
++// CHECK-NEXT: script2=1,2,function,3
++// CHECK-NEXT: redeclLet!SyntaxError:Identifier 'a' has already been declared
++// CHECK-NEXT: redeclVar!SyntaxError:Identifier 'b' has already been declared
++// CHECK-NEXT: varThenLet!SyntaxError:Identifier 'v' has already been declared
++// CHECK-NEXT: atomic=undefined
++// CHECK-NEXT: tdz!ReferenceError:Cannot access 'late' before initialization
++// CHECK-NEXT: tdzAfterThrow!ReferenceError:Cannot access 'dead' before initialization
++// CHECK-NEXT: assignConst!TypeError:Assignment to constant variable.
++// CHECK-NEXT: assignLet=7
++// CHECK-NEXT: sloppyNew=4
++// CHECK-NEXT: typeofUndeclared=undefined
++// CHECK-NEXT: undeclaredRead!ReferenceError:Property 'nope' doesn't exist
++// CHECK-NEXT: shadow=lexical,global
++// CHECK-NEXT: closure=2
++// CHECK-NEXT: indirectEval=undefined
++// CHECK-NEXT: fnCtor=11number
+diff --git a/tools/hermes/hermes.cpp b/tools/hermes/hermes.cpp
+index 540fdcc..aa78586 100644
+--- a/tools/hermes/hermes.cpp
++++ b/tools/hermes/hermes.cpp
+@@ -119,6 +119,7 @@ static int executeHBCBytecodeFromCL(
+           .withEnableEval(cl::compilerRuntimeFlags.EnableEval)
+           .withEnableAsyncGenerators(
+               cl::compilerRuntimeFlags.EnableAsyncGenerators)
++          .withGlobalLexicalScope(cl::compilerRuntimeFlags.GlobalLexicalScope)
+           .withVerifyEvalIR(cl::compilerRuntimeFlags.VerifyIR)
+           .withOptimizedEval(cl::compilerRuntimeFlags.OptimizedEval)
+           .withAsyncBreakCheckInEval(
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index a27cc75..595b90d 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1105,6 +1105,40 @@ TEST_F(HermesRuntimeTestWithDisableGenerator, WithDisableGenerator) {
+       << "Expected JSIException";
+ }
+ 
++class HermesRuntimeTestWithGlobalLexicalScope
++    : public HermesRuntimeCustomConfigTest {
++ public:
++  HermesRuntimeTestWithGlobalLexicalScope()
++      : HermesRuntimeCustomConfigTest(
++            ::hermes::vm::RuntimeConfig::Builder()
++                .withES6BlockScoping(true)
++                .withGlobalLexicalScope(true)
++                .build()) {}
++};
++
++TEST_F(HermesRuntimeTestWithGlobalLexicalScope, SharedBindings) {
++  auto eval = [&](const char *code) {
++    return rt->evaluateJavaScript(std::make_unique<StringBuffer>(code), "");
++  };
++  eval("let l = 1; const c = 2; class K {} var v = 3;");
++  EXPECT_EQ(
++      eval("[typeof l, typeof c, typeof K, typeof v, 'l' in globalThis].join()")
++          .asString(*rt)
++          .utf8(*rt),
++      "number,number,function,number,false");
++  try {
++    eval("globalThis.ran = true; let l = 4;");
++    FAIL() << "redeclaring a global let must throw";
++  } catch (const JSError &e) {
++    EXPECT_NE(
++        e.getMessage().find("Identifier 'l' has already been declared"),
++        std::string::npos);
++  }
++  EXPECT_TRUE(eval("typeof ran").asString(*rt).utf8(*rt) == "undefined");
++  eval("l = 5;");
++  EXPECT_EQ(eval("l").asNumber(), 5);
++}
++
+ class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+  public:
+   HermesRuntimeTestWithTDZ()
+diff --git a/utils/testsuite/hermes.py b/utils/testsuite/hermes.py
+index 007d836..f23a086 100644
+--- a/utils/testsuite/hermes.py
++++ b/utils/testsuite/hermes.py
+@@ -21,10 +21,11 @@ COMPILE_ARGS = [
+     "-fno-static-builtins",
+     "-Xes6-block-scoping",
+     "-Xenable-tdz",
++    "-Xglobal-lexical-scope",
+     "-Xasync-generators",
+ ]
+ ES6_ARGS = ["-Xes6-proxy"]
+-EXTRA_RUN_ARGS = ["-Xhermes-internal-test-methods"]
++EXTRA_RUN_ARGS = ["-Xhermes-internal-test-methods", "-Xglobal-lexical-scope"]
+ USE_MICROTASK_FLAG = ["-Xmicrotask-queue"]
+ 
+ 
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 7d54933..778aac3 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -706,18 +706,14 @@
+     "test262/test/built-ins/Object/prototype/setPrototypeOf-with-different-values.js",
+     "mjsunit/es6/debug-blockscopes.js",
+     "mjsunit/es6/regexp-tostring.js",
+-    "test262/test/language/global-code/script-decl-lex-restricted-global.js",
+     "test262/test/language/global-code/decl-lex-restricted-global.js",
+     "test262/test/language/function-code/block-decl-strict.js",
+     "test262/test/language/expressions/generators/scope-name-var-open-non-strict.js",
+     "test262/test/language/statements/generators/scope-name-var-open-non-strict.js",
+-    "test262/test/language/global-code/script-decl-lex-deletion.js",
+-    "test262/test/language/global-code/script-decl-lex.js",
+     "test262/test/language/statements/for-in/head-lhs-let.js",
+     "test262/test/language/statements/for-in/identifier-let-allowed-as-lefthandside-expression-not-strict.js",
+     "test262/test/language/statements/for/head-lhs-let.js",
+     "test262/test/harness/assert-throws-early-syntaxerror.js",
+-    "test262/test/language/global-code/script-decl-lex-var.js",
+     "test262/test/annexB/built-ins/Object/prototype/__proto__/set-cycle-shadowed.js",
+     "test262/test/built-ins/Array/prototype/concat/create-ctor-poisoned.js",
+     "test262/test/built-ins/Array/prototype/filter/create-ctor-poisoned.js",
+@@ -784,8 +780,6 @@
+     "mjsunit/es6/classes-maps.js",
+     "mjsunit/es6/classes-subclass-builtins.js",
+     "test262/test/language/expressions/assignment/destructuring/keyed-destructuring-property-reference-target-evaluation-order.js",
+-    "test262/test/language/global-code/script-decl-var-collision.js",
+-    "test262/test/language/global-code/script-decl-lex-lex.js",
+     "test262/test/language/expressions/object/identifier-shorthand-let-invalid-strict-mode.js",
+     "test262/test/built-ins/Function/prototype/Symbol.hasInstance/this-val-poisoned-prototype.js",
+     "mjsunit/array-indexing-receiver.js",
+@@ -1090,7 +1084,6 @@
+     "test262/test/annexB/language/comments/single-line-html-close-first-line-1.js",
+     "test262/test/annexB/language/comments/single-line-html-close-first-line-3.js",
+     "test262/test/annexB/language/comments/single-line-html-close-first-line-2.js",
+-    "test262/test/annexB/language/global-code/script-decl-lex-collision.js",
+     "test262/test/built-ins/Array/prototype/with/no-get-replaced-index.js",
+     "test262/test/built-ins/Array/prototype/with/length-decreased-while-iterating.js",
+     "test262/test/built-ins/Array/prototype/toSorted/comparefn-stop-after-error.js",

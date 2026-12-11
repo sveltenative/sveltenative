@@ -1,14 +1,7 @@
-import type { Node, Pattern, Program, Statement } from "acorn";
+import type { Node, Pattern, Program } from "acorn";
 import { parse } from "acorn";
 
-export type ScriptAnalysis = {
-  lexical: Array<[name: string, isConst: boolean]>;
-  vars: Array<string>;
-  imports: Array<number>;
-  insert: number | null;
-};
-
-const LINE_BREAK = /[\n\r\u{2028}\u{2029}]/u;
+export type ScriptAnalysis = { lexical: Array<string>; imports: Array<number> };
 
 function namesOf(pattern: Pattern | null, out: Array<string>): void {
   if (pattern == null) return;
@@ -35,58 +28,6 @@ function namesOf(pattern: Pattern | null, out: Array<string>): void {
     }
     case "RestElement": {
       namesOf(pattern.argument, out);
-      break;
-    }
-    default:
-  }
-}
-
-function varsOf(node: Node | null | undefined, out: Array<string>): void {
-  if (node == null) return;
-  const statement = node as Statement;
-  switch (statement.type) {
-    case "VariableDeclaration": {
-      if (statement.kind === "var")
-        for (const declaration of statement.declarations)
-          namesOf(declaration.id, out);
-      break;
-    }
-    case "BlockStatement": {
-      for (const child of statement.body) varsOf(child, out);
-      break;
-    }
-    case "IfStatement": {
-      varsOf(statement.consequent, out);
-      varsOf(statement.alternate, out);
-      break;
-    }
-    case "ForStatement": {
-      varsOf(statement.init, out);
-      varsOf(statement.body, out);
-      break;
-    }
-    case "ForInStatement":
-    case "ForOfStatement": {
-      varsOf(statement.left, out);
-      varsOf(statement.body, out);
-      break;
-    }
-    case "WhileStatement":
-    case "DoWhileStatement":
-    case "LabeledStatement":
-    case "WithStatement": {
-      varsOf(statement.body, out);
-      break;
-    }
-    case "TryStatement": {
-      varsOf(statement.block, out);
-      varsOf(statement.handler?.body, out);
-      varsOf(statement.finalizer, out);
-      break;
-    }
-    case "SwitchStatement": {
-      for (const branch of statement.cases)
-        for (const child of branch.consequent) varsOf(child, out);
       break;
     }
     default:
@@ -121,22 +62,6 @@ function dynamicImports(program: Program): Array<number> {
   return out;
 }
 
-function insertionOf(source: string, program: Program): number | null {
-  let start = source.startsWith("#!") ? source.search(LINE_BREAK) + 1 : 0;
-  if (start === 0 && source.startsWith("#!")) return null;
-  let first: Node | undefined;
-  for (const statement of program.body) {
-    if (statement.type === "ExpressionStatement" && "directive" in statement) {
-      start = statement.end;
-      continue;
-    }
-    first = statement;
-    break;
-  }
-  if (first == null) return null;
-  return LINE_BREAK.test(source.slice(start, first.start)) ? start : null;
-}
-
 export function analyzeScript(source: string): ScriptAnalysis | null {
   let program: Program;
   try {
@@ -144,28 +69,15 @@ export function analyzeScript(source: string): ScriptAnalysis | null {
   } catch {
     return null;
   }
-  const lexical: Array<[string, boolean]> = [];
-  const vars: Array<string> = [];
+  const lexical: Array<string> = [];
   for (const statement of program.body) {
-    if (statement.type === "ClassDeclaration")
-      lexical.push([statement.id.name, false]);
-    else if (statement.type === "FunctionDeclaration")
-      vars.push(statement.id.name);
+    if (statement.type === "ClassDeclaration") lexical.push(statement.id.name);
     else if (
       statement.type === "VariableDeclaration" &&
       statement.kind !== "var"
-    ) {
-      const names: Array<string> = [];
+    )
       for (const declaration of statement.declarations)
-        namesOf(declaration.id, names);
-      for (const name of names)
-        lexical.push([name, statement.kind === "const"]);
-    } else varsOf(statement, vars);
+        namesOf(declaration.id, lexical);
   }
-  return {
-    lexical,
-    vars,
-    imports: dynamicImports(program),
-    insert: lexical.length > 0 ? insertionOf(source, program) : null,
-  };
+  return { lexical, imports: dynamicImports(program) };
 }
