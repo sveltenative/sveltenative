@@ -312,6 +312,18 @@ fn placement(value: &str) -> Option<Placement> {
     if value == "auto" {
         return Some(Placement::Auto);
     }
+    if value.contains('(') {
+        let mut plain = Vec::new();
+        for part in crate::values::split_top_level(value, ' ') {
+            if part.contains('(') {
+                let number = crate::values::number(part, &crate::style::NO_UNITS)?;
+                plain.push(format!("{}", number.round() as i32));
+            } else {
+                plain.push(part.to_owned());
+            }
+        }
+        return placement(&plain.join(" "));
+    }
     whole(value, |input| {
         let mut span = false;
         let mut number: Option<i32> = None;

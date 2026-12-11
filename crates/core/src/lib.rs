@@ -40,6 +40,7 @@ pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod tree;
+pub mod typography;
 pub mod values;
 pub mod vector;
 
@@ -414,6 +415,7 @@ pub struct Core {
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
     measurer: Box<dyn TextMeasurer>,
+    rlh: f32,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
     snap_containers: rustc_hash::FxHashSet<NodeId>,
@@ -483,6 +485,7 @@ impl Core {
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
             measurer,
+            rlh: 16.0,
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
             snap_containers: rustc_hash::FxHashSet::default(),
@@ -1596,6 +1599,10 @@ impl Core {
         }
     }
 
+    fn initial_line(&self) -> f32 {
+        style::line_unit(&ComputedStyle::initial(&self.env), self.measurer.as_ref())
+    }
+
     fn restyle(&mut self) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
@@ -1608,6 +1615,7 @@ impl Core {
         let mut rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
+        let initial_line = self.initial_line();
         let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
         let mut stack = vec![(HTML, full, false, false, op::NONE)];
@@ -1650,7 +1658,13 @@ impl Core {
                             } else {
                                 self.env.medium()
                             },
+                            rlh: if parent.is_some() {
+                                self.rlh
+                            } else {
+                                initial_line
+                            },
                             viewport,
+                            measurer: self.measurer.as_ref(),
                         };
                         let env = if surface == op::NONE {
                             self.env
@@ -1668,6 +1682,12 @@ impl Core {
                             vh: viewport[1],
                             cqw: viewport[0],
                             cqh: viewport[1],
+                            lh: style::line_unit(&base, self.measurer.as_ref()),
+                            rlh: if id == HTML {
+                                style::line_unit(&base, self.measurer.as_ref())
+                            } else {
+                                self.rlh
+                            },
                         };
                         let styler = &self.styler;
                         let previous = self.styles[id]
@@ -1743,6 +1763,13 @@ impl Core {
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
+                }
+                if id == HTML {
+                    let line = style::line_unit(&style, self.measurer.as_ref());
+                    if line != self.rlh {
+                        self.rlh = line;
+                        force_children = true;
+                    }
                 }
                 if self.styles[id].as_ref() != Some(&style)
                     && self.tree.element(id).is_some_and(|element| element.svg)

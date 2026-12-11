@@ -476,7 +476,9 @@ pub struct Lookup<'a> {
     pub styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
     pub sizes: &'a HashMap<NodeId, [f32; 2]>,
     pub rem: f32,
+    pub rlh: f32,
     pub viewport: [f32; 2],
+    pub measurer: &'a dyn crate::text::TextMeasurer,
 }
 
 impl Lookup<'_> {
