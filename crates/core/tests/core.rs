@@ -976,6 +976,32 @@ fn svg_drawings_change_only_with_their_subtree() {
 }
 
 #[test]
+fn svg_drawings_redraw_when_a_web_font_loads() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-face { font-family: Late; src: url(late.woff2); font-display: swap; }
+         text { font-family: Late, serif; }",
+    );
+    let svg = b.element(BODY, "svg", &[("width", "120"), ("height", "40")]);
+    let text = b.element(svg, "text", &[("y", "30")]);
+    b.text(text, "late");
+    let mut core = b.core();
+    core.set_font_status(0, 1);
+    core.update();
+    let (key, generation) = (core.drawing_key(svg), core.svg_generation());
+    assert_ne!(key, 0);
+    core.set_font_status(0, 2);
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+    assert_ne!(core.svg_generation(), generation);
+    let (key, generation) = (core.drawing_key(svg), core.svg_generation());
+    core.invalidate_fonts();
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+    assert_ne!(core.svg_generation(), generation);
+}
+
+#[test]
 fn inline_fragments_follow_transformed_ancestors() {
     let mut b = Builder::new();
     let div = b.element(

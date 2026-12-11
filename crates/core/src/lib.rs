@@ -431,6 +431,7 @@ pub struct Core {
     wanted_images: Vec<Rc<str>>,
     image_generation: u64,
     drawing_generation: u64,
+    font_swaps: u64,
     images_changed: bool,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
@@ -502,6 +503,7 @@ impl Core {
             wanted_images: Vec::new(),
             image_generation: 0,
             drawing_generation: 0,
+            font_swaps: 0,
             images_changed: false,
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
@@ -805,8 +807,15 @@ impl Core {
     }
 
     pub fn invalidate_fonts(&mut self) {
+        self.redraw_text();
         self.layout.reset(false);
         self.dirty = true;
+    }
+
+    fn redraw_text(&mut self) {
+        self.font_swaps += 1;
+        self.drawings.clear();
+        self.drawing_generation += 1;
     }
 
     pub fn set_surface(&mut self, id: NodeId, surface: Option<Surface>) {
@@ -2266,6 +2275,7 @@ impl Core {
             std::hash::Hash::hash(&markup.text, &mut hasher);
             std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
             std::hash::Hash::hash(&self.env.scale.to_bits(), &mut hasher);
+            std::hash::Hash::hash(&self.font_swaps, &mut hasher);
             let key = std::hash::Hasher::finish(&hasher).max(1);
             let list = std::cell::OnceCell::new();
             if !markup.foreign.is_empty() {
@@ -4300,6 +4310,7 @@ impl Core {
             return false;
         }
         self.font_gates = gates;
+        self.redraw_text();
         self.invalidate(HTML, RESTYLE_SUBTREE);
         self.layout.reset(false);
         self.dirty = true;
