@@ -1,6 +1,12 @@
 import type { NativeApi } from "@sveltenative/core/internal/dev";
+import type {
+  AppConfig,
+  Capabilities,
+} from "@sveltenative/core/internal/specs";
+import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
+import { CAPABILITIES_FILE } from "@sveltenative/core/internal/specs";
 import {
   existsSync,
   readdirSync,
@@ -12,7 +18,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { createBuilder } from "vite";
+import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import { buildAndroid } from "./android.ts";
@@ -34,6 +40,7 @@ export type Shell = {
   stamp: string | null;
   driver: boolean;
   linked: Linked;
+  hooks: AppConfig["hooks"];
 };
 export type App = Shell & { bundle: string };
 
@@ -106,6 +113,21 @@ function compileFile(source: string, flags: Array<string>): void {
   writeFileSync(`${output}.map`, composed.toString());
 }
 
+function linkFamilies(bundle: string, families: Array<string>): void {
+  const main = path.join(bundle, "main.js");
+  writeFileSync(
+    main,
+    `"use strict";globalThis[Symbol.for("sveltenative.families")] = ${JSON.stringify(families)};\n${readFileSync(main, "utf8")}`,
+  );
+  const map = `${main}.map`;
+  if (!existsSync(map)) return;
+  const json = JSON.parse(readFileSync(map, "utf8")) as { mappings: string };
+  writeFileSync(
+    map,
+    JSON.stringify({ ...json, mappings: `;${json.mappings}` }),
+  );
+}
+
 export function compile(bundle: string): void {
   compileFile(path.join(bundle, "main.js"), []);
   const intl = path.join(bundle, "intl.js");
@@ -127,6 +149,31 @@ export function compile(bundle: string): void {
       compileFile(path.join(internal, file), ["-emit-async-break-check"]);
 }
 
+async function pluginApi(plugins: PluginOption): Promise<NativeApi | null> {
+  const resolved = await plugins;
+  if (Array.isArray(resolved)) {
+    for (const plugin of resolved) {
+      const api = await pluginApi(plugin);
+      if (api != null) return api;
+    }
+    return null;
+  }
+  if (resolved == null || resolved === false || resolved.name !== PLUGIN)
+    return null;
+  return (Reflect.get(resolved, "api") as NativeApi | undefined) ?? null;
+}
+
+async function loadConfig(root: string): Promise<AppConfig> {
+  const loaded = await loadConfigFromFile(
+    { command: "serve", mode: "development" },
+    undefined,
+    root,
+    "silent",
+  );
+  const api = await pluginApi(loaded?.config.plugins ?? []);
+  return api?.config ?? {};
+}
+
 export function devAppId(
   root: string,
   platform: NativePlatform,
@@ -141,8 +188,12 @@ export function devAppId(
     : DEV_APP;
 }
 
-export function devShell(root: string, platform: NativePlatform): Shell {
-  const linked = link(root);
+export async function devShell(
+  root: string,
+  platform: NativePlatform,
+): Promise<Shell> {
+  const config = await loadConfig(root);
+  const linked = link(root, { config });
   return {
     root,
     name: "Svelte Native",
@@ -156,6 +207,7 @@ export function devShell(root: string, platform: NativePlatform): Shell {
     stamp: devStamp(platform, linked),
     driver: false,
     linked,
+    hooks: config.hooks,
   };
 }
 
@@ -195,7 +247,12 @@ export async function bundleApp(
     );
   await builder.buildApp();
   const options = api.app;
+  const capabilities = JSON.parse(
+    readFileSync(path.join(root, CAPABILITIES_FILE), "utf8"),
+  ) as Capabilities;
+  const linked = link(root, { config: api.config, capabilities });
   const bundle = path.resolve(root, native.config.build.outDir);
+  linkFamilies(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
@@ -223,7 +280,8 @@ export async function bundleApp(
     },
     stamp: null,
     driver: hasDriver,
-    linked: link(root),
+    linked,
+    hooks: api.config.hooks,
   };
 }
 

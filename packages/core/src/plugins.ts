@@ -1,7 +1,9 @@
+import type { SourceMap } from "magic-string";
 import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import MagicString from "magic-string";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -19,6 +21,7 @@ import {
   Visitor,
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
+import type { AppConfig } from "./native/config.ts";
 import type { IntlOptions } from "./vite-intl.ts";
 import type { WorkerFiles } from "./vite-workers.ts";
 import type { Unsupported } from "./web-support.ts";
@@ -26,6 +29,7 @@ import { rewriteBindings } from "./bind.ts";
 import { Hub } from "./dev/hub.ts";
 import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
+import { capabilitiesPlugin } from "./native/capabilities.ts";
 import {
   transformSpec,
   VIEW_SUFFIX,
@@ -60,7 +64,7 @@ export type AppOptions = {
   icon?: string;
   splash?: { image?: string; background?: string };
 };
-export type NativeApi = { app: AppOptions };
+export type NativeApi = { app: AppOptions; config: AppConfig };
 export type KitNative = {
   define: Record<string, string>;
   plugins: Array<Plugin>;
@@ -465,6 +469,18 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
+function prepended(
+  code: string,
+  id: string,
+  modules: Array<string>,
+): { code: string; map: SourceMap } {
+  const out = new MagicString(code).prepend(imports(modules));
+  return {
+    code: out.toString(),
+    map: out.generateMap({ hires: true, source: id }),
+  };
+}
+
 const RUNTIME_SHIMS: Array<[string, string | RegExp, string]> = [
   [
     "/svelte/src/internal/client/dom/operations.js",
@@ -528,12 +544,15 @@ function nativeSource(entry: string): Plugin {
       const shimmed = shimRuntime(file, code);
       if (shimmed !== code) return { code: shimmed, map: null };
       if (hasDriver && id === `\0${entry}`)
-        return { code: `${imports([REMOTE])}${code}`, map: null };
+        return prepended(code, id, [REMOTE]);
       if (file === entryFile)
-        return {
-          code: `${imports([ELEMENT_BASE, ...(isBuild ? [GLOBALS] : []), ...(hasDriver ? [REMOTE] : []), INTL_MODULE, DOM])}${code}`,
-          map: null,
-        };
+        return prepended(code, id, [
+          ELEMENT_BASE,
+          ...(isBuild ? [GLOBALS] : []),
+          ...(hasDriver ? [REMOTE] : []),
+          INTL_MODULE,
+          DOM,
+        ]);
       return null;
     },
   };
@@ -818,6 +837,7 @@ function native(
   kit: KitNative | null,
   api: NativeApi,
   workers: WorkerFiles,
+  detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
@@ -831,6 +851,7 @@ function native(
       if (logger == null) throw new Error("the dev server has not started");
       return logger;
     },
+    detected,
   );
   return {
     name: "sveltenative:native",
@@ -990,6 +1011,7 @@ export function nativePlugins({
   ui = true,
   intl = {},
   app = {},
+  config = {},
 }: {
   entry: string;
   web: Array<Plugin>;
@@ -998,9 +1020,11 @@ export function nativePlugins({
   ui?: boolean;
   intl?: IntlOptions;
   app?: AppOptions;
+  config?: AppConfig;
 }): Array<Plugin> {
   let isServe = false;
-  const api: NativeApi = { app };
+  const api: NativeApi = { app, config };
+  const capabilities = capabilitiesPlugin(config.capabilities);
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
@@ -1045,10 +1069,11 @@ export function nativePlugins({
         unicodeSets(),
         lowerAsyncGenerators(),
         lowerSyntax(),
+        capabilities.plugin,
       ],
       NATIVE,
     ),
     ...(kit?.plugins ?? []),
-    native(entry, kit, api, workers),
+    native(entry, kit, api, workers, capabilities.detected),
   ];
 }

@@ -141,6 +141,79 @@ adb shell am start -n com.example.todos/dev.sveltenative.SvelteNativeActivity --
 
 The app then shows up in `sveltenative devices`. Don't ship a `--driver` build, since it also allows local networking on iOS and cleartext traffic on Android.
 
+## Native settings
+
+Put native settings in the options of `sveltenative()`. Every build writes them into the generated projects, so you never edit those by hand:
+
+```ts
+/// file: vite.config.ts
+import { sveltenative } from "@sveltenative/core/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: sveltenative({
+    permissions: { geolocation: "Show stores near you" },
+    native: {
+      ios: {
+        info: { ITSAppUsesNonExemptEncryption: false },
+        entitlements: {
+          "com.apple.developer.associated-domains": ["applinks:example.com"],
+        },
+        extensions: [
+          { kind: "notification-service", sources: "ios/NotificationService" },
+        ],
+      },
+      android: {
+        dependencies: ["com.example:sdk:4.2.0"],
+        manifest: { metaData: { "com.example.sdk.key": "public-key" } },
+        blockedPermissions: ["android.permission.READ_PHONE_STATE"],
+      },
+    },
+  }),
+});
+```
+
+`native.ios` takes these keys:
+
+- `info`, keys to merge into `Info.plist`
+- `entitlements`, the app's entitlements
+- `privacy`, which the build merges into the app's `PrivacyInfo.xcprivacy` (`tracking`, `trackingDomains`, `collectedDataTypes`, and `accessedApiTypes`, a list of `{ type, reasons }`)
+- `packages`, Swift packages to add (`url`, `from` or `exact`, and `products`)
+- `frameworks`, system frameworks to link
+- `resources`, files and folders to copy into the app
+- `settings`, Xcode build settings
+- `backgroundModes`, entries for `UIBackgroundModes`
+- `urlSchemes`, URL schemes that open the app
+- `extensions`, app extensions, each with a `kind` (`notification-service`, `notification-content`, `widget`, `share`, or `intents`), a `sources` folder of Swift files, and an optional `name`, `info`, and `entitlements`
+
+`native.android` takes these keys:
+
+- `manifest`, with the `permissions`, `features`, `queries`, `metaData`, `intentFilters` (for the app's activity), `services`, `receivers`, and `providers` to add to `AndroidManifest.xml`
+- `dependencies`, Gradle coordinates to add
+- `plugins`, Gradle plugins to apply (`id` and `version`)
+- `compose`, to turn on the Compose compiler
+- `proguard`, R8 rule files
+- `resources`, Android resource folders
+- `blockedPermissions`, permissions to remove from the final manifest, even if a library asks for them
+
+A library sets the same keys in the `sveltenative` field of its `package.json`. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails and names both, along with the key.
+
+The build adds what a web API needs on each platform (a permission or a purpose string, for example) only when the app uses that API. It looks for the APIs that the app's code uses, such as `navigator.geolocation`, and writes what it finds to `.sveltenative/capabilities.json`. If an API needs a purpose string on iOS and `permissions` lacks one, the build fails with an error that lists where the app uses the API. Permission names are the web's (`geolocation`, `camera`, and `microphone`). To translate a purpose string, pass an object of locales instead, such as `{ en: "Show stores near you", fr: "Afficher les magasins proches" }`.
+
+If the app reaches an API in a way that the build can't see (by building its name at runtime, for example), add the API to `capabilities.include`. To leave one out, add it to `capabilities.exclude`. A release build throws a `NotSupportedError` when the app uses an API that it didn't link. In development, everything is linked, and the dev server warns the first time the app uses an API that a release build would leave out.
+
+For anything else, `hooks.ios` and `hooks.android` receive the project that the build is about to write (the XcodeGen spec on iOS, and the manifest and Gradle settings on Android) and can change it:
+
+```ts
+sveltenative({
+  hooks: {
+    ios: (project) => {
+      project.options.createIntermediateGroups = true;
+    },
+  },
+});
+```
+
 ## The generated projects
 
 Every build generates the native projects in `.sveltenative/ios` (an XcodeGen spec that uses the iOS host as a Swift package) and `.sveltenative/android` (a Gradle build that includes the Android host). They're build output, like `dist`. Every build overwrites them, which means a change you make there lasts only until the next build. Add `.sveltenative/` to your `.gitignore` (an app made with `pnpm create sveltenative` already has it).
@@ -149,7 +222,6 @@ Every build generates the native projects in `.sveltenative/ios` (an XcodeGen sp
 
 Release builds are new, with a few parts missing:
 
-- there's no way yet to add your own settings to the generated projects (an `Info.plist` key, a permission, or an entitlement, for example)
 - the `.ipa` export with `--team` hasn't been tested
 - because R8 may strip a class that the Android host needs (the crash only shows up at runtime), try the release `.apk` on an emulator or device before you ship it
 - a full-page navigation in a SvelteKit release app hasn't been tested on Android
