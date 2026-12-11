@@ -2743,7 +2743,7 @@ fn hit_probes_ignore_float_error_at_device_pixel_edges() {
 }
 
 #[test]
-fn em_sized_line_heights_and_picker_icons_truncate_in_device_units() {
+fn em_sized_line_heights_and_temporal_inputs_truncate_in_device_units() {
     let mut b = Builder::new();
     b.sheet("body { margin: 0 } p { margin: 0; width: 300px; font-size: 16px; line-height: 1.5 }");
     let raised = b.element(BODY, "p", &[]);
@@ -2765,5 +2765,5 @@ fn em_sized_line_heights_and_picker_icons_truncate_in_device_units() {
     let height = |core: &mut Core, id| core.frame(id).map(|frame| frame.height);
     assert_eq!(height(&mut core, raised), Some(26.828_125));
     assert_eq!(height(&mut core, lowered), Some(3417.0 / 128.0));
-    assert_eq!(height(&mut core, date), Some(21.328_125));
+    assert_eq!(height(&mut core, date), Some(19.0));
 }

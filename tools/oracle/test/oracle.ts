@@ -21,6 +21,7 @@ import {
   isNearStyle,
   isSameStyle,
   PAINT_FIXTURES,
+  PLATFORM_SHAPED,
   PROPERTIES,
   PSEUDO_PROPERTIES,
   PSEUDOS,
@@ -44,6 +45,7 @@ const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const SHAPED = Object.keys(PLATFORM_SHAPED).join(", ");
 const RTL_SCROLL_FIXTURES = new Map([
   ["RtlScroll", "ltr"],
   ["RtlRoot", "rtl"],
@@ -155,12 +157,17 @@ afterAll(async () => {
 
 type Measurement = { boxes: Array<Measured>; pseudos: Array<Pseudo> };
 
-async function chromiumMeasure(name: string): Promise<Measurement> {
+async function chromiumMeasure(
+  name: string,
+): Promise<Measurement & { shaped: Array<boolean> }> {
   await oracle.open(name);
   const boxes = await page.evaluate<Array<Measured>>(
     `measure(${JSON.stringify(COMPARED)}, ${JSON.stringify(SHAPES)})`,
   );
-  return { boxes, pseudos: await chromiumPseudos() };
+  const shaped = await page.evaluate<Array<boolean>>(
+    `shadowIncluding().map((element) => element.matches(${JSON.stringify(SHAPED)}))`,
+  );
+  return { boxes, pseudos: await chromiumPseudos(), shaped };
 }
 
 function isWithin(
@@ -595,10 +602,14 @@ group("chromium oracle", () => {
     test(name, async () => {
       const expected = await chromiumMeasure(name);
       const actual = await headlessMeasure(name, expected.boxes);
-      expect([
-        ...differences(expected.boxes, actual.boxes),
-        ...pseudoDifferences(expected.pseudos, actual.pseudos),
-      ]).toEqual([]);
+      const isShaped = (difference: string): boolean =>
+        expected.shaped[Number(/^#(\d+) /.exec(difference)?.[1])] === true;
+      expect(
+        [
+          ...differences(expected.boxes, actual.boxes),
+          ...pseudoDifferences(expected.pseudos, actual.pseudos),
+        ].filter((difference) => !isShaped(difference)),
+      ).toEqual([]);
     });
   }
 });

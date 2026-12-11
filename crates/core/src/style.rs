@@ -37,6 +37,22 @@ pub struct Env {
     pub reduced_motion: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Android,
+    Ios,
+}
+
+impl Profile {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Android => "android",
+            Self::Ios => "ios",
+        }
+    }
 }
 
 impl Default for Env {
@@ -51,6 +67,11 @@ impl Default for Env {
             reduced_motion: false,
             safe_area: [0.0; 4],
             scale: 1.0,
+            profile: if cfg!(target_os = "ios") {
+                Profile::Ios
+            } else {
+                Profile::Android
+            },
         }
     }
 }
@@ -3255,6 +3276,7 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 "orientation" => (ident == "portrait") == (env.height >= env.width),
                 "prefers-color-scheme" => (ident == "dark") == env.dark,
                 "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
+                "-internal-profile" => ident == env.profile.name(),
                 "hover" | "any-hover" => (ident == "hover") == env.hover,
                 "pointer" | "any-pointer" => match ident.as_str() {
                     "coarse" => env.coarse_pointer,
@@ -4367,9 +4389,6 @@ impl Styler {
             || !inline.is_empty()
             || self.dependencies().containers
             || parent.display == Display::Contents
-            || tree
-                .element(id)
-                .is_some_and(|element| element.picker_rtl().is_some())
         {
             return Some(self.resolve(
                 lookup,
@@ -4894,15 +4913,7 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
-        style.rtl = (!is_pseudo)
-            .then(|| {
-                lookup
-                    .tree
-                    .element(id)
-                    .and_then(crate::tree::Element::picker_rtl)
-            })
-            .flatten()
-            .unwrap_or(rtl);
+        style.rtl = rtl;
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

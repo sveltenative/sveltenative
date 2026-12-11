@@ -85,9 +85,9 @@ import { installXPath } from "./dom/xpath.ts";
 import { NativeView } from "./native-bridge.ts";
 import { profile } from "./profile.ts";
 import {
+  chooserLabel,
   dateTemporal,
   isTemporal,
-  pickerLabel,
   serializeTemporal,
 } from "./temporal.ts";
 import {
@@ -6914,7 +6914,7 @@ function markValidity(): void {
   if (validated.size > 0) validation.isStale = true;
 }
 
-const PICKER_ATTRIBUTES = new Set(["type", "value", "min", "max", "step"]);
+const PICKER_ATTRIBUTES = new Set(["type", "value"]);
 const stalePickers = new ElementSet();
 const pickerLabels = new WeakMap<SNElement, string>();
 
@@ -6927,10 +6927,10 @@ flushStarting.add(() => {
   for (const element of stalePickers) {
     stalePickers.delete(element);
     if (slots(element).tag !== "input" || !isTemporal(element.type)) continue;
-    const label = pickerLabel(
+    const label = chooserLabel(
       element.type,
       element.value,
-      slots(element).attributes,
+      profile(),
       hostDateLocale(nativeHost()),
     );
     if (pickerLabels.get(element) === label) continue;

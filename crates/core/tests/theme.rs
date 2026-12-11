@@ -215,7 +215,7 @@ fn text_fields_paint_chromium_native_theme() {
         rendered.node(date),
         [255, 255, 255, 255],
         [118, 118, 118, 255],
-        2.0,
+        1.0,
     );
     themed(
         rendered.node(area),

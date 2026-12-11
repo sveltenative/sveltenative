@@ -12,6 +12,47 @@
       * {
         font-family: Ahem !important;
       }
+
+      :where(input:is([type="date" i], [type="datetime-local" i], [type="month" i], [type="time" i], [type="week" i])) {
+        align-items: center;
+        background-color: buttonface;
+        border: 1px solid #a9a9a9;
+        display: inline-flex;
+        overflow: hidden;
+        padding: 1px 2px;
+        width: 10em;
+      }
+
+      :where(input[type="datetime-local" i]) {
+        width: 15em;
+      }
+
+      :where(input:is([type="date" i], [type="datetime-local" i], [type="month" i], [type="time" i], [type="week" i]):is(:disabled, :read-only)) {
+        background-color: buttonface;
+        color: graytext;
+      }
+
+      ::-webkit-calendar-picker-indicator {
+        display: none;
+      }
+
+      ::-webkit-datetime-edit {
+        margin: 1px 24px 1px 4px;
+        padding: 0;
+      }
+
+      ::-webkit-datetime-edit-fields-wrapper,
+      ::-webkit-datetime-edit-ampm-field,
+      ::-webkit-datetime-edit-day-field,
+      ::-webkit-datetime-edit-hour-field,
+      ::-webkit-datetime-edit-millisecond-field,
+      ::-webkit-datetime-edit-minute-field,
+      ::-webkit-datetime-edit-month-field,
+      ::-webkit-datetime-edit-second-field,
+      ::-webkit-datetime-edit-week-field,
+      ::-webkit-datetime-edit-year-field {
+        padding-block: 0;
+      }
     </style>
     <script type="module" src="/src/page.ts"></script>
   </head>

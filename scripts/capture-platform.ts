@@ -68,6 +68,31 @@ document.body.textContent = "done";
 
 type Outcome = { userAgent: string; results: Record<string, unknown> };
 
+type DomNode = {
+  nodeType: number;
+  nodeValue?: string;
+  attributes?: Array<string>;
+  children?: Array<DomNode>;
+  shadowRoots?: Array<DomNode>;
+};
+
+function textOf(node: DomNode): string {
+  if (node.nodeType === 3) return node.nodeValue ?? "";
+  let text = "";
+  for (const child of [...(node.shadowRoots ?? []), ...(node.children ?? [])])
+    text += textOf(child);
+  return text;
+}
+
+function tagged(node: DomNode): DomNode | null {
+  if (node.attributes?.includes("data-sn-chooser") === true) return node;
+  for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) {
+    const found = tagged(child);
+    if (found != null) return found;
+  }
+  return null;
+}
+
 const waiting = new Map<string, (body: string) => void>();
 const server = createServer((request, response) => {
   const key = request.url ?? "/";
@@ -213,8 +238,28 @@ async function probeOverCDP(port: string, url: string): Promise<Outcome> {
             await tab.keyboard.press(key === " " ? "Space" : key);
             await tab.waitForFunction(SETTLED);
           });
+          const cdp = await tab.context().newCDPSession(tab);
+          await tab.exposeFunction("snChooser", async () => {
+            const { root } = (await cdp.send("DOM.getDocument", {
+              depth: -1,
+              pierce: true,
+            })) as { root: DomNode };
+            const field = tagged(root);
+            return field == null
+              ? null
+              : textOf({ nodeType: 1, children: field.shadowRoots ?? [] });
+          });
           return await tab.evaluate<Outcome>(
-            `(${runner})({ edit: (field, text) => window.snEdit(text), press: (key) => window.snPress(key) })`,
+            `(${runner})({
+              edit: (field, text) => window.snEdit(text),
+              press: (key) => window.snPress(key),
+              chooserText: async (field) => {
+                field.dataset.snChooser = "";
+                const text = await window.snChooser();
+                delete field.dataset.snChooser;
+                return text;
+              },
+            })`,
           );
         }
       } finally {

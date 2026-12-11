@@ -1538,16 +1538,7 @@ impl Layout<'_> {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self.tree.is_button(element)
-                    || self.tree.element(element).is_some_and(|element| {
-                        matches!(
-                            element.labeled_input(),
-                            Some(
-                                crate::tree::LabeledInput::Calendar
-                                    | crate::tree::LabeledInput::Clock
-                            )
-                        )
-                    });
+                ) || self.tree.is_button(element);
                 let scrolls = [style.overflow_x, style.overflow_y]
                     .into_iter()
                     .any(|overflow| {
