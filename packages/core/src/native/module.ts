@@ -2,6 +2,7 @@ import { flushSync } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { flush, nativeHost } from "#renderer";
+import type { Instance } from "./objects.ts";
 import type {
   Binding,
   Descriptor,
@@ -12,6 +13,14 @@ import type {
   WireType,
 } from "./types.ts";
 import { LISTEN, NativeObject } from "./object.ts";
+import {
+  instances,
+  Observers,
+  own,
+  ownerOf,
+  track,
+  wrappers,
+} from "./objects.ts";
 import { checkArguments } from "./validate.ts";
 import { Reader, Writer } from "./wire.ts";
 
@@ -48,24 +57,6 @@ type Shared = {
   leaked: Set<string>;
   next: number;
 };
-
-class Observers {
-  readonly listeners = new Map<string, Set<(detail: unknown) => unknown>>();
-  readonly cache = new Map<number, unknown>();
-  readonly watchers = new Map<number, () => void>();
-}
-
-type Instance = {
-  name: string;
-  handle: number;
-  stub: object | null;
-  observers: Observers;
-  subscribers: Map<number, () => void>;
-  isClosed: boolean;
-};
-
-const instances = new WeakMap<object, Instance>();
-const wrappers = new WeakMap<object, object>();
 
 const CANCEL = 0;
 const PULL = 1;
@@ -279,17 +270,10 @@ class NativeBinding implements Binding {
   }
 
   adopt(wrapper: object, handle: number, name: string): void {
-    instances.set(wrapper, {
-      name,
-      handle,
-      stub: null,
-      observers: new Observers(),
-      subscribers: new Map(),
-      isClosed: false,
-    });
+    track(wrapper, name, handle, null);
     this.state.objects.set(handle, new WeakRef(wrapper));
     const created =
-      this.module.descriptor.isDev && this.module.closes(name)
+      this.module.descriptor.isDev && ownerOf(wrapper).closes(name)
         ? (new Error("here").stack ?? null)
         : null;
     this.state.registry.register(wrapper, { handle, name, created }, wrapper);
@@ -576,16 +560,18 @@ class ModuleState {
     const existing = wrappers.get(stub);
     if (existing != null) return existing;
     const wrapper = Object.create(this.prototypeOf(name)) as object;
-    instances.set(wrapper, {
-      name,
-      handle: 0,
-      stub,
-      observers: new Observers(),
-      subscribers: new Map(),
-      isClosed: false,
-    });
-    wrappers.set(stub, wrapper);
+    track(wrapper, name, 0, stub);
     return wrapper;
+  }
+
+  private observedGetter(type: string, owner: string | undefined): number {
+    return this.descriptor.slots.findIndex(
+      (slot) =>
+        slot.k === "g" &&
+        slot.observed &&
+        slot.name === type &&
+        slot.owner === owner,
+    );
   }
 
   private slotOf(type: string, owner: string | undefined): number {
@@ -620,13 +606,7 @@ class ModuleState {
   }
 
   private emitted(type: string, detail: unknown): unknown {
-    const getter = this.descriptor.slots.findIndex(
-      (slot) =>
-        slot.k === "g" &&
-        slot.observed &&
-        slot.name === type &&
-        slot.owner == null,
-    );
+    const getter = this.observedGetter(type, undefined);
     if (getter === -1) return this.dispatch(type, detail, this.observers);
     this.changed(getter, this.observers);
     return undefined;
@@ -783,7 +763,9 @@ class ModuleState {
   }
 
   prototypeOf(name: string): object {
-    const found = this.prototypes.get(name);
+    const found =
+      this.prototypes.get(name) ??
+      (this.descriptor.external?.[name]?.().prototype as object | undefined);
     if (found == null)
       throw new TypeError(`${this.descriptor.name} declares no class ${name}`);
     return found;
@@ -819,16 +801,12 @@ class ModuleState {
     const host = this.bound().host;
     const headless = host == null ? null : this.headless(host);
     if (headless != null) {
-      const stub = headless.construct(this.descriptor.name, name, args);
-      instances.set(wrapper, {
+      track(
+        wrapper,
         name,
-        handle: 0,
-        stub,
-        observers: new Observers(),
-        subscribers: new Map(),
-        isClosed: false,
-      });
-      wrappers.set(stub, wrapper);
+        0,
+        headless.construct(this.descriptor.name, name, args),
+      );
       return;
     }
     const handle = this.member(index)(...(args as Array<never>));
@@ -868,8 +846,30 @@ class ModuleState {
     return subscribe;
   }
 
+  emittedTo(wrapper: object, type: string, detail: unknown): unknown {
+    const instance = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, instance.name);
+    if (getter !== -1) {
+      this.changed(getter, instance.observers);
+      settle();
+      return undefined;
+    }
+    const result = this.dispatch(type, detail, instance.observers);
+    settle();
+    return result;
+  }
+
+  isObserving(wrapper: object, type: string): boolean {
+    const { observers, name } = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, name);
+    return getter === -1
+      ? (observers.listeners.get(type)?.size ?? 0) > 0
+      : observers.watchers.has(getter);
+  }
+
   define(name: string): void {
     const Native = classOf(this, name);
+    own(Native.prototype, this);
     this.prototypes.set(name, Native.prototype);
     this.descriptor.define?.(name, Native);
   }

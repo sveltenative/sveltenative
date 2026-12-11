@@ -196,6 +196,7 @@ export type Descriptor = {
   };
   slots: Array<SlotDescriptor>;
   define?: (name: string, value: unknown) => void;
+  external?: Record<string, () => { prototype: unknown }>;
 };
 
 export type HeadlessNatives = {

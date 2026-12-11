@@ -104,7 +104,7 @@ enum class KitchenObservable {
 }
 
 /** Exercises every type the generators handle. */
-abstract class KitchenSpec : NativeModule("Kitchen", "145ff6aa3cd79b24") {
+abstract class KitchenSpec : NativeModule("Kitchen", "bc0b3232dd75c0a1") {
   /** Adds two numbers. */
   abstract fun add(a: Double, b: Double): Double
 
@@ -459,6 +459,8 @@ enum class SessionObservable {
 
 /** A recording session. */
 abstract class SessionSpec : NativeObject() {
+  final override val nativeModuleName: String = "Kitchen"
+
   abstract val name: String
 
   abstract var rate: Double

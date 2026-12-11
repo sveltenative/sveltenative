@@ -558,12 +558,14 @@ export function generateSwift(spec: Spec, source: string): string {
     parts.push(
       ...protocol(
         owner.name,
-        "NativeObject",
+        "NativeObject, NativeClass",
         owner.doc,
         owner.members,
         slots.filter(({ slot }) => slot.owner === owner),
         [initializer(owner)],
-        [],
+        [
+          `  nonisolated static var nativeModuleName: String { ${JSON.stringify(spec.name)} }`,
+        ],
       ),
     );
   return `${parts.join("\n\n")}\n`;

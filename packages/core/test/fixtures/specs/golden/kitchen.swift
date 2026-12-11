@@ -158,7 +158,7 @@ protocol KitchenSpec: NativeModule {
 extension KitchenSpec {
   static var nativeName: String { "Kitchen" }
 
-  static var nativeHash: String { "145ff6aa3cd79b24" }
+  static var nativeHash: String { "bc0b3232dd75c0a1" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -417,7 +417,7 @@ enum SessionObservable: Sendable {
 
 /// A recording session.
 @MainActor
-protocol SessionSpec: NativeObject {
+protocol SessionSpec: NativeObject, NativeClass {
   init(name: String, limit: Int?) throws
   var name: String { get }
   var rate: Double { get set }
@@ -431,6 +431,8 @@ protocol SessionSpec: NativeObject {
 }
 
 extension SessionSpec {
+  nonisolated static var nativeModuleName: String { "Kitchen" }
+
   func observe(_ member: SessionObservable, active: Bool) {}
 
   func stateDidChange() {

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { parseSync } from "vite";
 
 export type BufferView =
@@ -91,6 +93,13 @@ export type ClassSpec = {
   doc: string;
 };
 
+export type ExternalClass = {
+  name: string;
+  module: string;
+  hash: string;
+  source: string;
+};
+
 export type Spec = {
   name: string;
   kind: "module" | "view";
@@ -102,6 +111,7 @@ export type Spec = {
   records: Array<RecordSpec>;
   unions: Array<UnionSpec>;
   classes: Array<ClassSpec>;
+  externals: Array<ExternalClass>;
   permissions: Array<{ name: string; purpose: string }>;
   workers: boolean;
   hash: string;
@@ -186,6 +196,8 @@ function identifier(value: unknown): string | null {
 
 class Parser {
   private readonly pending = new Set<string>();
+  private readonly load: SpecLoader;
+  private readonly stack: Array<string>;
   readonly file: string;
   readonly code: string;
   readonly declarations = new Map<string, Node>();
@@ -195,15 +207,21 @@ class Parser {
   readonly records = new Map<string, RecordSpec>();
   readonly unions = new Map<string, UnionSpec>();
   readonly classes = new Map<string, ClassSpec>();
+  readonly imports = new Map<string, { source: string; at: Node }>();
+  readonly externals = new Map<string, ExternalClass>();
 
   constructor(
     file: string,
     code: string,
     comments: Array<{ value: string; start: number; end: number }>,
+    load: SpecLoader,
+    stack: Array<string>,
   ) {
     this.file = file;
     this.code = code;
     this.comments = comments;
+    this.load = load;
+    this.stack = stack;
   }
 
   private typeArguments(value: Node): Array<Node> {
@@ -401,6 +419,36 @@ class Parser {
     return { kind: "union", name };
   }
 
+  external(name: string, at: Node): SpecType {
+    if (this.externals.has(name)) return { kind: "object", name };
+    const { source } = this.imports.get(name) ?? { source: "" };
+    const target = path.resolve(
+      path.dirname(this.file),
+      source.endsWith(".ts") ? source : `${source}.ts`,
+    );
+    if (this.stack.includes(target))
+      this.fail(
+        at,
+        `${source} imports this spec back, so the two specs form a cycle`,
+      );
+    const other = parseSpec(target, this.load(target), this.load, [
+      ...this.stack,
+      this.file,
+    ]);
+    if (!other?.classes.some((each) => each.name === name))
+      this.fail(
+        at,
+        `${source} declares no native class ${name}; only classes can come from another spec`,
+      );
+    this.externals.set(name, {
+      name,
+      module: other.name,
+      hash: other.hash,
+      source,
+    });
+    return { kind: "object", name };
+  }
+
   fail(at: Node | number, message: string): never {
     throw new SpecError(
       this.file,
@@ -515,6 +563,7 @@ class Parser {
     if (this.classes.has(name) || this.classDeclarations.has(name))
       return { kind: "object", name };
     if (this.pending.has(name)) return { kind: "record", name };
+    if (this.imports.has(name)) return this.external(name, at);
     const declaration = this.declarations.get(name);
     if (declaration == null)
       this.fail(
@@ -856,7 +905,18 @@ export type ParsedSpec = Spec & {
   declared: Array<Range>;
 };
 
-export function parseSpec(file: string, code: string): ParsedSpec | null {
+export type SpecLoader = (file: string) => string;
+
+function readSpec(file: string): string {
+  return readFileSync(file, "utf8");
+}
+
+export function parseSpec(
+  file: string,
+  code: string,
+  load: SpecLoader = readSpec,
+  stack: Array<string> = [],
+): ParsedSpec | null {
   const result = parseSync(file, code, { lang: "ts" });
   const [error] = result.errors;
   if (error != null) throw new Error(`${file}: ${error.message}`);
@@ -866,9 +926,21 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     file,
     code,
     result.comments.map(({ value, start, end }) => ({ value, start, end })),
+    load,
+    stack,
   );
   const declaredClasses: Array<Range> = [];
   for (const statement of nodes(program.body)) {
+    if (statement.type === "ImportDeclaration") {
+      const source = String(node(statement.source)?.value ?? "");
+      if (/\.native(?:\.ts)?$/.test(source))
+        for (const specifier of nodes(statement.specifiers)) {
+          const local = identifier(specifier.local);
+          if (local != null && local === identifier(specifier.imported))
+            parser.imports.set(local, { source, at: specifier });
+        }
+      continue;
+    }
     const declaration =
       statement.type === "ExportNamedDeclaration"
         ? node(statement.declaration)
@@ -970,6 +1042,7 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     records: [...parser.records.values()],
     unions: [...parser.unions.values()],
     classes: [...parser.classes.values()],
+    externals: [...parser.externals.values()],
     permissions,
     workers,
     hash: "",

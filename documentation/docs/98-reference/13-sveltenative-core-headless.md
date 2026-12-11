@@ -415,11 +415,11 @@ export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
   view: (name: string) => HeadlessView;
   emit: (
-    target: string | HeadlessView,
+    target: string | HeadlessView | object,
     type: string,
-    detail?: Record<string, unknown>,
+    detail?: unknown,
   ) => unknown;
-  isObserved: (name: string, event: string) => boolean;
+  isObserved: (target: string | object, event: string) => boolean;
   resize: (view: HeadlessView, width: number, height: number) => void;
   frame: (target: Element) => HeadlessFrame;
 };

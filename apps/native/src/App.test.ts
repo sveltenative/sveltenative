@@ -1,6 +1,7 @@
 import { render } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
+import { Probe as NativeProbe } from "./device.native.ts";
 
 type Rendered = ReturnType<typeof render>;
 
@@ -12,6 +13,8 @@ function byClass(app: Rendered, name: string): HTMLElement {
 
 const counts = { taps: 0, producing: 0, probes: 0 };
 
+const made: Array<Probe> = [];
+
 class Probe {
   readonly label: string;
   hits = 0;
@@ -19,6 +22,7 @@ class Probe {
   constructor(label: string) {
     this.label = label;
     counts.probes += 1;
+    made.push(this);
   }
 
   hit(): number {
@@ -71,6 +75,14 @@ function stubbed(): Rendered {
           new Blob([`${file.name}|${file.size}|${when.getTime()}|${at.host}`], {
             type: "text/plain",
           }),
+      },
+      Lab: {
+        spawn: (label: string) => new Probe(label),
+        weigh: (probes: Array<{ hits: number }>) => {
+          let total = 0;
+          for (const probe of probes) total += probe.hits;
+          return total;
+        },
       },
     },
   });
@@ -183,9 +195,9 @@ it("creates, identifies, and closes native objects", async () => {
   app.tap(app.byText("Probe"));
   await settled(app);
   expect(app.text(byClass(app, "probed"))).toBe(
-    "Probed same team kept 2 struck 0, 5003 open then no GC",
+    "Probed same team kept 2 struck 0 lab 3, 5004 open then no GC",
   );
-  expect(counts.probes).toBe(5002);
+  expect(counts.probes).toBe(5003);
   await app.destroy();
 });
 
@@ -196,5 +208,21 @@ it("passes a file, a date, and a URL, and gets a blob back", async () => {
   expect(app.text(byClass(app, "stamped"))).toBe(
     "Stamped text/plain a.txt|5|1000|example.com",
   );
+  await app.destroy();
+});
+
+it("lets a test fire a native object's events", async () => {
+  const app = stubbed();
+  const probe = new NativeProbe("fired");
+  const heard: Array<number> = [];
+  const stop = probe.on("struck", (hits) => {
+    heard.push(hits);
+  });
+  expect(app.natives.isObserved(probe, "struck")).toBe(true);
+  app.natives.emit(probe, "struck", 4);
+  app.natives.emit(made.at(-1) ?? {}, "struck", 5);
+  expect(heard).toEqual([4, 5]);
+  stop();
+  expect(app.natives.isObserved(probe, "struck")).toBe(false);
   await app.destroy();
 });

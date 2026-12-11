@@ -1,5 +1,6 @@
 <script lang="ts">
   import Device, { Probe } from "./device.native.ts";
+  import Lab from "./lab.native.ts";
   import Slider from "./Slider.svelte";
 
   const model = Device.model();
@@ -31,6 +32,12 @@
     return team.length === 3 && team[0] === lead && team[1] instanceof Probe;
   }
 
+  function weighed(lead: Probe) {
+    const spawned = Lab.spawn("lab");
+    spawned.hit();
+    return spawned instanceof Probe ? Lab.weigh([lead, spawned]) : -1;
+  }
+
   async function probe() {
     probed = "probing";
     const kept = new Probe("kept");
@@ -41,7 +48,7 @@
     kept.hit();
     kept.hit();
     const isSame = Device.same(kept) === kept;
-    const summary = `${isSame ? "same" : "different"} ${teamed(kept) ? "team" : "no team"} ${kept.label} ${kept.hits} struck ${struck}`;
+    const summary = `${isSame ? "same" : "different"} ${teamed(kept) ? "team" : "no team"} ${kept.label} ${kept.hits} struck ${struck} lab ${weighed(kept)}`;
     churn();
     const open = Device.probes();
     kept.close();
