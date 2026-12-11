@@ -419,6 +419,18 @@ final class NodeView: UIView {
     imageLayer?.contents = nil
     imageKey = nil
     accessibilityLabel = nil
+    blendMode = Self.blendModes[0]
+    filterSteps = []
+    applyFilter()
+    backdropSteps = []
+    backdropLayer?.removeFromSuperlayer()
+    backdropLayer = nil
+    backdropImage = nil
+    Self.backdrops.remove(self)
+    reface()
+    clipText?.removeFromSuperlayer()
+    clipText = nil
+    Self.textClips.remove(self)
   }
 
   func showImage(_ image: CGImage?) {
