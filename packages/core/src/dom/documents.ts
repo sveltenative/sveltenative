@@ -6,12 +6,15 @@ import {
   createElement,
   descendants,
   document,
+  documentMode,
   documentNodes,
   doesMatch,
+  frameHostOf,
   HTMLDocument,
   insertIntoDocument,
   queryAll,
   reacting,
+  setDocumentMode,
   setOwner,
   slots,
   SNDocument,
@@ -20,6 +23,7 @@ import {
   SNProcessingInstruction,
   SNText,
   textOf,
+  viewportElement,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
@@ -69,16 +73,34 @@ function failure(method: string): string {
 }
 
 export function isSecondary(target: unknown): target is SNDocument {
-  return target instanceof SNDocument && target !== document;
+  return (
+    target instanceof SNDocument &&
+    target !== document &&
+    frameHostOf(target) == null
+  );
+}
+
+const FRAME_SHARED = new Set([
+  "activeElement",
+  "cookie",
+  "execCommand",
+  "getSelection",
+  "hasFocus",
+]);
+
+export const frameMembers: Partial<Record<string, Override>> = {};
+
+function isMain(owner: SNDocument, name: string): boolean {
+  return (
+    owner === document || (FRAME_SHARED.has(name) && frameHostOf(owner) != null)
+  );
+}
+
+function frameOverride(owner: SNDocument, name: string): Override | undefined {
+  return frameHostOf(owner) == null ? undefined : frameMembers[name];
 }
 
 const addresses = new WeakMap<SNDocument, string>();
-const quirky = new WeakSet<SNDocument>();
-
-export function setQuirky(owner: SNDocument, isQuirky: boolean): void {
-  if (isQuirky) quirky.add(owner);
-  else quirky.delete(owner);
-}
 
 export function newDocument(contentType: string, url?: string): SNDocument {
   const created = Reflect.construct<[], SNDocument>(
@@ -99,7 +121,7 @@ function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
 
 export function cloneDocument(source: SNDocument, isDeep: boolean): SNDocument {
   const clone = newDocument(slots(source).contentType, source.URL);
-  setQuirky(clone, source.compatMode === "BackCompat");
+  setDocumentMode(clone, documentMode(source));
   if (isDeep)
     for (const child of documentNodes(source))
       appendTo(clone, cloneOf(child, true, clone) as SNChild | SNDocumentType);
@@ -257,7 +279,7 @@ type Override = {
 
 const SECONDARY: Record<string, Override> = {
   documentElement: { get: rootOf },
-  scrollingElement: { get: rootOf },
+  scrollingElement: { get: viewportElement },
   firstElementChild: { get: rootOf },
   lastElementChild: { get: rootOf },
   childElementCount: { get: (owner) => (rootOf(owner) == null ? 0 : 1) },
@@ -276,7 +298,8 @@ const SECONDARY: Record<string, Override> = {
   URL: { get: (owner) => addresses.get(owner) ?? "about:blank" },
   documentURI: { get: (owner) => addresses.get(owner) ?? "about:blank" },
   compatMode: {
-    get: (owner) => (quirky.has(owner) ? "BackCompat" : "CSS1Compat"),
+    get: (owner) =>
+      documentMode(owner) === "quirks" ? "BackCompat" : "CSS1Compat",
   },
   activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
   cookie: { get: () => "", set: () => {} },
@@ -381,9 +404,8 @@ function branch(name: string, override: Override): void {
     const secondary = override.value;
     const value = {
       [name](this: SNDocument, ...args: Array<unknown>): unknown {
-        return this === document
-          ? Reflect.apply(main, this, args)
-          : secondary(this, ...args);
+        if (isMain(this, name)) return Reflect.apply(main, this, args);
+        return (frameOverride(this, name)?.value ?? secondary)(this, ...args);
       },
     }[name];
     Object.defineProperty(value, "length", { value: main.length });
@@ -394,14 +416,13 @@ function branch(name: string, override: Override): void {
   const descriptor: PropertyDescriptor = {
     ...original,
     get(this: SNDocument): unknown {
-      return get == null || this === document
-        ? original.get?.call(this)
-        : get(this);
+      if (get == null || isMain(this, name)) return original.get?.call(this);
+      return (frameOverride(this, name)?.get ?? get)(this);
     },
   };
   if (original.set != null)
     descriptor.set = function (this: SNDocument, value: unknown): void {
-      if (set == null || this === document) original.set?.call(this, value);
+      if (set == null || isMain(this, name)) original.set?.call(this, value);
       else set(this, value);
     };
   Object.defineProperty(prototype, name, descriptor);

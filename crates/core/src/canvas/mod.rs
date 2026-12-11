@@ -760,12 +760,13 @@ impl Registry {
 
     fn run(&mut self, state: &State, text: &str) -> Arc<GlyphRun> {
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             state.font.family,
             state.font.size,
             state.font.weight,
             state.font.italic || state.font.oblique,
             state.font.caps,
+            state.font.stretch,
             state.letter_spacing,
             state.word_spacing,
             state.kerning,
@@ -949,7 +950,7 @@ const ARGUMENTS: &[(u32, usize)] = &[
     (op::MITER, 1),
     (op::DASH_OFFSET, 1),
     (op::SHADOW, 7),
-    (op::FONT, 2),
+    (op::FONT, 4),
     (op::TEXT, 6),
     (op::SMOOTHING, 2),
     (op::FILTER, 1),
@@ -1124,7 +1125,14 @@ fn execute(
         }
         op::PARSE_FONT => {
             if let Some(font) = text::parse_font(string(strings, args[0]), arg(1)) {
-                out.extend_from_slice(text::serialize_font(&font).as_bytes());
+                out.extend_from_slice(
+                    format!(
+                        "{}\n{}",
+                        text::serialize_font(&font),
+                        crate::values::serialize_number(font.stretch)
+                    )
+                    .as_bytes(),
+                );
             }
             return;
         }
@@ -1255,7 +1263,11 @@ fn execute(
         op::SHADOW => state.shadow = std::array::from_fn(&arg),
         op::FONT => {
             if let Some(font) = text::parse_font(string(strings, args[0]), arg(1)) {
-                state.font = font;
+                state.font = text::FontSpec {
+                    caps: arg(2) as u8,
+                    stretch: arg(3),
+                    ..font
+                };
             }
         }
         op::TEXT => {

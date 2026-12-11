@@ -82,6 +82,7 @@ pub enum PseudoClass {
     Granted,
     Indeterminate,
     ListBox,
+    Quirks,
     Dir(bool),
     Lang(Box<str>),
     State(Name),
@@ -189,6 +190,7 @@ impl ToCss for PseudoClass {
             Self::Granted => ":granted",
             Self::Indeterminate => ":indeterminate",
             Self::ListBox => ":-sn-list-box",
+            Self::Quirks => ":-sn-quirks",
             Self::Dir(rtl) => {
                 if *rtl {
                     ":dir(rtl)"
@@ -376,6 +378,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "granted" => PseudoClass::Granted,
             "indeterminate" => PseudoClass::Indeterminate,
             "-sn-list-box" => PseudoClass::ListBox,
+            "-sn-quirks" => PseudoClass::Quirks,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -714,7 +717,7 @@ impl selectors::Element for El<'_> {
     fn match_non_ts_pseudo_class(
         &self,
         pc: &PseudoClass,
-        _context: &mut MatchingContext<Impl>,
+        context: &mut MatchingContext<Impl>,
     ) -> bool {
         let data = self.data();
         match pc {
@@ -770,6 +773,7 @@ impl selectors::Element for El<'_> {
                     || data.tag == "progress" && data.attr("value").is_none()
             }
             PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
+            PseudoClass::Quirks => context.quirks_mode() == QuirksMode::Quirks,
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Lang(range) => self.language().is_some_and(|language| {
                 language.len() >= range.len()
@@ -871,12 +875,20 @@ fn parse_list(selector: &str) -> Option<SelectorList<Impl>> {
     .ok()
 }
 
-fn matching_context(caches: &mut SelectorCaches) -> MatchingContext<'_, Impl> {
+fn matching_context<'a>(
+    caches: &'a mut SelectorCaches,
+    tree: &Tree,
+    id: NodeId,
+) -> MatchingContext<'a, Impl> {
     MatchingContext::new(
         MatchingMode::Normal,
         None,
         caches,
-        QuirksMode::NoQuirks,
+        if tree.mode_of(id) == crate::style::Mode::Quirks {
+            QuirksMode::Quirks
+        } else {
+            QuirksMode::NoQuirks
+        },
         NeedsSelectorFlags::No,
         MatchingForInvalidation::No,
     )
@@ -900,7 +912,7 @@ fn scope_element(tree: &Tree, scope: NodeId) -> Option<OpaqueElement> {
 pub fn matches(tree: &Tree, id: NodeId, selector: &str, scope: NodeId) -> Option<bool> {
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
-    let mut context = matching_context(&mut caches);
+    let mut context = matching_context(&mut caches, tree, id);
     context.scope_element = scope_element(tree, scope);
     Some(context.with_shadow_host(scope_host(tree, id), |context| {
         matches_selector_list(&list, El::new(tree, id), context)
@@ -910,7 +922,7 @@ pub fn matches(tree: &Tree, id: NodeId, selector: &str, scope: NodeId) -> Option
 pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
-    let mut context = matching_context(&mut caches);
+    let mut context = matching_context(&mut caches, tree, scope);
     context.scope_element = scope_element(tree, scope);
     let host = scope_host(tree, scope);
     let mut found = Vec::new();

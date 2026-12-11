@@ -88,6 +88,7 @@ pub mod op {
     pub const SET_TOP_LAYER: u32 = 23;
     pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const SET_INTRINSIC_SIZE: u32 = 25;
+    pub const ATTACH_FRAME: u32 = 26;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -442,6 +443,7 @@ pub struct Core {
     snap_containers: rustc_hash::FxHashSet<NodeId>,
     snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    frame_envs: rustc_hash::FxHashMap<NodeId, Env>,
     base_url: Option<url::Url>,
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
@@ -526,6 +528,7 @@ impl Core {
             snap_containers: rustc_hash::FxHashSet::default(),
             snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
+            frame_envs: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
@@ -977,6 +980,57 @@ impl Core {
         self.layout.invalidate(&self.tree, id);
     }
 
+    fn frame_env(&self, root: NodeId) -> Env {
+        self.frame_envs.get(&root).copied().unwrap_or(Env {
+            width: 300.0,
+            height: 150.0,
+            mode: self.tree.document_mode(root),
+            ..self.env
+        })
+    }
+
+    fn sync_frames(&mut self) -> bool {
+        if !self.tree.has_frames() && self.frame_envs.is_empty() {
+            return false;
+        }
+        let mut envs = rustc_hash::FxHashMap::default();
+        for node in &self.render {
+            if node.id != node.style_of {
+                continue;
+            }
+            let (Some(root), Some(style)) = (
+                self.tree
+                    .element(node.id)
+                    .and_then(|element| element.shadow)
+                    .filter(|&root| self.tree.is_frame_root(root)),
+                self.style(node.id),
+            ) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            envs.insert(
+                root,
+                Env {
+                    width: inner(node.frame.width, 1, 3),
+                    height: inner(node.frame.height, 0, 2),
+                    mode: self.tree.document_mode(root),
+                    ..self.env
+                },
+            );
+        }
+        if envs == self.frame_envs {
+            return false;
+        }
+        self.styler
+            .set_scope_envs(envs.iter().map(|(&root, &env)| (root, env)).collect());
+        self.frame_envs = envs;
+        self.full_restyle = true;
+        true
+    }
+
     fn surface_env(&self, surface: NodeId) -> Env {
         Env {
             safe_area: self
@@ -1173,6 +1227,7 @@ impl Core {
                 | op::SET_LABEL
                 | op::ADD_SHEET
                 | op::ATTACH_SHADOW
+                | op::ATTACH_FRAME
                 | op::ASSIGN_SLOT
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA => 2,
@@ -1441,6 +1496,13 @@ impl Core {
                         return Err(OpError::MissingNode(args[0], at));
                     }
                     self.tree.attach_shadow(args[0], args[1]);
+                }
+                op::ATTACH_FRAME => {
+                    if self.tree.get(args[0]).is_none() {
+                        return Err(OpError::MissingNode(args[0], at));
+                    }
+                    self.tree
+                        .attach_frame(args[0], (args[1] != op::NONE).then_some(args[1]));
                 }
                 op::ASSIGN_SLOT => {
                     let nodes = self.slots.entry(args[0]).or_default();
@@ -1747,11 +1809,10 @@ impl Core {
         }
         self.styler.begin_restyle();
         let initial = ComputedStyle::initial(&self.env);
-        let mut rem = self.styles[HTML]
+        let mut main_rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial_line = self.initial_line();
-        let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
         let mut stack = vec![(
             HTML,
@@ -1760,8 +1821,21 @@ impl Core {
             false,
             op::NONE,
             None::<Rc<style::ChangedVars>>,
+            main_rem,
+            op::NONE,
         )];
-        while let Some((id, forced, reset, parent_hidden, surface, inherited)) = stack.pop() {
+        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem, frame)) =
+            stack.pop()
+        {
+            let is_root = id == HTML || self.tree.is_document_root(id);
+            let frame = match self.tree.node(id).parent {
+                Some(host) if is_root && id != HTML => self
+                    .tree
+                    .element(host)
+                    .and_then(|element| element.shadow)
+                    .unwrap_or(frame),
+                _ => frame,
+            };
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -1790,7 +1864,7 @@ impl Core {
             }
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 self.layout.stats.restyled += 1;
-                let parent = self.tree.node(id).parent.filter(|_| id != HTML);
+                let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
                     Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
                     None => &initial,
@@ -1804,6 +1878,14 @@ impl Core {
                 let style = match resampled {
                     Some(style) => style,
                     None => {
+                        let env = if frame != op::NONE {
+                            self.frame_env(frame)
+                        } else if surface == op::NONE {
+                            self.env
+                        } else {
+                            self.surface_env(surface)
+                        };
+                        let viewport = [env.width, env.height];
                         let lookup = container::Lookup {
                             tree: &self.tree,
                             styles: &self.styles,
@@ -1821,18 +1903,13 @@ impl Core {
                             viewport,
                             measurer: self.measurer.as_ref(),
                         };
-                        let env = if surface == op::NONE {
-                            self.env
-                        } else {
-                            self.surface_env(surface)
-                        };
                         let (base, important) =
                             self.styler
                                 .compute(&lookup, id, parent_style, &initial, &env, None);
                         let units = values::Units {
                             medium: self.env.medium(),
                             em: base.font_size,
-                            rem: if id == HTML { base.font_size } else { rem },
+                            rem: if is_root { base.font_size } else { rem },
                             vw: viewport[0],
                             vh: viewport[1],
                             cqw: viewport[0],
@@ -1935,8 +2012,10 @@ impl Core {
                         false
                     }
                 };
-                if id == HTML && style.font_size != rem {
-                    rem = style.font_size;
+                if is_root && style.font_size != rem {
+                    if id == HTML {
+                        main_rem = style.font_size;
+                    }
                     force_children = true;
                 }
                 if id == HTML {
@@ -2064,6 +2143,13 @@ impl Core {
                 || changed_vars.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
             {
+                let rem = if is_root {
+                    self.styles[id]
+                        .as_ref()
+                        .map_or(rem, |style| style.font_size)
+                } else {
+                    rem
+                };
                 stack.extend(self.tree.element_children(id).map(|child| {
                     (
                         child,
@@ -2072,12 +2158,14 @@ impl Core {
                         hidden,
                         surface,
                         changed_vars.clone(),
+                        rem,
+                        frame,
                     )
                 }));
             }
         }
         self.number();
-        self.sync_letters(rem, &initial);
+        self.sync_letters(main_rem, &initial);
     }
 
     fn inherit_vars(
@@ -2217,8 +2305,9 @@ impl Core {
                 self.pins_stale = true;
             }
             let containers = self.sync_containers();
+            let frames = self.sync_frames();
             let relevance = self.sync_relevance();
-            if !self.sync_timelines() && !containers && !relevance {
+            if !self.sync_timelines() && !containers && !frames && !relevance {
                 break;
             }
         }
@@ -6296,8 +6385,12 @@ impl Core {
         })
     }
 
-    pub fn media_matches(&self, query: &str) -> bool {
-        style::media_matches(query, &self.env)
+    pub fn media_matches(&self, query: &str, scope: NodeId) -> bool {
+        if scope == op::NONE {
+            style::media_matches(query, &self.env)
+        } else {
+            style::media_matches(query, &self.frame_env(scope))
+        }
     }
 }
 

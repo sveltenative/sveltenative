@@ -225,6 +225,7 @@ const OP = {
   setTopLayer: 23,
   createElementNS: 24,
   setIntrinsicSize: 25,
+  attachFrame: 26,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -239,6 +240,26 @@ const SELECTED_STATE = 32_768;
 const EXPANDED_STATE = 65_536;
 const DOCUMENT_ROOT_STATE = 131_072;
 const GRANTED_STATE = 262_144;
+const QUIRKS_STATE = 524_288;
+const LIMITED_QUIRKS_STATE = 1_048_576;
+
+export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
+const documentModes = new WeakMap<SNDocument, DocumentMode>();
+const MODE_STATES: Record<DocumentMode, number> = {
+  "no-quirks": 0,
+  quirks: QUIRKS_STATE,
+  "limited-quirks": LIMITED_QUIRKS_STATE,
+};
+
+export function documentMode(owner: SNDocument): DocumentMode {
+  return documentModes.get(owner) ?? "no-quirks";
+}
+
+export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
+  documentModes.set(owner, mode);
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement) setDocumentRoot(child, true);
+}
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -392,6 +413,8 @@ export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
 }
 
+export const frameHooks = { inserted: (): void => {} };
+
 export const scriptHooks = {
   inserted: (): void => {},
   cloned: (_from: SNElement, _to: SNElement): void => {},
@@ -423,7 +446,10 @@ function inserting<T>(run: () => T): T {
       return run();
     } finally {
       insertion.depth -= 1;
-      if (insertion.depth === 0) scriptHooks.inserted();
+      if (insertion.depth === 0) {
+        frameHooks.inserted();
+        scriptHooks.inserted();
+      }
     }
   });
 }
@@ -1121,6 +1147,42 @@ export function kindOf(node: object): NodeKind | "document" {
 }
 
 const documentParents = new WeakMap<object, SNDocument>();
+const frameRoots = new WeakMap<SNDocument, number>();
+const frameHosts = new WeakMap<SNDocument, SNElement>();
+const hostedFrames = new WeakMap<SNElement, SNDocument>();
+const frameWindows = new WeakMap<SNDocument, EventTarget>();
+
+export function setFrameWindow(owner: SNDocument, target: EventTarget): void {
+  frameWindows.set(owner, target);
+}
+
+export function frameHostOf(owner: SNDocument): SNElement | undefined {
+  return frameHosts.get(owner);
+}
+
+export function frameRootOf(owner: SNDocument): number | undefined {
+  return frameRoots.get(owner);
+}
+
+export function attachFrame(host: SNElement, owner: SNDocument | null): void {
+  if (owner == null) {
+    const previous = hostedFrames.get(host);
+    if (previous != null) frameHosts.delete(previous);
+    hostedFrames.delete(host);
+    bridge.emit(OP.attachFrame, slots(host).nodeId, NONE);
+    return;
+  }
+  const root = frameRoots.get(owner) ?? bridge.id();
+  frameRoots.set(owner, root);
+  const previous = hostedFrames.get(host);
+  if (previous != null && previous !== owner) frameHosts.delete(previous);
+  hostedFrames.set(host, owner);
+  frameHosts.set(owner, host);
+  bridge.emit(OP.attachFrame, slots(host).nodeId, root);
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement)
+      bridge.emit(OP.insert, root, slots(child).nodeId, NONE);
+}
 const owners = new WeakMap<object, SNDocument>();
 const foreign = { isPresent: false };
 const creating: { owner: SNDocument | null } = { owner: null };
@@ -2843,7 +2905,8 @@ export class SNElement extends SNNode {
     layoutRead();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(slots(this).nodeId) ?? [];
-    return new DOMRect(x, y, width, height);
+    const [left, top] = frameViewport(ownerOf(this));
+    return new DOMRect(x - left, y - top, width, height);
   }
 
   getClientRects(): DOMRectList {
@@ -2856,11 +2919,12 @@ export class SNElement extends SNNode {
         parts: [[nodeId]],
       }) ?? [];
     const rects: Array<DOMRect> = [];
+    const [left, top] = frameViewport(ownerOf(this));
     for (let index = 0; index + 3 < values.length; index += 4)
       rects.push(
         new DOMRect(
-          values[index],
-          values[index + 1],
+          (values[index] ?? 0) - left,
+          (values[index + 1] ?? 0) - top,
           values[index + 2],
           values[index + 3],
         ),
@@ -2883,13 +2947,16 @@ export class SNElement extends SNNode {
   }
 
   get offsetTop(): number {
-    return Math.round(
-      this.getBoundingClientRect().top + slots(roots().html).scrollPosition.y,
-    );
+    const scroll =
+      ownerOf(this) === roots().document
+        ? slots(roots().html).scrollPosition.y
+        : 0;
+    return Math.round(this.getBoundingClientRect().top + scroll);
   }
 
   get offsetParent(): SNElement | null {
-    return this.isConnected && this !== roots().body ? roots().body : null;
+    const { body: owned } = ownerOf(this);
+    return this.isConnected && this !== owned ? owned : null;
   }
 
   get clientWidth(): number {
@@ -2903,14 +2970,14 @@ export class SNElement extends SNNode {
   get scrollWidth(): number {
     return Math.max(
       this.clientWidth,
-      zoomedInt(contentSize(this)[0], this === roots().html),
+      zoomedInt(scrollSize(this)[0], this === roots().html),
     );
   }
 
   get scrollHeight(): number {
     return Math.max(
       this.clientHeight,
-      zoomedInt(contentSize(this)[1], this === roots().html),
+      zoomedInt(scrollSize(this)[1], this === roots().html),
     );
   }
 
@@ -3481,7 +3548,10 @@ export function isConnectedNode(node: SNNode): boolean {
   let current: SNNode | null = node;
   while (current != null) {
     if (current === roots().html) return true;
-    current = composedParent(current);
+    const owner = documentParents.get(current);
+    current =
+      composedParent(current) ??
+      (owner == null ? null : (frameHosts.get(owner) ?? null));
   }
   return false;
 }
@@ -3522,9 +3592,24 @@ export function retarget(
   let current = target;
   while (current instanceof SNNode) {
     const root = rootOf(current);
-    if (!(root instanceof SNShadowRoot) || isShadowIncluding(root, against))
-      return current;
-    current = root.host;
+    if (root instanceof SNShadowRoot) {
+      if (isShadowIncluding(root, against)) return current;
+      current = root.host;
+      continue;
+    }
+    const host = root instanceof SNDocument ? frameHosts.get(root) : null;
+    if (host == null || documentOf(against) === root) return current;
+    current = host;
+  }
+  return current;
+}
+
+function documentOf(target: EventTarget): EventTarget {
+  let current = target;
+  while (current instanceof SNNode) {
+    const root = rootOf(current);
+    current = root instanceof SNShadowRoot ? root.host : root;
+    if (root === current) break;
   }
   return current;
 }
@@ -4378,7 +4463,11 @@ export class SNDocument extends EventTarget {
 
   get activeElement(): SNElement {
     const found = retarget(activeElement(), this);
-    return found instanceof SNElement ? found : body;
+    if (this === roots().document)
+      return found instanceof SNElement ? found : body;
+    return found instanceof SNElement && documentOf(found) === this
+      ? found
+      : this.body;
   }
 
   get title(): string {
@@ -4617,7 +4706,8 @@ export class SNDocument extends EventTarget {
   }
 
   override [EVENT_PARENT](event: Event): EventTarget | null {
-    return event.type === "load" ? null : windowTarget;
+    if (event.type === "load") return null;
+    return frameWindows.get(this) ?? windowTarget;
   }
 }
 
@@ -5116,13 +5206,22 @@ function linkDocumentChild(
   else slots(previous).next = node as SNChild;
   if (anchor == null) state.last = node as SNChild;
   else slots(anchor).prev = node as SNChild;
-  if (node instanceof SNElement && owner !== roots().document)
-    setDocumentRoot(node, true);
+  if (node instanceof SNElement && owner !== roots().document) {
+    setDocumentRoot(node, true, owner);
+    const root = frameRoots.get(owner);
+    if (root != null) bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
+  }
   treeChanged();
 }
 
-function setDocumentRoot(element: SNElement, isRoot: boolean): void {
-  const state = isRoot ? DOCUMENT_ROOT_STATE : 0;
+function setDocumentRoot(
+  element: SNElement,
+  isRoot: boolean,
+  owner = ownerOf(element),
+): void {
+  const state = isRoot
+    ? DOCUMENT_ROOT_STATE | MODE_STATES[documentMode(owner)]
+    : 0;
   if (slots(element).rootState === state) return;
   slots(element).rootState = state;
   emitState(element);
@@ -5140,7 +5239,10 @@ function unlinkDocumentChild(node: SNNode): void {
   else slots(next).prev = prev;
   slots(node).prev = null;
   slots(node).next = null;
-  if (node instanceof SNElement) setDocumentRoot(node, false);
+  if (node instanceof SNElement) {
+    setDocumentRoot(node, false);
+    if (frameRoots.has(owner)) bridge.emit(OP.remove, slots(node).nodeId);
+  }
   treeChanged();
 }
 
@@ -5569,10 +5671,49 @@ function devicePixel(value: number): number {
   return Math.fround(Math.round(value * scale) / scale);
 }
 
+export function frameViewport(
+  owner: SNDocument,
+): [x: number, y: number, width: number, height: number] {
+  const host = frameHosts.get(owner);
+  if (host?.isConnected !== true) return [0, 0, 0, 0];
+  bridge.flush();
+  layoutRead();
+  const [x = 0, y = 0, width = 0, height = 0] =
+    nativeHost()?.rect?.(slots(host).nodeId) ?? [];
+  const sides = (side: "top" | "right" | "bottom" | "left"): number => {
+    const padding = Number(
+      computedOf(host, `padding-${side}`).replace("px", ""),
+    );
+    return borderOf(host, side) + (Number.isNaN(padding) ? 0 : padding);
+  };
+  return [
+    x + sides("left"),
+    y + sides("top"),
+    Math.max(0, width - sides("left") - sides("right")),
+    Math.max(0, height - sides("top") - sides("bottom")),
+  ];
+}
+
+export function viewportElement(owner: SNDocument): SNElement | null {
+  return documentMode(owner) === "quirks" ? owner.body : owner.documentElement;
+}
+
+function scrollSize(element: SNElement): [number, number, number, number] {
+  const owner = ownerOf(element);
+  const isViewport =
+    frameHosts.has(owner) && element === viewportElement(owner);
+  return contentSize(isViewport ? owner.documentElement : element);
+}
+
 function clientSize(element: SNElement): [width: number, height: number] {
   const viewport = nativeHost()?.viewport?.();
   if (viewport != null && element === roots().html) {
     const [width = 0, height = 0] = viewport;
+    return [width, height];
+  }
+  const owner = ownerOf(element);
+  if (frameHosts.has(owner) && element === viewportElement(owner)) {
+    const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }
   const { width, height } = element.getBoundingClientRect();
@@ -7972,6 +8113,12 @@ function isFocusable(element: SNElement): boolean {
     case "details": {
       return childElements(element).every(
         (child) => slots(child).tag !== "summary",
+      );
+    }
+    case "body": {
+      return (
+        isEditingHost(element) ||
+        Reflect.get(ownerOf(element), "designMode") === "on"
       );
     }
     default: {

@@ -2,6 +2,7 @@ import type { Profile } from "#profile";
 import type { HandleDrag, SelectionView } from "#web/editor.native";
 import { profile } from "#profile";
 import {
+  activeElement,
   caretPoint,
   computedOf,
   document,
@@ -805,7 +806,7 @@ export function installTextSelection(): void {
   textHooks.key = didEditorKey;
   textHooks.tap = tapText;
   textHooks.command = (command, value) => {
-    const active = document.activeElement;
+    const active = activeElement();
     if (isTextControl(active))
       return editControl(active, command, value) ?? false;
     if (command === "undo") return didUndo();

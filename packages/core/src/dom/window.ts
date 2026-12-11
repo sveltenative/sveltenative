@@ -600,15 +600,24 @@ function reportError(error: unknown): void {
   }
 }
 
-const mediaQueries = slotted<{ media: string; matches: boolean }>();
+const WHOLE_VIEWPORT = 0xff_ff_ff_ff;
+const mediaQueries = slotted<{
+  media: string;
+  matches: boolean;
+  scope: number;
+}>();
 
 class MediaQueryList extends EventTarget {
   declare onchange: ((event: Event) => void) | null;
 
-  constructor(token?: symbol, media = "") {
+  constructor(token?: symbol, media = "", scope = WHOLE_VIEWPORT) {
     super();
     if (token !== INTERNAL) throw illegalConstructor("MediaQueryList");
-    mediaQueries.slots.set(this, { media, matches: doesMediaMatch(media) });
+    mediaQueries.slots.set(this, {
+      media,
+      matches: doesMediaMatch(media, scope),
+      scope,
+    });
   }
 
   get media(): string {
@@ -631,14 +640,17 @@ class MediaQueryList extends EventTarget {
 withEventHandlers(MediaQueryList, ["change"]);
 idl(MediaQueryList);
 
-function doesMediaMatch(media: string): boolean {
-  return nativeHost()?.mediaMatches?.(media) ?? false;
+function doesMediaMatch(media: string, scope: number): boolean {
+  return nativeHost()?.mediaMatches?.(media, scope) ?? false;
 }
 
 const mediaLists = new Set<WeakRef<MediaQueryList>>();
 
-function matchMedia(media: string): MediaQueryList {
-  const list = new MediaQueryList(INTERNAL, media);
+export function matchMediaIn(
+  media: string,
+  scope = WHOLE_VIEWPORT,
+): MediaQueryList {
+  const list = new MediaQueryList(INTERNAL, media, scope);
   mediaLists.add(new WeakRef(list));
   return list;
 }
@@ -692,7 +704,7 @@ function refreshMedia(): void {
       continue;
     }
     const query = mediaQueries.slot(list);
-    const isMatches = doesMediaMatch(query.media);
+    const isMatches = doesMediaMatch(query.media, query.scope);
     if (isMatches === query.matches) continue;
     query.matches = isMatches;
     list.dispatchEvent(
@@ -1261,6 +1273,7 @@ export function installWindow(): void {
   const stopPaint = onFlush(() => {
     if (!shouldWatchPaint()) stopPaint();
   });
+  const matchMedia = (media: string): MediaQueryList => matchMediaIn(media);
   define("matchMedia", matchMedia);
   define("getComputedStyle", getComputedStyle);
   define("getSelection", () => selection);

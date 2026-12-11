@@ -238,7 +238,9 @@ internal object CanvasBridge {
     metrics: FloatArray,
   ): FloatArray {
     val content = String(text, Charsets.UTF_8)
-    val paint = paint(String(family, Charsets.UTF_8), size, weight, italic, letterSpacing, String(features, Charsets.UTF_8))
+    val name = String(family, Charsets.UTF_8)
+    val settings = String(features, Charsets.UTF_8)
+    val paint = paint(name, size, weight, italic, letterSpacing, settings)
     val font = paint.fontMetrics
     paint.getTextBounds("x", 0, 1, bounds)
     metrics[0] = if (content.isEmpty()) 0f else paint.measureText(content)
@@ -248,7 +250,9 @@ internal object CanvasBridge {
     metrics[4] = -bounds.top.toFloat()
     if (content.isEmpty()) return FloatArray(0)
     val path = Path()
-    paint.getTextPath(content, 0, content.length, 0f, 0f, path)
+    val shared = typesetter?.takeIf { Looper.myLooper() == Looper.getMainLooper() }
+    if (shared == null) paint.getTextPath(content, 0, content.length, 0f, 0f, path)
+    else metrics[0] = shared.outline(content, name, size, weight, italic, letterSpacing, settings, path)
     return if (Build.VERSION.SDK_INT >= 34) iterate(path) else approximate(path)
   }
 

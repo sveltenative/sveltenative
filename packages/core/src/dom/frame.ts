@@ -1,8 +1,9 @@
-import type { SNElement } from "#renderer";
+import type { SNDocument, SNElement } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
 import { mountView } from "#native/view.svelte";
 import {
   document,
+  frameHooks,
   hostFocused,
   interfaces,
   onFlush,
@@ -22,6 +23,7 @@ import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
 import { open as openMessage } from "#web/messaging";
 import type { DOMTokenList } from "./token-list.ts";
+import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
@@ -150,6 +152,7 @@ class Frame {
   private key = "";
   private isReady = false;
   private isNear = false;
+  private local: FrameContext | null = null;
   readonly element: SNElement;
   readonly window: object;
 
@@ -337,6 +340,11 @@ class Frame {
     }
   }
 
+  private closeLocal(): void {
+    this.local?.close();
+    this.local = null;
+  }
+
   async read(): Promise<unknown> {
     const { view } = this;
     if (view == null || !this.isReady) return null;
@@ -344,8 +352,29 @@ class Frame {
     return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
+  get contentWindow(): object {
+    return this.local?.window ?? this.window;
+  }
+
+  get contentDocument(): SNDocument | null {
+    return this.local?.document ?? null;
+  }
+
+  openLocal(): void {
+    if (this.local != null) return;
+    this.destroy();
+    this.local = new FrameContext(this.element);
+    this.local.start();
+  }
+
   sync(): void {
     const { element } = this;
+    if (element.isConnected && isLocalFrame(element)) {
+      if (this.local == null) this.openLocal();
+      else this.local.sync();
+      return;
+    }
+    this.closeLocal();
     if (!element.isConnected || !FrameView.attach.supported) {
       this.destroy();
       return;
@@ -401,6 +430,12 @@ function syncFrames(): void {
   for (const element of elements) frameOf(element).sync();
 }
 
+function openLocalFrames(): void {
+  for (const element of elements)
+    if (element.isConnected && isLocalFrame(element))
+      frameOf(element).openLocal();
+}
+
 function reflectString(attribute: string): PropertyDescriptor {
   return {
     configurable: true,
@@ -444,15 +479,16 @@ export function installFrames(): void {
     contentWindow: {
       configurable: true,
       get(this: SNElement) {
-        return this.isConnected ? frameOf(this).window : null;
+        return this.isConnected ? frameOf(this).contentWindow : null;
       },
     },
     contentDocument: {
       configurable: true,
-      get() {
-        return null;
+      get(this: SNElement) {
+        return this.isConnected ? frameOf(this).contentDocument : null;
       },
     },
   });
+  frameHooks.inserted = openLocalFrames;
   onFlush(syncFrames);
 }

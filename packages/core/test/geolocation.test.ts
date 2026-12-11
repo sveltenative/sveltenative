@@ -47,7 +47,8 @@ it("keeps a watch through a timeout and an unavailable position", async () => {
     },
     { timeout: 50 },
   );
-  await tick(100);
+  for (let waited = 0; seen.length === 0 && waited < 5000; waited += 20)
+    await tick(20);
   app.geolocation.fail("Position unavailable");
   app.geolocation.move(PLACE);
   expect(seen).toEqual([

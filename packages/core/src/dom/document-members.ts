@@ -1,5 +1,6 @@
 import { parse } from "parse5";
 import {
+  activeElement,
   buildInto,
   cachedList,
   createdIn,
@@ -17,6 +18,7 @@ import {
   removeNode,
   replaceAll,
   retarget,
+  setDocumentMode,
   setOwner,
   slots,
   SNDocument,
@@ -27,7 +29,7 @@ import {
 } from "#renderer";
 import { DOMException } from "#web/events";
 import type { HTMLCollection } from "./lists.ts";
-import { createCData, isSecondary, setQuirky } from "./documents.ts";
+import { createCData, isSecondary } from "./documents.ts";
 import { formatBlockValue, isCommandOn, styleValue } from "./formatting.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
@@ -297,7 +299,7 @@ export function isContentEditable(element: SNElement): boolean {
 }
 
 function editingHost(): SNElement | null {
-  const active = document.activeElement;
+  const active = activeElement();
   if (isTextControl(active) || isEditable(active)) return active;
   return null;
 }
@@ -404,7 +406,7 @@ export function renderDocument(
     return;
   }
   for (const child of documentNodes(owner)) child.remove();
-  setQuirky(owner, parsed.mode === "quirks");
+  setDocumentMode(owner, parsed.mode);
   const holder = owner.createDocumentFragment();
   createdIn(owner, () =>
     reacting(() => buildInto(holder, parsed.childNodes, isDeclarative)),

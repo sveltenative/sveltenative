@@ -30,6 +30,51 @@ export function measure(ctx: OffscreenCanvasRenderingContext2D): Array<number> {
   return out;
 }
 
+export function fontState(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+): Array<unknown> {
+  const out: Array<unknown> = [];
+  const read = (): void => {
+    out.push([ctx.font, ctx.fontStretch, ctx.fontVariantCaps]);
+  };
+  read();
+  ctx.font = "italic small-caps bold condensed 20px Ahem";
+  read();
+  ctx.fontVariantCaps = "all-small-caps";
+  read();
+  ctx.fontVariantCaps = "small-caps";
+  ctx.fontStretch = "ultra-expanded";
+  read();
+  Reflect.set(ctx, "fontStretch", "Condensed");
+  Reflect.set(ctx, "fontStretch", "50%");
+  Reflect.set(ctx, "fontVariantCaps", "SMALL-CAPS");
+  read();
+  ctx.save();
+  ctx.fontVariantCaps = "unicase";
+  ctx.fontStretch = "semi-condensed";
+  read();
+  ctx.restore();
+  read();
+  ctx.font = "12px Ahem";
+  read();
+  ctx.fontVariantCaps = "titling-caps";
+  ctx.font = "oblique 12px Ahem";
+  read();
+  ctx.fontStretch = "expanded";
+  ctx.fontVariantCaps = "petite-caps";
+  ctx.font = "bad font";
+  read();
+  ctx.font = "oblique 12px Ahem";
+  read();
+  ctx.fontKerning = "none";
+  ctx.font = "13px Ahem";
+  read();
+  out.push(ctx.fontKerning);
+  ctx.reset();
+  read();
+  return out;
+}
+
 export const DRAWINGS: Array<Drawing> = [
   {
     name: "rectangles",
@@ -274,6 +319,32 @@ export const DRAWINGS: Array<Drawing> = [
       ctx.textAlign = "left";
       ctx.textBaseline = "bottom";
       ctx.fillText("W", 5, 95, 10);
+    },
+  },
+  {
+    name: "font variant caps",
+    width: 200,
+    height: 110,
+    draw: (ctx) => {
+      ctx.font = "10px Ahem";
+      const rows = [
+        "normal",
+        "small-caps",
+        "all-small-caps",
+        "petite-caps",
+        "all-petite-caps",
+        "unicase",
+        "titling-caps",
+      ] as const;
+      for (const [index, caps] of rows.entries()) {
+        ctx.fontVariantCaps = caps;
+        ctx.fillText("Ab xY", 5, 12 + index * 14);
+        ctx.fillRect(100, 2 + index * 14, ctx.measureText("Ab xY").width, 4);
+      }
+      ctx.fontVariantCaps = "small-caps";
+      ctx.font = "10px Ahem";
+      ctx.fillStyle = "blue";
+      ctx.fillText("ab", 150, 12);
     },
   },
   {

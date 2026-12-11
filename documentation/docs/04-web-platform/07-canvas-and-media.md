@@ -64,7 +64,3 @@ To keep audio playing when the app goes to the background on iOS, add `audio` to
 
 - `<track>` subtitles and `textTracks` aren't supported yet
 - `navigator.mediaSession` doesn't exist yet
-- on iOS, a video always sits at the center of its box, whatever its `object-position`
-- `preload="none"` loads metadata anyway
-- `fontStretch` and `fontVariantCaps` on a 2D context are stored but don't change the text
-- `toDataURL("image/webp")` returns a PNG

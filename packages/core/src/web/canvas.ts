@@ -51,6 +51,14 @@ type Resolver = (value: object) => CanvasSource | null | undefined;
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const parsedFonts = new Map<string, string>();
 const DEFAULT_FONT = "10px sans-serif";
+
+function withSmallCaps(font: string, isSmallCaps: boolean): string {
+  const words = font.split(" ");
+  const size = words.findIndex((word) => /^[\d.e+-]+px$/.test(word));
+  const head = words.slice(0, size).filter((word) => word !== "small-caps");
+  if (isSmallCaps) head.push("small-caps");
+  return [...head, ...words.slice(size)].join(" ");
+}
 const COMPOSITES = [
   "source-over",
   "source-in",
@@ -93,18 +101,18 @@ const JOINS = ["miter", "round", "bevel"];
 const QUALITIES = ["low", "medium", "high"];
 const REPETITIONS = ["repeat", "repeat-x", "repeat-y", "no-repeat"];
 const KERNINGS = new Set(["auto", "normal", "none"]);
-const STRETCHES = new Set([
-  "ultra-condensed",
-  "extra-condensed",
-  "condensed",
-  "semi-condensed",
-  "normal",
-  "semi-expanded",
-  "expanded",
-  "extra-expanded",
-  "ultra-expanded",
+const STRETCHES = new Map([
+  ["ultra-condensed", 50],
+  ["extra-condensed", 62.5],
+  ["condensed", 75],
+  ["semi-condensed", 87.5],
+  ["normal", 100],
+  ["semi-expanded", 112.5],
+  ["expanded", 125],
+  ["extra-expanded", 150],
+  ["ultra-expanded", 200],
 ]);
-const VARIANT_CAPS = new Set([
+const VARIANT_CAPS = [
   "normal",
   "small-caps",
   "all-small-caps",
@@ -112,7 +120,7 @@ const VARIANT_CAPS = new Set([
   "all-petite-caps",
   "unicase",
   "titling-caps",
-]);
+];
 const RENDERINGS = new Set([
   "auto",
   "optimizeSpeed",
@@ -1057,6 +1065,7 @@ type State = {
   shadowColor: string;
   shadowRgba: Rgba;
   font: string;
+  unparsedFont: string | null;
   fontSize: number;
   align: string;
   baseline: string;
@@ -1097,6 +1106,7 @@ function defaults(): State {
     shadowColor: "rgba(0, 0, 0, 0)",
     shadowRgba: [0, 0, 0, 0],
     font: DEFAULT_FONT,
+    unparsedFont: null,
     fontSize: 10,
     align: "start",
     baseline: "alphabetic",
@@ -1198,6 +1208,18 @@ class Painter implements Sink {
     if (unit === "") return 0;
     const factor = LENGTH_UNITS[unit];
     return factor == null ? null : value * factor;
+  }
+
+  sendFont(): void {
+    const { font, variantCaps, stretch } = this.state;
+    this.begin();
+    commands.push(
+      OP.font,
+      commands.string(font),
+      10,
+      VARIANT_CAPS.indexOf(variantCaps),
+      STRETCHES.get(stretch) ?? 100,
+    );
   }
 
   sendText(): void {
@@ -1600,19 +1622,31 @@ class BaseContext {
     const painter = painterOf(this);
     const base = painter.surface.owner?.fontBase() ?? 10;
     const key = `${base} ${value}`;
-    let serialized = parsedFonts.get(key);
-    if (serialized == null) {
-      serialized = new TextDecoder().decode(
+    let parsed = parsedFonts.get(key);
+    if (parsed == null) {
+      parsed = new TextDecoder().decode(
         commands.query(OP.parseFont, [commands.string(value), base]),
       );
       if (parsedFonts.size >= 256) parsedFonts.clear();
-      parsedFonts.set(key, serialized);
+      parsedFonts.set(key, parsed);
     }
-    if (serialized === "") return;
-    painter.state.font = serialized;
-    painter.state.fontSize = Number(/([\d.]+)px/.exec(serialized)?.[1] ?? 10);
-    painter.begin();
-    commands.push(OP.font, commands.string(serialized), base);
+    const [serialized = "", stretch = "100"] = parsed.split("\n", 2);
+    const { state } = painter;
+    if (
+      serialized === "" ||
+      (painter.surface.owner == null && value === state.unparsedFont)
+    )
+      return;
+    state.font = serialized;
+    state.unparsedFont = value;
+    state.fontSize = Number(/([\d.]+)px/.exec(serialized)?.[1] ?? 10);
+    state.variantCaps = serialized.split(" ").includes("small-caps")
+      ? "small-caps"
+      : "normal";
+    state.stretch = "normal";
+    for (const [name, percent] of STRETCHES)
+      if (percent === Number(stretch)) state.stretch = name;
+    painter.sendFont();
     painter.sendText();
   }
 
@@ -1696,8 +1730,10 @@ class BaseContext {
   }
 
   set fontStretch(value: string) {
+    if (!STRETCHES.has(value)) return;
     const painter = painterOf(this);
-    if (STRETCHES.has(value)) painter.state.stretch = value;
+    painter.state.stretch = value;
+    painter.sendFont();
   }
 
   get fontVariantCaps(): string {
@@ -1706,8 +1742,14 @@ class BaseContext {
   }
 
   set fontVariantCaps(value: string) {
+    if (!VARIANT_CAPS.includes(value)) return;
     const painter = painterOf(this);
-    if (VARIANT_CAPS.has(value)) painter.state.variantCaps = value;
+    painter.state.variantCaps = value;
+    painter.state.font = withSmallCaps(
+      painter.state.font,
+      value === "small-caps",
+    );
+    painter.sendFont();
   }
 
   get textRendering(): string {
