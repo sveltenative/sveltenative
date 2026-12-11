@@ -533,7 +533,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
-    applyAnchoring(isScheduled);
+    settle(isScheduled);
     resnap(isScheduled);
   }
 }
@@ -5585,18 +5585,52 @@ function resnapScroller(
   if (isMoving) queueScroll(scroller, "scrollend", scrollAt);
 }
 
-function applyAnchoring(isScheduled: boolean): void {
-  const adjusted = askCore({ op: "anchored" });
-  if (!Array.isArray(adjusted)) return;
+async function shapeAccess(url: string): Promise<void> {
+  const allow = (isAllowed: boolean): void => {
+    askCore({ op: "shapeAccess", url, allowed: isAllowed });
+  };
+  const { location } = globalThis as { location?: Location };
+  let resolved: URL | null = null;
+  try {
+    resolved = new URL(url, roots().document.baseURI);
+  } catch {}
+  if (
+    resolved == null ||
+    location == null ||
+    resolved.protocol === "data:" ||
+    resolved.origin === location.origin
+  ) {
+    allow(true);
+    return;
+  }
+  try {
+    await fetch(resolved);
+    allow(true);
+  } catch {
+    allow(false);
+  }
+}
+
+function settle(isScheduled: boolean): void {
+  const settled = askCore({ op: "settled" }) as {
+    anchored: Array<{ id: number; x: number; y: number }>;
+    shapes: Array<string>;
+  } | null;
+  if (settled == null) return;
+  for (const url of settled.shapes) void shapeAccess(url);
+  applyAnchoring(isScheduled, settled.anchored);
+}
+
+function applyAnchoring(
+  isScheduled: boolean,
+  adjusted: Array<{ id: number; x: number; y: number }>,
+): void {
+  if (adjusted.length === 0) return;
   const at =
     isScheduled || frames.isInside
       ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
       : frames.index + 2;
-  for (const { id, x, y } of adjusted as Array<{
-    id: number;
-    x: number;
-    y: number;
-  }>) {
+  for (const { id, x, y } of adjusted) {
     const scroller = id === 0 ? html : bridge.element(id);
     if (scroller?.isConnected !== true) continue;
     slots(scroller).scrollPosition = { x, y };

@@ -208,7 +208,7 @@ final class DataStore: @unchecked Sendable {
       }
     }
     let capacity = (try? file?.resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity) ?? 0
-    return ["usage": usage, "quota": Int(Double(capacity ?? 0) * 0.6)]
+    return ["usage": usage, "quota": Int(Double(capacity) * 0.6)]
   }
 
   private func open() throws -> OpaquePointer {

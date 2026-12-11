@@ -198,6 +198,20 @@ export class HeadlessHost {
         })();
       }
     };
+    const loadCssImages = (): void => {
+      for (const url of core.wantedImages()) {
+        void (async () => {
+          let data: Uint8Array | null = null;
+          try {
+            const response = await fetch(new URL(url, this.page ?? this.url));
+            if (response.ok)
+              data = new Uint8Array(await response.arrayBuffer());
+          } catch {}
+          if (!isCurrent()) return;
+          core.setImageData(url, data);
+        })();
+      }
+    };
     const natives = new HeadlessNatives(core, () => this.env);
     const web = new HeadlessWeb(this.session, this.data);
     web.scale = this.env.scale ?? 3;
@@ -222,6 +236,7 @@ export class HeadlessHost {
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
+        loadCssImages();
         this.wake(core, host);
         step();
       },
@@ -234,6 +249,7 @@ export class HeadlessHost {
       permissions: new HeadlessPermissions(),
       animations: (request) => {
         const result = core.animations(request);
+        loadCssImages();
         this.wake(core, host);
         return result;
       },
