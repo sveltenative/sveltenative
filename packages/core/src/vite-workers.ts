@@ -196,12 +196,8 @@ function nameOf(file: string): string {
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;
   workers: Set<string>;
-  isRuntimeNeeded: boolean;
   serve: (file: string) => string;
 };
-
-const CORE = normalizePath(path.dirname(fileURLToPath(import.meta.url)));
-const WORKER = /\bWorker\b/;
 
 async function workerURL(
   config: ResolvedConfig,
@@ -305,10 +301,8 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
       name: "sveltenative:worker-url",
       ...vitestHooks,
       async transform(code, id) {
-        if (!code.includes("Worker")) return null;
-        if (!normalizePath(id).startsWith(CORE) && WORKER.test(code))
-          context.isRuntimeNeeded = true;
-        if (!code.includes("import.meta")) return null;
+        if (!code.includes("Worker") || !code.includes("import.meta"))
+          return null;
         const file = id.split("?", 1)[0] ?? id;
         const found: Array<{ start: number; end: number; spec: string }> = [];
         new Visitor({
@@ -346,7 +340,7 @@ export async function emitWorkers(
   context: WorkerFiles,
 ): Promise<void> {
   const assets = new Map(context.assets);
-  const scripts = [PARSER_FILE];
+  const scripts = [PARSER_FILE, RUNTIME_FILE];
   const add = (
     fileName: string,
     built: { code: string; map: string | null },
@@ -360,10 +354,7 @@ export async function emitWorkers(
     if (built.map != null) assets.set(`${fileName}.map`, built.map);
   };
   add(PARSER_FILE, await releaseParser());
-  if (context.workers.size > 0 || context.isRuntimeNeeded) {
-    add(RUNTIME_FILE, await releaseRuntime());
-    scripts.push(RUNTIME_FILE);
-  }
+  add(RUNTIME_FILE, await releaseRuntime());
   assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
     emitter.emitFile({ type: "asset", fileName, source });
