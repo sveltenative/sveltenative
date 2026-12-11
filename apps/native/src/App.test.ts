@@ -10,7 +10,26 @@ function byClass(app: Rendered, name: string): HTMLElement {
   );
 }
 
-const counts = { taps: 0, producing: 0 };
+const counts = { taps: 0, producing: 0, probes: 0 };
+
+class Probe {
+  readonly label: string;
+  hits = 0;
+
+  constructor(label: string) {
+    this.label = label;
+    counts.probes += 1;
+  }
+
+  hit(): number {
+    this.hits += 1;
+    return this.hits;
+  }
+
+  close(): void {
+    counts.probes -= 1;
+  }
+}
 
 async function* count(): AsyncGenerator<number> {
   counts.producing += 1;
@@ -23,6 +42,7 @@ async function* count(): AsyncGenerator<number> {
 
 function stubbed(): Rendered {
   counts.taps = 0;
+  counts.probes = 0;
   return render(App, {
     modules: {
       Device: {
@@ -40,6 +60,13 @@ function stubbed(): Rendered {
           for (let index = 1; index <= total; index += 1) sum += step(index);
           return sum;
         },
+        Probe,
+        probes: () => counts.probes,
+        same: (probe: object) => probe,
+        stamp: (file: File, when: Date, at: URL) =>
+          new Blob([`${file.name}|${file.size}|${when.getTime()}|${at.host}`], {
+            type: "text/plain",
+          }),
       },
     },
   });
@@ -144,5 +171,26 @@ it("passes a callback that native code calls", async () => {
   app.tap(app.byText("Steps"));
   await settled(app);
   expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
+  await app.destroy();
+});
+
+it("creates, identifies, and closes native objects", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Probe"));
+  await settled(app);
+  expect(app.text(byClass(app, "probed"))).toBe(
+    "Probed same kept 2 struck 0, 5001 open then no GC",
+  );
+  expect(counts.probes).toBe(5000);
+  await app.destroy();
+});
+
+it("passes a file, a date, and a URL, and gets a blob back", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Stamp"));
+  await settled(app);
+  expect(app.text(byClass(app, "stamped"))).toBe(
+    "Stamped text/plain a.txt|5|1000|example.com",
+  );
   await app.destroy();
 });

@@ -8,6 +8,7 @@ import { generateSwift } from "#native/generate-swift";
 import { parseSpec, SpecError } from "#native/spec";
 import { problem } from "#native/validate";
 import { Reader, Writer } from "#native/wire";
+import { File as WebFile } from "#web/form-data";
 
 const fixtures = path.join(import.meta.dirname, "fixtures", "specs");
 const golden = path.join(fixtures, "golden");
@@ -107,6 +108,24 @@ describe("the generators", () => {
     );
   });
 
+  it("allows native objects only as direct parameters, results, and properties", () => {
+    const session = "export declare class S { constructor(name: string); }\n";
+    expect(() => parse(`${session}${spec("f(): Array<S>")}`)).toThrow(
+      /nests the native object S/,
+    );
+    expect(() => parse(`${session}${spec("e: Event<S>")}`)).toThrow(
+      /nests the native object S/,
+    );
+    expect(() =>
+      parse(`${session}export interface P { s: S }\n${spec("f(p: P): void")}`),
+    ).toThrow(/P.s nests the native object S/);
+    expect(
+      parse(
+        `${session}${spec("f(s?: S): S | null; g(): Promise<S>; readonly s: S")}`,
+      )?.classes.map((each) => each.name),
+    ).toEqual(["S"]);
+  });
+
   it("leaves files without a definition alone", () => {
     expect(parse("export const x = 1;")).toBeNull();
   });
@@ -137,6 +156,23 @@ function roundTrip(
 }
 
 describe("the wire format", () => {
+  it("round-trips a file with its name, type, and modification time", async () => {
+    const file = new WebFile(["hello"], "a.txt", {
+      type: "text/plain",
+      lastModified: 1000,
+    });
+    const back = roundTrip(
+      (writer) => writer.file(file),
+      (reader) => reader.file(),
+    ) as File;
+    expect([back.name, back.type, back.lastModified]).toEqual([
+      "a.txt",
+      "text/plain",
+      1000,
+    ]);
+    expect(await back.text()).toBe("hello");
+  });
+
   it("round-trips records and tagged unions", () => {
     const types = codec("kitchen.native.ts");
     const circle = { kind: "circle", center: { x: 1.5, y: -2 }, radius: 3 };

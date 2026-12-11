@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Device from "./device.native.ts";
+  import Device, { Probe } from "./device.native.ts";
   import Slider from "./Slider.svelte";
 
   const model = Device.model();
@@ -12,6 +12,54 @@
   let waited = $state("idle");
   let waiting: AbortController | null = null;
   let stepped = $state<number | null>(null);
+  let probed = $state("idle");
+  let stamped = $state("idle");
+
+  async function later() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function churn() {
+    for (let index = 0; index < 10_000; index += 1) {
+      const each = new Probe(`probe ${index}`);
+      if (index % 2 === 0) each.close();
+    }
+  }
+
+  async function probe() {
+    probed = "probing";
+    const kept = new Probe("kept");
+    let struck = 0;
+    kept.on("struck", (hits) => {
+      struck = hits;
+    });
+    kept.hit();
+    kept.hit();
+    const isSame = Device.same(kept) === kept;
+    const summary = `${isSame ? "same" : "different"} ${kept.label} ${kept.hits} struck ${struck}`;
+    churn();
+    const open = Device.probes();
+    kept.close();
+    const collect = (globalThis as { gc?: () => void }).gc;
+    let after = "no GC";
+    if (collect != null) {
+      await later();
+      collect();
+      await later();
+      after = String(Device.probes());
+    }
+    probed = `${summary}, ${open} open then ${after}`;
+  }
+
+  async function stamp() {
+    const file = new File(["hello"], "a.txt", { type: "text/plain" });
+    const blob = Device.stamp(
+      file,
+      new Date(1_000),
+      new URL("https://example.com/x"),
+    );
+    stamped = `${blob.type} ${await blob.text()}`;
+  }
 
   async function count() {
     counted = "counting";
@@ -72,6 +120,10 @@
       }}>Steps</button
     >
   </div>
+  <div class="actions">
+    <button onclick={probe}>Probe</button>
+    <button onclick={stamp}>Stamp</button>
+  </div>
   <p class="battery">
     Battery {battery == null ? "unknown" : `${Math.round(battery * 100)}%`}
   </p>
@@ -80,6 +132,8 @@
   <p class="counted">Counted {counted}</p>
   <p class="waited">Waited {waited}</p>
   <p class="stepped">Steps {stepped ?? "none"}</p>
+  <p class="probed">Probed {probed}</p>
+  <p class="stamped">Stamped {stamped}</p>
 </main>
 
 <style>

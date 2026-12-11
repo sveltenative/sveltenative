@@ -112,7 +112,10 @@ export type Slot =
   | { kind: "get"; member: PropertyMember }
   | { kind: "set"; member: PropertyMember }
   | { kind: "observe"; member: PropertyMember }
-  | { kind: "event"; member: EventMember };
+  | { kind: "event"; member: EventMember }
+  | { kind: "construct"; owner: ClassSpec };
+
+export type OwnedSlot = { slot: Slot; owner: ClassSpec | null };
 
 type Node = {
   type: string;
@@ -834,10 +837,23 @@ export function slotsOf(members: Array<Member>): Array<Slot> {
   return slots;
 }
 
+export function allSlots(spec: Spec): Array<OwnedSlot> {
+  const out: Array<OwnedSlot> = slotsOf(spec.members).map((slot) => ({
+    slot,
+    owner: null,
+  }));
+  for (const owner of spec.classes) {
+    out.push({ slot: { kind: "construct", owner }, owner });
+    for (const slot of slotsOf(owner.members)) out.push({ slot, owner });
+  }
+  return out;
+}
+
 type Range = { start: number; end: number };
 
 export type ParsedSpec = Spec & {
   call: Range & { name: Range; web: Range | null };
+  declared: Array<Range>;
 };
 
 export function parseSpec(file: string, code: string): ParsedSpec | null {
@@ -851,6 +867,7 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     code,
     result.comments.map(({ value, start, end }) => ({ value, start, end })),
   );
+  const declaredClasses: Array<Range> = [];
   for (const statement of nodes(program.body)) {
     const declaration =
       statement.type === "ExportNamedDeclaration"
@@ -864,8 +881,10 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
       declaration.type === "TSTypeAliasDeclaration"
     )
       parser.declarations.set(name, declaration);
-    if (declaration.type === "ClassDeclaration" && declaration.declare === true)
-      parser.classDeclarations.set(name, declaration);
+    if (declaration.type !== "ClassDeclaration" || declaration.declare !== true)
+      continue;
+    parser.classDeclarations.set(name, declaration);
+    declaredClasses.push({ start: statement.start, end: statement.end });
   }
   const definition = definitionOf(parser, program);
   if (definition == null) return null;
@@ -966,6 +985,7 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
       name: nodes(definition.call.arguments)[0] ?? definition.call,
       web: definition.web,
     },
+    declared: declaredClasses,
   };
 }
 
@@ -1003,7 +1023,38 @@ function special(type: SpecType): string | null {
   }
 }
 
-function placed(owner: string, type: SpecType): string | null {
+function nestedObject(type: SpecType): string | null {
+  let current = type;
+  for (;;) {
+    switch (current.kind) {
+      case "object": {
+        return current.name;
+      }
+      case "array":
+      case "stream": {
+        current = current.item;
+        break;
+      }
+      case "map": {
+        current = current.value;
+        break;
+      }
+      case "optional": {
+        current = current.inner;
+        break;
+      }
+      default: {
+        return null;
+      }
+    }
+  }
+}
+
+function placed(owner: string, type: SpecType, isTop = false): string | null {
+  const inner = type.kind === "optional" ? type.inner : type;
+  const object = isTop && inner.kind === "object" ? null : nestedObject(type);
+  if (object != null)
+    return `${owner} nests the native object ${object}; only a method's parameters and result, a property, or a constructor parameter can be a native object`;
   const found = special(type);
   return found == null
     ? null
@@ -1015,7 +1066,11 @@ function functionProblem(owner: string, member: FunctionMember): string | null {
   const isStream = returns.kind === "stream";
   if (isStream && isAsync)
     return `${owner} returns a ReadableStream, so it must not be async; return ReadableStream<T> directly`;
-  const result = placed(`${owner}'s result`, isStream ? returns.item : returns);
+  const result = placed(
+    `${owner}'s result`,
+    isStream ? returns.item : returns,
+    true,
+  );
   if (result != null) return result;
   let signals = 0;
   for (const param of member.params) {
@@ -1039,31 +1094,42 @@ function functionProblem(owner: string, member: FunctionMember): string | null {
       }
       continue;
     }
-    const problem = placed(at, type);
+    const problem = placed(at, param.type, true);
     if (problem != null) return problem;
   }
   return signals > 1 ? `${owner} takes more than one AbortSignal` : null;
 }
 
-function placementProblem(spec: Spec): string | null {
-  const checks: Array<[string, SpecType]> = [];
-  for (const record of spec.records)
-    for (const field of record.fields)
-      checks.push([`${record.name}.${field.name}`, field.type]);
-  for (const member of spec.members) {
-    const owner = `${spec.interface}.${member.name}`;
-    if (member.kind === "function") {
-      const problem = functionProblem(owner, member);
-      if (problem != null) return problem;
-    } else if (member.kind === "property") checks.push([owner, member.type]);
-    else
-      checks.push([owner, member.detail], [`${owner}'s result`, member.result]);
-  }
-  for (const [owner, type] of checks) {
-    const problem = placed(owner, type);
+function membersProblem(prefix: string, members: Array<Member>): string | null {
+  for (const member of members) {
+    const owner = `${prefix}.${member.name}`;
+    const problem =
+      member.kind === "function"
+        ? functionProblem(owner, member)
+        : member.kind === "property"
+          ? placed(owner, member.type, true)
+          : (placed(owner, member.detail) ??
+            placed(`${owner}'s result`, member.result));
     if (problem != null) return problem;
   }
   return null;
+}
+
+function placementProblem(spec: Spec): string | null {
+  for (const record of spec.records)
+    for (const field of record.fields) {
+      const problem = placed(`${record.name}.${field.name}`, field.type);
+      if (problem != null) return problem;
+    }
+  for (const owner of spec.classes) {
+    for (const param of owner.constructor) {
+      const problem = placed(`${owner.name}(${param.name})`, param.type, true);
+      if (problem != null) return problem;
+    }
+    const problem = membersProblem(owner.name, owner.members);
+    if (problem != null) return problem;
+  }
+  return membersProblem(spec.interface, spec.members);
 }
 
 function hashOf(spec: Spec): string {

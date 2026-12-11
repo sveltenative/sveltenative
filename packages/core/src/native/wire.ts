@@ -1,3 +1,6 @@
+import type { Blob as WebBlob, File as WebFile } from "#web/form-data";
+import { blobBytes } from "#web/form-data";
+
 type View = ArrayBufferView | ArrayBuffer;
 
 type ViewConstructor = new (
@@ -117,6 +120,21 @@ export class Writer {
     this.bytes.set(source, at);
   }
 
+  blob(value: WebBlob): void {
+    this.str(value.type);
+    this.buf(blobBytes(value));
+  }
+
+  file(value: WebFile): void {
+    this.blob(value);
+    this.str(value.name);
+    this.f64(value.lastModified);
+  }
+
+  bad(): never {
+    throw new TypeError("this value can't cross to native code");
+  }
+
   index(values: Array<string>, value: string): number {
     const found = values.indexOf(value);
     if (found === -1)
@@ -196,6 +214,20 @@ export class Reader {
     if (at + size > this.end) this.bad();
     this.offset = at + size;
     return at;
+  }
+
+  blob(): Blob {
+    const type = this.str();
+    return new Blob([this.buf("Uint8Array") as Uint8Array<ArrayBuffer>], {
+      type,
+    });
+  }
+
+  file(): File {
+    const type = this.str();
+    const bytes = this.buf("Uint8Array") as Uint8Array<ArrayBuffer>;
+    const name = this.str();
+    return new File([bytes], name, { type, lastModified: this.f64() });
   }
 
   bad(): never {

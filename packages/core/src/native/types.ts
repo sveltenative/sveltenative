@@ -10,7 +10,7 @@ export type Event<Detail, Result = void> = {
   readonly [EVENT]: (detail: Detail) => Result;
 };
 
-export type Observed<Value> = { readonly [OBSERVED]: Value };
+export type Observed<Value> = Value & { readonly [OBSERVED]: Value };
 
 export type Latest<Item> = { readonly [LATEST]: Item };
 
@@ -75,6 +75,8 @@ export type WireParam = { name: string; type: WireType; optional: boolean };
 
 export type Binding = {
   readonly h: NativeCalls;
+  handle: (value: unknown) => number;
+  object: (handle: unknown, name: string) => unknown;
   w: () => Writer;
   index: (values: Array<string>, value: unknown) => number;
   read: (result: unknown, decode: (reader: Reader) => unknown) => unknown;
@@ -100,7 +102,16 @@ export type NativeCalls = {
   nativeCall: (id: number, ...args: Array<unknown>) => unknown;
 };
 
-export type SlotDescriptor =
+export type SlotDescriptor = { owner?: string } & (
+  | {
+      k: "c";
+      name: string;
+      params: Array<WireParam>;
+      make: (
+        binding: Binding,
+        id: number,
+      ) => (...args: Array<never>) => unknown;
+    }
   | {
       k: "f";
       name: string;
@@ -131,7 +142,8 @@ export type SlotDescriptor =
       result: WireType;
       decode: (reader: Reader) => unknown;
       answer?: (writer: Writer, value: unknown) => void;
-    };
+    }
+);
 
 export type Descriptor = {
   name: string;
@@ -147,6 +159,7 @@ export type Descriptor = {
     >;
   };
   slots: Array<SlotDescriptor>;
+  define?: (name: string, value: unknown) => void;
 };
 
 export type HeadlessNatives = {
@@ -159,4 +172,5 @@ export type HeadlessNatives = {
   get: (name: string, member: string) => unknown;
   set: (name: string, member: string, value: unknown) => void;
   observe: (name: string, member: string, isActive: boolean) => void;
+  construct: (name: string, owner: string, args: Array<unknown>) => object;
 };

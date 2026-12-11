@@ -467,12 +467,15 @@ export type HeadlessRect = {
 
 ### HeadlessStub
 
-Functions that answer the calls to a native module or view, by function name.
+Functions that answer calls to a native module or view (by function name), and classes that stand in for a module's native classes (by class name).
 
 <!-- generated: headless-HeadlessStub -->
 
 ```ts
-export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+export type HeadlessStub = Record<
+  string,
+  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
+>;
 ```
 
 <!-- end generated -->
