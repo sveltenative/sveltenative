@@ -435,13 +435,30 @@ export function report(error: unknown): void {
 
 export const listenerFailures = { count: 0 };
 
+export const operations = {
+  during: <T>(_context: string, run: () => T): T => run(),
+};
+
+const handlerCallbacks = new WeakSet<object>();
+
+export const currentEvent: { value: Event | undefined } = { value: undefined };
+
 function call(callback: Callback, owner: object, event: Event): void {
+  const previous = currentEvent.value;
+  currentEvent.value = event;
   try {
-    if (typeof callback === "function") callback.call(owner, event);
-    else callback.handleEvent(event);
+    if (typeof callback === "function" && handlerCallbacks.has(callback))
+      callback.call(owner, event);
+    else
+      operations.during("", () => {
+        if (typeof callback === "function") callback.call(owner, event);
+        else callback.handleEvent(event);
+      });
   } catch (error) {
     listenerFailures.count += 1;
     report(error);
+  } finally {
+    currentEvent.value = previous;
   }
 }
 
@@ -473,68 +490,130 @@ function invoke(
   }
 }
 
-const HANDLERS = Symbol("event handlers");
-const handlerValues = new WeakMap<object, Map<string, unknown>>();
+export class LazyHandler {
+  readonly compile: (context: string) => unknown;
+
+  constructor(compile: (context: string) => unknown) {
+    this.compile = compile;
+  }
+}
+
+type HandlerState = { value: unknown; callback: Callback | null };
+
+const handlerStates = new WeakMap<object, Map<string, HandlerState>>();
+const handlerTargets = new WeakMap<object, EventTarget>();
+
+export function handlerTarget(owner: object, target: EventTarget): void {
+  handlerTargets.set(owner, target);
+}
+
+export function getHandler(owner: object, name: string, context = ""): unknown {
+  const state = handlerStates.get(owner)?.get(name);
+  if (state == null) return null;
+  if (state.value instanceof LazyHandler)
+    state.value = state.value.compile(context);
+  return state.value;
+}
+
+function runHandler(owner: object, name: string, event: Event): void {
+  const value = getHandler(owner, name);
+  if (typeof value !== "function") return;
+  const handler = value as (...args: Array<unknown>) => unknown;
+  if (
+    name === "onerror" &&
+    owner === globalThis &&
+    event instanceof ErrorEvent
+  ) {
+    const { message, filename, lineno, colno, error } = event;
+    const result = operations.during("", () =>
+      Reflect.apply(handler, owner, [message, filename, lineno, colno, error]),
+    );
+    if (result === true) event.preventDefault();
+    return;
+  }
+  const result = operations.during("", () =>
+    Reflect.apply(handler, owner, [event]),
+  );
+  if (result === false) event.preventDefault();
+}
+
+export function setHandler(owner: object, name: string, value: unknown): void {
+  const target =
+    handlerTargets.get(owner) ?? (owner instanceof EventTarget ? owner : null);
+  let states = handlerStates.get(owner);
+  if (states == null) {
+    states = new Map();
+    handlerStates.set(owner, states);
+  }
+  const state = states.get(name);
+  const type = name.slice(2);
+  if (
+    typeof value !== "function" &&
+    !(value instanceof LazyHandler) &&
+    (typeof value !== "object" || value == null)
+  ) {
+    if (state?.callback != null)
+      target?.removeEventListener(type, state.callback);
+    states.delete(name);
+    return;
+  }
+  if (state != null) {
+    state.value = value;
+    return;
+  }
+  const callback = (event: Event): void => {
+    runHandler(owner, name, event);
+  };
+  handlerCallbacks.add(callback);
+  states.set(name, { value, callback });
+  target?.addEventListener(type, callback);
+}
+
+const handlerGetters = new WeakSet<object>();
+
+export function isHandlerProperty(target: object, name: string): boolean {
+  for (
+    let current: object | null = target;
+    current != null;
+    current = Reflect.getPrototypeOf(current)
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, name);
+    if (descriptor != null) {
+      const getter: unknown = Reflect.get(descriptor, "get");
+      return typeof getter === "function" && handlerGetters.has(getter);
+    }
+  }
+  return false;
+}
+
+export function handlerAccessor(
+  name: string,
+  context: string,
+): PropertyDescriptor {
+  const get = function (this: object): unknown {
+    return getHandler(this, name, context);
+  };
+  handlerGetters.add(get);
+  return {
+    get,
+    set(this: object, value: unknown) {
+      setHandler(this, name, value);
+    },
+    enumerable: true,
+    configurable: true,
+  };
+}
 
 export function withEventHandlers(
   type: { prototype: object },
-  names: Array<string> = [],
+  names: Array<string>,
 ): void {
-  Object.defineProperty(type.prototype, HANDLERS, { value: true });
   for (const name of names)
-    Object.defineProperty(type.prototype, `on${name}`, {
-      get(this: object): unknown {
-        return handlerValues.get(this)?.get(name) ?? null;
-      },
-      set(this: object, value: unknown) {
-        let values = handlerValues.get(this);
-        if (values == null) {
-          values = new Map();
-          handlerValues.set(this, values);
-        }
-        values.set(
-          name,
-          typeof value === "function" ||
-            (typeof value === "object" && value != null)
-            ? value
-            : null,
-        );
-      },
-      enumerable: true,
-      configurable: true,
-    });
-}
-
-function invokeHandler(
-  target: EventTarget,
-  event: Event,
-  slot: EventSlot,
-): void {
-  if (Reflect.get(target, HANDLERS) !== true) return;
-  const owner = target[EVENT_OWNER]();
-  const handler: unknown = Reflect.get(owner, `on${slot.type}`);
-  if (typeof handler !== "function" || slot.isImmediateStopped) return;
-  slot.owner = owner;
-  slot.current = target;
-  if (owner !== globalThis || !(event instanceof ErrorEvent)) {
-    call(handler as (event: Event) => void, owner, event);
-    return;
-  }
-  const { message, filename, lineno, colno, error } = event;
-  call(
-    () => {
-      const result: unknown = Reflect.apply(handler, owner, [
-        message,
-        filename,
-        lineno,
-        colno,
-        error,
-      ]);
-      if (result === true) event.preventDefault();
-    },
-    owner,
-    event,
-  );
+    Object.defineProperty(
+      type.prototype,
+      `on${name}`,
+      handlerAccessor(`on${name}`, ""),
+    );
 }
 
 export class EventTarget {
@@ -618,7 +697,12 @@ export class EventTarget {
         "InvalidStateError",
       );
     slot.isTrusted = false;
-    dispatch(this, event);
+    operations.during(
+      "Failed to execute 'dispatchEvent' on 'EventTarget': ",
+      () => {
+        dispatch(this, event);
+      },
+    );
     return !slot.isCanceled;
   }
 }
@@ -721,7 +805,6 @@ function invokeStep(
     slot.related = step.related?.[EVENT_OWNER]() ?? null;
   slot.phase = step.target == null ? phase : AT_TARGET;
   invoke(step.item, event, slot, phase);
-  if (phase === BUBBLING_PHASE) invokeHandler(step.item, event, slot);
 }
 
 export function dispatch(target: EventTarget, event: Event): void {
@@ -2047,10 +2130,10 @@ function original(
     if ((segment[0] ?? 0) > column - 1) break;
     if (segment.length >= 4) best = segment;
   }
-  const [generated = 0, , fromLine = line - 1, fromColumn = 0] = best ?? [];
-  return best == null
-    ? [line, column]
-    : [fromLine + 1, fromColumn + column - generated];
+  const [generated = 0, , fromLine = line - 1, fromColumn = 0, name] =
+    best ?? [];
+  if (best == null) return [line, column];
+  return [fromLine + 1, fromColumn + (name == null ? column - generated : 1)];
 }
 
 export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
@@ -2250,40 +2333,14 @@ export class PromiseRejectionEvent extends Event {
 }
 
 for (const type of [
-  UIEvent,
   CustomEvent,
-  MouseEvent,
-  WheelEvent,
-  PointerEvent,
-  Touch,
-  TouchList,
-  TouchEvent,
-  KeyboardEvent,
-  FocusEvent,
-  InputEvent,
-  CompositionEvent,
-  SnapEvent,
-  SubmitEvent,
-  FormDataEvent,
-  ToggleEvent,
-  PopStateEvent,
-  HashChangeEvent,
-  MediaQueryListEvent,
-  PageTransitionEvent,
   ErrorEvent,
   MessageEvent,
   CloseEvent,
   ProgressEvent,
   PromiseRejectionEvent,
 ])
-  if (type !== KeyboardEvent && type !== WheelEvent) idl(type);
-idl(KeyboardEvent, {
-  DOM_KEY_LOCATION_STANDARD: 0,
-  DOM_KEY_LOCATION_LEFT: 1,
-  DOM_KEY_LOCATION_RIGHT: 2,
-  DOM_KEY_LOCATION_NUMPAD: 3,
-});
-idl(WheelEvent, { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 });
+  idl(type);
 
 const signals = slotted<{ aborted: boolean; reason: unknown }>();
 const SIGNAL = Symbol("AbortSignal");

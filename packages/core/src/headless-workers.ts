@@ -62,6 +62,37 @@ const THREAD = new URL(
   import.meta.url,
 );
 
+const BUILDER = new URL(
+  `headless-runtime${import.meta.filename.slice(import.meta.filename.lastIndexOf("."))}`,
+  import.meta.url,
+);
+
+const runtime: { built: Promise<string> | null } = { built: null };
+
+async function buildRuntime(): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const thread = new Thread(BUILDER);
+    thread.once("message", (code: string) => {
+      resolve(code);
+      void thread.terminate();
+    });
+    thread.once("error", reject);
+    thread.once("exit", () => {
+      reject(new Error("the worker runtime did not build"));
+    });
+  });
+}
+
+export async function workerRuntime(): Promise<string> {
+  runtime.built ??= buildRuntime();
+  try {
+    return await runtime.built;
+  } catch (error) {
+    runtime.built = null;
+    throw error;
+  }
+}
+
 export function blobSource(url: string): string | null {
   const found = ports.blobsRead(url);
   return found == null ? null : new TextDecoder().decode(found.data);

@@ -32,7 +32,7 @@ import {
 import { HeadlessNatives } from "./headless-natives.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
-import { HeadlessWorkers } from "./headless-workers.ts";
+import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -67,7 +67,9 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { hostDataStore } from "./web/data-store.ts";
-import { report } from "./web/events.ts";
+import { ProgressEvent, report } from "./web/events.ts";
+import { FileReader } from "./web/file-reader.ts";
+import { transformHandler } from "./web/handler-transform.ts";
 import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -355,10 +357,7 @@ class Headless {
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
-      source: async () => {
-        const { workerRuntime } = await import("./vite-workers.ts");
-        return workerRuntime();
-      },
+      source: workerRuntime,
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
@@ -373,9 +372,10 @@ class Headless {
       transformModule,
       syntaxFailure,
       functionFailure,
+      transformHandler,
     };
     connectMessaging(host);
-    Object.assign(globalThis, messagingGlobals);
+    Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
     connect(host);
     settleAfterHostEvents(() => {
       this.settle();
