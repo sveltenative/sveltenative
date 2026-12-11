@@ -27,6 +27,26 @@ typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *arg
 typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active, double object);
 typedef double (*SNNativeControl)(void *context, double target, int op);
 
+NS_SWIFT_SENDABLE
+@interface SNWorkerLink : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+- (void)settle:(double)call value:(SNValue)value NS_SWIFT_NAME(settle(_:value:));
+- (void)stream:(double)stream state:(int)state value:(SNValue)value NS_SWIFT_NAME(stream(_:state:value:));
+- (nullable NSData *)emit:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(emit(_:bytes:length:));
+@end
+
+typedef struct {
+  void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
+  void (*_Nonnull close)(void *context);
+  double (*_Nonnull bind)(void *context, const char *name, const char *hash);
+  SNNativeCall call;
+  SNNativeObserve observe;
+  SNNativeControl control;
+} SNWorkerNatives;
+
+FOUNDATION_EXPORT void SNSetWorkerNatives(SNWorkerNatives natives);
+
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 

@@ -105,6 +105,7 @@ export type WebModule<Spec> = {
 
 export type ModuleOptions<Spec> = {
   permissions?: Record<string, string>;
+  workers?: boolean;
   web?: () => Promise<{ default: WebModule<Spec> }>;
 };
 
@@ -251,6 +252,7 @@ export type Descriptor = {
   hash: string;
   isDev: boolean;
   permissions: Array<{ name: string; purpose: string }>;
+  workers?: boolean;
   types: {
     enums: Record<string, Array<string>>;
     records: Record<string, Array<{ name: string; type: WireType }>>;

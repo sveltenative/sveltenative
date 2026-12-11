@@ -163,13 +163,14 @@ export type Latest<Item> = { readonly [LATEST]: Item };
 
 ### ModuleOptions
 
-What you pass to `defineModule` (`web` loads the module's web implementation).
+What you pass to `defineModule`, where `workers: true` makes the module available in Web Workers and `web` loads the module's web implementation.
 
 <!-- generated: native-ModuleOptions -->
 
 ```ts
 export type ModuleOptions<Spec> = {
   permissions?: Record<string, string>;
+  workers?: boolean;
   web?: () => Promise<{ default: WebModule<Spec> }>;
 };
 ```

@@ -49,7 +49,10 @@ export function defineModule<Spec>(
   options: ModuleOptions<Spec>,
   descriptor?: Descriptor,
 ): NativeModule<Spec> {
-  const web: unknown = options.web;
+  const isRefused =
+    descriptor?.workers !== true &&
+    Reflect.has(globalThis, "WorkerGlobalScope");
+  const web: unknown = isRefused ? null : options.web;
   let implementation = implementationOf(web);
   if (implementation == null && typeof web === "function")
     void (web as () => Promise<unknown>)().then((loaded) => {
@@ -57,7 +60,9 @@ export function defineModule<Spec>(
     });
   const missing = (member: string): DOMException =>
     new DOMException(
-      `${name}.${member} isn't available on the web; give defineModule("${name}") a web implementation`,
+      isRefused
+        ? `${name} isn't available in workers; its spec can opt in with workers: true`
+        : `${name}.${member} isn't available on the web; give defineModule("${name}") a web implementation`,
       "NotSupportedError",
     );
   const listeners = new Map<string, Set<(detail: unknown) => unknown>>();

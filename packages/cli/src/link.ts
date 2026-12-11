@@ -167,7 +167,7 @@ function missing(spec: LinkedSpec, platform: "ios" | "android"): Error | null {
 
 export function swiftSpecs(
   linked: Linked,
-): Array<{ name: string; text: string; type: string }> {
+): Array<{ name: string; text: string; type: string; workers: boolean }> {
   return linked.specs.map((entry) => {
     const problem = missing(entry, "ios");
     if (problem != null) throw problem;
@@ -179,6 +179,7 @@ export function swiftSpecs(
         entry.views.ios ?? undefined,
       ),
       type: entry.ios ?? "",
+      workers: entry.spec.workers,
     };
   });
 }
