@@ -32,6 +32,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val paints = HashMap<Font, TextPaint>()
   private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
+  private val precise = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -43,7 +44,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     paints.clear()
     keys.clear()
     variants.clear()
+    precise.clear()
   }
+
+  private fun precise(paint: TextPaint): TextPaint =
+    if (paint.isFakeBoldText) paint else precise.getOrPut(paint) { TextPaint(paint).apply { textSize *= PRECISION } }
 
   fun paint(
     family: String,
@@ -93,7 +98,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
       var width = 0f
-      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, false, segment.end)
+      for (segment in segments(text, paint, family, weight, italic)) {
+        val measuring = precise(segment.paint)
+        width += measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, false, segment.end) * segment.paint.textSize / measuring.textSize
+      }
       out[0] = width / density
       return
     }
@@ -456,6 +464,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private companion object {
     val CAPS = mapOf(1 to listOf("smcp"), 2 to listOf("c2sc", "smcp"), 3 to listOf("pcap"), 4 to listOf("c2pc", "pcap"), 5 to listOf("unic"), 6 to listOf("titl"))
+    const val PRECISION = 16f
     const val LOWER = "abcdefghijklmnopqrstuvwxyz"
     const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     val CAPS_PROBES = listOf("smcp" to LOWER, "c2sc" to UPPER, "pcap" to LOWER, "c2pc" to UPPER, "unic" to UPPER, "titl" to UPPER)
