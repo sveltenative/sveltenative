@@ -173,9 +173,7 @@ function createRecord(
 ): ModuleRecord {
   const transform = loadScriptTools()?.transformModule;
   if (transform == null)
-    throw new Error(
-      "Module scripts need the script parser, which didn't load.",
-    );
+    throw new Error("module scripts need the script parser, which didn't load");
   const result = transform(source, IMPORT_FUNCTION);
   if ("error" in result)
     throw syntaxError(result.error, url, result.line, result.column);
