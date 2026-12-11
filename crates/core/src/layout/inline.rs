@@ -30,6 +30,7 @@ const SOFT: u8 = 1;
 const HARD: u8 = 2;
 const HYPHEN: u8 = 4;
 const AUTO: u8 = 8;
+const PHRASE: u8 = 16;
 const EPSILON: f32 = 1e-3;
 const NO_KEY: u64 = u64::MAX;
 const NO_SOURCE: u32 = u32::MAX;
@@ -202,6 +203,7 @@ struct Fit {
     need: f32,
     limit: f32,
     exact: bool,
+    retried: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -964,6 +966,7 @@ impl Layout<'_> {
                 false
             }
         });
+        self.phrase(inline, text, &item_at, &mut breaks);
         let mut pieces = Vec::new();
         let mut cursor = 0;
         for (index, item) in inline.items.iter().enumerate() {
@@ -1239,6 +1242,130 @@ enum Truncate {
 }
 
 impl Layout<'_> {
+    fn phrase(&self, inline: &Inline, text: &str, item_at: &[u32], breaks: &mut Vec<(usize, u8)>) {
+        let phrased = |at: usize| {
+            let item = item_at[at];
+            item != u32::MAX && {
+                let item = inline.items[item as usize];
+                self.style(item.style_of).is_some_and(|style| {
+                    style.word_break == WordBreak::AutoPhrase
+                        && wraps(style)
+                        && self
+                            .tree
+                            .language(item.style_of)
+                            .and_then(|language| language.split(['-', '_']).next())
+                            .is_some_and(|primary| primary.eq_ignore_ascii_case("ja"))
+                })
+            }
+        };
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for (at, ch) in text.char_indices() {
+            if !super::phrase::is_phrase_char(ch) || !phrased(at) {
+                continue;
+            }
+            let end = at + ch.len_utf8();
+            match ranges.last_mut() {
+                Some(range) if range.1 == at => range.1 = end,
+                _ => ranges.push((at, end)),
+            }
+        }
+        if ranges.is_empty() {
+            return;
+        }
+        let inside = |at: usize| ranges.iter().any(|&(start, end)| start <= at && at < end);
+        let substituted: String = text
+            .char_indices()
+            .map(|(at, ch)| match (inside(at), ch.len_utf8()) {
+                (true, 4) => '\u{10428}',
+                (true, _) => '\u{2c30}',
+                (false, _) => ch,
+            })
+            .collect();
+        let allowed: Vec<usize> = unicode_linebreak::linebreaks(&substituted)
+            .filter(|&(_, opportunity)| opportunity == unicode_linebreak::BreakOpportunity::Allowed)
+            .map(|(at, _)| at)
+            .collect();
+        let mut chosen = Vec::new();
+        for &(start, end) in &ranges {
+            if text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(super::phrase::opens_after)
+            {
+                chosen.push(start);
+            }
+            chosen.extend(
+                super::phrase::boundaries(&text[start..end])
+                    .into_iter()
+                    .map(|at| start + at),
+            );
+            if text[end..]
+                .chars()
+                .next()
+                .is_some_and(super::phrase::closes_before)
+            {
+                chosen.push(end);
+            }
+        }
+        for (at, _) in text.char_indices().skip(1) {
+            let before = text[..at].chars().next_back().map_or(0, char::len_utf8);
+            if !inside(at) && !inside(at - before) {
+                continue;
+            }
+            let soft = allowed.binary_search(&at).is_ok() || chosen.contains(&at);
+            match breaks.binary_search_by_key(&at, |&(position, _)| position) {
+                Ok(index) if breaks[index].1 == SOFT && !soft => breaks[index].1 = PHRASE,
+                Ok(index) if breaks[index].1 == 0 && soft => breaks[index].1 = SOFT,
+                Ok(_) => {}
+                Err(index) if soft => breaks.insert(index, (at, SOFT)),
+                Err(_) => {}
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unphrase(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        basis: f32,
+        available: f32,
+        first: usize,
+        byte: u32,
+        last: usize,
+        mut trial: Run,
+    ) -> Option<(Cut, f32)> {
+        let mut chosen = None;
+        for k in first..last {
+            let piece = inline.pieces[k];
+            let from = if k == first { byte } else { piece.start };
+            let width = self.slice_width(inline, k, from, piece.end, atomics, basis);
+            if inline.items[piece.item as usize].kind == ItemKind::Text {
+                trial.text(key(piece), width);
+            } else {
+                trial.fixed(width);
+            }
+            if piece.brk != PHRASE {
+                continue;
+            }
+            let ended = trial.total() - inline.spacing[k];
+            if chosen.is_none() || ended <= available + EPSILON {
+                chosen = Some((k + 1, ended));
+            }
+            if ended > available + EPSILON {
+                break;
+            }
+        }
+        let (next, width) = chosen?;
+        Some((
+            Cut {
+                piece: next as u32,
+                byte: inline.pieces[next].start,
+            },
+            width,
+        ))
+    }
+
     fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
         let item = inline.items[item as usize];
         let style = self.style(item.style_of).expect("styled");
@@ -1719,8 +1846,12 @@ impl Layout<'_> {
         while lower + epsilon < upper {
             let middle = (upper + lower) / 2;
             let available = middle as f32 / unit;
-            let (trial, _) = self.break_lines(inline, atomics, available, indent, false, width);
-            if trial.len() > count || trial.iter().any(|line| line.width > available + EPSILON) {
+            let (trial, trial_fit) =
+                self.break_lines(inline, atomics, available, indent, false, width);
+            if trial_fit.retried
+                || trial.len() > count
+                || trial.iter().any(|line| line.width > available + EPSILON)
+            {
                 lower = middle;
             } else {
                 upper = middle;
@@ -1773,7 +1904,7 @@ impl Layout<'_> {
             let segment_start = index;
             let mut last = index;
             while last + 1 < count
-                && (inline.pieces[last].brk == 0
+                && (matches!(inline.pieces[last].brk, 0 | PHRASE)
                     || (stop.is_none() && inline.pieces[last].brk == AUTO))
             {
                 last += 1;
@@ -1880,6 +2011,21 @@ impl Layout<'_> {
                     break (self.trim_open(inline, cut, end), false, end_width, hyphen);
                 }
                 fit.exact = false;
+                if !intrinsic
+                    && let Some((split, split_width)) = self.unphrase(
+                        inline,
+                        atomics,
+                        basis,
+                        available,
+                        segment_start,
+                        byte,
+                        last,
+                        run,
+                    )
+                {
+                    fit.retried = true;
+                    break (split, false, split_width, false);
+                }
                 if let Some((split, split_width)) = self.emergency(
                     inline,
                     atomics,
@@ -2239,7 +2385,9 @@ impl Layout<'_> {
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
         let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
         let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
-        self.rewrap(inline, &atomics, &mut lines, width, indent, style);
+        if !fit.retried {
+            self.rewrap(inline, &atomics, &mut lines, width, indent, style);
+        }
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
             .then_some(style.line_clamp)
             .flatten()
@@ -3908,6 +4056,7 @@ impl Fit {
             need: 0.0,
             limit: f32::INFINITY,
             exact: true,
+            retried: false,
         }
     }
 }

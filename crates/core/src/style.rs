@@ -470,6 +470,7 @@ pub enum WordBreak {
     BreakAll,
     KeepAll,
     BreakWord,
+    AutoPhrase,
 }
 
 pub mod numeric {
@@ -3173,6 +3174,7 @@ impl ComputedStyle {
                     "break-all" => WordBreak::BreakAll,
                     "keep-all" => WordBreak::KeepAll,
                     "break-word" => WordBreak::BreakWord,
+                    "auto-phrase" => WordBreak::AutoPhrase,
                     _ => return false,
                 };
                 true

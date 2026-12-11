@@ -1909,7 +1909,7 @@
     "value:word-break break-all": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"break-all","parent":"property:word-break"},
     "value:word-break keep-all": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"keep-all","parent":"property:word-break"},
     "value:word-break manual": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"manual","parent":"property:word-break"},
-    "value:word-break auto-phrase": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"auto-phrase","parent":"property:word-break"},
+    "value:word-break auto-phrase": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"auto-phrase","parent":"property:word-break"},
     "value:word-break break-word": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"break-word","parent":"property:word-break"},
     "value:word-spacing normal": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"normal","parent":"property:word-spacing"},
     "value:word-spacing <length-percentage>": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"1px","parent":"property:word-spacing"},

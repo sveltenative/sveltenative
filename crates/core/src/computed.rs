@@ -125,6 +125,7 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             WordBreak::BreakAll => "break-all",
             WordBreak::KeepAll => "keep-all",
             WordBreak::BreakWord => "break-word",
+            WordBreak::AutoPhrase => "auto-phrase",
         }),
         "-webkit-line-clamp" => Some(
             style

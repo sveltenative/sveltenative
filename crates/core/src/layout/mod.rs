@@ -5,6 +5,7 @@ mod fieldset;
 mod hyphenate;
 mod inline;
 mod limits;
+mod phrase;
 mod table;
 mod wrap;
 
