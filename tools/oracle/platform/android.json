@@ -1459,6 +1459,281 @@
         "check"
       ]
     ],
+    "contentEditable": {
+      "states": [
+        {
+          "value": null,
+          "contentEditable": "inherit",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        },
+        {
+          "value": "",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "true",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "false",
+          "contentEditable": "false",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        },
+        {
+          "value": "plaintext-only",
+          "contentEditable": "plaintext-only",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write-plaintext-only",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "TRUE",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "bogus",
+          "contentEditable": "inherit",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        }
+      ],
+      "fields": {
+        "isFocused": true,
+        "inputMode": "",
+        "enterKeyHint": "",
+        "autocapitalize": ""
+      },
+      "typed": {
+        "html": "a",
+        "events": [
+          ["beforeinput", "insertText", "ab", false, true],
+          ["input", "insertText", "ab", false, false],
+          ["beforeinput", "deleteContentBackward", null, false, true],
+          ["input", "deleteContentBackward", null, false, false]
+        ]
+      },
+      "commands": [
+        [
+          "insertParagraph",
+          true,
+          "foo<div><br></div>",
+          [["input", "insertParagraph", null, false, false]],
+          false,
+          "div"
+        ],
+        [
+          "insertParagraph",
+          true,
+          "<p>foo</p><p>bar</p>",
+          [["input", "insertParagraph", null, false, false]],
+          false,
+          "p"
+        ],
+        [
+          "insertLineBreak",
+          true,
+          "foo<br><br>",
+          [["input", "insertLineBreak", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "bold",
+          true,
+          "f<b>o</b>o",
+          [["input", "formatBold", null, false, false]],
+          true,
+          ""
+        ],
+        [
+          "italic",
+          true,
+          "f<i>o</i>o",
+          [["input", "formatItalic", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "underline",
+          true,
+          "f<u>o</u>o",
+          [["input", "formatUnderline", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "strikethrough",
+          true,
+          "f<strike>o</strike>o",
+          [["input", "formatStrikeThrough", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "foreColor",
+          true,
+          "f<font color=\"#ff0000\">o</font>o",
+          [["input", "", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "backColor",
+          true,
+          "f<span style=\"background-color: red;\">o</span>o",
+          [["input", "", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "fontName",
+          true,
+          "f<font face=\"serif\">o</font>o",
+          [["input", "", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "fontSize",
+          true,
+          "f<font size=\"5\">o</font>o",
+          [["input", "", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "removeFormat",
+          true,
+          "<b>f</b>o<b>o</b>",
+          [["input", "formatRemove", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "formatBlock",
+          true,
+          "<h1>foo</h1>",
+          [["input", "", null, false, false]],
+          true,
+          "h1"
+        ],
+        [
+          "insertUnorderedList",
+          true,
+          "<ul><li>foo</li></ul>",
+          [["input", "insertUnorderedList", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "insertOrderedList",
+          true,
+          "<ol><li>foo</li></ol>",
+          [["input", "insertOrderedList", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "indent",
+          true,
+          "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo</blockquote>",
+          [["input", "formatIndent", null, false, false]],
+          false,
+          "blockquote"
+        ],
+        [
+          "outdent",
+          true,
+          "foo",
+          [["input", "formatOutdent", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "justifyCenter",
+          true,
+          "<div style=\"text-align: center;\">foo</div>",
+          [["input", "formatJustifyCenter", null, false, false]],
+          false,
+          "div"
+        ],
+        [
+          "createLink",
+          true,
+          "f<a href=\"http://a.test/\">o</a>o",
+          [["input", "insertLink", "http://a.test/", false, false]],
+          false,
+          ""
+        ],
+        [
+          "insertHTML",
+          true,
+          "fooxbar<br>",
+          [["input", "", null, false, false]],
+          false,
+          ""
+        ],
+        [
+          "insertText",
+          true,
+          "foox",
+          [["input", "insertText", "x", false, false]],
+          false,
+          ""
+        ],
+        [
+          "delete",
+          true,
+          "fo",
+          [["input", "deleteContentBackward", null, false, false]],
+          false,
+          ""
+        ]
+      ],
+      "design": { "mode": "on", "body": true, "editor": true }
+    },
     "navigatorIdentity": {
       "window": {
         "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",

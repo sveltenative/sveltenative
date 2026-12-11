@@ -1,3 +1,4 @@
+import { profile } from "#profile";
 import { parseColor } from "#web/canvas";
 import type { Point } from "./edit-tree.ts";
 import {
@@ -241,6 +242,7 @@ function createList(units: Array<Unit>, tag: string): Element {
       index === 0 && unit.block != null && tagOf(unit.block) !== "div";
     if (index === 0 && !isNested) placeFirst(unit, list);
     item.append(...contentOf(unit));
+    if (unit.block == null && profile() === "ios") item.append(breakElement());
     list.append(item);
     if (isNested) unit.block?.append(list);
     else unit.block?.remove();
@@ -263,6 +265,9 @@ function didToggleList(range: Range, host: Element, tag: string): boolean {
     keepSelection(() => {
       const retagged = element(tag);
       retagged.append(...list.childNodes);
+      if (profile() === "ios")
+        for (const item of retagged.children)
+          if (tagOf(item.lastChild) !== "br") item.append(breakElement());
       list.replaceWith(retagged);
     });
   else if (units.length > 0) {
@@ -626,3 +631,61 @@ for (const [command, style] of INLINE_STYLES)
       fireInput(host, style.inputType);
     return true;
   });
+
+const STATE_TAGS = new Map<string, Array<string>>([
+  ["underline", ["u"]],
+  ["strikethrough", ["strike", "s"]],
+  ["subscript", ["sub"]],
+  ["superscript", ["sup"]],
+  ["insertorderedlist", ["ol"]],
+  ["insertunorderedlist", ["ul"]],
+]);
+
+function selectionStart(host: Element): Element | null {
+  const selection = selected();
+  if (selection.rangeCount === 0) return null;
+  const { startContainer } = selection.getRangeAt(0);
+  const element = isElement(startContainer)
+    ? startContainer
+    : startContainer.parentElement;
+  return element != null && host.contains(element) ? element : null;
+}
+
+export function isCommandOn(command: string, host: Element): boolean {
+  const pending = hasTyping({
+    node: selected().focusNode ?? host,
+    offset: selected().focusOffset,
+  })
+    ? typing.styles.get(command)
+    : undefined;
+  if (typeof pending === "boolean") return pending;
+  const element = selectionStart(host);
+  if (element == null) return false;
+  const compute: unknown = Reflect.get(globalThis, "getComputedStyle");
+  if (typeof compute !== "function") return false;
+  const style = Reflect.apply(compute, globalThis, [
+    element,
+  ]) as CSSStyleDeclaration;
+  switch (command) {
+    case "bold": {
+      return Number(style.fontWeight) >= 600;
+    }
+    case "italic": {
+      return style.fontStyle === "italic";
+    }
+    default: {
+      const tags = STATE_TAGS.get(command);
+      return tags != null && isStyledAt(element, tags, host);
+    }
+  }
+}
+
+export function formatBlockValue(host: Element): string {
+  for (
+    let at = selectionStart(host);
+    at != null && at !== host;
+    at = at.parentElement
+  )
+    if (FORMAT_BLOCKS.has(tagOf(at))) return tagOf(at);
+  return "";
+}

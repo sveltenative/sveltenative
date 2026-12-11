@@ -668,6 +668,7 @@ These properties are not supported:
 | Property                   | Values                   | Not supported |
 | -------------------------- | ------------------------ | ------------- |
 | `-webkit-font-smoothing`   | Accepted, with no effect |               |
+| `-webkit-line-break`       | `auto`                   |               |
 | `-webkit-text-orientation` | `vertical-right`         |               |
 | `-webkit-writing-mode`     | `horizontal-tb`          |               |
 
@@ -794,6 +795,7 @@ These properties are not supported:
 | `-webkit-transition-duration`        | `1s`                                                                                                                                                                                                                          |               |
 | `-webkit-transition-property`        | `all`                                                                                                                                                                                                                         |               |
 | `-webkit-transition-timing-function` | `linear`                                                                                                                                                                                                                      |               |
+| `-webkit-user-modify`                | `read-only`                                                                                                                                                                                                                   |               |
 | `-webkit-user-select`                | `all`, `auto`, `none`, `text`                                                                                                                                                                                                 |               |
 
 ## Left out on purpose
