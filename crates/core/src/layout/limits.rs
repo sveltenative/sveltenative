@@ -16,6 +16,18 @@ impl Layout<'_> {
             .element
             .filter(|&id| id == node.style_of)
             .and_then(|id| self.style(id))?;
+        if self
+            .tree
+            .element(node.style_of)
+            .is_some_and(crate::capability::is_capability)
+        {
+            return Some([
+                Some(ContentSize::FitContent),
+                Some(ContentSize::FitContent),
+                None,
+                None,
+            ]);
+        }
         let limits = [
             style.content_size[MIN_WIDTH],
             style.content_size[MAX_WIDTH],
@@ -108,8 +120,29 @@ impl Layout<'_> {
                     AvailableSpace::MaxContent => max,
                 },
             };
+            let capability = self.state.boxes[child]
+                .element
+                .and_then(|id| self.tree.element(id))
+                .is_some_and(crate::capability::is_capability)
+                .then(|| {
+                    let fit = (resolve(ContentSize::FitContent) - adjust).max(0.0);
+                    crate::capability::width_bounds(style, fit, basis)
+                });
             let own = &mut self.state.boxes[child].style;
             own.size.width = width;
+            if let Some([low, high]) = capability {
+                own.min_size.width = LengthPercentageAuto::length(low);
+                own.max_size.width = if high.is_finite() {
+                    LengthPercentageAuto::length(high)
+                } else {
+                    LengthPercentageAuto::auto()
+                };
+                if style.content_size[0] == Some(ContentSize::FitContent) {
+                    let fit = (resolve(ContentSize::FitContent) - adjust).max(0.0);
+                    own.size.width = Dimension::length(fit.max(low).min(high.max(low)));
+                }
+                continue;
+            }
             if let Some(size) = limits[0] {
                 own.min_size.width =
                     LengthPercentageAuto::length((resolve(size) - adjust).max(0.0));

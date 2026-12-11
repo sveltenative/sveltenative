@@ -17,7 +17,6 @@
     "element:fencedframe",
     "element:frame",
     "element:frameset",
-    "element:geolocation",
     "element:install",
     "element:marquee",
     "element:mathml annotation",

@@ -246,6 +246,14 @@ export class Interfaces {
     }
   }
 
+  register(name: string, tag: string): Interface {
+    const type =
+      this.byName.get(name) ?? defineInterface(name, this.named("HTMLElement"));
+    this.byName.set(name, type);
+    this.html.set(tag, type);
+    return type;
+  }
+
   named(name: string): Interface {
     const found = this.byName.get(name);
     if (found == null) throw new Error(`unknown interface ${name}`);

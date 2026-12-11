@@ -57,6 +57,7 @@ pub struct Svg {
     pub alignment: u8,
     pub writing_mode: u8,
     pub text_orientation: u8,
+    pub text_combine: bool,
 }
 
 impl Default for Svg {
@@ -95,6 +96,7 @@ impl Default for Svg {
             alignment: 0,
             writing_mode: 0,
             text_orientation: 0,
+            text_combine: false,
         }
     }
 }
@@ -118,6 +120,7 @@ impl Svg {
             baseline: parent.baseline,
             writing_mode: parent.writing_mode,
             text_orientation: parent.text_orientation,
+            text_combine: parent.text_combine,
             ..Self::default()
         };
         if reset == **parent {
@@ -139,7 +142,7 @@ pub const TRANSFORM_BOXES: [&str; 5] = [
     "border-box",
 ];
 
-pub const INHERITED: [&str; 18] = [
+pub const INHERITED: [&str; 20] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -158,6 +161,8 @@ pub const INHERITED: [&str; 18] = [
     "-webkit-writing-mode",
     "text-orientation",
     "-webkit-text-orientation",
+    "text-combine-upright",
+    "-webkit-text-combine",
 ];
 
 pub const WRITING_MODES: [&str; 5] = [
@@ -556,14 +561,7 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
             .position(|(word, _)| word.eq_ignore_ascii_case(value))
             .map(|v| svg.alignment = v as u8)
             .is_some(),
-        "writing-mode" => keyword(&WRITING_MODES, value)
-            .or_else(|| {
-                let legacy = ["lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"];
-                keyword(&legacy, value).map(|index| u8::from(index >= 4))
-            })
-            .map(|v| svg.writing_mode = v)
-            .is_some(),
-        "-webkit-writing-mode" => keyword(&WRITING_MODES[..3], value)
+        "writing-mode" | "-webkit-writing-mode" => writing_mode(name, value)
             .map(|v| svg.writing_mode = v)
             .is_some(),
         "text-orientation" | "-webkit-text-orientation" => {
@@ -577,8 +575,29 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
             };
             found.map(|v| svg.text_orientation = v).is_some()
         }
+        "text-combine-upright" | "-webkit-text-combine" => {
+            let on = if name.starts_with('-') {
+                "horizontal"
+            } else {
+                "all"
+            };
+            let value = value.to_ascii_lowercase();
+            (value == "none" || value == on)
+                .then(|| svg.text_combine = value == on)
+                .is_some()
+        }
         _ => false,
     }
+}
+
+pub fn writing_mode(name: &str, value: &str) -> Option<u8> {
+    if name.starts_with('-') {
+        return keyword(&WRITING_MODES[..3], value);
+    }
+    keyword(&WRITING_MODES, value).or_else(|| {
+        let legacy = ["lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"];
+        keyword(&legacy, value).map(|index| u8::from(index >= 4))
+    })
 }
 
 fn with_mask(svg: &mut Svg, change: impl FnOnce(&mut crate::mask::Mask) -> bool) -> bool {
@@ -638,6 +657,7 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "text-orientation" | "-webkit-text-orientation" => {
             svg.text_orientation = from.text_orientation;
         }
+        "text-combine-upright" | "-webkit-text-combine" => svg.text_combine = from.text_combine,
         _ => {}
     }
 }
@@ -725,6 +745,13 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         "-webkit-text-orientation" => {
             ["vertical-right", "upright", "sideways"][usize::from(svg.text_orientation)].to_owned()
         }
+        "text-combine-upright" => if svg.text_combine { "all" } else { "none" }.to_owned(),
+        "-webkit-text-combine" => if svg.text_combine {
+            "horizontal"
+        } else {
+            "none"
+        }
+        .to_owned(),
         _ => return None,
     })
 }
