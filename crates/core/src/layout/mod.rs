@@ -892,6 +892,7 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.position != b.position
         || a.font_size != b.font_size
         || a.font_weight != b.font_weight
+        || a.language != b.language
         || a.italic != b.italic
         || a.font_family != b.font_family
         || a.line_height != b.line_height

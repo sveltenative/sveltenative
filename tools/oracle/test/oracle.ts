@@ -270,6 +270,8 @@ async function headlessMeasure(
   vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: oracle.viewport });
   vi.unstubAllGlobals();
+  nativeDocument.documentElement.setAttribute("lang", "en");
+  app.settle();
   await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
