@@ -4,11 +4,18 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: duplicate named capture groups
+
+- `0005` in `hermes/patches` lets a group name appear more than once when the groups sit in different alternatives, as in `/(?<y>\d{4})-\d{2}|\d{2}-(?<y>\d{4})/`, which is ES2025 and has shipped in Chromium since 125. The patch takes upstream's code from `static_h` at `563b73fc`: the parser checks that duplicates are separated by `|`, the compiler and `RegExp` map a shared name to an array of group indices, and `groups.y` returns the first of those groups that matched.
+- Because Hermes rejected these patterns before `0004` too, this was a missing feature, not a regression.
+- The patch restores upstream's unit test, its `regexp_bytecode.js` block, and its `regexp-duplicate-named-groups.js` test. `check-hermes` on macOS passes all 3086 tests. Of the 19 `regexp-duplicate-named-groups` tests in test262, 18 pass; the Annex B compile test stays skipped, as upstream skips it.
+- On sn-intl (iOS) and sn-android, `exec`, `groups`, `indices`, `replace` with `$<name>`, backreferences, and the error for duplicates in one alternative all match Chromium. Only the text of the syntax error differs.
+
 ### 2026-12-11: the RegExp `v` flag and modifiers
 
 - `0004` in `hermes/patches` backports the regex engine and the Unicode property tables from Hermes's `static_h` branch at `563b73fc`. Upstream added the `v` flag there in 628a3c33, 0689ceb4, 6df08765, 79e8bdf0, b87548be, and d9a0640b. The patch adds the `unicodeSets` flag to `RegExp` and makes `@@match` and `@@replace` read the `flags` string. The same engine also brings pattern modifiers, such as `(?i:...)`. Since upstream already has all of this, there's nothing to file; the patch goes away once a Hermes release includes it.
 - We copy the engine whole rather than cherry-picking the six commits, because they sit on VM-wide refactors (612e9079 and 72cf4fc9) that conflict with the tag at every step.
-- Our VM still maps each group name to a single index, so the parser keeps rejecting duplicate named groups, which Chromium supports. The patch leaves out upstream's unit and bytecode tests for them.
+- `0004` on its own mapped each group name to one index, so it kept rejecting duplicate named groups and left out upstream's tests for them. `0005` adds both.
 - All 191 `regexp-v-flag` tests and all 230 `regexp-modifiers` tests in test262 pass. Hermes's `check-hermes` passes except for the same 18 Intl and locale tests as before.
 - Because Hermes compiles `v`-flag literals natively, the build no longer lowers them. `regexpu-core` is gone. The URLPattern fork now compiles its groups with the `v` flag, as Chromium does.
 - On sn-intl (iOS) and sn-android, a probe gives the same results as Chromium. The probe covers: set subtraction and intersection, `\q{}` strings, `\p{RGI_Emoji}`, the `flags` and `unicodeSets` getters, modifiers, `matchAll` and `replace` with `v`, and URLPattern's set-notation groups. Only the text of RegExp syntax errors differs. The arm64 `hermesvm` grows by 16 KB on iOS (4,074,048 to 4,090,144 bytes). The Android arm64 `libhermesvm.so` shrinks by 15 KB (2,620,384 to 2,605,096 bytes).
@@ -270,7 +277,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `TARGET` in `plugins.ts` moved from `es2017` to `es2024`, so Oxc no longer lowers class fields, private members (`#x` used to become WeakMaps), static blocks, object rest and spread, optional chaining, `??`, logical assignment, or regex named groups and lookbehind. Hermes V1 runs all of these natively: the Hermes feature list marks them as supported, and hermesc compiled a probe of each one.
 - Hermes V1 still lacks async generators: hermesc rejects them unless `-Xasync-generators` is passed, and the runtime enables them only with `EnableAsyncGenerators`, a flag that is off by default and experimental. Because Oxc lowers by target only, `lowerAsyncGenerators()` in `plugins.ts` finds the modules that hold an async generator function and lowers only those to `es2017`. The app build, the dev server, the worker runtime, and the dev client all use it. `for await` in a plain async function compiles as is.
-- Hermes V1 also rejects duplicate named groups, `using` declarations, and decorators. Because they're ES2025 and later, the ES2024 target leaves them for hermesc to reject.
+- Hermes V1 rejects `using` declarations and decorators. Because they're ES2025 and later, the ES2024 target leaves them for hermesc to reject. Duplicate named groups, which are also ES2025, compile since Hermes patch `0005`.
 - Here are the sizes from `pnpm build` in each app and from hermesc, built with the release flags, before and after:
 
 | App     | main.js               | main.hbc              | main.hbc gzipped      |
