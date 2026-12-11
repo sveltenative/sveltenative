@@ -178,10 +178,14 @@ it("reports a message listener that throws as an uncaught error", async () => {
   await app.destroy();
 });
 
-it("loads same-origin and srcdoc frames from the app's files", async () => {
+it("renders srcdoc frames itself and loads same-origin src frames from the app's files", async () => {
   const { app, remote } = setup();
   const local = app.find((element) => element.classList.contains("local"));
-  expect(app.natives.frame(local).isLocal).toBe(true);
+  expect(() => app.natives.frame(local)).toThrow();
+  await tick();
+  const content = Reflect.get(local, "contentDocument") as Document;
+  expect(content.URL).toBe("about:srcdoc");
+  expect(content.body.getHTML()).toBe("<p>hi</p>");
   const before = app.natives.frame(remote);
   expect(before.isLocal).toBe(false);
   remote.setAttribute("src", "/widget.html");

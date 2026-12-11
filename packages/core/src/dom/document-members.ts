@@ -1,5 +1,6 @@
 import { parse } from "parse5";
 import {
+  activeElement,
   buildInto,
   cachedList,
   createdIn,
@@ -297,7 +298,7 @@ export function isContentEditable(element: SNElement): boolean {
 }
 
 function editingHost(): SNElement | null {
-  const active = document.activeElement;
+  const active = activeElement();
   if (isTextControl(active) || isEditable(active)) return active;
   return null;
 }

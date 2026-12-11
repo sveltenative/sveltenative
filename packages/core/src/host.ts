@@ -241,9 +241,6 @@ export type Host = Backend & {
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   scriptTools?: ScriptTools;
-  lexical?: (
-    access: (...args: [string] | [string, unknown]) => unknown,
-  ) => void;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };

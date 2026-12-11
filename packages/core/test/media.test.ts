@@ -145,4 +145,54 @@ describe("hTMLMediaElement", () => {
     expect(audio.paused).toBe(true);
     expect(MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED).toBe(4);
   });
+
+  it("defers loading with preload none like Chromium", async () => {
+    session.app = render(Media);
+    const clip = document.createElement("video");
+    const log: Array<[string, number, number]> = [];
+    for (const type of ["loadstart", "suspend", "loadedmetadata"])
+      clip.addEventListener(type, () => {
+        log.push([type, clip.networkState, clip.readyState]);
+      });
+    clip.preload = "none";
+    clip.src = `${BASE}clip.webm`;
+    document.body.append(clip);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(log).toEqual([
+      ["loadstart", 1, 0],
+      ["suspend", 1, 0],
+    ]);
+    expect(clip.currentSrc).toBe(`${BASE}clip.webm`);
+    clip.currentTime = 0.5;
+    expect([clip.currentTime, clip.readyState]).toEqual([0.5, 0]);
+    const loaded = event(clip, "loadedmetadata");
+    clip.preload = "metadata";
+    await loaded;
+    expect(clip.readyState).toBeGreaterThan(0);
+  });
+
+  it("loads a preload none source on play() and load()", async () => {
+    session.app = render(Media);
+    const played = document.createElement("video");
+    played.preload = "none";
+    played.muted = true;
+    played.src = `${BASE}clip.webm`;
+    document.body.append(played);
+    await event(played, "suspend");
+    const metadata = event(played, "loadedmetadata");
+    await played.play();
+    await metadata;
+    const loaded = document.createElement("video");
+    loaded.preload = "none";
+    loaded.src = `${BASE}clip.webm`;
+    document.body.append(loaded);
+    await event(loaded, "suspend");
+    const reloaded = event(loaded, "loadedmetadata");
+    loaded.load();
+    await reloaded;
+    expect([played.readyState > 0, loaded.readyState > 0]).toEqual([
+      true,
+      true,
+    ]);
+  });
 });

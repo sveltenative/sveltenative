@@ -268,6 +268,8 @@ class Media {
   private nativeLevel = NOTHING;
   private hasLoadedData = false;
   private canAutoplay = true;
+  private isDeferred = false;
+  private ignoresPreloadNone = false;
   private wasConnected = false;
   private target = 0;
   private startPosition = 0;
@@ -327,6 +329,20 @@ class Media {
     });
   }
 
+  private deferIfIdle(): void {
+    const { element } = this;
+    if (
+      this.ignoresPreloadNone ||
+      !this.paused ||
+      element.hasAttribute("autoplay") ||
+      element.getAttribute("preload")?.toLowerCase() !== "none"
+    )
+      return;
+    this.isDeferred = true;
+    this.networkState = IDLE;
+    this.queueEvent("suspend");
+  }
+
   private get isMarching(): boolean {
     return (
       !this.paused &&
@@ -355,7 +371,7 @@ class Media {
     const poster = element.getAttribute("poster");
     return {
       kind: slots(element).tag,
-      src: this.currentSrc,
+      src: this.isDeferred ? "" : this.currentSrc,
       controls: element.hasAttribute("controls"),
       poster:
         poster != null && poster !== "" && slots(element).tag === "video"
@@ -621,6 +637,7 @@ class Media {
           return;
         }
         this.currentSrc = element.src;
+        this.deferIfIdle();
         this.push();
         return;
       }
@@ -650,6 +667,7 @@ class Media {
       ) {
         this.candidate = source;
         this.currentSrc = source.src;
+        this.deferIfIdle();
         this.push();
         return;
       }
@@ -696,6 +714,8 @@ class Media {
   }
 
   get currentTime(): number {
+    if (this.readyState === NOTHING && this.startPosition !== 0)
+      return this.startPosition;
     if (this.seeking) return this.target;
     if (!this.isMarching) return this.position;
     const elapsed =
@@ -735,7 +755,16 @@ class Media {
     if (this.view != null || element.isConnected) this.push();
   }
 
-  load(): void {
+  resumeDeferred(): void {
+    if (!this.isDeferred) return;
+    this.isDeferred = false;
+    this.networkState = LOADING;
+    this.push();
+  }
+
+  load(isRequested = false): void {
+    this.ignoresPreloadNone = isRequested;
+    this.isDeferred = false;
     this.generation += 1;
     for (let index = tasks.length - 1; index >= 0; index -= 1)
       if (tasks[index]?.media === this) tasks.splice(index, 1);
@@ -791,6 +820,7 @@ class Media {
       this.waiters.push({ resolve, reject });
     });
     if (this.networkState === EMPTY) this.select();
+    this.resumeDeferred();
     if (this.hasEnded) this.seek(0, true);
     this.canAutoplay = false;
     if (this.paused) {
@@ -1030,7 +1060,7 @@ function defineProperties(): void {
       set: (media, value) =>
         media.setRate(finite(value, "defaultPlaybackRate"), true),
     },
-    load: { value: (media) => media.load() },
+    load: { value: (media) => media.load(true) },
     play: { value: async (media) => media.play() },
     pause: { value: (media) => media.pause() },
     canPlayType: { value: (_media, type: string) => playability(type) },
@@ -1114,6 +1144,11 @@ function attributeChanged(element: SNElement, name: string): void {
   if (media == null) return;
   if (name === "muted" && media.networkState === EMPTY)
     media.muted = element.hasAttribute("muted");
+  if (
+    name === "preload" &&
+    element.getAttribute("preload")?.toLowerCase() !== "none"
+  )
+    media.resumeDeferred();
   media.push();
 }
 
