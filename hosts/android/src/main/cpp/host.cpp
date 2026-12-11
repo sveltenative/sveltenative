@@ -522,6 +522,8 @@ class BlockingFetch {
     }
     reply.results.assign(std::make_move_iterator(parts.begin() + 1), std::make_move_iterator(parts.end()));
     return reply;
+  }
+
   std::u16string intlData(const std::string& kind, const std::string& tag, const std::string& request) const {
     JNIEnv* env = nullptr;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return {};
