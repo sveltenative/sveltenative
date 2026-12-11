@@ -366,7 +366,7 @@ function isSafari(): boolean {
 }
 
 function byLookup(name: string, options: unknown): unknown {
-  if (name !== "PluralRules" || options === null || isSafari()) return options;
+  if (name !== "PluralRules" || options === null) return options;
   if (
     typeof options === "object" &&
     Reflect.get(options, "localeMatcher") !== undefined

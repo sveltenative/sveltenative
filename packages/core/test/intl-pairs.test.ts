@@ -256,3 +256,13 @@ it.each(["ios", "android"])(
   },
   120_000,
 );
+
+it.each(["ios", "android"])(
+  "resolves PluralRules on %s without matching a locale an earlier formatter registered",
+  async (platform) => {
+    const probe = `[new Intl.PluralRules("aa").resolvedOptions().locale, new Intl.PluralRules("ssy").resolvedOptions().locale, new Intl.PluralRules("aa").resolvedOptions().locale].join()`;
+    const window = runtime(await bundle, platform);
+    expect(window(probe)).toBe("de-DE,ssy,de-DE");
+  },
+  120_000,
+);
