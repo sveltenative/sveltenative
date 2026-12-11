@@ -58,7 +58,7 @@ internal class DeviceHost : SnDeviceSpec() {
     if (pattern.isEmpty() || !vibrator.hasVibrator()) return
     val timings = LongArray(pattern.size + 1)
     for ((index, duration) in pattern.withIndex()) timings[index + 1] = duration.toLong()
-    runCatching { vibrator.vibrate(VibrationEffect.createWaveform(timings, -1)) }
+    val _ = runCatching { vibrator.vibrate(VibrationEffect.createWaveform(timings, -1)) }
   }
 
   override fun keepAwake(isAwake: Boolean) {
@@ -165,7 +165,7 @@ internal class DeviceHost : SnDeviceSpec() {
   override fun observe(member: SnDeviceObservable, active: Boolean) {
     when (member) {
       SnDeviceObservable.BatteryChanged -> {
-        batteryReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        batteryReceiver?.let { val _ = runCatching { context.unregisterReceiver(it) } }
         batteryReceiver = null
         if (!active) return
         val receiver =
@@ -186,9 +186,9 @@ internal class DeviceHost : SnDeviceSpec() {
   }
 
   override fun detach() {
-    batteryReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+    batteryReceiver?.let { val _ = runCatching { context.unregisterReceiver(it) } }
     batteryReceiver = null
-    if (isWatchingNetwork) runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+    if (isWatchingNetwork) { val _ = runCatching { connectivity?.unregisterNetworkCallback(networkCallback) } }
     isWatchingNetwork = false
     vibrator?.cancel()
     main.post {
