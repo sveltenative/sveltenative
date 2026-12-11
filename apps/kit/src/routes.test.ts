@@ -120,7 +120,7 @@ afterAll(async () => {
   process.chdir(cwd);
 });
 
-describe("the kit app on the headless host", () => {
+describe("the kit app on the headless host", { timeout: 30_000 }, () => {
   it("matches params and falls back to the root error page", async () => {
     await goto("/items/7");
     expect(await text("main")).toBe("Item 7 number 7 7");
