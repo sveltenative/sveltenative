@@ -461,10 +461,10 @@ function records(spec: Spec): Array<string> {
       .map((field) => `    self.${name(field.name)} = ${name(field.name)}`)
       .join("\n");
     const reads = record.fields
-      .map((field) => `    ${name(field.name)} = try ${read(field.type)}`)
+      .map((field) => `    self.${name(field.name)} = try ${read(field.type)}`)
       .join("\n");
     const writes = record.fields
-      .map((field) => `    ${write(field.type, name(field.name))}`)
+      .map((field) => `    ${write(field.type, `self.${name(field.name)}`)}`)
       .join("\n");
     out.push(
       `${comment(record.doc)}struct ${record.name}: Sendable, Equatable {\n${fields}${fields === "" ? "" : "\n\n"}  init(${params}) {\n${assigns}\n  }\n}`,
@@ -504,6 +504,7 @@ function protocol(
   head: Array<string>,
   extensions: Array<string>,
   isMain = false,
+  isolation = "@MainActor\n",
 ): Array<string> {
   const observable = members.filter(
     (member) =>
@@ -534,7 +535,7 @@ function protocol(
       all.push(changer(slot.slot.member, index));
   }
   out.push(
-    `${comment(doc)}@MainActor\nprotocol ${type}Spec: ${base} {\n${requirements.join("\n")}\n}`,
+    `${comment(doc)}${isolation}protocol ${type}Spec: ${base} {\n${requirements.join("\n")}\n}`,
   );
   if (all.length > 0)
     out.push(`extension ${type}Spec {\n${all.join("\n\n")}\n}`);
@@ -636,7 +637,7 @@ export function generateSwift(
     ...records(spec),
     ...protocol(
       type,
-      "NativeModule",
+      spec.workers ? "NativeWorkerModule" : "NativeModule",
       spec.doc,
       spec.members,
       slots.filter(({ slot }) => slot.owner == null),
@@ -644,8 +645,10 @@ export function generateSwift(
       [
         `  static var nativeName: String { ${JSON.stringify(spec.name)} }`,
         `  static var nativeHash: String { ${JSON.stringify(spec.hash)} }`,
-        `  func nativeSlots() -> [NativeSlot] {\n    [\n    ${slots.map(({ slot }) => slotCode(slot)).join(",\n    ")},\n    ]\n  }`,
+        `  func nativeSlots() -> [${spec.workers ? "NativeWorkerSlot" : "NativeSlot"}] {\n    [\n    ${slots.map(({ slot }) => slotCode(slot)).join(",\n    ")},\n    ]\n  }`,
       ],
+      false,
+      spec.workers ? "" : "@MainActor\n",
     ),
   ];
   for (const owner of spec.classes)

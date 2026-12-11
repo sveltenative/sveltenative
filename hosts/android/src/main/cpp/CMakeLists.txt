@@ -17,6 +17,6 @@ set_target_properties(sveltenative_core PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES ${SN_CORE_INCLUDE})
 
 add_library(sveltenative SHARED host.cpp canvas.cpp)
-target_compile_options(sveltenative PRIVATE -O2 -fexceptions -frtti -fvisibility=hidden -ffunction-sections -fdata-sections)
+target_compile_options(sveltenative PRIVATE -O2 -Werror -fexceptions -frtti -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(sveltenative PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 target_link_libraries(sveltenative hermes-engine::hermesvm jsi sveltenative_core android log)

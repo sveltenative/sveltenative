@@ -196,6 +196,7 @@ internal class Accessibility(
     if (isStale) refresh()
   }
 
+  @Suppress("DEPRECATION")
   fun refresh() {
     if (!isActive) return
     isStale = false
@@ -505,6 +506,7 @@ internal class Accessibility(
     private val density get() = root.density
     private val location = IntArray(2)
 
+    @Suppress("DEPRECATION")
     fun send(id: Int, type: Int) {
       val parent = view.parent ?: return
       if (!manager.isEnabled) return
@@ -628,6 +630,7 @@ internal class Accessibility(
           }
       }
 
+    @Suppress("DEPRECATION")
     private fun describe(info: AccessibilityNodeInfo, item: Item, id: Int, parent: Int) {
       info.className = className(item)
       val enabled = item.flags and DISABLED == 0
@@ -760,6 +763,7 @@ internal class Accessibility(
       }
     }
 
+    @Suppress("DEPRECATION")
     fun describe(id: Int): JSONObject {
       val field = labeledField(id)
       val item = items[id] ?: Item()

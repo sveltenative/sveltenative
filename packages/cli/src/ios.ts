@@ -98,12 +98,21 @@ function catalog(shell: Shell, project: string): void {
   );
 }
 
-function registration(specs: Array<{ type: string }>): string {
-  const body =
-    specs.length === 0
-      ? ""
-      : `\n  registerNativeModules(${specs.map((spec) => `${spec.type}.self`).join(", ")})\n`;
-  return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
+function registration(
+  specs: Array<{ type: string; workers: boolean }>,
+): string {
+  const calls = [
+    ["registerNativeModules", specs.filter((spec) => !spec.workers)],
+    ["registerNativeWorkerModules", specs.filter((spec) => spec.workers)],
+  ] as const;
+  const body = calls
+    .filter(([, group]) => group.length > 0)
+    .map(
+      ([call, group]) =>
+        `\n  ${call}(${group.map((spec) => `${spec.type}.self`).join(", ")})`,
+    )
+    .join("");
+  return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}${body === "" ? "" : "\n"}}\n`;
 }
 
 function packageName(url: string): string {

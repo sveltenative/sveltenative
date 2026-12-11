@@ -111,6 +111,8 @@ internal class WebFace(
     return Triple(stretchRank, styleRank, distance)
   }
 
+  fun owns(typeface: Typeface): Boolean = typefaces.containsValue(typeface) || (state as? State.Loaded)?.local === typeface
+
   fun typeface(desired: Int, axes: List<Pair<String, Float>>, palette: String = ""): Typeface? {
     val loaded = state as? State.Loaded ?: return null
     loaded.local?.let { return it }

@@ -21,9 +21,9 @@ internal data class SocketOpened(
   val extensions: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(id)
-    w.string(protocol)
-    w.string(extensions)
+    w.f64(this.id)
+    w.string(this.protocol)
+    w.string(this.extensions)
   }
 
   companion object {
@@ -37,9 +37,9 @@ internal data class SocketMessage(
   val data: ByteArray? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(id)
-    w.optional(text) { x1 -> this.string(x1) }
-    w.optional(data) { x1 -> this.buffer(x1) }
+    w.f64(this.id)
+    w.optional(this.text) { x1 -> this.string(x1) }
+    w.optional(this.data) { x1 -> this.buffer(x1) }
   }
 
   companion object {
@@ -52,8 +52,8 @@ internal data class SocketSent(
   val size: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(id)
-    w.f64(size)
+    w.f64(this.id)
+    w.f64(this.size)
   }
 
   companion object {
@@ -65,7 +65,7 @@ internal data class SocketRef(
   val id: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(id)
+    w.f64(this.id)
   }
 
   companion object {
@@ -80,10 +80,10 @@ internal data class SocketClosed(
   val wasClean: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(id)
-    w.f64(code)
-    w.string(reason)
-    w.bool(wasClean)
+    w.f64(this.id)
+    w.f64(this.code)
+    w.string(this.reason)
+    w.bool(this.wasClean)
   }
 
   companion object {

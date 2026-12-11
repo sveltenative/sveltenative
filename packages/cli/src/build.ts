@@ -22,7 +22,7 @@ import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import { buildAndroid } from "./android.ts";
-import { DEV_APP, run } from "./hosts.ts";
+import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
 import { devStamp } from "./stamp.ts";
@@ -75,10 +75,19 @@ function buildNumber(version: string): number {
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
+const hermesCheckouts = new Set<string>();
+
 export function hermesc(): string {
   const bin = HERMESC[process.platform];
   if (bin == null)
     throw new Error(`hermesc has no build for ${process.platform}`);
+  const { checkout } = host("android");
+  if (checkout != null && !hermesCheckouts.has(checkout)) {
+    installHermes(checkout);
+    hermesCheckouts.add(checkout);
+  }
+  const own = fileURLToPath(new URL(`../hermesc/${bin}`, import.meta.url));
+  if (existsSync(own)) return own;
   const require = createRequire(import.meta.url);
   return path.join(
     path.dirname(require.resolve("hermes-compiler/package.json")),

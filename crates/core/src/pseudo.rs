@@ -685,7 +685,7 @@ fn run_of(item: &Item) -> Option<Run> {
         Item::Text(_) | Item::Attr(_) => Some(Run::Text),
         Item::Counter(..) | Item::Counters(..) => Some(Run::Counter),
         Item::OpenQuote | Item::CloseQuote => Some(Run::Quote),
-        Item::NoOpenQuote | Item::NoCloseQuote | Item::Image => None,
+        Item::NoOpenQuote | Item::NoCloseQuote | Item::Image(_) => None,
     }
 }
 
@@ -745,7 +745,7 @@ fn texts(style: &ComputedStyle, counters: &mut Counters) -> Vec<String> {
         };
         match item {
             Item::Text(text) => current.push_str(text),
-            Item::Attr(_) | Item::Image => {}
+            Item::Attr(_) | Item::Image(_) => {}
             Item::Counter(name, kind) => {
                 current.push_str(&generated::format(counters.value(name), kind));
             }

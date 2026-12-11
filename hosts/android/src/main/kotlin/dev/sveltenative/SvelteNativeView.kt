@@ -395,6 +395,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) = host.svgFilter(id, index, area, image)
 
+  internal fun backgroundPainted(id: Int, url: String, width: Float, height: Float) =
+    host.backgroundPainted(id, url, width, height)
+
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 
@@ -489,6 +492,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private var lastKey: KeyEvent? = null
   private var isLastHandled = false
 
+  @Suppress("DEPRECATION")
   private fun hardwareKey(event: KeyEvent): Boolean {
     if (event === lastKey) return isLastHandled
     if (event.action == KeyEvent.ACTION_MULTIPLE || event.isSystem || event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return false
@@ -962,6 +966,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     }
   }
 
+  @Suppress("DEPRECATION")
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)

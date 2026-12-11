@@ -674,6 +674,10 @@ export class ModuleState {
         `${this.descriptor.name} needs a native host, and none is running`,
       );
     if (this.host === host) return this;
+    if (host.worker != null && this.descriptor.workers !== true)
+      throw notSupported(
+        `${this.descriptor.name} isn't available in workers; its spec can opt in with workers: true`,
+      );
     const headless = this.headless(host);
     this.isWeb = false;
     if (headless != null) {

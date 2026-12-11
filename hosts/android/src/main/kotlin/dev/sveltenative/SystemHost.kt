@@ -52,7 +52,9 @@ internal class SystemHost : SnSystemSpec() {
   }
 
   override fun detach() {
-    if (isWatching) runCatching { connectivity?.unregisterNetworkCallback(callback) }
+    if (isWatching) {
+      val _ = runCatching { connectivity?.unregisterNetworkCallback(callback) }
+    }
     isWatching = false
   }
 

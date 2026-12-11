@@ -552,7 +552,7 @@ function types(spec: Spec): Array<string> {
       )
       .join("\n");
     const writes = record.fields
-      .map((field) => `    ${write(field.type, name(field.name))}`)
+      .map((field) => `    ${write(field.type, `this.${name(field.name)}`)}`)
       .join("\n");
     const reads = record.fields
       .map((field) => `${name(field.name)} = ${read(field.type)}`)
@@ -587,13 +587,17 @@ function changer(property: PropertyMember, index: number): string {
   return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativeEmit(${index}, null)\n  }`;
 }
 
+function nullable(type: string): string {
+  return type.endsWith("?") ? type : `${type}?`;
+}
+
 function emitter(slot: OwnedSlot["slot"], index: number): string {
   if (slot.kind === "observe") return changer(slot.member, index);
   if (slot.kind !== "event") return "";
   const { member } = slot;
   const method = `emit${pascal(member.name)}`;
   const isAnswered = member.result.kind !== "void";
-  const returns = isAnswered ? `: ${kotlinType(member.result)}?` : "";
+  const returns = isAnswered ? `: ${nullable(kotlinType(member.result))}` : "";
   const emit = `nativeEmit(${index}, ${member.detail.kind === "void" ? "null" : "w"})`;
   const send = isAnswered
     ? `return nativeAnswer(${emit}) { r -> ${read(member.result, "r")} }`
@@ -672,7 +676,9 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     const hasDetail = event.detail.kind !== "void";
     const param = hasDetail ? `detail: ${kotlinType(event.detail)}` : "";
     const returns =
-      event.result.kind === "void" ? "" : `: ${kotlinType(event.result)}?`;
+      event.result.kind === "void"
+        ? ""
+        : `: ${nullable(kotlinType(event.result))}`;
     return `${comment(event.doc, "  ")}  fun ${name(event.name)}(${param})${returns} = instance.emit${pascal(event.name)}(${hasDetail ? "detail" : ""})`;
   });
   const methodSignature = (
@@ -776,7 +782,7 @@ export function generateKotlin(
   ];
   if (module.observable != null) parts.push(module.observable);
   parts.push(
-    `${comment(spec.doc)}abstract class ${type}Spec : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}) {\n${body.join("\n\n")}\n}`,
+    `${comment(spec.doc)}abstract class ${type}Spec : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}${spec.workers ? ", workers = true" : ""}) {\n${body.join("\n\n")}\n}`,
   );
   for (const owner of spec.classes) {
     const declared = declarations(

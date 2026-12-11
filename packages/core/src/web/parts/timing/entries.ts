@@ -12,7 +12,7 @@ import { clock, currentTime } from "#web/performance";
 type Table<R> = Record<string, (record: R) => unknown>;
 type Metric = { name: string; duration: number; description: string };
 
-const BASE_KEYS = [
+export const BASE_KEYS = [
   "name",
   "entryType",
   "startTime",
@@ -74,7 +74,7 @@ const EVENT_KEYS = [
   "processingEnd",
   "cancelable",
 ];
-const PAINT_KEYS = ["paintTime", "presentationTime"];
+export const PAINT_KEYS = ["paintTime", "presentationTime"];
 
 const records = new WeakMap<object, EntryRecord>();
 const created = new WeakMap<EntryRecord, PerformanceEntry>();
@@ -82,7 +82,7 @@ const timings = new WeakMap<object, Array<PerformanceServerTiming>>();
 const confidences = new WeakMap<object, PerformanceTimingConfidence>();
 const servers = new WeakMap<object, Metric>();
 
-function recordOf(self: unknown): EntryRecord {
+export function recordOf(self: unknown): EntryRecord {
   const record =
     typeof self === "object" && self != null ? records.get(self) : undefined;
   if (record == null) throw illegal();
@@ -122,7 +122,7 @@ function paintOf(self: unknown): EntryRecord {
   return record;
 }
 
-function accessors<R>(
+export function accessors<R>(
   type: { prototype: object },
   of: (self: unknown) => R,
   table: Table<R>,
@@ -140,16 +140,27 @@ function accessors<R>(
   }
 }
 
-function jsonOf(self: object, keys: Array<string>): Record<string, unknown> {
+type Serializable = { toJSON: () => unknown };
+
+function isSerializable(value: unknown): value is Serializable {
+  return (
+    typeof value === "object" &&
+    value != null &&
+    typeof Reflect.get(value, "toJSON") === "function"
+  );
+}
+
+export function jsonOf(
+  self: object,
+  keys: Array<string>,
+): Record<string, unknown> {
   const json: Record<string, unknown> = {};
   for (const key of keys) {
     const value: unknown = Reflect.get(self, key);
     if (Array.isArray(value))
-      json[key] = (value as Array<PerformanceServerTiming>).map((item) =>
-        item.toJSON(),
+      json[key] = value.map((item: unknown) =>
+        isSerializable(item) ? item.toJSON() : item,
       );
-    else if (value instanceof PerformanceTimingConfidence)
-      json[key] = value.toJSON();
     else json[key] = value;
   }
   return json;
@@ -308,8 +319,7 @@ export class PerformanceEntry {
   }
 
   get navigationId(): number {
-    recordOf(this);
-    return clock.navigationId;
+    return recordOf(this).navigationId ?? clock.navigationId;
   }
 
   toJSON(): Record<string, unknown> {
@@ -552,7 +562,7 @@ accessors(PerformanceEventTiming, eventOf, {
   interactionId: (record) => record.interactionId,
 });
 
-const PROTOTYPES = new Map<string, object>([
+export const PROTOTYPES = new Map<string, object>([
   ["mark", PerformanceMark.prototype],
   ["measure", PerformanceMeasure.prototype],
   ["resource", PerformanceResourceTiming.prototype],

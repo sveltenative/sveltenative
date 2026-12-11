@@ -22,11 +22,7 @@ The core skips these at-rules and every rule inside them:
 
 Media queries support these features:
 
-`-webkit-device-pixel-ratio`, `any-hover`, `any-pointer`, `color`, `forced-colors`, `height`, `hover`, `orientation`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `resolution`, `scripting`, `width`
-
-Media queries don't support these features:
-
-`aspect-ratio`, `color-gamut`, `color-index`, `device-aspect-ratio`, `device-height`, `device-width`, `display-mode`, `dynamic-range`, `grid`, `horizontal-viewport-segments`, `monochrome`, `overflow-block`, `overflow-inline`, `prefers-contrast`, `prefers-reduced-transparency`, `scan`, `update`, `vertical-viewport-segments`
+`-webkit-device-pixel-ratio`, `-webkit-transform-3d`, `any-hover`, `any-pointer`, `aspect-ratio`, `color`, `color-gamut`, `color-index`, `device-aspect-ratio`, `device-height`, `device-width`, `display-mode`, `dynamic-range`, `forced-colors`, `grid`, `height`, `horizontal-viewport-segments`, `hover`, `monochrome`, `orientation`, `overflow-block`, `overflow-inline`, `pointer`, `prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`, `prefers-reduced-transparency`, `resolution`, `scan`, `scripting`, `update`, `vertical-viewport-segments`, `width`
 
 ## Container queries
 

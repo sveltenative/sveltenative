@@ -2,12 +2,15 @@ package dev.sveltenative
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.View
 import android.view.ViewGroup
 
@@ -87,7 +90,7 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     val more = super.drawChild(canvas, node, drawingTime)
     if (mask != null) {
       canvas.translate(left, top)
-      canvas.drawBitmap(mask.bitmap, null, mask.rect, MASK)
+      canvas.drawRect(mask.cover, mask.paint)
     }
     canvas.restoreToCount(count)
     return more
@@ -105,10 +108,23 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
 
   private companion object {
     val PARAMS = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-    val MASK = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
   }
 }
 
 internal class PlanePiece(val order: Float, val path: Path?)
 
-internal class NodeMask(val bitmap: Bitmap, val rect: RectF)
+internal class NodeMask(bitmap: Bitmap, val rect: RectF) {
+  val cover = RectF(rect).apply { inset(-1f, -1f) }
+  val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+      setLocalMatrix(
+        Matrix().apply {
+          setTranslate(-1f, -1f)
+          postScale(rect.width() / (bitmap.width - 2), rect.height() / (bitmap.height - 2))
+          postTranslate(rect.left, rect.top)
+        },
+      )
+    }
+  }
+}

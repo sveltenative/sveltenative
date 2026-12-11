@@ -12,7 +12,10 @@ import dev.sveltenative.specs.SnMediaViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -387,7 +390,11 @@ public abstract class NativeObject {
   }
 }
 
-public abstract class NativeModule(public val nativeName: String, public val nativeHash: String) {
+public abstract class NativeModule(
+  public val nativeName: String,
+  public val nativeHash: String,
+  internal val workers: Boolean = false,
+) {
   internal var modules: NativeModules? = null
   internal var base = 0
 
@@ -452,7 +459,24 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   }
 }
 
-internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
+internal interface NativeSink {
+  fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String)
+
+  fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String)
+
+  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray?
+
+  fun invokeSpec(id: Double, data: ByteArray?): ByteArray?
+
+  fun releaseSpec(id: Double)
+}
+
+internal class NativeModules(
+  val view: SvelteNativeView,
+  private val host: NativeSink,
+  private val home: CoroutineDispatcher = Dispatchers.Main.immediate,
+  private val isWorker: Boolean = false,
+) {
   companion object {
     val registered =
       linkedMapOf<String, () -> NativeModule>(
@@ -464,6 +488,8 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
         "sn.uploads" to ::UploadsHost,
         "sn.files" to ::FilesHost,
         "sn.share" to ::ShareHost,
+        "sn.device" to ::DeviceHost,
+        "sn.sensors" to ::SensorsHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,
@@ -475,8 +501,8 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
 
   private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val modules = HashMap<String, NativeModule>()
-  private val jobs = HashMap<Double, Job>()
-  private val streams = HashMap<Double, Channel<NativeResult>>()
+  private val jobs = ConcurrentHashMap<Double, Job>()
+  private val streams = ConcurrentHashMap<Double, Channel<NativeResult>>()
   private val objects = HashMap<Double, Pair<NativeObject, Int>>()
   private var next = 0
   var scratch: ByteBuffer? = null
@@ -487,6 +513,7 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
     modules[name]?.let { return if (hash == null || it.nativeHash == hash) it.base else -2 }
     val module = registered[name]?.invoke() ?: return -1
     if (hash != null && module.nativeHash != hash) return -2
+    if (isWorker && !module.workers) return -1
     module.modules = this
     module.base = next
     next += module.nativeSignatures.size
@@ -532,9 +559,9 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   }
 
   fun launch(call: Double, body: suspend () -> NativeResult) {
-    jobs[call] = scope.launch {
+    val job = scope.launch(start = CoroutineStart.LAZY) {
       val outcome = runCatching { body() }
-      withContext(Dispatchers.Main.immediate) {
+      withContext(home) {
         if (jobs.remove(call) == null) return@withContext
         outcome.fold(
           { host.settleSpec(call, true, it, "", "") },
@@ -542,6 +569,8 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
         )
       }
     }
+    jobs[call] = job
+    job.start()
   }
 
   fun stream(id: Double, flow: Flow<NativeResult>, latest: Boolean) {
@@ -560,7 +589,7 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
 
   private fun pull(id: Double) {
     val channel = streams[id] ?: return
-    scope.launch(Dispatchers.Main.immediate) {
+    scope.launch(home) {
       val result = channel.receiveCatching()
       if (streams[id] !== channel) return@launch
       val value = result.getOrNull()

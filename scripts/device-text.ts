@@ -131,6 +131,12 @@ for (const family of ["FitSans", "FitSerif"])
   for (const size of [13, 16, 20])
     for (const [extra, text] of FIT_CASES)
       FITS.push([`font: ${size}px ${family}; ${extra}`, text]);
+FITS.push(
+  ["font: 32px/1 Halt, FitSans; font-variant: small-caps", "abcd"],
+  ["font: 32px/1 Halt, FitSans; font-variant: all-small-caps", "aBcD"],
+  ["font: 32px/1 FitSerif; font-variant: small-caps", "Straße"],
+  ["font: 32px/1 FitSerif; font-variant: small-caps", "ß"],
+);
 
 const sizes: Array<number> = [];
 for (let eighth = 64; eighth <= 192; eighth++) sizes.push(eighth / 8);

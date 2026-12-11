@@ -160,6 +160,7 @@ import {
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
+import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import System from "./web/system.native.ts";
 
 export type Backend = {
@@ -442,6 +443,10 @@ class Bridge {
     return this.nextId++;
   }
 
+  get upcoming(): number {
+    return this.nextId;
+  }
+
   string(value: string): number {
     this.strings.push(value);
     return this.strings.length - 1;
@@ -568,6 +573,10 @@ export function connect(backend: Host): void {
     slots(roots().body).nodeId,
   );
   for (const module of [Editor, Files, Forms, System]) void module.supported;
+}
+
+export function nextNodeId(): number {
+  return bridge.upcoming;
 }
 
 export function elementById(id: number): SNElement | undefined {
@@ -1102,6 +1111,8 @@ export function adoptNode(node: SNNode, owner: SNDocument): void {
   const visit = (current: SNNode): void => {
     if (isMain) owners.delete(current);
     else owners.set(current, owner);
+    if (isMain && current instanceof SNElement && slots(current).tag === "img")
+      trackImageLoad(current, slots(current).attributes.get("src") ?? "");
     for (const child of nodesOf(current)) visit(child);
     const content =
       current instanceof SNElement ? templateContent(current) : null;
@@ -6129,7 +6140,14 @@ const imageLoads = new WeakMap<SNElement, ResourceRecord>();
 
 function imageSourceChanged(element: SNElement, text: string): void {
   slots(element).isImageComplete = text === "";
-  const record = text === "" ? null : startImage(resolveURL(text, element));
+  trackImageLoad(element, text);
+}
+
+function trackImageLoad(element: SNElement, text: string): void {
+  const record =
+    text === "" || ownerOf(element) !== roots().document
+      ? null
+      : startImage(resolveURL(text, element));
   if (record == null) imageLoads.delete(element);
   else imageLoads.set(element, record);
 }
@@ -10259,6 +10277,10 @@ function resolveURL(url: string, element: SNElement): string {
   }
 }
 
+function isImageSource(element: SNElement): boolean {
+  return slots(element).attributes.has("src") || slots(element).tag === "img";
+}
+
 function sourceOf(element: SNElement): string {
   const src = slots(element).attributes.get("src") ?? "";
   return src === "" ? "" : resolveURL(src, element);
@@ -10272,6 +10294,13 @@ export function hostLoaded(
 ): void {
   const element = bridge.element(id);
   if (element == null) return;
+  if (!isImageSource(element)) {
+    bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+    const url = /^url\("(.*)"\)$/.exec(computedOf(element, "content"))?.[1];
+    if (url != null)
+      imageLoaded(element, id, resolveURL(url, element), width, height, "css");
+    return;
+  }
   slots(element).imageWidth = width;
   slots(element).imageHeight = height;
   slots(element).isImageComplete = true;
@@ -10280,6 +10309,7 @@ export function hostLoaded(
   imageLoads.delete(element);
   if (record != null) finishImage(record);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  imageLoaded(element, id, slots(element).sourceURL, width, height);
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);
     bridge.emit(
@@ -10294,6 +10324,10 @@ export function hostLoaded(
 export function hostFailed(id: number): void {
   const element = bridge.element(id);
   if (element == null) return;
+  if (!isImageSource(element)) {
+    bridge.emit(OP.setNaturalSize, id, NONE, NONE);
+    return;
+  }
   slots(element).imageWidth = 0;
   slots(element).imageHeight = 0;
   slots(element).isImageComplete = true;
@@ -10310,6 +10344,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
     0.75 /
     Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
   if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
+    userScrolled();
     beginFrame();
     const start = gestures.get(element) ?? from;
     gestures.set(element, start);

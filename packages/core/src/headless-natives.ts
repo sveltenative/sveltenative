@@ -1,4 +1,5 @@
 import type { HeadlessFrame } from "./headless-frames.ts";
+import type { HeadlessStub } from "./headless-web-natives.ts";
 import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
 import type {
@@ -7,6 +8,7 @@ import type {
 } from "./native/types.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia } from "./headless-media.ts";
+import { webStub } from "./headless-web-natives.ts";
 import {
   emitToObject,
   isObjectObserved,
@@ -48,10 +50,7 @@ export type HeadlessCall = {
   args: Array<unknown>;
 };
 
-export type HeadlessStub = Record<
-  string,
-  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
->;
+export type { HeadlessStub } from "./headless-web-natives.ts";
 
 export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
@@ -70,17 +69,6 @@ type WebObserve = (
   type: string,
   emit: (detail: unknown) => unknown,
 ) => () => void;
-
-function webStub(web: unknown): HeadlessStub | null {
-  if (typeof web !== "object" || web == null) return null;
-  const implementation: unknown = Reflect.get(web, "default");
-  if (typeof implementation !== "object" || implementation == null) return null;
-  return new Proxy(implementation, {
-    get: (target, key): unknown =>
-      Reflect.get(Reflect.has(target, key) ? target : web, key),
-    has: (target, key) => Reflect.has(target, key) || Reflect.has(web, key),
-  }) as HeadlessStub;
-}
 
 function hasWebView(web: unknown): boolean {
   return (

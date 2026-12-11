@@ -11,7 +11,14 @@ import {
 import { idl, illegal } from "./idl.ts";
 import { isPartLoaded, part } from "./parts.ts";
 
-type Base = { name: string; startTime: number; duration: number };
+type Base = {
+  name: string;
+  startTime: number;
+  duration: number;
+  navigationId?: number;
+};
+
+export type Rect = [x: number, y: number, width: number, height: number];
 
 export type MarkRecord = Base & {
   entryType: "mark" | "measure";
@@ -42,15 +49,80 @@ export type EventRecord = Base & {
   interactionId: number;
 };
 
-export type PlainRecord = Base & { entryType: "paint" | "visibility-state" };
+export type PlainRecord = Base & {
+  entryType: "paint" | "visibility-state" | "longtask" | "taskattribution";
+};
+
+export type ShiftRecord = Base & {
+  entryType: "layout-shift";
+  value: number;
+  hadRecentInput: boolean;
+  lastInputTime: number;
+  sources: Array<{ node: object | null; previous: Rect; current: Rect }>;
+};
+
+export type ContentRecord = Base & {
+  entryType: "largest-contentful-paint" | "element";
+  paintTime: number;
+  renderTime: number;
+  loadTime: number;
+  size: number;
+  id: string;
+  url: string;
+  element: object;
+  identifier: string;
+  intersection: Rect;
+  naturalWidth: number;
+  naturalHeight: number;
+};
+
+export type InteractionRecord = Base & {
+  entryType: "interaction-contentful-paint";
+  paintTime: number;
+  presentationTime: number;
+  interactionId: number;
+  content: ContentRecord;
+};
+
+export type SoftRecord = Base & {
+  entryType: "soft-navigation";
+  paintTime: number;
+  presentationTime: number;
+  navigationType: string;
+  interactionId: number;
+  largest: InteractionRecord;
+};
+
+export type ScriptRecord = Base & {
+  entryType: "script";
+  invoker: string;
+  invokerType: string;
+  executionStart: number;
+  sourceFunctionName: string;
+};
+
+export type FrameRecord = Base & {
+  entryType: "long-animation-frame";
+  renderStart: number;
+  styleAndLayoutStart: number;
+  firstUIEventTimestamp: number;
+  blockingDuration: number;
+  scripts: Array<ScriptRecord>;
+};
 
 export type EntryRecord =
   | MarkRecord
   | ResourceRecord
   | EventRecord
-  | PlainRecord;
+  | PlainRecord
+  | ShiftRecord
+  | ContentRecord
+  | InteractionRecord
+  | SoftRecord
+  | ScriptRecord
+  | FrameRecord;
 
-type Frame = (callback: () => void) => unknown;
+type Frame = (callback: (time: number) => void) => unknown;
 
 const LIMITS = new Map([
   ["event", 150],
@@ -58,6 +130,13 @@ const LIMITS = new Map([
   ["navigation", 1],
   ["paint", 2],
   ["visibility-state", 50],
+  ["layout-shift", 150],
+  ["largest-contentful-paint", 150],
+  ["element", 150],
+  ["interaction-contentful-paint", 150],
+  ["longtask", 200],
+  ["long-animation-frame", 200],
+  ["soft-navigation", 50],
 ]);
 
 const TIMED_EVENTS =
@@ -83,6 +162,17 @@ export const timeline = {
 };
 
 export const eventCounts = new Map<string, number>();
+
+export const inputHooks: {
+  event:
+    | ((
+        event: Event,
+        record: EventRecord | null,
+        start: number,
+        end: number,
+      ) => void)
+    | null;
+} = { event: null };
 
 const interactions = {
   last: 0,
@@ -197,6 +287,7 @@ function addResource(record: ResourceRecord): void {
 }
 
 export function queueEntry(record: EntryRecord, isBuffered = true): void {
+  record.navigationId ??= clock.navigationId;
   if (isPartLoaded("timing")) timing().notify(record);
   if (!isBuffered) return;
   if (record.entryType === "resource") {
@@ -205,7 +296,7 @@ export function queueEntry(record: EntryRecord, isBuffered = true): void {
   }
   const buffer = bufferOf(record.entryType);
   if (buffer.length >= (LIMITS.get(record.entryType) ?? Infinity)) {
-    drop(record.entryType);
+    if (record.entryType !== "long-animation-frame") drop(record.entryType);
     return;
   }
   if (record.entryType === "mark" || record.entryType === "measure")
@@ -297,6 +388,24 @@ export function finishResource(record: ResourceRecord): void {
   if (record.responseStart === 0) record.responseStart = end;
   record.responseEnd = end;
   record.duration = span(record.startTime, end);
+  queueEntry(record);
+}
+
+export function loadedResource(
+  name: string,
+  initiatorType: string,
+  start: number,
+  end: number,
+): void {
+  if (!/^https?:/i.test(name) || images.has(name)) return;
+  images.add(name);
+  const record = startResource(name, initiatorType);
+  respondResource(record, 200, name, []);
+  record.startTime = start;
+  record.requestStart = start;
+  record.responseStart = end;
+  record.responseEnd = end;
+  record.duration = span(start, end);
   queueEntry(record);
 }
 
@@ -448,8 +557,17 @@ function interactionOf(event: Event): number {
 }
 
 function timeEvent(event: Event, start: number, end: number): void {
+  const record = recordEvent(event, start, end);
+  inputHooks.event?.(event, record, start, end);
+}
+
+function recordEvent(
+  event: Event,
+  start: number,
+  end: number,
+): EventRecord | null {
   const count = eventCounts.get(event.type);
-  if (count == null) return;
+  if (count == null) return null;
   eventCounts.set(event.type, count + 1);
   const target: unknown = event.target;
   const record: EventRecord = {
@@ -476,6 +594,7 @@ function timeEvent(event: Event, start: number, end: number): void {
   } else record.interactionId = interactionOf(event);
   frames.events.push(record);
   requestFrame();
+  return record;
 }
 
 function paint(now: number): void {
@@ -489,13 +608,17 @@ function paint(now: number): void {
   paints.level = Math.max(paints.level, level);
 }
 
+export function contentPainted(time: number): void {
+  if (paints.level < 2) paint(time);
+}
+
 export function shouldWatchPaint(): boolean {
   if (paints.level >= 2) return false;
   if (!paints.isRequested && (paints.state?.() ?? 0) > paints.level) {
     paints.isRequested = true;
-    frames.request?.(() => {
+    frames.request?.((time) => {
       paints.isRequested = false;
-      paint(currentTime());
+      paint(time);
     });
   }
   return true;
@@ -678,6 +801,16 @@ export function installWindowPerformance(options: {
       "PerformanceTiming",
       "PerformanceNavigation",
       "EventCounts",
+      "LayoutShift",
+      "LayoutShiftAttribution",
+      "LargestContentfulPaint",
+      "PerformanceElementTiming",
+      "PerformanceLongTaskTiming",
+      "TaskAttributionTiming",
+      "PerformanceLongAnimationFrameTiming",
+      "PerformanceScriptTiming",
+      "PerformanceSoftNavigation",
+      "InteractionContentfulPaint",
     ],
     true,
   );

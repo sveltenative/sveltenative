@@ -8,6 +8,8 @@ import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
+import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -44,7 +46,7 @@ type Upload = {
 };
 
 const NodeWebSocket = WebSocket;
-const nodeFetch = fetch;
+export const nodeFetch = fetch;
 const encoder = new TextEncoder();
 
 function slice(bytes: Uint8Array): ArrayBuffer {
@@ -97,6 +99,17 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   private readonly sharing: Array<(isDone: boolean) => void> = [];
+  readonly device = new HeadlessDevice(
+    (event, detail) => this.emit("sn.device", event, detail),
+    () => {
+      const [width = 390, height = 844] = this.host?.viewport?.() ?? [];
+      return [width, height];
+    },
+  );
+  readonly sensors = new HeadlessSensors((event, detail) =>
+    this.emit("sn.sensors", event, detail),
+  );
+
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
   readonly selections = new Map<
@@ -398,6 +411,8 @@ export class HeadlessWeb {
           });
         },
       },
+      "sn.device": this.device.stubs(),
+      "sn.sensors": this.sensors.stubs(),
       "sn.share": {
         share: async (
           title: string,

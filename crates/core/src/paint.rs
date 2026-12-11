@@ -125,7 +125,112 @@ pub struct Gradient {
 pub enum Image {
     None,
     Url(Rc<str>),
+    Set(Rc<ImageSet>),
     Gradient(Rc<Gradient>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageSet {
+    pub url: Rc<str>,
+    pub resolution: f32,
+    pub css: String,
+}
+
+impl Image {
+    pub fn url(&self) -> Option<&Rc<str>> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Set(set) => Some(&set.url),
+            _ => None,
+        }
+    }
+}
+
+const IMAGE_TYPES: [&str; 8] = [
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "image/svg+xml",
+    "image/bmp",
+];
+
+fn image_set(inner: &str) -> Option<Image> {
+    let mut options = Vec::new();
+    let mut css = Vec::new();
+    for option in crate::values::split_top_level(inner, ',') {
+        let parts = words(option.trim());
+        let (first, rest) = parts.split_first()?;
+        let url = match function(first) {
+            Some((name, inner)) if name == "url" => inner.trim_matches(|c| c == '"' || c == '\''),
+            None if first.len() >= 2 && (first.starts_with('"') || first.starts_with('\'')) => {
+                &first[1..first.len() - 1]
+            }
+            _ => return None,
+        };
+        let mut resolution = None;
+        let mut mime = None;
+        for part in rest {
+            if let Some((name, inner)) = function(part) {
+                if name != "type" || mime.is_some() {
+                    return None;
+                }
+                mime = Some(
+                    inner
+                        .trim_matches(|c| c == '"' || c == '\'')
+                        .to_ascii_lowercase(),
+                );
+                continue;
+            }
+            if resolution.is_some() {
+                return None;
+            }
+            let lower = part.to_ascii_lowercase();
+            let (number, factor) = [
+                ("dppx", 1.0),
+                ("dpcm", 2.54 / 96.0),
+                ("dpi", 1.0 / 96.0),
+                ("x", 1.0),
+            ]
+            .into_iter()
+            .find_map(|(unit, factor)| lower.strip_suffix(unit).map(|number| (number, factor)))?;
+            let value = number.parse::<f32>().ok()? * factor;
+            if value <= 0.0 {
+                return None;
+            }
+            resolution = Some(value);
+        }
+        let resolution = resolution.unwrap_or(1.0);
+        let mut text = format!(
+            "url(\"{url}\") {}x",
+            crate::values::serialize_number(resolution)
+        );
+        if let Some(mime) = &mime {
+            text.push_str(&format!(" type(\"{mime}\")"));
+        }
+        css.push(text);
+        if mime
+            .as_deref()
+            .is_none_or(|mime| IMAGE_TYPES.contains(&mime))
+        {
+            options.push((Rc::<str>::from(url), resolution));
+        }
+    }
+    options.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let scale = crate::device::scale();
+    let (url, resolution) = options
+        .iter()
+        .find(|(_, resolution)| *resolution >= scale)
+        .or(options.last())
+        .cloned()
+        .unwrap_or((Rc::from(""), 1.0));
+    Some(Image::Set(Rc::new(ImageSet {
+        url,
+        resolution,
+        css: format!("image-set({})", css.join(", ")),
+    })))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -899,6 +1004,11 @@ pub(crate) fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
         let url = inner.trim_matches(|c| c == '"' || c == '\'');
         return Some(Image::Url(Rc::from(url)));
     }
+    if let Some((name, inner)) = function(value)
+        && (name == "image-set" || name == "-webkit-image-set")
+    {
+        return image_set(inner);
+    }
     gradient(value, units, dark).map(|gradient| Image::Gradient(Rc::new(gradient)))
 }
 
@@ -1367,6 +1477,7 @@ pub(crate) fn image_css(image: &Image, current: Rgba) -> String {
     match image {
         Image::None => "none".to_owned(),
         Image::Url(url) => format!("url(\"{url}\")"),
+        Image::Set(set) => set.css.clone(),
         Image::Gradient(gradient) => gradient_css(gradient, current),
     }
 }
