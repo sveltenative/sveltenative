@@ -9,6 +9,8 @@ typedef struct FontBox FontBox;
 
 typedef struct Rect Rect;
 
+typedef struct SnCodec SnCodec;
+
 typedef struct SnCore SnCore;
 
 typedef struct SnImageSink SnImageSink;
@@ -669,6 +671,16 @@ void sn_path_quad(SnPathSink *sink, float cx, float cy, float x, float y);
 void sn_path_cubic(SnPathSink *sink, float c1x, float c1y, float c2x, float c2y, float x, float y);
 
 void sn_path_close(SnPathSink *sink);
+
+SnCodec *sn_codec_new(uint32_t format, bool decompress);
+
+size_t sn_codec_push(SnCodec *codec, const uint8_t *input, size_t length, bool finish);
+
+const uint8_t *sn_codec_output(const SnCodec *codec);
+
+SnStr sn_codec_error(const SnCodec *codec);
+
+void sn_codec_free(SnCodec *codec);
 
 #ifdef __cplusplus
 }  // extern "C"

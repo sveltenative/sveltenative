@@ -50,6 +50,7 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
+import { contactsInterfaces, installContacts } from "#web/contacts";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   deviceInterfaces,
@@ -1170,6 +1171,7 @@ export function installWindow(): void {
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
+    ...Object.getOwnPropertyDescriptors(installContacts()),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));
@@ -1316,6 +1318,7 @@ export function installWindow(): void {
     ...deviceInterfaces(),
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
+    ...contactsInterfaces(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();

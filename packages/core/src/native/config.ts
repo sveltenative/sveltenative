@@ -70,7 +70,7 @@ export type AndroidComponent = {
 };
 
 export type AndroidManifest = {
-  permissions?: Array<string>;
+  permissions?: Array<string | { name: string; maxSdkVersion: number }>;
   features?: Array<{ name: string; required?: boolean }>;
   queries?: Array<{ package: string } | { intent: IntentFilter }>;
   metaData?: Record<string, string>;

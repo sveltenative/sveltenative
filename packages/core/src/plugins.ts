@@ -991,6 +991,7 @@ function native(
                   strict: true,
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",
                   codeSplitting: false,
+                  keepNames: true,
                 },
               },
             },
@@ -1054,7 +1055,6 @@ export function nativePlugins({
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
-    isRuntimeNeeded: false,
     serve: (file) => file,
   };
   const nativeSvelte = svelte({

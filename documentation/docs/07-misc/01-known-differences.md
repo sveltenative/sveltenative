@@ -21,8 +21,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - reading another script's `let` or `const` before its declaration runs gives `undefined` instead of a `ReferenceError`, because Hermes doesn't check the temporal dead zone
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
 - in an import cycle, reading an export declared with `let`, `const`, or `class` before its module runs throws a `ReferenceError` with the message `accessing an uninitialized variable`, while Chromium names the binding (`Cannot access 'x' before initialization`)
+- `URLPattern` throws a `TypeError` for a regular expression group that uses set notation, such as `([[a-z]--a])` or `([\d&&[0-1]])`, because Hermes doesn't support the `v` flag that Chromium compiles these groups with
 - `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
-- in a release build, a worker fails to start with a plain `error` event when code the build did not include creates it (code passed to `eval` or `new Function`, or a classic script loaded from the network), unless your app's own code mentions `Worker`. The build ships the worker runtime only when some module outside `@sveltenative/core` mentions `Worker`, because the runtime adds about 525 KB to the app. To ship it anyway, mention `Worker` in your app code (for example, `void Worker;` in `main.ts`)
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
 - on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
@@ -32,6 +32,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - when the platform can't find a position, the `POSITION_UNAVAILABLE` error's `message` is always `Position update is unavailable`, while Chrome on Android passes on the location provider's own message
 - on Android, `navigator.geolocation` reads the platform's `LocationManager` and picks its provider the way Chrome does without Google Play services, so a first position can take longer and be less accurate than in Chrome
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
+- on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
+- on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
 
 ## Intl
 

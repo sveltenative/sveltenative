@@ -4,6 +4,7 @@ mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
+pub mod codec;
 pub mod compositor;
 pub mod computed;
 pub mod container;
