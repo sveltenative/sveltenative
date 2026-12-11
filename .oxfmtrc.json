@@ -11,6 +11,7 @@
     "target",
     ".oracle",
     "tools/oracle/*-support.json",
+    "packages/core/schema.json",
     "packages/core/test/fixtures/specs/golden"
   ]
 }

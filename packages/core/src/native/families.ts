@@ -1,0 +1,69 @@
+import type { NativeConfig } from "./config.ts";
+
+export type Family = {
+  name: string;
+  globals: Array<string>;
+  elements: Array<string>;
+  purposes: Array<{ permission: string; key: string }>;
+  native: NativeConfig;
+  units?: { ios?: string; android?: string };
+};
+
+export const FAMILIES: Array<Family> = [
+  {
+    name: "geolocation",
+    globals: [
+      "navigator.geolocation",
+      "HTMLGeolocationElement",
+      "GeolocationPosition",
+    ],
+    elements: ["geolocation"],
+    purposes: [
+      { permission: "geolocation", key: "NSLocationWhenInUseUsageDescription" },
+    ],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.ACCESS_FINE_LOCATION",
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "media-capture",
+    globals: [
+      "navigator.mediaDevices.getUserMedia",
+      "MediaRecorder",
+      "ImageCapture",
+    ],
+    elements: ["usermedia"],
+    purposes: [
+      { permission: "camera", key: "NSCameraUsageDescription" },
+      { permission: "microphone", key: "NSMicrophoneUsageDescription" },
+    ],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.CAMERA",
+            "android.permission.RECORD_AUDIO",
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "notifications",
+    globals: ["Notification", "PushManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
+      },
+    },
+  },
+];

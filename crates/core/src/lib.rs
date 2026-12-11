@@ -1,3 +1,4 @@
+pub use sveltenative_crypto as crypto;
 pub mod a11y;
 pub mod animation;
 mod bsp;
@@ -21,6 +22,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod paint;
+pub mod palette;
 pub mod parts;
 pub mod ports;
 mod pseudo;

@@ -1,3 +1,4 @@
+import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
@@ -29,6 +30,16 @@ export type HostStorage = {
   clear: () => void;
 };
 
+export type KeyHandle = { readonly __brand?: "KeyHandle" };
+
+export type SubtleArgument = ArrayBuffer | string | number | KeyHandle;
+
+export type SubtleBackend = (
+  op: string,
+  args: Array<SubtleArgument>,
+  outputs?: Array<number>,
+) => Array<ArrayBuffer | KeyHandle>;
+
 export type Host = Backend & {
   platform?: string;
   profile?: "android" | "ios";
@@ -59,6 +70,7 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  subtle?: SubtleBackend;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -180,15 +192,20 @@ export type Host = Backend & {
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
-  nativeObserve?: (id: number, isActive: boolean) => void;
+  nativeObserve?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,
     value: unknown,
     message?: string,
   ) => void;
-  nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
-  nativeControl?: (id: number, op: number) => void;
+  nativeEmit?: (
+    id: number,
+    data: ArrayBuffer | null,
+    object?: number,
+  ) => unknown;
+  nativeControl?: (id: number, op: number) => number | undefined;
+  nativeMemory?: (object: object, bytes: number) => void;
   nativeStream?: (
     stream: number,
     state: number,
@@ -199,6 +216,7 @@ export type Host = Backend & {
   nativeRelease?: (callback: number) => void;
   nativeError?: (name: string, message: string) => Error;
   natives?: HeadlessNatives;
+  permissions?: PermissionControls;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   text?: (request: string) => string;

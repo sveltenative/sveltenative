@@ -1,87 +1,63 @@
-import type { Attachment } from "svelte/attachments";
-import { mount, unmount } from "svelte";
 import type {
-  NativeEvents,
-  NativeFunctions,
-  NativeProps,
-  NativeViewFactory,
-  NativeViewOptions,
-  NativeViewProps,
-  NativeViewRef,
-} from "./native-types.ts";
-import { bindRef, createRef } from "./native-types.ts";
+  Descriptor,
+  NativeView,
+  ViewAttachment,
+  ViewComponentModule,
+  ViewMethods,
+  ViewOptions,
+  ViewSpec,
+} from "./native/types.ts";
+import { createRef } from "./native-types.ts";
+import { webView } from "./native/web-view.ts";
 
+export { NativeObject } from "./native/object.ts";
 export type {
-  NativeEvents,
-  NativeFunctions,
-  NativeHandlers,
-  NativeProps,
-  NativeViewFactory,
-  NativeViewOptions,
-  NativeViewProps,
-  NativeViewRef,
-} from "./native-types.ts";
+  PermissionDetails,
+  PermissionState,
+} from "./native/permissions.ts";
 export type {
+  Bindable,
   Event,
   Int,
   Latest,
   ModuleOptions,
   NativeModule,
+  NativeView,
   Observed,
+  ViewAttachment,
+  ViewMethods,
+  ViewOptions,
+  ViewProps,
+  ViewSpec,
   WebModule,
+  WebValue,
 } from "./native/types.ts";
 export { defineModule } from "./native/web-module.ts";
+export {
+  openPermissionSettings,
+  permissionDetails,
+  requestPermission,
+} from "./native/web-permissions.ts";
 
-export function hasNativeView(_name: string): boolean {
-  return false;
-}
-
-function live<Props extends object>(props: () => Props): Props {
-  return new Proxy({} as Props, {
-    get: (_, key) => Reflect.get(props(), key),
-    has: (_, key) => Reflect.has(props(), key),
-    ownKeys: () => Reflect.ownKeys(props()),
-    getOwnPropertyDescriptor: (_, key) => {
-      const current = props();
-      return Reflect.has(current, key)
-        ? {
-            enumerable: true,
-            configurable: true,
-            value: Reflect.get(current, key),
-          }
-        : undefined;
-    },
-  });
-}
-
-export function nativeView<
-  Props extends NativeProps,
-  Events extends NativeEvents = Record<never, never>,
-  Methods extends NativeFunctions = Record<never, never>,
->(
+export function defineView<Spec extends ViewSpec>(
   name: string,
-  { web }: NativeViewOptions<Props, Events, Methods>,
-): NativeViewFactory<Props, Events, Methods> {
-  const attach =
-    (
-      props: () => NativeViewProps<Props, Events>,
-      ref?: NativeViewRef<Methods>,
-    ): Attachment<HTMLElement> =>
-    (element) => {
-      const instance = mount(web, {
-        target: element,
-        props: live<NativeViewProps<Props, Events>>(props),
-      });
-      bindRef(ref, (fn, args) => {
-        const method: unknown = Reflect.get(instance, fn);
-        if (typeof method !== "function")
-          throw new TypeError(`${name}'s web component doesn't export ${fn}`);
-        return Reflect.apply(method, instance, args) as unknown;
-      });
-      return () => {
-        bindRef(ref, null);
-        void unmount(instance);
-      };
-    };
-  return Object.assign(attach, { ref: () => createRef<Methods>(name) });
+  options: ViewOptions<Spec>,
+): NativeView<Spec>;
+export function defineView<Spec extends ViewSpec>(
+  name: string,
+  options: ViewOptions<Spec>,
+  _descriptor?: Descriptor,
+  component?: ViewComponentModule<Spec>,
+): NativeView<Spec> {
+  if (component == null)
+    throw new Error(
+      `defineView("${name}") must be called in a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+    );
+  const show = webView<Spec>(name, options.web);
+  const attach: ViewAttachment<Spec> = Object.assign(show, {
+    ref: () => createRef<ViewMethods<Spec>>(name),
+    supported: true,
+  });
+  component.connect$(attach);
+  return { attach, Component: component.default };
 }

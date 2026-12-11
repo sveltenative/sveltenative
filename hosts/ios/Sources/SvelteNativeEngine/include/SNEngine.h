@@ -24,8 +24,8 @@ typedef struct {
 
 typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *args, size_t count, const uint8_t *_Nullable scratch,
                                 size_t scratchLength);
-typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active);
-typedef void (*SNNativeControl)(void *context, double target, int op);
+typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active, double object);
+typedef double (*SNNativeControl)(void *context, double target, int op);
 
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
@@ -112,8 +112,10 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(invokeNative(_:bytes:length:));
 - (void)releaseNative:(double)callback NS_SWIFT_NAME(releaseNative(_:));
 - (void)settleNative:(double)call value:(SNValue)value NS_SWIFT_NAME(settleNative(_:value:));
-- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
-    NS_SWIFT_NAME(emitNative(_:bytes:length:));
+- (nullable NSData *)emitNative:(uint32_t)slot
+                         object:(double)object
+                          bytes:(const void *_Nullable)bytes
+                         length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:bytes:length:));
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked

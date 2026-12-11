@@ -19,6 +19,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import { clockBase } from "#web/performance";
 import {
   cssNamespace,
   CSSNumericValue,
@@ -1278,7 +1279,7 @@ export function stepAnimations(time: number): void {
 }
 
 export function setTimelineClock(time: number | null, offset = 0): void {
-  call({ op: "clock", time, offset });
+  call({ op: "clock", time, offset: offset - clockBase() });
 }
 
 function animate(
@@ -1339,6 +1340,7 @@ export function installAnimations(): Record<string, unknown> {
   });
   const host = nativeHost();
   if (host != null) host.animationEvents = pumpEvents;
+  host?.animations?.(JSON.stringify({ op: "clock", offset: -clockBase() }));
   return {
     Animation: SNAnimation,
     AnimationEffect,

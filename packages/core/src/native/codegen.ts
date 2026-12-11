@@ -1,4 +1,11 @@
+export { CAPABILITIES_FILE } from "./capabilities.ts";
+export type { Capabilities, Location } from "./capabilities.ts";
+export type * from "./config.ts";
+export { FAMILIES } from "./families.ts";
+export type { Family } from "./families.ts";
+export type { KotlinView } from "./generate-kotlin.ts";
 export { generateKotlin, KOTLIN_PACKAGE } from "./generate-kotlin.ts";
+export type { SwiftView } from "./generate-swift.ts";
 export { generateSwift } from "./generate-swift.ts";
 export { parseSpec, pascal, SpecError } from "./spec.ts";
 export type { Spec } from "./spec.ts";

@@ -621,6 +621,8 @@ pub struct ComputedStyle {
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
     pub ellipsis: bool,
+    pub text_box_trim: [bool; 2],
+    pub text_box_edge: Option<[u8; 2]>,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
     pub numeric: u8,
@@ -873,6 +875,8 @@ impl ComputedStyle {
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
             ellipsis: false,
+            text_box_trim: [false; 2],
+            text_box_edge: None,
             line_clamp: None,
             box_orient_vertical: false,
             numeric: 0,
@@ -880,7 +884,7 @@ impl ComputedStyle {
             font_variations: Rc::from(""),
             font_stretch: 100.0,
             optical_sizing: true,
-            font_settings: Rc::from(""),
+            font_settings: Rc::from("chws=1"),
             language: Rc::from(""),
             variant: Variant::default(),
             appearance: false,
@@ -1531,6 +1535,33 @@ pub(crate) fn numeric_bits(value: &str) -> Option<u8> {
     Some(bits)
 }
 
+fn text_box_edge(value: &str) -> Option<Option<[u8; 2]>> {
+    let parts: Vec<String> = value
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let over = |part: &str| ["text", "cap", "ex"].iter().position(|name| *name == part);
+    let under = |part: &str| ["text", "alphabetic"].iter().position(|name| *name == part);
+    match &parts[..] {
+        [only] if only == "auto" => Some(None),
+        [only] if only == "text" => Some(Some([0, 0])),
+        [first, second] => Some(Some([over(first)? as u8, under(second)? as u8])),
+        _ => None,
+    }
+}
+
+pub(crate) fn serialize_text_box_edge(edge: Option<[u8; 2]>) -> String {
+    match edge {
+        None => "auto".to_owned(),
+        Some([0, 0]) => "text".to_owned(),
+        Some([over, under]) => format!(
+            "{} {}",
+            ["text", "cap", "ex"][usize::from(over)],
+            ["text", "alphabetic"][usize::from(under)]
+        ),
+    }
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(target) = alias(name) {
         return expand(target, value);
@@ -1659,6 +1690,85 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-style".to_owned(), style.to_owned()),
                 ("text-decoration-color".to_owned(), color),
                 ("text-decoration-thickness".to_owned(), thickness.to_owned()),
+            ]
+        }
+        "text-box" => {
+            if keyword {
+                return ["trim", "edge"]
+                    .iter()
+                    .map(|part| (format!("text-box-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let lower: Vec<String> = parts.iter().map(|part| part.to_ascii_lowercase()).collect();
+            if lower.len() == 1 && lower[0] == "normal" {
+                return vec![
+                    ("text-box-trim".to_owned(), "none".to_owned()),
+                    ("text-box-edge".to_owned(), "auto".to_owned()),
+                ];
+            }
+            let trims = ["none", "trim-start", "trim-end", "trim-both"];
+            let mut trim = None;
+            let mut edge: Vec<&str> = Vec::new();
+            for (index, part) in lower.iter().enumerate() {
+                if trims.contains(&part.as_str()) {
+                    if trim.is_some() || (!edge.is_empty() && index != lower.len() - 1) {
+                        return Vec::new();
+                    }
+                    trim = Some(part.as_str());
+                } else {
+                    edge.push(part.as_str());
+                }
+            }
+            let edge = if edge.is_empty() {
+                "auto".to_owned()
+            } else {
+                edge.join(" ")
+            };
+            if text_box_edge(&edge).is_none() {
+                return Vec::new();
+            }
+            vec![
+                (
+                    "text-box-trim".to_owned(),
+                    trim.unwrap_or("trim-both").to_owned(),
+                ),
+                ("text-box-edge".to_owned(), edge),
+            ]
+        }
+        "-webkit-text-stroke" => {
+            if keyword {
+                return ["width", "color"]
+                    .iter()
+                    .map(|part| (format!("-webkit-text-stroke-{part}"), value.to_owned()))
+                    .collect();
+            }
+            if parts.len() > 2 {
+                return Vec::new();
+            }
+            let mut width = None;
+            let mut color = None;
+            for part in &parts {
+                let is_width = matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                ) || values::length(part, &NO_UNITS).is_some();
+                if is_width && width.is_none() {
+                    width = Some(*part);
+                } else if !is_width && color.is_none() {
+                    color = Some(*part);
+                } else {
+                    return Vec::new();
+                }
+            }
+            vec![
+                (
+                    "-webkit-text-stroke-width".to_owned(),
+                    width.unwrap_or("0px").to_owned(),
+                ),
+                (
+                    "-webkit-text-stroke-color".to_owned(),
+                    color.unwrap_or("currentcolor").to_owned(),
+                ),
             ]
         }
         "text-emphasis" => {
@@ -2311,6 +2421,15 @@ impl ComputedStyle {
                 .filter(|feature| !feature.is_empty())
                 .map(str::to_owned),
         );
+        if self.text.keyword("text-spacing-trim") != "space-all"
+            && !settings.iter().any(|entry| {
+                entry.split_once('=').is_some_and(|(tag, value)| {
+                    tag == "chws" || (matches!(tag, "halt" | "palt") && value != "0")
+                })
+            })
+        {
+            settings.push("chws=1".to_owned());
+        }
         if let Some(tag) = self.variant.position() {
             settings.push(format!("{tag}=1"));
         }
@@ -2320,6 +2439,9 @@ impl ComputedStyle {
         settings.extend(self.variant.caps_directive());
         settings.extend(self.variant.adjust_directive());
         settings.extend(self.variant.synthesis_directive());
+        if !self.variant.family_features.is_empty() {
+            settings.push(self.variant.family_features.to_string());
+        }
         if let Some(language) = self.variant.shaping_language() {
             settings.push(format!("&{language}"));
         }
@@ -2488,6 +2610,8 @@ impl ComputedStyle {
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
             "text-overflow" => self.ellipsis = from.ellipsis,
+            "text-box-trim" => self.text_box_trim = from.text_box_trim,
+            "text-box-edge" => self.text_box_edge = from.text_box_edge,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
             "font-variant-numeric" => self.numeric = from.numeric,
@@ -2542,6 +2666,9 @@ impl ComputedStyle {
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
             _ if typography::is_longhand(name) => {
                 typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+                if name == "text-spacing-trim" {
+                    self.settle_font();
+                }
             }
             _ if variant::is_longhand(name) => {
                 variant::copy(&mut self.variant, name, &from.variant);
@@ -2590,7 +2717,11 @@ impl ComputedStyle {
                 .is_some();
         }
         if typography::is_longhand(name) {
-            return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            let set = typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            if set && name == "text-spacing-trim" {
+                self.settle_font();
+            }
+            return set;
         }
         if variant::is_longhand(name) {
             if !variant::set(&mut self.variant, name, value) {
@@ -3287,6 +3418,23 @@ impl ComputedStyle {
                 };
                 true
             }
+            "text-box-trim" => {
+                self.text_box_trim = match value {
+                    "none" => [false, false],
+                    "trim-start" => [true, false],
+                    "trim-end" => [false, true],
+                    "trim-both" => [true, true],
+                    _ => return false,
+                };
+                true
+            }
+            "text-box-edge" => {
+                let Some(edge) = text_box_edge(value) else {
+                    return false;
+                };
+                self.text_box_edge = edge;
+                true
+            }
             "text-overflow" => {
                 self.ellipsis = match value {
                     "clip" => false,
@@ -3708,6 +3856,14 @@ impl ComputedStyle {
             }
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "text-box-trim" => match self.text_box_trim {
+                [false, false] => "none",
+                [true, false] => "trim-start",
+                [false, true] => "trim-end",
+                [true, true] => "trim-both",
+            }
+            .to_owned(),
+            "text-box-edge" => serialize_text_box_edge(self.text_box_edge),
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
@@ -4479,6 +4635,28 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     font_generation: u32,
+    feature_values: variant::FeatureValues,
+    palettes: crate::palette::Rules,
+}
+
+fn register_feature_values(
+    into: &mut variant::FeatureValues,
+    palettes: &mut crate::palette::Rules,
+    sheet: &Sheet,
+) {
+    for (name, families, values) in &sheet.palette_values {
+        for family in families {
+            palettes.insert((name.clone(), family.clone()), values.clone());
+        }
+    }
+    for rule in &sheet.feature_values {
+        for family in &rule.families {
+            let defined = into.entry(family.clone()).or_default();
+            for (kind, name, numbers) in &rule.values {
+                defined.insert((*kind, name.clone()), numbers.clone());
+            }
+        }
+    }
 }
 
 const UA: &str = include_str!("ua.css");
@@ -4880,6 +5058,8 @@ impl Styler {
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
+            feature_values: variant::FeatureValues::default(),
+            palettes: crate::palette::Rules::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -4911,6 +5091,9 @@ impl Styler {
         }
         for (name, registration) in &sheet.properties {
             self.registered.insert(name.clone(), registration.clone());
+        }
+        if scope.is_none() {
+            register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
         }
         let ranks = sheet
             .rules
@@ -4970,7 +5153,12 @@ impl Styler {
     fn rank_entries(&mut self) {
         self.layers = Layers::default();
         self.registered.clear();
+        self.feature_values.clear();
+        self.palettes.clear();
         for entry in &mut self.entries {
+            if entry.scope.is_none() {
+                register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
+            }
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -6008,6 +6196,15 @@ impl Styler {
             }
         }
         style.rtl = rtl;
+        let family_features = style.variant.family_directives(
+            &style.font_family,
+            &self.feature_values,
+            &self.palettes,
+        );
+        if *style.variant.family_features != *family_features {
+            style.variant.family_features = Rc::from(family_features);
+            style.settle_font();
+        }
         if !self.registered.is_empty() && !Rc::ptr_eq(&style.vars, &parent.vars) {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 8] = [
+const KEYWORDS: [(&str, &[&str]); 10] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -25,8 +25,16 @@ const KEYWORDS: [(&str, &[&str]); 8] = [
         &["auto", "none", "inter-word", "inter-character"],
     ),
     ("text-autospace", &["no-autospace", "normal"]),
+    (
+        "text-spacing-trim",
+        &["normal", "space-all", "space-first", "trim-start"],
+    ),
     ("math-style", &["normal", "compact"]),
     ("math-shift", &["normal", "compact"]),
+    (
+        "-webkit-text-security",
+        &["none", "disc", "circle", "square"],
+    ),
 ];
 
 pub const FROM_FONT: u8 = 1;
@@ -41,6 +49,72 @@ const MARKS: [[char; 2]; 5] = [
     ['\u{25B2}', '\u{25B3}'],
     ['\u{FE45}', '\u{FE46}'],
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitTarget {
+    Consistent,
+    PerLine,
+    PerLineAll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFit {
+    pub grow: bool,
+    pub target: FitTarget,
+    pub limit: Option<f32>,
+}
+
+impl TextFit {
+    pub fn restrict(&self, scale: f32) -> f32 {
+        match self.limit {
+            None => scale,
+            Some(limit) if self.grow => scale.min(limit.max(1.0)),
+            Some(limit) => scale.max(limit.min(1.0)),
+        }
+    }
+}
+
+fn text_fit(value: &str, units: &Units) -> Option<Option<TextFit>> {
+    let words: Vec<&str> = values::split_top_level(value.trim(), ' ')
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect();
+    let lower: Vec<String> = words.iter().map(|word| word.to_ascii_lowercase()).collect();
+    let grow = match lower.first().map(String::as_str)? {
+        "grow" => Some(true),
+        "shrink" => Some(false),
+        "none" => None,
+        _ => return None,
+    };
+    let mut at = 1;
+    let target = match lower.get(1).map(String::as_str) {
+        Some("consistent") => FitTarget::Consistent,
+        Some("per-line") => FitTarget::PerLine,
+        Some("per-line-all") => FitTarget::PerLineAll,
+        _ => {
+            at = 0;
+            FitTarget::Consistent
+        }
+    };
+    at += 1;
+    let limit = match words.get(at) {
+        None => None,
+        Some(word) => {
+            let is_percent = word.ends_with('%') || lower[at].starts_with("calc(");
+            let len = values::length(word, units).filter(|len| is_percent && len.px == 0.0)?;
+            if len.pct < 0.0 {
+                return None;
+            }
+            at += 1;
+            Some(len.pct / 100.0)
+        }
+    };
+    (at == words.len()).then_some(grow.map(|grow| TextFit {
+        grow,
+        target,
+        limit,
+    }))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Emphasis {
@@ -83,6 +157,11 @@ pub struct Typography {
     pub hyphenate_character: Option<Rc<str>>,
     pub hyphenate_limits: [u8; 3],
     pub math_depth: i32,
+    pub text_fit: Option<TextFit>,
+    pub fill_color: ColorValue,
+    pub stroke_color: ColorValue,
+    pub stroke_width: f32,
+    pub stroke_keyword: bool,
 }
 
 impl Default for Typography {
@@ -100,11 +179,16 @@ impl Default for Typography {
             hyphenate_character: None,
             hyphenate_limits: [0; 3],
             math_depth: 0,
+            text_fit: None,
+            fill_color: ColorValue::Current,
+            stroke_color: ColorValue::Current,
+            stroke_width: 0.0,
+            stroke_keyword: false,
         }
     }
 }
 
-pub const INHERITED: [&str; 18] = [
+pub const INHERITED: [&str; 24] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -120,9 +204,15 @@ pub const INHERITED: [&str; 18] = [
     "text-align-last",
     "text-justify",
     "text-autospace",
+    "text-spacing-trim",
     "math-style",
     "math-shift",
     "math-depth",
+    "text-fit",
+    "-webkit-text-fill-color",
+    "-webkit-text-stroke-color",
+    "-webkit-text-stroke-width",
+    "-webkit-text-security",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -136,6 +226,15 @@ impl Typography {
         })
     }
 
+    pub fn security_mask(&self) -> Option<char> {
+        match self.keyword("-webkit-text-security") {
+            "disc" => Some('\u{2022}'),
+            "circle" => Some('\u{25E6}'),
+            "square" => Some('\u{25A0}'),
+            _ => None,
+        }
+    }
+
     pub fn hyphen(&self) -> &str {
         self.hyphenate_character.as_deref().unwrap_or("\u{2010}")
     }
@@ -145,6 +244,7 @@ impl Typography {
             || self.keywords[2..] != other.keywords[2..]
             || self.hyphenate_character != other.hyphenate_character
             || self.hyphenate_limits != other.hyphenate_limits
+            || self.text_fit != other.text_fit
     }
 }
 
@@ -166,6 +266,9 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
         return true;
     }
     match name {
+        "text-fit" => text_fit(value, units)
+            .map(|fit| text.text_fit = fit)
+            .is_some(),
         "tab-size" => {
             let size = match values::number_or_length(value, units) {
                 Some(Ok(spaces)) if spaces >= 0.0 => TabSize::Spaces(spaces),
@@ -213,6 +316,21 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
             .is_some(),
         "text-emphasis-color" => values::color(value, Rgba::TRANSPARENT, dark)
             .map(|color| text.emphasis_color = color)
+            .is_some(),
+        "-webkit-text-fill-color" => values::color(value, Rgba::TRANSPARENT, dark)
+            .map(|color| text.fill_color = color)
+            .is_some(),
+        "-webkit-text-stroke-color" => values::color(value, Rgba::TRANSPARENT, dark)
+            .map(|color| text.stroke_color = color)
+            .is_some(),
+        "-webkit-text-stroke-width" => stroke_width(value, units)
+            .map(|width| {
+                text.stroke_width = width;
+                text.stroke_keyword = matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                );
+            })
             .is_some(),
         "text-emphasis-position" => {
             let (mut side, mut edge) = (None, None);
@@ -341,6 +459,17 @@ fn emphasis(value: &str) -> Option<Emphasis> {
     (open.is_some() || shape.is_some()).then_some(Emphasis::Mark { open, shape })
 }
 
+fn stroke_width(value: &str, units: &Units) -> Option<f32> {
+    match value.to_ascii_lowercase().as_str() {
+        "thin" => Some(units.em / 48.0),
+        "medium" => Some(units.em * 3.0 / 48.0),
+        "thick" => Some(units.em * 5.0 / 48.0),
+        _ => values::length(value, units)
+            .filter(|len| len.pct == 0.0 && len.expr == 0 && len.px >= 0.0)
+            .map(|len| len.px),
+    }
+}
+
 pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
     if let Some(slot) = keyword_slot(name) {
         text.keywords[slot] = from.keywords[slot];
@@ -361,6 +490,13 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
                 .clone_from(&from.hyphenate_character),
             "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
             "math-depth" => text.math_depth = from.math_depth,
+            "text-fit" => text.text_fit = from.text_fit,
+            "-webkit-text-fill-color" => text.fill_color = from.fill_color,
+            "-webkit-text-stroke-color" => text.stroke_color = from.stroke_color,
+            "-webkit-text-stroke-width" => {
+                text.stroke_width = from.stroke_width;
+                text.stroke_keyword = from.stroke_keyword;
+            }
             _ => {}
         }
     }
@@ -392,6 +528,18 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         }
         "math-depth" => text.math_depth.to_string(),
+        "text-fit" => text.text_fit.map_or("none".to_owned(), |fit| {
+            let mut value = if fit.grow { "grow" } else { "shrink" }.to_owned();
+            match fit.target {
+                FitTarget::Consistent => {}
+                FitTarget::PerLine => value.push_str(" per-line"),
+                FitTarget::PerLineAll => value.push_str(" per-line-all"),
+            }
+            if let Some(limit) = fit.limit {
+                value.push_str(&format!(" {}%", serialize_number(limit * 100.0)));
+            }
+            value
+        }),
         "text-shadow" if text.shadows.is_empty() => "none".to_owned(),
         "text-shadow" => text
             .shadows
@@ -412,6 +560,9 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         },
         "text-emphasis-color" => text.emphasis_color.resolve(current).to_css(),
+        "-webkit-text-fill-color" => text.fill_color.resolve(current).to_css(),
+        "-webkit-text-stroke-color" => text.stroke_color.resolve(current).to_css(),
+        "-webkit-text-stroke-width" => format!("{}px", serialize_number(text.stroke_width)),
         "hyphenate-character" => text
             .hyphenate_character
             .as_deref()

@@ -45,6 +45,27 @@ internal class WebFace(
       State.Failed -> 3
     }
   private val typefaces = HashMap<String, Typeface>()
+  private val palettes = HashMap<String, File>()
+  var colors: (String, ByteArray) -> IntArray? = { _, _ -> null }
+
+  private fun paletted(file: File, program: String): File? = runCatching {
+    val bytes = file.readBytes()
+    val buffer = java.nio.ByteBuffer.wrap(bytes)
+    val start = if (buffer.getInt(0) == 0x74746366) buffer.getInt(12) else 0
+    val record =
+      (0 until (buffer.getShort(start + 4).toInt() and 0xffff)).map { start + 12 + 16 * it }.firstOrNull { buffer.getInt(it) == 0x4350414c }
+        ?: return null
+    val offset = buffer.getInt(record + 8)
+    val table = colors(program, bytes.copyOfRange(offset, offset + buffer.getInt(record + 12)))?.takeIf { it.isNotEmpty() } ?: return null
+    val cpal = java.nio.ByteBuffer.allocate(14 + 4 * table.size)
+    cpal.putShort(0).putShort(table.size.toShort()).putShort(1).putShort(table.size.toShort()).putInt(14).putShort(0)
+    for (color in table) cpal.put((color ushr 8).toByte()).put((color ushr 16).toByte()).put((color ushr 24).toByte()).put(color.toByte())
+    val aligned = (bytes.size + 3) and 3.inv()
+    val out = bytes.copyOf(aligned + cpal.capacity())
+    System.arraycopy(cpal.array(), 0, out, aligned, cpal.capacity())
+    java.nio.ByteBuffer.wrap(out).putInt(record + 8, aligned).putInt(record + 12, cpal.capacity())
+    File(file.parentFile, "${file.nameWithoutExtension}-${Integer.toHexString(program.hashCode())}.ttf").apply { writeBytes(out) }
+  }.getOrNull()
 
   val identity = "$family|${sources.joinToString { it.url }}|$weight|$stretch|$style|$ranges"
 
@@ -90,16 +111,16 @@ internal class WebFace(
     return Triple(stretchRank, styleRank, distance)
   }
 
-  fun typeface(desired: Int, axes: List<Pair<String, Float>>): Typeface? {
+  fun typeface(desired: Int, axes: List<Pair<String, Float>>, palette: String = ""): Typeface? {
     val loaded = state as? State.Loaded ?: return null
     loaded.local?.let { return it }
-    val file = loaded.file ?: return null
+    val file = loaded.file?.let { if (palette.isEmpty()) it else palettes.getOrPut(palette) { paletted(it, palette) ?: it } } ?: return null
     val clamped = desired.toFloat().coerceIn(weight.start, weight.endInclusive).roundToInt()
     val settings = LinkedHashMap<String, Float>()
     settings["wght"] = clamped.toFloat()
     for ((tag, value) in axes) settings[tag] = if (tag == "wdth") value.coerceIn(stretch.start, stretch.endInclusive) else value
     val key = settings.entries.joinToString { "'${it.key}' ${it.value}" }
-    return typefaces.getOrPut(key) {
+    return typefaces.getOrPut("$key|$palette") {
       Typeface.Builder(file)
         .setFontVariationSettings(key)
         .setWeight(clamped.coerceIn(1, 1000))
@@ -152,7 +173,13 @@ internal class Fonts(
 
   fun show(list: List<WebFace>) {
     val previous = all.associateBy { it.identity }
-    all = list.mapIndexed { index, face -> (previous[face.identity] ?: face).also { it.index = index } }
+    all =
+      list.mapIndexed { index, face ->
+        (previous[face.identity] ?: face).also {
+          it.index = index
+          it.colors = { program, table -> host().fontPalette(program, table) }
+        }
+      }
     faces = all.groupBy { it.family }
     onChange()
   }

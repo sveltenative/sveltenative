@@ -2,6 +2,7 @@ import { flushSync } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { flush, nativeHost } from "#renderer";
+import type { Instance } from "./objects.ts";
 import type {
   Binding,
   Descriptor,
@@ -9,7 +10,18 @@ import type {
   ModuleOptions,
   NativeModule,
   SlotDescriptor,
+  WireType,
 } from "./types.ts";
+import { LISTEN, NativeObject } from "./object.ts";
+import {
+  instances,
+  Observers,
+  own,
+  ownerOf,
+  track,
+  wrappers,
+} from "./objects.ts";
+import { registerPermissions, requiring } from "./permissions.ts";
 import { checkArguments } from "./validate.ts";
 import { Reader, Writer } from "./wire.ts";
 
@@ -33,17 +45,24 @@ type Callback = {
 
 type Receiver = { module: ModuleState; slot: number };
 
+type Held = { handle: number; name: string; created: string | null };
+
 type Shared = {
   writer: Writer;
   pending: Map<number, Pending>;
   streams: Map<number, Stream>;
   callbacks: Map<number, Callback>;
   receivers: Map<number, Receiver>;
+  objects: Map<number, WeakRef<object>>;
+  registry: FinalizationRegistry<Held>;
+  leaked: Set<string>;
   next: number;
 };
 
 const CANCEL = 0;
 const PULL = 1;
+const RELEASE = 2;
+const SIZE = 3;
 
 function failure(name: unknown, message: string): DOMException {
   return new DOMException(message, String(name));
@@ -71,6 +90,18 @@ function sharedOf(host: Host): Shared {
     streams: new Map(),
     callbacks: new Map(),
     receivers: new Map(),
+    objects: new Map(),
+    registry: new FinalizationRegistry<Held>(({ handle, name, created }) => {
+      if (state.objects.get(handle)?.deref() == null)
+        state.objects.delete(handle);
+      host.nativeControl?.(handle, RELEASE);
+      if (created == null || state.leaked.has(name)) return;
+      state.leaked.add(name);
+      console.warn(
+        `a ${name} was garbage-collected without close(), so later ones go unreported; this one was created ${created}`,
+      );
+    }),
+    leaked: new Set(),
     next: 0,
   };
   shared.set(host, state);
@@ -139,10 +170,16 @@ function sharedOf(host: Host): Shared {
   host.nativeRelease = (id) => {
     state.callbacks.delete(id);
   };
-  host.nativeEmit = (id, data) => {
+  host.nativeEmit = (id, data, object = 0) => {
     const receiver = state.receivers.get(id);
     if (receiver == null) return;
-    const result = receiver.module.receive(receiver.slot, data);
+    let instance: Instance | null = null;
+    if (object !== 0) {
+      const wrapper = state.objects.get(object)?.deref();
+      instance = wrapper == null ? null : (instances.get(wrapper) ?? null);
+      if (instance == null) return;
+    }
+    const result = receiver.module.receive(receiver.slot, data, instance);
     settle();
     return result;
   };
@@ -196,15 +233,65 @@ type CallingHost = Host & {
 
 class NativeBinding implements Binding {
   private readonly state: Shared;
+  private readonly module: ModuleState;
   readonly h: CallingHost;
 
-  constructor(host: CallingHost) {
+  constructor(host: CallingHost, module: ModuleState) {
     this.h = host;
+    this.module = module;
     this.state = sharedOf(host);
   }
 
+  handle(value: unknown): number {
+    if (value == null) return 0;
+    const instance =
+      typeof value === "object" ? instances.get(value) : undefined;
+    if (instance == null || instance.stub != null)
+      throw new TypeError("expected a native object");
+    if (instance.isClosed)
+      throw new DOMException(
+        `the ${instance.name} is closed`,
+        "InvalidStateError",
+      );
+    return instance.handle;
+  }
+
+  object(handle: unknown, name: string): unknown {
+    if (typeof handle !== "number")
+      throw new DOMException("native code sent no object", "DataError");
+    if (handle === 0) return null;
+    const existing = this.state.objects.get(handle)?.deref();
+    if (existing != null) {
+      this.h.nativeControl?.(handle, RELEASE);
+      return existing;
+    }
+    const wrapper = Object.create(this.module.prototypeOf(name)) as object;
+    this.adopt(wrapper, handle, name);
+    return wrapper;
+  }
+
+  adopt(wrapper: object, handle: number, name: string): void {
+    track(wrapper, name, handle, null);
+    this.state.objects.set(handle, new WeakRef(wrapper));
+    const created =
+      this.module.descriptor.isDev && ownerOf(wrapper).closes(name)
+        ? (new Error("here").stack ?? null)
+        : null;
+    this.state.registry.register(wrapper, { handle, name, created }, wrapper);
+    const size = this.h.nativeControl?.(handle, SIZE) ?? 0;
+    if (size > 0) this.h.nativeMemory?.(wrapper, size);
+  }
+
+  close(wrapper: object, instance: Instance): void {
+    this.state.registry.unregister(wrapper);
+    this.state.objects.delete(instance.handle);
+    this.h.nativeControl?.(instance.handle, RELEASE);
+  }
+
   w(): Writer {
-    return this.state.writer.reset();
+    const writer = this.state.writer.reset();
+    writer.objects = this;
+    return writer;
   }
 
   index(values: Array<string>, value: unknown): number {
@@ -213,14 +300,14 @@ class NativeBinding implements Binding {
 
   read(result: unknown, decode: (reader: Reader) => unknown): unknown {
     if (typeof result === "number")
-      return decode(new Reader(this.state.writer.buffer, result));
+      return decode(new Reader(this.state.writer.buffer, result, this));
     return this.decode(result, decode);
   }
 
   decode(value: unknown, decode: (reader: Reader) => unknown): unknown {
     if (!(value instanceof ArrayBuffer))
       throw new DOMException("native code sent no data", "DataError");
-    return decode(new Reader(value));
+    return decode(new Reader(value, value.byteLength, this));
   }
 
   async async(
@@ -324,68 +411,98 @@ class NativeBinding implements Binding {
   }
 }
 
-class ModuleState {
-  private readonly listeners = new Map<
-    string,
-    Set<(detail: unknown) => unknown>
-  >();
-  private readonly cache = new Map<number, unknown>();
-  private readonly watchers = new Map<number, () => void>();
-  private host: Host | null = null;
-  private base = 0;
-  private members: Array<((...args: Array<never>) => unknown) | null> = [];
-  private readonly target: object;
-  readonly descriptor: Descriptor;
+type Member = (...args: Array<never>) => unknown;
 
-  constructor(descriptor: Descriptor, target: object) {
+export class ModuleState {
+  private readonly observers = new Observers();
+  private host: Host | null = null;
+  private binding: NativeBinding | null = null;
+  private base = 0;
+  private members: Array<Member | null> = [];
+  private readonly prototypes = new Map<string, object>();
+  private readonly target: object;
+  private readonly web: unknown;
+  private readonly instanceStops = new WeakMap<
+    Instance,
+    Map<string, () => void>
+  >();
+  readonly descriptor: Descriptor;
+  isWeb = false;
+
+  constructor(descriptor: Descriptor, target: object, web?: unknown) {
     this.descriptor = descriptor;
     this.target = target;
+    this.web = web;
   }
 
   private headless(host: Host): HeadlessNatives | null {
     return host.nativeCall == null ? (host.natives ?? null) : null;
   }
 
-  private checked(
-    slot: SlotDescriptor,
-    fn: (...args: Array<never>) => unknown,
-  ): (...args: Array<never>) => unknown {
-    if (!this.descriptor.isDev || slot.k !== "f" || slot.params.length === 0)
-      return fn;
+  private checked(slot: SlotDescriptor, fn: Member): Member {
+    if (slot.k !== "f") return fn;
     const { descriptor } = this;
+    const isChecked =
+      descriptor.isDev && slot.owner == null && slot.params.length > 0;
+    if (!isChecked && slot.requires.length === 0) return fn;
+    const run = requiring(slot.requires, fn);
     return (...args: Array<never>) => {
-      checkArguments(descriptor, slot.name, slot.params, args);
-      return fn(...args);
+      if (isChecked) checkArguments(descriptor, slot.name, slot.params, args);
+      return run(...args);
     };
   }
 
-  private fake(
+  private stubCall(
     headless: HeadlessNatives,
     slot: SlotDescriptor,
-  ): ((...args: Array<never>) => unknown) | null {
+    args: Array<unknown>,
+  ): unknown {
+    if (slot.owner == null)
+      return headless.call(this.descriptor.name, slot.name, args);
+    const [stub, ...rest] = args;
+    const method: unknown = Reflect.get(stub as object, slot.name);
+    return typeof method === "function"
+      ? (Reflect.apply(method, stub, rest) as unknown)
+      : undefined;
+  }
+
+  private receiver(instance: Instance): unknown {
+    return instance.stub ?? instance.handle;
+  }
+
+  private fake(headless: HeadlessNatives, slot: SlotDescriptor): Member | null {
     const { name } = this.descriptor;
+    const { owner } = slot;
     switch (slot.k) {
       case "f": {
+        const { returns } = slot;
+        const run = (args: Array<unknown>): unknown =>
+          this.stubCall(headless, slot, args);
+        const offset = owner == null ? 0 : 1;
         const signalAt = slot.params.findIndex(
           (param) =>
             (param.type.kind === "optional" ? param.type.inner : param.type)
               .kind === "signal",
         );
         return this.checked(slot, (...args: Array<never>) => {
-          if (slot.returns.kind === "stream")
-            return streamOf(headless.call(name, slot.name, args));
-          if (!slot.async) return headless.call(name, slot.name, args);
+          if (slot.returns.kind === "stream") return streamOf(run(args));
+          if (!slot.async) return this.fromStub(returns, run(args));
           return abortable(
-            async () => headless.call(name, slot.name, args),
-            abortSignal(args[signalAt]),
+            async () => this.fromStub(returns, await run(args)),
+            abortSignal(args[signalAt + offset]),
           );
         });
       }
       case "g": {
-        return () => headless.get(name, slot.name);
+        const { type } = slot;
+        return owner == null
+          ? () => this.fromStub(type, headless.get(name, slot.name))
+          : (stub: never) => this.fromStub(type, Reflect.get(stub, slot.name));
       }
       case "s": {
-        return (value: never) => headless.set(name, slot.name, value);
+        return owner == null
+          ? (value: never) => headless.set(name, slot.name, value)
+          : (stub: never, value: never) => Reflect.set(stub, slot.name, value);
       }
       default: {
         return null;
@@ -393,37 +510,162 @@ class ModuleState {
     }
   }
 
-  private slotOf(type: string): number {
+  private fromStub(type: WireType, value: unknown): unknown {
+    if (value == null || typeof value !== "object") return value;
+    switch (type.kind) {
+      case "object": {
+        return this.wrapStub(type.name, value);
+      }
+      case "optional": {
+        return this.fromStub(type.inner, value);
+      }
+      case "array": {
+        return Array.isArray(value)
+          ? value.map((item: unknown) => this.fromStub(type.item, item))
+          : value;
+      }
+      case "map": {
+        return Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [
+            key,
+            this.fromStub(type.value, item),
+          ]),
+        );
+      }
+      case "record": {
+        return this.recordFromStub(type.name, value);
+      }
+      case "union": {
+        const union = this.descriptor.types.unions[type.name];
+        const tag: unknown =
+          union == null ? undefined : Reflect.get(value, union.tag);
+        const variant = union?.variants.find((each) => each.value === tag);
+        return variant == null
+          ? value
+          : this.recordFromStub(variant.record, value);
+      }
+      default: {
+        return value;
+      }
+    }
+  }
+
+  private recordFromStub(name: string, value: object): object {
+    const copy: Record<string, unknown> = { ...value };
+    const fields = this.descriptor.types.records[name] ?? [];
+    for (const field of fields) {
+      const item = copy[field.name];
+      if (item !== undefined)
+        copy[field.name] = this.fromStub(field.type, item);
+    }
+    return copy;
+  }
+
+  private wrapStub(name: string, stub: object): object {
+    if (instances.has(stub)) return stub;
+    const existing = wrappers.get(stub);
+    if (existing != null) return existing;
+    const wrapper = Object.create(this.prototypeOf(name)) as object;
+    track(wrapper, name, 0, stub);
+    return wrapper;
+  }
+
+  private observedGetter(type: string, owner: string | undefined): number {
+    return this.descriptor.slots.findIndex(
+      (slot) =>
+        slot.k === "g" &&
+        slot.observed &&
+        slot.name === type &&
+        slot.owner === owner,
+    );
+  }
+
+  private slotOf(type: string, owner: string | undefined): number {
     const index = this.descriptor.slots.findIndex(
-      (slot) => slot.k === "e" && slot.name === type,
+      (slot) => slot.k === "e" && slot.name === type && slot.owner === owner,
     );
     if (index === -1)
-      throw new TypeError(`${this.descriptor.name} has no event named ${type}`);
+      throw new TypeError(
+        `${owner ?? this.descriptor.name} has no event named ${type}`,
+      );
     return index;
   }
 
-  private observe(slot: number, isActive: boolean): void {
+  private observe(
+    slot: number,
+    isActive: boolean,
+    instance: Instance | null,
+  ): void {
     const host = this.host;
     if (host == null || host !== nativeHost()) return;
     const headless = this.headless(host);
     const name = this.descriptor.slots[slot]?.name ?? "";
-    if (headless != null)
+    if (headless == null)
+      host.nativeObserve?.(this.base + slot, isActive, instance?.handle ?? 0);
+    else if (instance == null)
       headless.observe(this.descriptor.name, name, isActive);
-    else host.nativeObserve?.(this.base + slot, isActive);
+    else if (this.isWeb) this.observeWeb(instance, name, isActive);
   }
 
-  private changed(getter: number): void {
-    this.cache.delete(getter);
-    this.watchers.get(getter)?.();
+  private observeWeb(
+    instance: Instance,
+    type: string,
+    isActive: boolean,
+  ): void {
+    const stops =
+      this.instanceStops.get(instance) ?? new Map<string, () => void>();
+    this.instanceStops.set(instance, stops);
+    stops.get(type)?.();
+    stops.delete(type);
+    const { stub } = instance;
+    const observe: unknown =
+      stub == null ? undefined : Reflect.get(stub, "observe");
+    const wrapper = stub == null ? undefined : wrappers.get(stub);
+    if (!isActive || typeof observe !== "function" || wrapper == null) return;
+    stops.set(
+      type,
+      Reflect.apply(observe, stub, [
+        type,
+        (detail: unknown) => this.emittedTo(wrapper, type, detail),
+      ]) as () => void,
+    );
+  }
+
+  private changed(getter: number, observers: Observers): void {
+    observers.cache.delete(getter);
+    observers.watchers.get(getter)?.();
   }
 
   private emitted(type: string, detail: unknown): unknown {
-    const getter = this.descriptor.slots.findIndex(
-      (slot) => slot.k === "g" && slot.observed && slot.name === type,
-    );
-    if (getter === -1) return this.dispatch(type, detail);
-    this.changed(getter);
+    const getter = this.observedGetter(type, undefined);
+    if (getter === -1) return this.dispatch(type, detail, this.observers);
+    this.changed(getter, this.observers);
     return undefined;
+  }
+
+  private bindNative(host: Host): void {
+    if (host.nativeCall == null || host.nativeModule == null)
+      throw notSupported(
+        `this host can't run the ${this.descriptor.name} module`,
+      );
+    const binding = new NativeBinding(host as CallingHost, this);
+    const base = host.nativeModule(this.descriptor.name, this.descriptor.hash);
+    const state = sharedOf(host);
+    this.members = this.descriptor.slots.map((slot, index) => {
+      if (slot.k === "e" || slot.k === "o") {
+        state.receivers.set(base + index, { module: this, slot: index });
+        return null;
+      }
+      return this.checked(slot, slot.make(binding, base + index));
+    });
+    this.binding = binding;
+    this.base = base;
+    for (const [index, slot] of this.descriptor.slots.entries())
+      if (slot.k === "f" && slot.owner == null)
+        Object.defineProperty(this.target, slot.name, {
+          value: this.members[index],
+          enumerable: true,
+        });
   }
 
   bound(): this {
@@ -434,110 +676,117 @@ class ModuleState {
       );
     if (this.host === host) return this;
     const headless = this.headless(host);
+    this.isWeb = false;
     if (headless != null) {
-      headless.bind(this.descriptor.name, this.descriptor, (event, detail) => {
-        const result = this.emitted(event, detail);
-        settle();
-        return result;
-      });
+      this.isWeb = headless.bind(
+        this.descriptor.name,
+        this.descriptor,
+        (event, detail) => {
+          const result = this.emitted(event, detail);
+          settle();
+          return result;
+        },
+        this.web,
+      );
+      this.binding = null;
       this.members = this.descriptor.slots.map((slot) =>
         this.fake(headless, slot),
       );
-    } else {
-      if (host.nativeCall == null || host.nativeModule == null)
-        throw notSupported(
-          `this host can't run the ${this.descriptor.name} module`,
-        );
-      const binding = new NativeBinding(host as CallingHost);
-      const base = host.nativeModule(
-        this.descriptor.name,
-        this.descriptor.hash,
-      );
-      const state = sharedOf(host);
-      this.members = this.descriptor.slots.map((slot, index) => {
-        if (slot.k === "e" || slot.k === "o") {
-          state.receivers.set(base + index, { module: this, slot: index });
-          return null;
-        }
-        return this.checked(slot, slot.make(binding, base + index));
-      });
-      this.base = base;
-      for (const [index, slot] of this.descriptor.slots.entries())
-        if (slot.k === "f")
-          Object.defineProperty(this.target, slot.name, {
-            value: this.members[index],
-            enumerable: true,
-          });
-    }
+    } else this.bindNative(host);
     this.host = host;
-    for (const [type, set] of this.listeners)
-      if (set.size > 0) this.observe(this.slotOf(type), true);
-    for (const getter of this.watchers.keys()) this.observe(getter + 1, true);
+    for (const [type, set] of this.observers.listeners)
+      if (set.size > 0) this.observe(this.slotOf(type, undefined), true, null);
+    for (const getter of this.observers.watchers.keys())
+      this.observe(getter + 1, true, null);
     return this;
   }
 
-  member(index: number): (...args: Array<never>) => unknown {
+  member(index: number): Member {
     const found = this.bound().members[index];
     if (found == null)
       throw new TypeError(`${this.descriptor.name} has no member ${index}`);
     return found;
   }
 
-  on(type: string, listener: (detail: unknown) => unknown): () => void {
-    this.slotOf(type);
-    let set = this.listeners.get(type);
+  on(
+    type: string,
+    listener: (detail: unknown) => unknown,
+    instance: Instance | null,
+  ): () => void {
+    const slot = this.slotOf(type, instance?.name);
+    const { listeners } = instance?.observers ?? this.observers;
+    let set = listeners.get(type);
     if (set == null) {
       set = new Set();
-      this.listeners.set(type, set);
+      listeners.set(type, set);
     }
     set.add(listener);
     if (set.size === 1) {
-      if (this.host === nativeHost()) this.observe(this.slotOf(type), true);
+      if (this.host === nativeHost()) this.observe(slot, true, instance);
       else this.bound();
     }
     return () => {
-      const current = this.listeners.get(type);
+      const current = listeners.get(type);
       if (current?.delete(listener) !== true || current.size > 0) return;
-      this.observe(this.slotOf(type), false);
+      this.observe(slot, false, instance);
     };
   }
 
-  watch(getter: number, update: () => void): () => void {
-    this.watchers.set(getter, update);
-    if (this.host === nativeHost()) this.observe(getter + 1, true);
+  watch(
+    getter: number,
+    update: () => void,
+    instance: Instance | null,
+  ): () => void {
+    const observers = instance?.observers ?? this.observers;
+    observers.watchers.set(getter, update);
+    if (this.host === nativeHost()) this.observe(getter + 1, true, instance);
     else this.bound();
     return () => {
-      this.watchers.delete(getter);
-      this.cache.delete(getter);
-      this.observe(getter + 1, false);
+      observers.watchers.delete(getter);
+      observers.cache.delete(getter);
+      this.observe(getter + 1, false, instance);
     };
   }
 
-  observed(getter: number): unknown {
-    if (this.cache.has(getter)) return this.cache.get(getter);
-    const value = this.member(getter)();
-    if (this.watchers.has(getter)) this.cache.set(getter, value);
+  observed(getter: number, instance: Instance | null): unknown {
+    const observers = instance?.observers ?? this.observers;
+    if (observers.cache.has(getter)) return observers.cache.get(getter);
+    const value =
+      instance == null
+        ? this.member(getter)()
+        : this.member(getter)(this.receiver(instance) as never);
+    if (observers.watchers.has(getter)) observers.cache.set(getter, value);
     return value;
   }
 
-  dispatch(type: string, detail: unknown): unknown {
+  dispatch(type: string, detail: unknown, observers: Observers): unknown {
     let result: unknown;
-    const listeners = this.listeners.get(type) ?? [];
+    const listeners = observers.listeners.get(type) ?? [];
     for (const listener of listeners) result = listener(detail);
     return result;
   }
 
-  receive(slot: number, data: ArrayBuffer | null): unknown {
+  receive(
+    slot: number,
+    data: ArrayBuffer | null,
+    instance: Instance | null,
+  ): unknown {
     const event = this.descriptor.slots[slot];
+    const observers = instance?.observers ?? this.observers;
     if (event?.k === "o") {
-      this.changed(slot - 1);
+      this.changed(slot - 1, observers);
       return undefined;
     }
     if (event?.k !== "e") return undefined;
-    const detail = data == null ? undefined : event.decode(new Reader(data));
-    const result = this.dispatch(event.name, detail);
-    if (event.answer == null || this.host == null) return undefined;
+    const detail =
+      data == null
+        ? undefined
+        : event.decode(new Reader(data, data.byteLength, this.binding));
+    const result = this.dispatch(event.name, detail, observers);
+    if (result === undefined || event.answer == null || this.host == null)
+      return undefined;
     const writer = sharedOf(this.host).writer.reset();
+    writer.objects = this.binding;
     event.answer(writer, result);
     return writer.offset;
   }
@@ -550,6 +799,189 @@ class ModuleState {
       return false;
     }
   }
+
+  prototypeOf(name: string): object {
+    const found =
+      this.prototypes.get(name) ??
+      (this.descriptor.external?.[name]?.().prototype as object | undefined);
+    if (found == null)
+      throw new TypeError(`${this.descriptor.name} declares no class ${name}`);
+    return found;
+  }
+
+  closes(name: string): boolean {
+    return this.descriptor.slots.some(
+      (slot) => slot.k === "f" && slot.owner === name && slot.name === "close",
+    );
+  }
+
+  instanceOf(wrapper: unknown): Instance {
+    const instance =
+      typeof wrapper === "object" && wrapper != null
+        ? instances.get(wrapper)
+        : undefined;
+    if (instance == null) throw new TypeError("illegal invocation");
+    if (instance.isClosed)
+      throw new DOMException(
+        `the ${instance.name} is closed`,
+        "InvalidStateError",
+      );
+    return instance;
+  }
+
+  construct(name: string, wrapper: object, args: Array<unknown>): void {
+    const index = this.descriptor.slots.findIndex(
+      (slot) => slot.k === "c" && slot.name === name,
+    );
+    const slot = this.descriptor.slots[index];
+    if (slot?.k === "c" && this.descriptor.isDev)
+      checkArguments(this.descriptor, name, slot.params, args);
+    const host = this.bound().host;
+    const headless = host == null ? null : this.headless(host);
+    if (headless != null) {
+      track(
+        wrapper,
+        name,
+        0,
+        headless.construct(this.descriptor.name, name, args),
+      );
+      return;
+    }
+    const handle = this.member(index)(...(args as Array<never>));
+    this.binding?.adopt(wrapper, Number(handle), name);
+  }
+
+  invoke(index: number, wrapper: unknown, args: Array<unknown>): unknown {
+    const instance = this.instanceOf(wrapper);
+    const slot = this.descriptor.slots[index];
+    if (slot?.k === "f" && this.descriptor.isDev && slot.params.length > 0)
+      checkArguments(
+        this.descriptor,
+        `${instance.name}.${slot.name}`,
+        slot.params,
+        args,
+      );
+    return this.member(index)(
+      ...([this.receiver(instance), ...args] as Array<never>),
+    );
+  }
+
+  close(wrapper: object): void {
+    const instance = instances.get(wrapper);
+    if (instance == null || instance.isClosed) return;
+    instance.isClosed = true;
+    if (instance.stub == null) this.binding?.close(wrapper, instance);
+  }
+
+  subscriber(getter: number, instance: Instance): () => void {
+    let subscribe = instance.subscribers.get(getter);
+    if (subscribe == null) {
+      subscribe = createSubscriber((update) =>
+        this.watch(getter, update, instance),
+      );
+      instance.subscribers.set(getter, subscribe);
+    }
+    return subscribe;
+  }
+
+  emittedTo(wrapper: object, type: string, detail: unknown): unknown {
+    const instance = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, instance.name);
+    if (getter !== -1) {
+      this.changed(getter, instance.observers);
+      settle();
+      return undefined;
+    }
+    const result = this.dispatch(type, detail, instance.observers);
+    settle();
+    return result;
+  }
+
+  isObserving(wrapper: object, type: string): boolean {
+    const { observers, name } = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, name);
+    return getter === -1
+      ? (observers.listeners.get(type)?.size ?? 0) > 0
+      : observers.watchers.has(getter);
+  }
+
+  define(name: string): void {
+    const Native = classOf(this, name);
+    own(Native.prototype, this);
+    this.prototypes.set(name, Native.prototype);
+    this.descriptor.define?.(name, Native);
+  }
+}
+
+function memberOf(
+  state: ModuleState,
+  index: number,
+  slot: SlotDescriptor,
+): PropertyDescriptor | null {
+  if (slot.k === "f") {
+    const isClose = slot.name === "close";
+    return {
+      value(this: object, ...args: Array<unknown>): unknown {
+        const result = state.invoke(index, this, args);
+        if (isClose) state.close(this);
+        return result;
+      },
+      writable: true,
+      configurable: true,
+    };
+  }
+  if (slot.k !== "g") return null;
+  if (slot.observed)
+    return {
+      get(this: object): unknown {
+        const instance = state.instanceOf(this);
+        state.subscriber(index, instance)();
+        return state.observed(index, instance);
+      },
+      configurable: true,
+    };
+  const setter = state.descriptor.slots[index + 1];
+  const hasSetter = setter?.k === "s" && setter.name === slot.name;
+  return {
+    get(this: object): unknown {
+      return state.invoke(index, this, []);
+    },
+    ...(hasSetter && {
+      set(this: object, value: unknown): void {
+        state.invoke(index + 1, this, [value]);
+      },
+    }),
+    configurable: true,
+  };
+}
+
+function classOf(state: ModuleState, name: string): typeof NativeObject {
+  const Native = class extends NativeObject {
+    constructor(...args: Array<unknown>) {
+      super();
+      state.construct(name, this, args);
+    }
+  };
+  Object.defineProperty(Native, "name", { value: name });
+  const prototype = Native.prototype as object;
+  Object.defineProperty(prototype, LISTEN, {
+    value(
+      this: object,
+      type: string,
+      listener: (detail: unknown) => unknown,
+    ): () => void {
+      return state.on(type, listener, state.instanceOf(this));
+    },
+  });
+  for (const [index, slot] of state.descriptor.slots.entries()) {
+    if (slot.owner !== name) continue;
+    const member = memberOf(state, index, slot);
+    if (member == null) continue;
+    Object.defineProperty(prototype, slot.name, member);
+    if (slot.name === "close" && typeof Symbol.dispose === "symbol")
+      Object.defineProperty(prototype, Symbol.dispose, member);
+  }
+  return Native;
 }
 
 export function defineModule<Spec>(
@@ -558,7 +990,7 @@ export function defineModule<Spec>(
 ): NativeModule<Spec>;
 export function defineModule<Spec>(
   name: string,
-  _options: ModuleOptions<Spec>,
+  options: ModuleOptions<Spec>,
   descriptor?: Descriptor,
 ): NativeModule<Spec> {
   if (descriptor == null)
@@ -566,15 +998,18 @@ export function defineModule<Spec>(
       `defineModule("${name}") must be the default export of a *.native.ts file, which the Svelte Native Vite plugin compiles`,
     );
   const target: Record<string, unknown> = {};
-  const state = new ModuleState(descriptor, target);
+  const state = new ModuleState(descriptor, target, options.web);
+  registerPermissions(descriptor, (member) => target[member], "denied");
   Object.defineProperties(target, {
     supported: { get: () => state.supported, enumerable: true },
     on: {
       value: (type: string, listener: (detail: unknown) => unknown) =>
-        state.on(type, listener),
+        state.on(type, listener, null),
     },
   });
   for (const [index, slot] of descriptor.slots.entries()) {
+    if (slot.k === "c") state.define(slot.name);
+    if (slot.owner != null) continue;
     if (slot.k === "f")
       Object.defineProperty(target, slot.name, {
         get: () => state.member(index),
@@ -583,12 +1018,12 @@ export function defineModule<Spec>(
       });
     else if (slot.k === "g" && slot.observed) {
       const subscribe = createSubscriber((update) =>
-        state.watch(index, update),
+        state.watch(index, update, null),
       );
       Object.defineProperty(target, slot.name, {
         get: () => {
           subscribe();
-          return state.observed(index);
+          return state.observed(index, null);
         },
         enumerable: true,
       });

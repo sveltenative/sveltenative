@@ -92,8 +92,168 @@ it("rejects two modules with one name", () => {
   ).toThrow(/two native modules are named Clock/);
 });
 
+const VIEW = `import { defineView, type Event } from "@sveltenative/core/native";
+export interface Dial { props: { level: number }; events: { turn: Event<{ level: number }> } }
+export const { Component } = defineView<Dial>("Dial", { web: async () => import("./Dial.svelte") });
+`;
+
+it("finds the kind of each view's implementation", () => {
+  const swiftui = link(
+    app({
+      "src/dial.native.ts": VIEW,
+      "ios/Dial.swift": "struct DialContent: DialContentSpec {}\n",
+      "android/dev/example/Dial.kt":
+        "package dev.example\n\nobject DialContent : DialContentSpec {}\n",
+    }),
+  );
+  expect(swiftui.specs[0]).toMatchObject({
+    ios: "DialViewModule",
+    android: "dev.sveltenative.specs.DialViewModule",
+    views: {
+      ios: { kind: "swiftui", type: "DialContent" },
+      android: {
+        kind: "compose",
+        type: "dev.example.DialContent",
+        isObject: true,
+      },
+    },
+  });
+  expect(swiftui.android.compose).toBe(true);
+  expect(swiftSpecs(swiftui)[0]?.text).toContain(
+    "HostingView(DialContent(props: model, events: events))",
+  );
+  const uikit = link(
+    app({
+      "src/dial.native.ts": VIEW,
+      "ios/Dial.swift": "final class DialView: UIView, DialViewSpec {}\n",
+      "android/dev/example/Dial.kt":
+        "package dev.example\n\nclass DialView(context: Context, events: DialEvents) : View(context), DialViewSpec {}\n",
+    }),
+  );
+  expect(uikit.specs[0]?.views).toEqual({
+    ios: { kind: "uikit", type: "DialView" },
+    android: { kind: "view", type: "dev.example.DialView", isObject: false },
+  });
+  expect(uikit.android.compose).toBeUndefined();
+  expect(kotlinSpecs(uikit)[0]?.text).toContain(
+    "dev.example.DialView(nativeContext(), events)",
+  );
+});
+
+it("reports a view without an implementation", () => {
+  const linked = link(
+    app({ "src/dial.native.ts": VIEW, "ios/.keep": "", "android/.keep": "" }),
+  );
+  expect(() => swiftSpecs(linked)).toThrow(
+    /the native view Dial .* has no iOS implementation/,
+  );
+});
+
 it("links nothing for an app without native code", () => {
   const linked = link(app({ "src/App.svelte": "<p>hi</p>" }));
   expect(linked.specs).toEqual([]);
   expect(linked.ios.sources).toEqual([]);
+});
+
+const CAPABILITIES = { families: {}, linked: [], specs: [] };
+
+function library(
+  name: string,
+  config: object,
+  spec?: string,
+): Record<string, string> {
+  const base = `node_modules/${name}`;
+  return {
+    [`${base}/package.json`]: JSON.stringify({ name, sveltenative: config }),
+    ...(spec != null && {
+      [`${base}/src/clock.native.ts`]: spec,
+      [`${base}/ios/Clock.swift`]: "final class SystemClock: ClockSpec {}\n",
+      [`${base}/android/Clock.kt`]: "class SystemClock : ClockSpec() {}\n",
+    }),
+  };
+}
+
+function withDependencies(names: Array<string>): string {
+  return JSON.stringify({
+    name: "fixture",
+    dependencies: Object.fromEntries(names.map((name) => [name, "*"])),
+  });
+}
+
+it("links a library's spec, sources, and configuration only when the app imports the spec", () => {
+  const root = app({
+    "package.json": withDependencies(["clock"]),
+    ...library("clock", { ios: { info: { ClockKey: true } } }, SPEC),
+  });
+  const unused = link(root, { capabilities: CAPABILITIES });
+  expect(unused.specs).toEqual([]);
+  expect(unused.ios.sources).toEqual([]);
+  expect(unused.ios.info).toBeUndefined();
+  const used = link(root, {
+    capabilities: { ...CAPABILITIES, specs: ["Clock"] },
+  });
+  expect(used.specs.map((entry) => entry.spec.name)).toEqual(["Clock"]);
+  expect(used.ios.info).toEqual({ ClockKey: true });
+});
+
+it("merges configuration from the app and its libraries", () => {
+  const linked = link(
+    app({
+      "package.json": withDependencies(["a", "b"]),
+      ...library("a", {
+        ios: { backgroundModes: ["audio"], info: { Nested: { a: 1 } } },
+        android: { manifest: { permissions: ["android.permission.VIBRATE"] } },
+      }),
+      ...library("b", {
+        ios: {
+          backgroundModes: ["audio", "fetch"],
+          info: { Nested: { b: 2 } },
+        },
+        android: { manifest: { permissions: ["android.permission.VIBRATE"] } },
+      }),
+    }),
+    {
+      config: {
+        native: { ios: { info: { ITSAppUsesNonExemptEncryption: false } } },
+      },
+      capabilities: CAPABILITIES,
+    },
+  );
+  expect(linked.ios.backgroundModes).toEqual(["audio", "fetch"]);
+  expect(linked.ios.info).toEqual({
+    ITSAppUsesNonExemptEncryption: false,
+    Nested: { a: 1, b: 2 },
+  });
+  expect(linked.android.manifest?.permissions).toEqual([
+    "android.permission.VIBRATE",
+  ]);
+});
+
+it("names both sources and the key when two set one value differently", () => {
+  expect(() =>
+    link(
+      app({
+        "package.json": withDependencies(["a", "b"]),
+        ...library("a", { ios: { settings: { ENABLE_BITCODE: "NO" } } }),
+        ...library("b", { ios: { settings: { ENABLE_BITCODE: "YES" } } }),
+      }),
+    ),
+  ).toThrow(
+    'ios.settings.ENABLE_BITCODE is "NO" in a\'s package.json and "YES" in b\'s package.json; set it in one place',
+  );
+});
+
+it("resolves a library's paths against its own directory", () => {
+  const root = app({
+    "package.json": withDependencies(["widgets"]),
+    ...library("widgets", {
+      ios: { extensions: [{ kind: "widget", sources: "ios/Widget" }] },
+    }),
+  });
+  expect(link(root).ios.extensions).toEqual([
+    {
+      kind: "widget",
+      sources: path.join(root, "node_modules/widgets/ios/Widget"),
+    },
+  ]);
 });

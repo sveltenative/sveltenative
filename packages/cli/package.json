@@ -29,6 +29,7 @@
     "@sveltenative/android": "workspace:*",
     "@sveltenative/core": "workspace:*",
     "@sveltenative/ios": "workspace:*",
+    "ajv": "8.20.0",
     "create-sveltenative": "workspace:*",
     "cross-spawn": "8.0.0",
     "hermes-compiler": "260318099.0.9",

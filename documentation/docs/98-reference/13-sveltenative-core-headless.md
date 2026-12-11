@@ -66,6 +66,7 @@ When you call a method on the harness that `render` returns, the app settles bef
 
 ```ts
 export interface Headless {
+  readonly permissions: HeadlessPermissions;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -417,11 +418,11 @@ export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
   view: (name: string) => HeadlessView;
   emit: (
-    target: string | HeadlessView,
+    target: string | HeadlessView | object,
     type: string,
-    detail?: Record<string, unknown>,
+    detail?: unknown,
   ) => unknown;
-  isObserved: (name: string, event: string) => boolean;
+  isObserved: (target: string | object, event: string) => boolean;
   resize: (view: HeadlessView, width: number, height: number) => void;
   frame: (target: Element) => HeadlessFrame;
 };
@@ -437,6 +438,7 @@ The options of `render`. `viewport` describes the screen, and `localStorage` bac
 
 ```ts
 export type HeadlessOptions = {
+  url?: string;
   viewport?: HeadlessViewport;
   profile?: "android" | "ios";
   localStorage?: Map<string, string>;
@@ -446,6 +448,32 @@ export type HeadlessOptions = {
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessPermissions
+
+`app.permissions` answers the app's permission checks and requests in a headless test.
+
+<!-- generated: headless-HeadlessPermissions -->
+
+```ts
+export interface HeadlessPermissions {
+  readonly prompted: Array<string>;
+  settingsOpened;
+  changed: ((name: string | null) => void) | null;
+  set(name: string, state: "granted" | "denied" | "prompt"): void;
+  state(
+    name: string,
+    fallback: "granted" | "denied" | "prompt",
+  ): "granted" | "denied" | "prompt";
+  request(
+    name: string,
+    fallback: "granted" | "denied" | "prompt",
+  ): "granted" | "denied" | "prompt";
+  openSettings(): void;
+}
 ```
 
 <!-- end generated -->
@@ -469,12 +497,15 @@ export type HeadlessRect = {
 
 ### HeadlessStub
 
-Functions that answer the calls to a native module or view, by function name.
+Functions that answer calls to a native module or view (by function name), and classes that stand in for a module's native classes (by class name).
 
 <!-- generated: headless-HeadlessStub -->
 
 ```ts
-export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+export type HeadlessStub = Record<
+  string,
+  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
+>;
 ```
 
 <!-- end generated -->
@@ -507,6 +538,21 @@ export type HeadlessView = {
   readonly name: string;
   readonly element: HTMLElement;
   readonly props: Record<string, unknown>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessViewContext
+
+The `this` of a view's method stub: the view's current `props` and `emit`, which fires one of the view's events and returns what the app's handler returned.
+
+<!-- generated: headless-HeadlessViewContext -->
+
+```ts
+export type HeadlessViewContext = {
+  readonly props: Record<string, unknown>;
+  emit: (type: string, detail?: unknown) => unknown;
 };
 ```
 

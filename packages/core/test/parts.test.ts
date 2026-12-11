@@ -6,7 +6,8 @@ import { lazyParts } from "#vite-parts";
 import { emitWorkers } from "#vite-workers";
 
 type Hooks = {
-  load: (id: string) => unknown;
+  buildStart: () => void;
+  load: (id: string) => Promise<unknown>;
   generateBundle: (this: { emitFile: (file: Asset) => void }) => Promise<void>;
 };
 type Asset = { fileName: string; source: string | Uint8Array };
@@ -21,7 +22,8 @@ async function emitted(): Promise<Map<string, string>> {
     return file.fileName;
   };
   const plugin = lazyParts("es2024") as Plugin & Hooks;
-  plugin.load(PARTS);
+  plugin.buildStart();
+  await plugin.load(PARTS);
   await plugin.generateBundle.call({ emitFile });
   await emitWorkers(
     { emitFile },
@@ -51,6 +53,7 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
       return true;
     },
     request: () => ["{}", new ArrayBuffer(0)],
+    randomBytes: (length: number) => new ArrayBuffer(length),
     portChannel: () => [2, 3],
     portStart: () => {},
     worker: JSON.stringify({
@@ -85,4 +88,40 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
     "https://localhost/__sveltenative/streams.js",
     "https://localhost/__sveltenative/eventsource.js",
   ]);
+  expect(
+    await (runInContext(
+      `crypto.subtle.digest("SHA-0", new Uint8Array(1)).catch((error) => [error instanceof DOMException, error.name, Object.getPrototypeOf(crypto.subtle) === SubtleCrypto.prototype, String(crypto.subtle), CryptoKey.name, (() => { try { new CryptoKey(); } catch (error) { return error.message; } })()])`,
+      context,
+    ) as Promise<Array<unknown>>),
+  ).toEqual([
+    true,
+    "NotSupportedError",
+    true,
+    "[object SubtleCrypto]",
+    "CryptoKey",
+    "Failed to construct 'CryptoKey': Illegal constructor",
+  ]);
+  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
+  expect(files.get("__sveltenative/subtle.js")).toContain(
+    "__sveltenativeShared",
+  );
+  expect(
+    runInContext(
+      `[String(performance), performance.now() >= 0, typeof PerformanceTiming]`,
+      context,
+    ),
+  ).toEqual(["[object Performance]", true, "undefined"]);
+  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
+  expect(
+    runInContext(
+      `[performance.mark("a").name, PerformanceObserver.supportedEntryTypes.join(), performance.getEntriesByType("mark").length, (() => { try { performance.measure("m", "navigationStart"); } catch (error) { return error.message; } })()]`,
+      context,
+    ),
+  ).toEqual([
+    "a",
+    "mark,measure,resource",
+    1,
+    "Failed to execute 'measure' on 'Performance': When converting a mark name ('navigationStart') to a timestamp given a name that is a read only attribute in the PerformanceTiming interface, the global object has to be a Window object.",
+  ]);
+  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/timing.js");
 }, 120_000);

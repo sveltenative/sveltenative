@@ -1205,10 +1205,25 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val paint = textPaint()
     paint.color = glyphColor
     paint.maskFilter = mask
+    val gaps = ink?.decor?.gaps ?: IntArray(0)
+    val gapSizes = ink?.decor?.gapSizes?.let { sizes -> FloatArray(sizes.size) { sizes[it] * density } } ?: FloatArray(0)
     root.typesetter.draw(
       canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
-      ink?.decor?.gaps ?: IntArray(0), (ink?.decor?.gap ?: 0f) * density,
+      gaps, gapSizes,
     )
+    val stroke = ink?.decor?.strokeWidth ?: 0f
+    if (stroke > 0f) {
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = stroke * density
+      paint.strokeJoin = Paint.Join.MITER
+      paint.color = shadowColor ?: ink?.decor?.strokeColor ?: glyphColor
+      root.typesetter.draw(
+        canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
+        gaps, gapSizes,
+      )
+      paint.style = Paint.Style.FILL
+      paint.strokeWidth = 0f
+    }
     paint.maskFilter = null
     for (line in lines) if (line.overText) drawInkLine(canvas, line, shadowColor)
     fill.maskFilter = null

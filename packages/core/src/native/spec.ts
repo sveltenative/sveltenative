@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { parseSync } from "vite";
 
 export type BufferView =
@@ -89,6 +91,27 @@ export type ClassSpec = {
   constructor: Array<Param>;
   members: Array<Member>;
   doc: string;
+  isView?: boolean;
+};
+
+export type ViewProp = {
+  name: string;
+  type: SpecType;
+  bindable: string | null;
+};
+
+export type ViewInfo = {
+  instance: string;
+  props: Array<ViewProp>;
+  events: Array<EventMember>;
+  methods: Array<FunctionMember>;
+};
+
+export type ExternalClass = {
+  name: string;
+  module: string;
+  hash: string;
+  source: string;
 };
 
 export type Spec = {
@@ -97,11 +120,12 @@ export type Spec = {
   interface: string;
   doc: string;
   members: Array<Member>;
-  props: Array<PropertyMember & { bindable: string | null }>;
+  view: ViewInfo | null;
   enums: Array<EnumSpec>;
   records: Array<RecordSpec>;
   unions: Array<UnionSpec>;
   classes: Array<ClassSpec>;
+  externals: Array<ExternalClass>;
   permissions: Array<{ name: string; purpose: string }>;
   workers: boolean;
   hash: string;
@@ -112,7 +136,10 @@ export type Slot =
   | { kind: "get"; member: PropertyMember }
   | { kind: "set"; member: PropertyMember }
   | { kind: "observe"; member: PropertyMember }
-  | { kind: "event"; member: EventMember };
+  | { kind: "event"; member: EventMember }
+  | { kind: "construct"; owner: ClassSpec };
+
+export type OwnedSlot = { slot: Slot; owner: ClassSpec | null };
 
 type Node = {
   type: string;
@@ -183,6 +210,8 @@ function identifier(value: unknown): string | null {
 
 class Parser {
   private readonly pending = new Set<string>();
+  private readonly load: SpecLoader;
+  private readonly stack: Array<string>;
   readonly file: string;
   readonly code: string;
   readonly declarations = new Map<string, Node>();
@@ -192,15 +221,21 @@ class Parser {
   readonly records = new Map<string, RecordSpec>();
   readonly unions = new Map<string, UnionSpec>();
   readonly classes = new Map<string, ClassSpec>();
+  readonly imports = new Map<string, { source: string; at: Node }>();
+  readonly externals = new Map<string, ExternalClass>();
 
   constructor(
     file: string,
     code: string,
     comments: Array<{ value: string; start: number; end: number }>,
+    load: SpecLoader,
+    stack: Array<string>,
   ) {
     this.file = file;
     this.code = code;
     this.comments = comments;
+    this.load = load;
+    this.stack = stack;
   }
 
   private typeArguments(value: Node): Array<Node> {
@@ -398,6 +433,36 @@ class Parser {
     return { kind: "union", name };
   }
 
+  external(name: string, at: Node): SpecType {
+    if (this.externals.has(name)) return { kind: "object", name };
+    const { source } = this.imports.get(name) ?? { source: "" };
+    const target = path.resolve(
+      path.dirname(this.file),
+      source.endsWith(".ts") ? source : `${source}.ts`,
+    );
+    if (this.stack.includes(target))
+      this.fail(
+        at,
+        `${source} imports this spec back, so the two specs form a cycle`,
+      );
+    const other = parseSpec(target, this.load(target), this.load, [
+      ...this.stack,
+      this.file,
+    ]);
+    if (!other?.classes.some((each) => each.name === name))
+      this.fail(
+        at,
+        `${source} declares no native class ${name}; only classes can come from another spec`,
+      );
+    this.externals.set(name, {
+      name,
+      module: other.name,
+      hash: other.hash,
+      source,
+    });
+    return { kind: "object", name };
+  }
+
   fail(at: Node | number, message: string): never {
     throw new SpecError(
       this.file,
@@ -512,6 +577,7 @@ class Parser {
     if (this.classes.has(name) || this.classDeclarations.has(name))
       return { kind: "object", name };
     if (this.pending.has(name)) return { kind: "record", name };
+    if (this.imports.has(name)) return this.external(name, at);
     const declaration = this.declarations.get(name);
     if (declaration == null)
       this.fail(
@@ -739,6 +805,110 @@ class Parser {
   }
 }
 
+const MAX_PROPS = 31;
+
+function recordType(type: string): SpecType {
+  return { kind: "record", name: type };
+}
+const RESERVED = new Set([
+  "update",
+  "close",
+  "resize",
+  "invalidateSize",
+  "mounted",
+  "measured",
+]);
+
+function viewOf(
+  parser: Parser,
+  declaration: Node,
+  name: string,
+  props: Array<ViewProp>,
+  members: Array<Member>,
+): { info: ViewInfo; owner: ClassSpec; records: Array<RecordSpec> } {
+  if (props.length > MAX_PROPS)
+    parser.fail(declaration, `${name} has more than ${MAX_PROPS} props`);
+  const events = members.filter((member) => member.kind === "event");
+  const methods = members.filter((member) => member.kind === "function");
+  for (const prop of props)
+    if (
+      prop.bindable != null &&
+      events.every((event) => event.name !== prop.bindable)
+    )
+      parser.fail(
+        declaration,
+        `${name}'s ${prop.name} binds through the ${prop.bindable} event, which ${name} doesn't declare`,
+      );
+  for (const member of [...events, ...methods])
+    if (RESERVED.has(member.name))
+      parser.fail(declaration, `${name} can't name a member ${member.name}`);
+  const records: Array<RecordSpec> = [
+    {
+      name: `${name}Props`,
+      fields: props.map((prop) => ({
+        name: prop.name,
+        type: prop.type,
+        doc: "",
+      })),
+      doc: "",
+    },
+    {
+      name: `${name}Size`,
+      fields: [
+        { name: "width", type: { kind: "number" }, doc: "" },
+        { name: "height", type: { kind: "number" }, doc: "" },
+      ],
+      doc: "",
+    },
+  ];
+  const owner: ClassSpec = {
+    name: `${name}Instance`,
+    constructor: [
+      { name: "node", type: { kind: "int" }, optional: false },
+      { name: "props", type: recordType(`${name}Props`), optional: false },
+    ],
+    members: [
+      {
+        kind: "function",
+        name: "update",
+        params: [
+          { name: "changed", type: { kind: "int" }, optional: false },
+          { name: "props", type: recordType(`${name}Props`), optional: false },
+        ],
+        returns: recordType(`${name}Size`),
+        isAsync: false,
+        requires: [],
+        doc: "",
+      },
+      {
+        kind: "function",
+        name: "close",
+        params: [],
+        returns: { kind: "void" },
+        isAsync: false,
+        requires: [],
+        doc: "",
+      },
+      ...methods,
+      ...events,
+      {
+        kind: "event",
+        name: "resize",
+        detail: recordType(`${name}Size`),
+        result: { kind: "void" },
+        doc: "",
+      },
+    ],
+    doc: "",
+    isView: true,
+  };
+  return {
+    info: { instance: owner.name, props, events, methods },
+    owner,
+    records,
+  };
+}
+
 type Definition = {
   web: Node | null;
   call: Node;
@@ -834,13 +1004,38 @@ export function slotsOf(members: Array<Member>): Array<Slot> {
   return slots;
 }
 
+export function allSlots(spec: Spec): Array<OwnedSlot> {
+  const out: Array<OwnedSlot> = slotsOf(spec.members).map((slot) => ({
+    slot,
+    owner: null,
+  }));
+  for (const owner of spec.classes) {
+    out.push({ slot: { kind: "construct", owner }, owner });
+    for (const slot of slotsOf(owner.members)) out.push({ slot, owner });
+  }
+  return out;
+}
+
 type Range = { start: number; end: number };
 
 export type ParsedSpec = Spec & {
+  file: string;
   call: Range & { name: Range; web: Range | null };
+  declared: Array<Range>;
 };
 
-export function parseSpec(file: string, code: string): ParsedSpec | null {
+export type SpecLoader = (file: string) => string;
+
+function readSpec(file: string): string {
+  return readFileSync(file, "utf8");
+}
+
+export function parseSpec(
+  file: string,
+  code: string,
+  load: SpecLoader = readSpec,
+  stack: Array<string> = [],
+): ParsedSpec | null {
   const result = parseSync(file, code, { lang: "ts" });
   const [error] = result.errors;
   if (error != null) throw new Error(`${file}: ${error.message}`);
@@ -850,8 +1045,21 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     file,
     code,
     result.comments.map(({ value, start, end }) => ({ value, start, end })),
+    load,
+    stack,
   );
+  const declaredClasses: Array<Range> = [];
   for (const statement of nodes(program.body)) {
+    if (statement.type === "ImportDeclaration") {
+      const source = String(node(statement.source)?.value ?? "");
+      if (/\.native(?:\.ts)?$/.test(source))
+        for (const specifier of nodes(statement.specifiers)) {
+          const local = identifier(specifier.local);
+          if (local != null && local === identifier(specifier.imported))
+            parser.imports.set(local, { source, at: specifier });
+        }
+      continue;
+    }
     const declaration =
       statement.type === "ExportNamedDeclaration"
         ? node(statement.declaration)
@@ -864,8 +1072,10 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
       declaration.type === "TSTypeAliasDeclaration"
     )
       parser.declarations.set(name, declaration);
-    if (declaration.type === "ClassDeclaration" && declaration.declare === true)
-      parser.classDeclarations.set(name, declaration);
+    if (declaration.type !== "ClassDeclaration" || declaration.declare !== true)
+      continue;
+    parser.classDeclarations.set(name, declaration);
+    declaredClasses.push({ start: statement.start, end: statement.end });
   }
   const definition = definitionOf(parser, program);
   if (definition == null) return null;
@@ -878,7 +1088,7 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
   for (const name of parser.classDeclarations.keys())
     parser.declaredClass(name);
   const members: Array<Member> = [];
-  const props: Array<PropertyMember & { bindable: string | null }> = [];
+  const props: Array<ViewProp> = [];
   const owner = definition.name;
   const declared = nodes(node(declaration.body)?.body);
   for (const member of declared) {
@@ -914,7 +1124,8 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
           if (parsed.kind !== "property")
             return parser.fail(prop, "props must be fields");
           props.push({
-            ...parsed,
+            name: parsed.name,
+            type: parsed.type,
             bindable: isBindable
               ? typeof eventName === "string"
                 ? eventName
@@ -940,32 +1151,43 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     members.push(parser.member(member, owner));
   }
   const { permissions, workers } = optionsOf(parser, definition.options);
+  const view =
+    definition.kind === "view"
+      ? viewOf(parser, declaration, definition.name, props, members)
+      : null;
   const spec: Spec = {
     name: definition.name,
     kind: definition.kind,
     interface: definition.interface,
     doc: parser.doc(declaration).text,
-    members,
-    props,
+    members: view == null ? members : [],
+    view: view?.info ?? null,
     enums: [...parser.enums.values()],
-    records: [...parser.records.values()],
+    records: [...parser.records.values(), ...(view?.records ?? [])],
     unions: [...parser.unions.values()],
-    classes: [...parser.classes.values()],
+    classes: [
+      ...parser.classes.values(),
+      ...(view == null ? [] : [view.owner]),
+    ],
+    externals: [...parser.externals.values()],
     permissions,
     workers,
     hash: "",
   };
-  const problem = placementProblem(spec);
+  const problem = placementProblem(spec) ?? permissionProblem(spec);
   if (problem != null) parser.fail(declaration, problem);
+  addPermissionMembers(spec);
   spec.hash = hashOf(spec);
   return {
     ...spec,
+    file,
     call: {
       start: definition.call.start,
       end: definition.call.end,
       name: nodes(definition.call.arguments)[0] ?? definition.call,
       web: definition.web,
     },
+    declared: declaredClasses,
   };
 }
 
@@ -985,6 +1207,33 @@ function special(type: SpecType): string | null {
         return SPECIAL[current.kind];
       }
       case "array": {
+        current = current.item;
+        break;
+      }
+      case "map": {
+        current = current.value;
+        break;
+      }
+      case "optional": {
+        current = current.inner;
+        break;
+      }
+      default: {
+        return null;
+      }
+    }
+  }
+}
+
+function nestedObject(type: SpecType): string | null {
+  let current = type;
+  for (;;) {
+    switch (current.kind) {
+      case "object": {
+        return current.name;
+      }
+      case "array":
+      case "stream": {
         current = current.item;
         break;
       }
@@ -1034,36 +1283,101 @@ function functionProblem(owner: string, member: FunctionMember): string | null {
         return `${at} takes more than one argument; pass one record instead`;
       const inner = [...type.params.map((each) => each.type), type.returns];
       for (const each of inner) {
+        const object = nestedObject(each);
+        if (object != null)
+          return `${at} passes the native object ${object} to a function; pass it to a method instead`;
         const problem = placed(at, each);
         if (problem != null) return problem;
       }
       continue;
     }
-    const problem = placed(at, type);
+    const problem = placed(at, param.type);
     if (problem != null) return problem;
   }
   return signals > 1 ? `${owner} takes more than one AbortSignal` : null;
 }
 
-function placementProblem(spec: Spec): string | null {
-  const checks: Array<[string, SpecType]> = [];
-  for (const record of spec.records)
-    for (const field of record.fields)
-      checks.push([`${record.name}.${field.name}`, field.type]);
-  for (const member of spec.members) {
-    const owner = `${spec.interface}.${member.name}`;
-    if (member.kind === "function") {
-      const problem = functionProblem(owner, member);
-      if (problem != null) return problem;
-    } else if (member.kind === "property") checks.push([owner, member.type]);
-    else
-      checks.push([owner, member.detail], [`${owner}'s result`, member.result]);
-  }
-  for (const [owner, type] of checks) {
-    const problem = placed(owner, type);
+function membersProblem(prefix: string, members: Array<Member>): string | null {
+  for (const member of members) {
+    const owner = `${prefix}.${member.name}`;
+    const problem =
+      member.kind === "function"
+        ? functionProblem(owner, member)
+        : member.kind === "property"
+          ? placed(owner, member.type)
+          : (placed(owner, member.detail) ??
+            placed(`${owner}'s result`, member.result));
     if (problem != null) return problem;
   }
   return null;
+}
+
+function permissionProblem(spec: Spec): string | null {
+  const declared = new Set(spec.permissions.map((each) => each.name));
+  const members = [
+    ...spec.members,
+    ...spec.classes.flatMap((owner) => owner.members),
+  ];
+  for (const member of members) {
+    if (member.kind !== "function") continue;
+    for (const name of member.requires) {
+      if (!declared.has(name))
+        return `${member.name} requires ${name}, which the spec doesn't declare in permissions`;
+      if (!member.isAsync)
+        return `${member.name} requires ${name}, so it must return a Promise`;
+    }
+  }
+  if (spec.view != null && declared.size > 0)
+    return "a view can't declare permissions; declare them on a module";
+  return null;
+}
+
+function addPermissionMembers(spec: Spec): void {
+  if (spec.permissions.length === 0) return;
+  const names = `${spec.interface}Permission`;
+  const states = `${spec.interface}PermissionState`;
+  spec.enums.push(
+    { name: names, values: spec.permissions.map((each) => each.name), doc: "" },
+    { name: states, values: ["granted", "denied", "prompt"], doc: "" },
+  );
+  const member = (name: string, doc: string): FunctionMember => ({
+    kind: "function",
+    name,
+    params: [
+      { name: "name", type: { kind: "enum", name: names }, optional: false },
+    ],
+    returns: { kind: "enum", name: states },
+    isAsync: true,
+    requires: [],
+    doc,
+  });
+  spec.members.push(
+    member(
+      "permissionState",
+      "The current state of one of the spec's permissions.",
+    ),
+    member(
+      "requestPermission",
+      "Asks the user for one of the spec's permissions and returns the new state.",
+    ),
+  );
+}
+
+function placementProblem(spec: Spec): string | null {
+  for (const record of spec.records)
+    for (const field of record.fields) {
+      const problem = placed(`${record.name}.${field.name}`, field.type);
+      if (problem != null) return problem;
+    }
+  for (const owner of spec.classes) {
+    for (const param of owner.constructor) {
+      const problem = placed(`${owner.name}(${param.name})`, param.type);
+      if (problem != null) return problem;
+    }
+    const problem = membersProblem(owner.name, owner.members);
+    if (problem != null) return problem;
+  }
+  return membersProblem(spec.interface, spec.members);
 }
 
 function hashOf(spec: Spec): string {

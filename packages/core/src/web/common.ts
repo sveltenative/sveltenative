@@ -5,17 +5,18 @@ import "core-js/modules/es.typed-array.to-reversed.js";
 import "core-js/modules/es.typed-array.to-sorted.js";
 import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
-import type { Parts } from "./parts.ts";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
-import { markPlatform, structuredClone } from "./clone.ts";
-import { createCrypto } from "./crypto.ts";
+import { installTransfer, structuredClone } from "./clone.ts";
+import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
+import { define, defineFrom } from "./define.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
+import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
-import { isPartLoaded, part, whenPartLoads } from "./parts.ts";
+import { installPerformance } from "./performance.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
@@ -29,58 +30,20 @@ export const native = (
   globalThis as typeof globalThis & { __sveltenative?: Host }
 ).__sveltenative;
 
-export function define(name: string, value: unknown): void {
-  markPlatform(name, value);
-  if (Reflect.has(globalThis, name)) return;
-  Object.defineProperty(globalThis, name, {
-    value,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function defineFrom<Name extends keyof Parts>(
-  name: Name,
-  globals: Array<keyof Parts[Name]>,
-): void {
-  const names = globals.filter((key) => !Reflect.has(globalThis, key));
-  const install = (): void => {
-    const exports = part(name);
-    for (const key of globals) {
-      if (names.includes(key)) Reflect.deleteProperty(globalThis, key);
-      define(String(key), exports[key]);
-    }
-  };
-  if (isPartLoaded(name)) {
-    install();
-    return;
-  }
-  whenPartLoads(name, install);
-  for (const key of names)
-    Object.defineProperty(globalThis, key, {
-      get: () => {
-        part(name);
-        return Reflect.get(globalThis, key);
-      },
-      set: (value: unknown) => {
-        Object.defineProperty(globalThis, key, {
-          value,
-          writable: true,
-          configurable: true,
-        });
-      },
-      configurable: true,
-    });
-}
-
+installTransfer();
+installPerformance();
 if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
-if (randomBytes != null)
+if (randomBytes != null) {
   define(
     "crypto",
-    createCrypto((length) => randomBytes(length)),
+    createCrypto((length) => randomBytes(length), native?.subtle),
   );
+  define("Crypto", Crypto);
+  defineFrom("subtle", ["SubtleCrypto", "CryptoKey"]);
+  registerLazyHostType("CryptoKey", subtlePart);
+}
 
 installObjectURLs(URL);
 define("URL", URL);

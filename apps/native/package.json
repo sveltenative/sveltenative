@@ -15,17 +15,17 @@
   },
   "sveltenative": {
     "ios": {
-      "modules": [
-        "SliderModule"
-      ]
+      "purposes": {
+        "contacts": "NSContactsUsageDescription"
+      }
     },
     "android": {
-      "modules": [
-        "dev.sveltenative.example.SliderModule"
-      ],
-      "permissions": [
-        "android.permission.VIBRATE"
-      ],
+      "manifest": {
+        "permissions": [
+          "android.permission.VIBRATE",
+          "android.permission.READ_CONTACTS"
+        ]
+      },
       "compose": true,
       "dependencies": [
         "androidx.compose.material3:material3:1.5.0"

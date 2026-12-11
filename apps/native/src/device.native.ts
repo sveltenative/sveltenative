@@ -1,7 +1,28 @@
 import type { Event, Int, Observed } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import { defineModule, NativeObject } from "@sveltenative/core/native";
 
 export type ImpactStyle = "light" | "medium" | "heavy";
+
+/** A small native object that counts hits, for checking object lifetimes. */
+export declare class Probe extends NativeObject {
+  /** The label it was created with. */
+  readonly label: string;
+  /** How many times `hit` ran. */
+  readonly hits: Observed<Int>;
+  /** Fires after each hit with the new count. */
+  struck: Event<Int>;
+  constructor(label: string);
+  /** Counts one hit and fires `struck`. */
+  hit(): Int;
+  /** Releases the native object. */
+  close(): void;
+}
+
+/** A probe and the size of the team it leads. */
+export interface Roster {
+  lead: Probe;
+  size: Int;
+}
 
 /** The device's model, haptics, and battery. */
 export interface Device {
@@ -21,6 +42,14 @@ export interface Device {
   wait(ms: number, signal?: AbortSignal): Promise<void>;
   /** Calls `step` with each number from 1 to `total` and sums what it returns. */
   steps(total: Int, step: (index: Int) => Int): Promise<Int>;
+  /** How many native probes are alive. */
+  probes(): Int;
+  /** Returns the probe it was given. */
+  same(probe: Probe): Probe;
+  /** Returns the roster's lead followed by new probes, `size` in all. */
+  team(roster: Roster): Array<Probe>;
+  /** Describes a file, a date, and a URL in one text blob. */
+  stamp(file: File, when: Date, at: URL): Blob;
   /** Fires once a second while something listens. */
   tick: Event<{ count: Int }>;
 }

@@ -1,8 +1,10 @@
 import "./event-globals.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as streams from "./parts/streams.ts";
+import * as subtle from "./parts/subtle.ts";
+import * as timing from "./parts/timing.ts";
 
-const PARTS = { eventsource, streams };
+const PARTS = { eventsource, streams, subtle, timing };
 
 export type Parts = typeof PARTS;
 

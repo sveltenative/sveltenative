@@ -3,6 +3,7 @@ import type { Parts } from "./parts.ts";
 
 export const PARTS_GLOBAL = "__sveltenativeParts";
 export const PARTS_PATH = "/__sveltenative/";
+export const SHARED_GLOBAL = "__sveltenativeShared";
 
 const listeners = new Map<string, Array<() => void>>();
 

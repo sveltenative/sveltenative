@@ -733,19 +733,22 @@ impl Painter<'_> {
             }
         }
         let glyph_paint = shadow.clone().unwrap_or(color);
-        let (gaps, gap) = decorated.map_or((&[][..], 0.0), |paint| (&paint.gaps[..], paint.gap));
+        let stroke = decorated
+            .filter(|paint| paint.stroke_width > 0.0)
+            .map(|paint| (pick(paint.stroke_color), paint.stroke_width));
+        let gaps = decorated.map_or(&[][..], |paint| &paint.gaps[..]);
         let advance = |text: &str| {
             glyphs::source()
                 .run(&TextRequest { text, ..*request })
                 .advance
         };
-        let total = advance(request.text) + gap * gaps.len() as f32;
+        let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
         let mut x = 0.0;
         let mut from = 0;
-        for end in gaps
+        for (end, gap) in gaps
             .iter()
-            .map(|&at| at as usize)
-            .chain(std::iter::once(request.text.len()))
+            .map(|&(at, gap)| (at as usize, gap))
+            .chain(std::iter::once((request.text.len(), 0.0)))
         {
             let part = TextRequest {
                 text: &request.text[from..end],
@@ -757,7 +760,7 @@ impl Painter<'_> {
                 &part,
                 matrix.pre_translate(left, baseline),
                 Some(glyph_paint.clone()),
-                None,
+                stroke.clone(),
             );
             x += width + gap;
             from = end;
@@ -791,7 +794,11 @@ impl Painter<'_> {
                 continue;
             }
             let start = width(&request.text[..at], request.font)
-                + gap * gaps.iter().filter(|&&gap_at| gap_at as usize <= at).count() as f32;
+                + gaps
+                    .iter()
+                    .filter(|&&(gap_at, _)| gap_at as usize <= at)
+                    .map(|&(_, gap)| gap)
+                    .sum::<f32>();
             let advance = width(&request.text[at..at + ch.len_utf8()], request.font);
             let x = start + (advance - request.letter_spacing - mark_width) / 2.0;
             self.glyphs(

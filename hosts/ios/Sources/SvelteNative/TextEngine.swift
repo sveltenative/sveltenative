@@ -108,7 +108,7 @@ final class TextEngine {
       max_char_width: Float(ascent),
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
       float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
-      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)))
+      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)))
   }
 
   private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {
@@ -244,7 +244,7 @@ final class TextEngine {
   }
 
   func attributed(
-    _ text: String, style raw: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<Int> = [], gap: CGFloat = 0
+    _ text: String, style raw: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<(Int, CGFloat)> = []
   ) -> NSAttributedString {
     let style = settled(raw)
     var attributes: Dictionary<NSAttributedString.Key, Any> = [
@@ -273,10 +273,10 @@ final class TextEngine {
         string.addAttribute(.kern, value: style.letterSpacing + wordSpacing, range: NSRange(location: index, length: 1))
       }
     }
-    if gap != 0, presented.utf16.count == text.utf16.count {
+    if !gaps.isEmpty, presented.utf16.count == text.utf16.count {
       let characters = string.string as NSString
       let shift = rtl ? 1 : 0
-      for offset in gaps where offset > 0 && offset + shift <= characters.length {
+      for (offset, gap) in gaps where offset > 0 && offset + shift <= characters.length {
         let range = characters.rangeOfComposedCharacterSequence(at: offset + shift - 1)
         string.addAttribute(.kern, value: style.letterSpacing + gap, range: range)
       }
@@ -351,7 +351,7 @@ final class TextEngine {
   }
 
   private func webFont(_ face: WebFace, _ style: TextStyle) -> CTFont? {
-    guard let descriptor = face.descriptor else {
+    guard let descriptor = face.descriptor(palette: Self.palette(style, family: face.family)) else {
       want(face)
       return nil
     }
@@ -366,7 +366,7 @@ final class TextEngine {
       let value = axis.tag == Self.wdth ? min(max(axis.value, face.stretch.lowerBound), face.stretch.upperBound) : axis.value
       varied = CTFontDescriptorCreateCopyWithVariation(varied, axis.tag as CFNumber, value)
     }
-    let features = Self.features(style)
+    let features = Self.features(style, family: face.family)
     if !features.isEmpty {
       varied = (varied as UIFontDescriptor).addingAttributes([.featureSettings: features]) as CTFontDescriptor
     }
@@ -502,23 +502,35 @@ final class TextEngine {
     }
   }
 
-  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+  private static func named(_ family: String, _ weight: UIFont.Weight) -> UIFontDescriptor {
     UIFontDescriptor(fontAttributes: [
-      .family: "Times New Roman",
+      .family: family,
       .traits: [UIFontDescriptor.TraitKey.weight: weight],
     ])
+  }
+
+  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+    named("Times New Roman", weight)
   }
 
   private func system(_ family: String, _ style: TextStyle) -> UIFontDescriptor? {
     let weight = Self.weight(style.weight)
     switch family {
-    case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
+    case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
+    case "sans-serif":
+      return Self.named("Helvetica", weight)
     case "serif", "times", "times new roman":
       return Self.times(weight)
+    case "monospace":
+      return Self.named("Courier", weight)
+    case "cursive":
+      return Self.named("Snell Roundhand", weight)
+    case "fantasy":
+      return Self.named("Papyrus", weight)
     case "ui-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
-    case "monospace", "ui-monospace":
+    case "ui-monospace":
       return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
     case "ui-rounded":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
@@ -533,13 +545,17 @@ final class TextEngine {
 
   private func resolve(_ style: TextStyle) -> CTFont {
     var descriptor: UIFontDescriptor?
+    var matched = ""
     for family in families(style) {
       if faces[family] != nil {
         if let font = web(family, style, covering: 0x20) { return font }
         continue
       }
       descriptor = system(family, style)
-      if descriptor != nil { break }
+      if descriptor != nil {
+        matched = family
+        break
+      }
     }
     var resolved = descriptor ?? Self.times(Self.weight(style.weight))
     var slanted = false
@@ -550,12 +566,20 @@ final class TextEngine {
         slanted = style.synthesis & 2 == 0
       }
     }
-    let features = Self.features(style)
+    let features = Self.features(style, family: matched)
     if !features.isEmpty {
       resolved = resolved.addingAttributes([.featureSettings: features])
     }
     let font = UIFont(descriptor: Self.varied(resolved, style), size: style.size) as CTFont
     return slanted ? Self.oblique(font) : font
+  }
+
+  private static func palette(_ style: TextStyle, family: String) -> String {
+    let entries = style.features.split(separator: ",")
+    guard let entry = entries.first(where: { $0.hasPrefix("*\(family):") }) ?? entries.first(where: { $0.hasPrefix("*:") }),
+      let colon = entry.firstIndex(of: ":")
+    else { return "" }
+    return String(entry[entry.index(after: colon)...])
   }
 
   private static let wdth: UInt32 = 0x7764_7468
@@ -590,15 +614,23 @@ final class TextEngine {
     return optical(descriptor.addingAttributes([attribute: variation]), style)
   }
 
-  private static func features(_ style: TextStyle) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
+  private static func features(_ style: TextStyle, family: String) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
     var settings: Array<(String, Int)> = Self.capsFeatures(style.caps).map { ($0, 1) }
     for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero"), (32, "frac"), (64, "afrc"), (128, "ordn")] where style.numeric & UInt8(bit) != 0 {
       settings.append((tag, 1))
     }
-    for feature in style.features.split(separator: ",") {
+    for feature in style.features.split(separator: ",") where !feature.hasPrefix("$") && !feature.hasPrefix("*") {
       let parts = feature.split(separator: "=")
       guard parts.count == 2, let value = Int(parts[1]) else { continue }
       settings.append((String(parts[0]), value))
+    }
+    let prefix = "$\(family):"
+    for entry in style.features.split(separator: ",") where entry.hasPrefix(prefix) {
+      for feature in entry.dropFirst(prefix.count).split(separator: ";") {
+        let parts = feature.split(separator: "=")
+        guard parts.count == 2, let value = Int(parts[1]) else { continue }
+        settings.append((String(parts[0]), value))
+      }
     }
     return settings.map { tag, value in
       [

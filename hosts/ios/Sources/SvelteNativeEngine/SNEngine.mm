@@ -191,6 +191,47 @@ sveltenative::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, 
   }
 }
 
+extern "C" size_t sn_ios_subtle(const char *op, const uint8_t *input, size_t length, uint8_t **output);
+
+sveltenative::SubtleReply subtleThroughSwift(const std::string &op, const std::vector<std::vector<uint8_t>> &args) {
+  std::vector<uint8_t> input;
+  auto word = [&input](size_t value) {
+    for (int shift = 0; shift < 32; shift += 8) input.push_back(static_cast<uint8_t>(value >> shift));
+  };
+  word(args.size());
+  for (const auto &arg : args) {
+    word(arg.size());
+    input.insert(input.end(), arg.begin(), arg.end());
+  }
+  uint8_t *output = nullptr;
+  size_t size = sn_ios_subtle(op.c_str(), input.data(), input.size(), &output);
+  sveltenative::subtle::wipe(input);
+  sveltenative::SubtleReply reply;
+  if (output == nullptr || size == 0) {
+    reply.error = "OperationError";
+  } else if (output[0] != 0) {
+    reply.error.assign(reinterpret_cast<const char *>(output + 1), size - 1);
+  } else {
+    size_t index = 1;
+    auto read = [&]() {
+      size_t value = 0;
+      for (int shift = 0; shift < 32 && index < size; shift += 8) value |= static_cast<size_t>(output[index++]) << shift;
+      return value;
+    };
+    size_t count = read();
+    for (size_t i = 0; i < count; i++) {
+      size_t part = std::min(read(), size - index);
+      reply.results.emplace_back(output + index, output + index + part);
+      index += part;
+    }
+  }
+  if (output != nullptr) {
+    std::fill(output, output + size, 0);
+    free(output);
+  }
+  return reply;
+}
+
 std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "ios";
@@ -207,6 +248,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
   platform->random = [](uint8_t *bytes, size_t length) {
     return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
   };
+  platform->subtle = subtleThroughSwift;
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -787,14 +829,18 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                 jsi::String::createFromUtf8(rt, message));
     throw jsi::JSError(rt, std::move(error));
   });
-  method(host, "nativeObserve", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeObserve != nullptr)
-      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool());
+      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                             args[2].asNumber());
     return jsi::Value::undefined();
   });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    if (engine->_nativeControl != nullptr)
-      engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber()));
+    if (engine->_nativeControl == nullptr) return jsi::Value(0);
+    return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+  });
+  method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
     return jsi::Value::undefined();
   });
   method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1096,11 +1142,11 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
 }
 
-- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+- (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
   NSData *out = nil;
   enter(self, [&](jsi::Runtime &rt) {
     jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
-    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data));
+    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
     if (result.isNumber() && _scratch != nullptr) {
       auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
       out = [NSData dataWithBytes:_scratch->data() length:size];

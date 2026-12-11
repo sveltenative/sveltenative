@@ -1,17 +1,28 @@
+import path from "node:path";
 import type {
+  ClassSpec,
   FunctionMember,
+  OwnedSlot,
+  Param,
   ParsedSpec,
-  Slot,
   Spec,
   SpecType,
 } from "./spec.ts";
-import { slotsOf } from "./spec.ts";
+import { allSlots } from "./spec.ts";
+
+export const VIEW_SUFFIX = ".view.svelte";
 
 export function isDeferred(member: FunctionMember): boolean {
   return member.isAsync || member.returns.kind === "stream";
 }
 
+export function objectOf(type: SpecType): string | null {
+  const inner = type.kind === "optional" ? type.inner : type;
+  return inner.kind === "object" ? inner.name : null;
+}
+
 export function isDirect(type: SpecType, isAsync = false): boolean {
+  if (objectOf(type) != null) return true;
   switch (type.kind) {
     case "number":
     case "int":
@@ -75,7 +86,10 @@ export function encode(type: SpecType, value: string, w = "w"): string {
     }
     case "blob":
     case "file": {
-      return `${w}.blob(${value});`;
+      return `${w}.${type.kind}(${value});`;
+    }
+    case "object": {
+      return `${w}.obj(${value});`;
     }
     case "enum": {
       return `${w}.u8(${w}.index(${type.name}$, ${value}));`;
@@ -97,7 +111,7 @@ export function encode(type: SpecType, value: string, w = "w"): string {
       return `${w}.opt(${value}, (${w}, ${item}) => { ${encode(type.inner, item, w)} });`;
     }
     default: {
-      return `${w}.handle(${value});`;
+      return `${w}.bad();`;
     }
   }
 }
@@ -136,7 +150,10 @@ export function decode(type: SpecType, r = "r"): string {
     }
     case "blob":
     case "file": {
-      return `${r}.blob(${JSON.stringify(type.kind)})`;
+      return `${r}.${type.kind}()`;
+    }
+    case "object": {
+      return `${r}.obj(${JSON.stringify(type.name)})`;
     }
     case "enum": {
       return `${type.name}$[${r}.u8()]`;
@@ -155,7 +172,7 @@ export function decode(type: SpecType, r = "r"): string {
       return `${r}.opt((${r}) => ${decode(type.inner, r)}, ${type.isNull ? "null" : "undefined"})`;
     }
     default: {
-      return `${r}.handle()`;
+      return `${r}.bad()`;
     }
   }
 }
@@ -204,6 +221,8 @@ function types(spec: Spec): Array<string> {
 
 function settle(type: SpecType): string {
   if (type.kind === "enum") return `(v) => ${type.name}$[v]`;
+  const object = objectOf(type);
+  if (object != null) return `(v) => n.object(v, ${JSON.stringify(object)})`;
   if (isDirectResult(type)) return "null";
   return `(v) => n.decode(v, (r) => ${decode(type)})`;
 }
@@ -211,6 +230,8 @@ function settle(type: SpecType): string {
 function result(type: SpecType, call: string): string {
   if (type.kind === "void") return `void ${call}`;
   if (type.kind === "enum") return `${type.name}$[${call}]`;
+  const object = objectOf(type);
+  if (object != null) return `n.object(${call}, ${JSON.stringify(object)})`;
   if (isDirectResult(type)) return call;
   return `n.read(${call}, (r) => ${decode(type)})`;
 }
@@ -226,11 +247,13 @@ function callbackArgument(type: SpecType, name: string): string {
   return `n.callback(${name}, ${decoder}, ${encoder})`;
 }
 
-function functionMake(member: FunctionMember): string {
-  const { params, returns } = member;
-  const isDeferredCall = isDeferred(member);
+function argumentsOf(
+  params: Array<Param>,
+  isDeferredCall: boolean,
+  owner: ClassSpec | null,
+): { list: string; direct: Array<string>; prefix: string; signal: string } {
   const names = params.map((_, index) => `a${index}`);
-  const direct: Array<string> = [];
+  const direct: Array<string> = owner == null ? [] : ["o"];
   const writes: Array<string> = [];
   let signal = "";
   for (const [index, param] of params.entries()) {
@@ -241,12 +264,26 @@ function functionMake(member: FunctionMember): string {
       direct.push(callbackArgument(type, name));
     else if (param.type.kind === "enum")
       direct.push(`n.index(${param.type.name}$, ${name})`);
+    else if (objectOf(param.type) != null) direct.push(`n.handle(${name})`);
     else if (isDirect(param.type, isDeferredCall)) direct.push(name);
     else writes.push(encode(param.type, name));
   }
-  const prefix =
-    writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `;
-  const list = names.join(", ");
+  return {
+    list: [...(owner == null ? [] : ["o"]), ...names].join(", "),
+    direct,
+    prefix: writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `,
+    signal,
+  };
+}
+
+function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
+  const { returns } = member;
+  const isDeferredCall = isDeferred(member);
+  const { list, direct, prefix, signal } = argumentsOf(
+    member.params,
+    isDeferredCall,
+    owner,
+  );
   if (isDeferredCall) {
     const args = ["id", "c", ...direct].join(", ");
     const start = `(c) => { ${prefix}h.nativeCall(${args}); }`;
@@ -259,19 +296,34 @@ function functionMake(member: FunctionMember): string {
   return `(n, id) => { const h = n.h; return (${list}) => { ${prefix}return ${body}; }; }`;
 }
 
-function make(slot: Slot): string {
+function directValue(type: SpecType, value: string): string {
+  if (type.kind === "enum") return `n.index(${type.name}$, ${value})`;
+  return objectOf(type) == null ? value : `n.handle(${value})`;
+}
+
+function make({ slot, owner }: OwnedSlot): string {
+  const o = owner == null ? "" : "o";
+  const self = owner == null ? "" : ", o";
   switch (slot.kind) {
     case "function": {
-      return functionMake(slot.member);
+      return functionMake(slot.member, owner);
+    }
+    case "construct": {
+      const { list, direct, prefix } = argumentsOf(
+        slot.owner.constructor,
+        false,
+        null,
+      );
+      return `(n, id) => { const h = n.h; return (${list}) => { ${prefix}return h.nativeCall(${["id", ...direct].join(", ")}); }; }`;
     }
     case "get": {
-      return `(n, id) => { const h = n.h; return () => ${result(slot.member.type, "h.nativeCall(id)")}; }`;
+      return `(n, id) => { const h = n.h; return (${o}) => ${result(slot.member.type, `h.nativeCall(id${self})`)}; }`;
     }
     case "set": {
       const { type } = slot.member;
       if (isDirect(type))
-        return `(n, id) => { const h = n.h; return (v) => { h.nativeCall(id, ${type.kind === "enum" ? `n.index(${type.name}$, v)` : "v"}); }; }`;
-      return `(n, id) => { const h = n.h; return (v) => { const w = n.w(); ${encode(type, "v")} h.nativeCall(id); }; }`;
+        return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { h.nativeCall(id${self}, ${directValue(type, "v")}); }; }`;
+      return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { const w = n.w(); ${encode(type, "v")} h.nativeCall(id${self}); }; }`;
     }
     case "event": {
       const { detail, result: answer } = slot.member;
@@ -286,12 +338,17 @@ function make(slot: Slot): string {
   }
 }
 
-function slotEntry(slot: Slot): string {
+function slotEntry(owned: OwnedSlot): string {
+  const { slot, owner } = owned;
+  const of = owner == null ? "" : `,"owner":${JSON.stringify(owner.name)}`;
+  if (slot.kind === "construct")
+    return `{"k":"c","name":${JSON.stringify(slot.owner.name)},"params":${JSON.stringify(slot.owner.constructor)},"owner":${JSON.stringify(slot.owner.name)}, make: ${make(owned)} }`;
   const member = slot.member;
   if (slot.kind === "observe")
-    return `{"k":"o","name":${JSON.stringify(member.name)}}`;
+    return `{"k":"o","name":${JSON.stringify(member.name)}${of}}`;
   const kind = { function: "f", get: "g", set: "s", event: "e" }[slot.kind];
   const info: Record<string, unknown> = { k: kind, name: member.name };
+  if (owner != null) info.owner = owner.name;
   if (member.kind === "function") {
     info.async = member.isAsync;
     info.params = member.params;
@@ -308,8 +365,8 @@ function slotEntry(slot: Slot): string {
     key === "doc" ? undefined : value,
   ).slice(0, -1);
   return slot.kind === "event"
-    ? `${json}, ...${make(slot)} }`
-    : `${json}, make: ${make(slot)} }`;
+    ? `${json}, ...${make(owned)} }`
+    : `${json}, make: ${make(owned)} }`;
 }
 
 export function descriptor(
@@ -317,7 +374,7 @@ export function descriptor(
   isDev = true,
 ): { prelude: string; value: string } {
   locals.next = 0;
-  const slots = slotsOf(spec.members).map((slot) => slotEntry(slot));
+  const slots = allSlots(spec).map((slot) => slotEntry(slot));
   const table = JSON.stringify(
     {
       enums: Object.fromEntries(
@@ -330,9 +387,29 @@ export function descriptor(
     },
     (key, value: unknown) => (key === "doc" ? undefined : value),
   );
+  const define =
+    spec.classes.length === 0
+      ? ""
+      : `, define: (k$, v$) => { switch (k$) { ${spec.classes.map((item) => `case ${JSON.stringify(item.name)}: ${item.name} = v$; break;`).join(" ")} } }`;
+  const external =
+    spec.externals.length === 0
+      ? ""
+      : `, external: { ${spec.externals.map((item) => `${JSON.stringify(item.name)}: () => ext$${item.name}`).join(", ")} }`;
+  const view =
+    spec.view == null
+      ? ""
+      : `, view: ${JSON.stringify({
+          instance: spec.view.instance,
+          props: spec.view.props.map(({ name, bindable }) => ({
+            name,
+            bindable,
+          })),
+          events: spec.view.events.map((event) => event.name),
+          methods: spec.view.methods.map((method) => method.name),
+        })}`;
   return {
     prelude: types(spec).join("\n"),
-    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
+    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}${external}${view}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
   };
 }
 
@@ -344,7 +421,14 @@ export function transformSpec(
 ): string {
   const { prelude, value } = descriptor(spec, isDev);
   const { web } = spec.call;
-  let head = code.slice(0, spec.call.start);
+  let imports = spec.externals
+    .map(
+      (item) =>
+        `import { ${item.name} as ext$${item.name} } from ${JSON.stringify(item.source)};\n`,
+    )
+    .join("");
+  if (spec.view != null)
+    imports += `import * as view$ from ${JSON.stringify(`./${path.basename(spec.file)}${VIEW_SUFFIX}`)};\n`;
   let call = code.slice(spec.call.start, spec.call.end);
   if (web != null) {
     const start = web.start - spec.call.start;
@@ -352,17 +436,61 @@ export function transformSpec(
     const source = code.slice(web.start, web.end);
     const target = /import\(\s*(["'][^"']+["'])\s*\)/.exec(source)?.[1];
     let replacement = "undefined";
-    if (environment === "web")
+    if (environment === "web" || isDev)
       if (target == null) replacement = source;
       else {
-        head = `import * as web$ from ${target};\n${head}`;
+        imports += `import * as web$ from ${target};\n`;
         replacement = "web$";
       }
     call = call.slice(0, start) + replacement + call.slice(end);
   }
   const close = call.lastIndexOf(")");
-  const args = call.slice(0, close).trimEnd();
+  const args = call.slice(0, close).trimEnd().replace(/,$/, "");
   const hasOptions = !/\(\s*["'][^"']*["']\s*$/.test(args);
-  const withDescriptor = `${args}${hasOptions ? "" : ", {}"}, desc$())`;
-  return `${head}${withDescriptor}${code.slice(spec.call.end)}\n${prelude}\nfunction desc$() {\n  return ${value};\n}\n`;
+  const edits = [
+    ...spec.declared.map((range) => ({ ...range, text: "" })),
+    {
+      start: spec.call.start,
+      end: spec.call.end,
+      text: `${args}${hasOptions ? "" : ", {}"}, desc$()${spec.view == null ? "" : ", view$"})`,
+    },
+  ].toSorted((left, right) => right.start - left.start);
+  let out = code;
+  for (const { start, end, text } of edits)
+    out = out.slice(0, start) + text + out.slice(end);
+  const exports = spec.classes
+    .map(
+      (item) => `${item.isView === true ? "" : "export "}var ${item.name};\n`,
+    )
+    .join("");
+  return `${imports}${out}\n${exports}${prelude}\nfunction desc$() {\n  return ${value};\n}\n`;
+}
+
+export function viewComponent(spec: Spec): string {
+  const { view } = spec;
+  if (view == null) throw new Error(`${spec.name} isn't a view`);
+  const declared = [
+    ...view.props.map((prop) =>
+      prop.bindable == null ? prop.name : `${prop.name} = $bindable()`,
+    ),
+    ...view.events.map((event) => `on${event.name.toLowerCase()}`),
+    "...attributes$",
+  ];
+  const passed = [
+    ...view.props.map((prop) => prop.name),
+    ...view.events.map((event) => {
+      const handler = `on${event.name.toLowerCase()}`;
+      const bound = view.props.filter((prop) => prop.bindable === event.name);
+      if (bound.length === 0) return handler;
+      const writes = bound
+        .map((prop) => `${prop.name} = detail.${prop.name};`)
+        .join(" ");
+      return `${handler}: (detail) => { ${writes} return ${handler}?.(detail); }`;
+    }),
+  ];
+  const methods = view.methods.map(
+    (method) =>
+      `  export function ${method.name}(...args) {\n    return ref$.${method.name}(...args);\n  }\n`,
+  );
+  return `<script module>\n  const view$ = {};\n\n  export function connect$(attach) {\n    view$.attach = attach;\n  }\n</script>\n\n<script>\n  let { ${declared.join(", ")} } = $props();\n  const ref$ = view$.attach.ref();\n${methods.join("")}</script>\n\n<div {...attributes$} {@attach view$.attach(() => ({ ${passed.join(", ")} }), ref$)}></div>\n`;
 }

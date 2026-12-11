@@ -53,6 +53,7 @@ typedef struct {
   float float_ascent;
   float underline_position;
   float underline_thickness;
+  float cap_height;
 } SnMeasured;
 
 typedef struct {
@@ -323,8 +324,10 @@ typedef struct {
   float mark_size;
   float mark_y;
   const uint32_t *gaps;
+  const float *gap_sizes;
   size_t gap_count;
-  float gap;
+  float stroke_width;
+  SnColor stroke_color;
 } SnTextPaint;
 
 typedef struct {
@@ -553,6 +556,12 @@ SnPaint sn_core_paint(SnCore *core, uint32_t id);
 SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
+
+size_t sn_font_palette(SnStr program,
+                       const uint8_t *table,
+                       size_t len,
+                       uint32_t *out,
+                       size_t capacity);
 
 uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
 

@@ -1,0 +1,13 @@
+{
+  "name": "declared",
+  "private": true,
+  "type": "module",
+  "sveltenative": {
+    "ios": {
+      "purposes": {
+        "contacts": "NSContactsUsageDescription",
+        "calendar": "NSCalendarsFullAccessUsageDescription"
+      }
+    }
+  }
+}

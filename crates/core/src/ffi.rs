@@ -87,6 +87,7 @@ pub struct SnMeasured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub type SnMeasure =
@@ -206,8 +207,10 @@ pub struct SnTextPaint {
     pub mark_size: f32,
     pub mark_y: f32,
     pub gaps: *const u32,
+    pub gap_sizes: *const f32,
     pub gap_count: usize,
-    pub gap: f32,
+    pub stroke_width: f32,
+    pub stroke_color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -536,6 +539,7 @@ impl TextMeasurer for Callback {
             float_ascent: measured.float_ascent,
             underline_position: measured.underline_position,
             underline_thickness: measured.underline_thickness,
+            cap_height: measured.cap_height,
         }
     }
 }
@@ -846,25 +850,28 @@ fn node_of(
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
-    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity) = match &node.paint {
-        Paint::Text {
-            text,
-            baseline,
-            rtl,
-            word_spacing,
-            letter_spacing,
-            opacity,
-            ..
-        } => (
-            Some(&**text),
-            *baseline,
-            *rtl,
-            *word_spacing,
-            *letter_spacing,
-            *opacity,
-        ),
-        _ => (None, 0.0, false, 0.0, 0.0, 1.0),
-    };
+    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity, text_scale) =
+        match &node.paint {
+            Paint::Text {
+                text,
+                baseline,
+                rtl,
+                word_spacing,
+                letter_spacing,
+                opacity,
+                scale,
+                ..
+            } => (
+                Some(&**text),
+                *baseline,
+                *rtl,
+                *word_spacing,
+                *letter_spacing,
+                *opacity,
+                *scale,
+            ),
+            _ => (None, 0.0, false, 0.0, 0.0, 1.0, 1.0),
+        };
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
             element
@@ -1016,8 +1023,9 @@ fn node_of(
         baseline,
         rtl: rtl || menu && style.rtl,
         word_spacing,
-        color: style.color.into(),
+        color: style.text.fill_color.resolve(style.color).into(),
         font: SnFont {
+            size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
             ..font_of(style)
         },
@@ -2303,6 +2311,7 @@ pub(crate) struct TextBuffers {
     shadows: Vec<SnShadow>,
     mark: String,
     gaps: Vec<u32>,
+    gap_sizes: Vec<f32>,
 }
 
 /// # Safety
@@ -2324,7 +2333,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             mark_size: 0.0,
             mark_y: 0.0,
             gaps: Vec::new(),
-            gap: 0.0,
+            stroke_width: 0.0,
+            stroke_color: Rgba::TRANSPARENT,
         });
     text.lines = paint
         .lines
@@ -2358,6 +2368,7 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         .collect();
     text.mark = paint.mark.unwrap_or_default();
     text.gaps.clear();
+    text.gap_sizes.clear();
     if let Some(Paint::Text { text: content, .. }) = core
         .render_position(id)
         .and_then(|position| core.rendered().get(position))
@@ -2367,8 +2378,10 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             paint
                 .gaps
                 .iter()
-                .map(|&at| content[..at as usize].encode_utf16().count() as u32),
+                .map(|&(at, _)| content[..at as usize].encode_utf16().count() as u32),
         );
+        text.gap_sizes
+            .extend(paint.gaps.iter().map(|&(_, gap)| gap));
     }
     SnTextPaint {
         lines: text.lines.as_ptr(),
@@ -2380,8 +2393,10 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         mark_size: paint.mark_size,
         mark_y: paint.mark_y,
         gaps: text.gaps.as_ptr(),
+        gap_sizes: text.gap_sizes.as_ptr(),
         gap_count: text.gaps.len(),
-        gap: paint.gap,
+        stroke_width: paint.stroke_width,
+        stroke_color: paint.stroke_color.into(),
     }
 }
 
@@ -2737,6 +2752,34 @@ fn svg_paint(
         }
     }
     out
+}
+
+/// # Safety
+/// `program` must be valid, `table` must point to `len` readable bytes, and `out` to `capacity`
+/// writable colors. Resolves a font palette program from the `*` font settings entry against the
+/// font's CPAL table and writes the palette's colors as 0xRRGGBBAA. Returns the number of colors,
+/// or 0 when the table can't be read or the colors don't fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_font_palette(
+    program: SnStr,
+    table: *const u8,
+    len: usize,
+    out: *mut u32,
+    capacity: usize,
+) -> usize {
+    if table.is_null() || out.is_null() {
+        return 0;
+    }
+    let program = unsafe { program.to_string() };
+    let table = unsafe { std::slice::from_raw_parts(table, len) };
+    let Some(colors) = crate::palette::colors(&program, table) else {
+        return 0;
+    };
+    if colors.len() > capacity {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(colors.as_ptr(), out, colors.len()) };
+    colors.len()
 }
 
 /// # Safety

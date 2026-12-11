@@ -16,6 +16,7 @@ pub struct Measured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub trait TextMeasurer {
@@ -45,6 +46,8 @@ pub struct Fonts {
     metrics: Vec<Measured>,
     widths: Vec<HashMap<Box<str>, f32>>,
     entries: usize,
+    halts: HashMap<(u32, char), f32>,
+    contextual: HashMap<u32, bool>,
     pub hits: u32,
     pub misses: u32,
 }
@@ -99,6 +102,50 @@ impl Fonts {
     }
 }
 
+impl Fonts {
+    pub fn halt(
+        &mut self,
+        id: u32,
+        ch: char,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> f32 {
+        if let Some(&delta) = self.halts.get(&(id, ch)) {
+            return delta;
+        }
+        let mut buffer = [0; 4];
+        let text = ch.encode_utf8(&mut buffer);
+        let mut halted = style.clone();
+        halted.font_settings = Rc::from(format!("{},halt=1", style.font_settings));
+        let full = self.width(id, text, style, measurer);
+        let half = measurer.measure(text, &halted).width;
+        let delta = if full - half > 0.01 && full >= style.font_size * 0.9 {
+            full - half
+        } else {
+            0.0
+        };
+        self.halts.insert((id, ch), delta);
+        delta
+    }
+
+    pub fn contextual(
+        &mut self,
+        id: u32,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> bool {
+        if let Some(&known) = self.contextual.get(&id) {
+            return known;
+        }
+        let pair = self.width(id, "\u{300D}\u{300C}", style, measurer);
+        let apart = self.width(id, "\u{300D}", style, measurer)
+            + self.width(id, "\u{300C}", style, measurer);
+        let known = pair < apart - 0.01;
+        self.contextual.insert(id, known);
+        known
+    }
+}
+
 pub struct Ahem;
 
 pub fn is_invisible(ch: char) -> bool {
@@ -108,7 +155,8 @@ pub fn is_invisible(ch: char) -> bool {
 impl Ahem {
     pub fn advance(size: f32, letter_spacing: f32) -> f64 {
         let scale = f64::from(crate::device::scale());
-        (f64::from(size) * scale * 100.0 + 1e-3).floor() / 100.0 / scale + f64::from(letter_spacing)
+        f64::from((size * crate::device::scale() * 100.0).trunc()) / 100.0 / scale
+            + f64::from(letter_spacing)
     }
 
     pub fn ascent_descent(size: f32) -> (f32, f32) {
@@ -155,6 +203,7 @@ impl TextMeasurer for Ahem {
             float_ascent: size * 0.8,
             underline_position: size * 0.1,
             underline_thickness: size * 0.05,
+            cap_height: size * 0.8,
         }
     }
 

@@ -12,8 +12,7 @@ struct Run<'a> {
     rtl: bool,
     word_spacing: f32,
     letter_spacing: f32,
-    gaps: &'a [u32],
-    gap: f32,
+    gaps: &'a [(u32, f32)],
     width: f32,
     style_of: NodeId,
 }
@@ -29,7 +28,6 @@ impl Core {
                 word_spacing,
                 letter_spacing,
                 gaps,
-                gap,
                 ..
             } if (!node.hidden || &**text == "\n") && !source.is_empty() => Some(Run {
                 index,
@@ -39,7 +37,6 @@ impl Core {
                 word_spacing: *word_spacing,
                 letter_spacing: *letter_spacing,
                 gaps,
-                gap: *gap,
                 width: node.frame.width,
                 style_of: node.style_of,
             }),
@@ -77,7 +74,12 @@ impl Core {
         self.measurer.measure(prefix, style).width
             + run.word_spacing * spaces as f32
             + run.letter_spacing * graphemes as f32
-            + run.gap * run.gaps.iter().filter(|&&at| at as usize <= end).count() as f32
+            + run
+                .gaps
+                .iter()
+                .filter(|&&(at, _)| at as usize <= end)
+                .map(|&(_, gap)| gap)
+                .sum::<f32>()
     }
 
     fn edge(&self, run: &Run, count: usize) -> f32 {
@@ -538,6 +540,9 @@ impl Core {
                 for part in parts {
                     let frames = match part[..] {
                         [id, start, end] => self.text_rects(id as NodeId, start as u32, end as u32),
+                        [id] if parsed.get("boxes").and_then(Value::as_bool) == Some(true) => {
+                            self.absolute_fragments(id as NodeId)
+                        }
                         [id] => {
                             self.update();
                             let mut frames = Vec::new();

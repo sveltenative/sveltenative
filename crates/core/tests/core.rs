@@ -74,6 +74,17 @@ impl Builder {
         core
     }
 
+    fn core_with(&self, measurer: Box<dyn sveltenative_core::text::TextMeasurer>) -> Core {
+        let mut core = Core::new(measurer);
+        core.set_env(Env {
+            width: 400.0,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.apply(&self.words, &self.strings).expect("ops apply");
+        core
+    }
+
     fn ffi(&self) -> *mut sveltenative_core::ffi::SnCore {
         use sveltenative_core::ffi::{
             SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
@@ -98,6 +109,7 @@ impl Builder {
                 float_ascent: 0.0,
                 underline_position: 0.0,
                 underline_thickness: 0.0,
+                cap_height: 0.0,
             }
         }
         let strings: Vec<SnStr> = self
@@ -1436,7 +1448,7 @@ fn svg_vertical_text_turns_sideways_runs_and_stands_upright_ones() {
     assert_eq!(runs[0].local, Some([0.0, 1.0, -1.0, 0.0, 45.0, 20.0]));
     assert_eq!(runs[0].bounds(), [42.0, 20.0, 16.0, 32.0]);
     assert_eq!(runs[1].local, None);
-    assert_eq!(runs[1].features, "vert=1");
+    assert_eq!(runs[1].features, "chws=1,vert=1");
     assert_eq!(runs[1].bounds(), [42.0, 52.0, 16.0, 16.0]);
     assert_eq!(runs[2].local, Some([0.0, -1.0, 1.0, 0.0, 100.0, 200.0]));
     assert_eq!(runs[2].bounds(), [87.0, 168.0, 16.0, 32.0]);
@@ -1566,8 +1578,11 @@ fn font_axes_reach_the_host_settings() {
     let settings = |core: &mut sveltenative_core::Core, id: u32| {
         core.computed(id).expect("styled").font_settings.to_string()
     };
-    assert_eq!(settings(&mut core, p), "liga=0,opsz:none,wdth:80,GRAD:50");
-    assert_eq!(settings(&mut core, span), "liga=0,wdth:75");
+    assert_eq!(
+        settings(&mut core, p),
+        "liga=0,chws=1,opsz:none,wdth:80,GRAD:50"
+    );
+    assert_eq!(settings(&mut core, span), "liga=0,chws=1,wdth:75");
 }
 
 #[test]
@@ -2818,6 +2833,33 @@ fn ahem_ascents_round_half_down_in_device_pixels() {
 }
 
 #[test]
+fn lines_fit_within_one_device_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { font: 16px/1 Ahem }");
+    let widths = [48.0 - 1.0 / 168.0, 48.0 - 2.0 / 168.0];
+    let ids: Vec<u32> = widths
+        .iter()
+        .map(|width| {
+            let div = b.element(BODY, "div", &[("style", &format!("width: {width}px"))]);
+            b.text(div, "X X");
+            div
+        })
+        .collect();
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let heights: Vec<f32> = ids
+        .iter()
+        .map(|&id| core.frame(id).map_or(0.0, |frame| frame.height))
+        .collect();
+    assert_eq!(heights, [16.0, 32.0]);
+}
+
+#[test]
 fn auto_phrase_breaks_where_chromium_does() {
     let expected = [
         "今日は|天気です。|あなたに|寄り添う|最先端の|テクノロジー。",
@@ -2881,11 +2923,11 @@ fn content_language_reaches_the_host_font() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(plain), "");
-    assert_eq!(settings(japanese), "#ja");
-    assert_eq!(settings(chinese), "liga=0,#zh-Hant");
-    assert_eq!(settings(inner), "liga=0,#zh-Hant");
-    assert_eq!(settings(unknown), "liga=0");
+    assert_eq!(settings(plain), "chws=1");
+    assert_eq!(settings(japanese), "chws=1,#ja");
+    assert_eq!(settings(chinese), "liga=0,chws=1,#zh-Hant");
+    assert_eq!(settings(inner), "liga=0,chws=1,#zh-Hant");
+    assert_eq!(settings(unknown), "liga=0,chws=1");
 }
 
 #[test]
@@ -2907,8 +2949,125 @@ fn font_variants_reach_the_host_as_features_and_directives() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(caps), "kern=0,liga=0,clig=0,sups=1,%emoji,^1,&sr");
-    assert_eq!(settings(spaced), "liga=0,clig=0,calt=0,^4!,@1:0.7,~3");
+    assert_eq!(
+        settings(caps),
+        "kern=0,liga=0,clig=0,chws=1,sups=1,%emoji,^1,&sr"
+    );
+    assert_eq!(
+        settings(spaced),
+        "liga=0,clig=0,calt=0,chws=1,^4!,@1:0.7,~3"
+    );
+}
+
+#[test]
+fn font_feature_values_resolve_for_each_family() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-feature-values Alt, \"Two Words\" { @stylistic { one: 1; Up: 2; } @stylistic { bad: 1 2; one: 9; } @styleset { nice: 2 21 3; } @swash { s: 2; } @character-variant { c: 4 2; } @character-variant { d: 100 1; } }
+         @font-feature-values alt { @swash { dropped: 1; bad: x; } }
+         @font-feature-values alt { @stylistic { one: 3; } @ornaments { o: 4; } @annotation { n: 5; } }
+         @font-feature-values Other { @stylistic { other: 2; } }",
+    );
+    let all = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: Other, ALT; font-variant-alternates: stylistic(one) styleset(nice, missing) swash(s) ornaments(o) annotation(n) character-variant(c) historical-forms",
+        )],
+    );
+    let case = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: 'two words'; font-variant-alternates: stylistic(up)",
+        )],
+    );
+    let child = b.element(all, "span", &[("style", "font-family: Alt")]);
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(
+        settings(all),
+        "hist=1,chws=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+    assert_eq!(settings(case), "chws=1");
+    assert_eq!(
+        settings(child),
+        "hist=1,chws=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+}
+
+#[test]
+fn font_palettes_resolve_against_cpal() {
+    use sveltenative_core::palette::colors;
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-palette-values --two { font-family: P; base-palette: 2; }
+         @font-palette-values --two { font-family: p, Other; base-palette: 1; override-colors: 1 #808080; }
+         @font-palette-values --cur { font-family: P; override-colors: 0 currentcolor; }
+         @font-palette-values --none { base-palette: 2; }",
+    );
+    let named = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: Q, P; font-palette: --two")],
+    );
+    let mixed = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: P; font-palette: palette-mix(in srgb, light 25%, --two)",
+        )],
+    );
+    let ignored = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --cur")],
+    );
+    let unnamed = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --none")],
+    );
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(settings(named), "chws=1,*p:i1 o1=808080ff");
+    assert_eq!(
+        settings(mixed),
+        "chws=1,*:m0.75~srgb~ l n,*p:m0.75~srgb~ l i1 o1=808080ff"
+    );
+    assert_eq!(settings(ignored), "chws=1,*p:n");
+    assert_eq!(settings(unnamed), "chws=1");
+    let mut table = vec![
+        0, 1, 0, 2, 0, 3, 0, 6, 0, 0, 0, 30, 0, 0, 0, 2, 0, 4, 0, 0, 0, 54, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    for bgra in [
+        [0, 0, 255, 255],
+        [0, 128, 0, 255],
+        [0, 0, 0, 255],
+        [255, 0, 0, 255],
+        [255, 255, 255, 255],
+        [0, 255, 255, 255],
+    ] {
+        table.extend(bgra);
+    }
+    table.extend([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]);
+    assert_eq!(colors("n", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(colors("l", &table), Some(vec![0x000000ff, 0x0000ffff]));
+    assert_eq!(colors("d", &table), Some(vec![0xffffffff, 0xffff00ff]));
+    assert_eq!(colors("i9", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(
+        colors("i1 o1=808080ff o7=ffffffff", &table),
+        Some(vec![0x000000ff, 0x808080ff])
+    );
+    assert_eq!(
+        colors("m0.5~srgb~ n d", &table),
+        Some(vec![0xff8080ff, 0x80c000ff])
+    );
 }
 
 #[test]
@@ -2932,6 +3091,261 @@ fn small_caps_synthesis_follows_blink() {
         parts("aB", 1, false, 0),
         vec![("a".into(), false), ("B".into(), false)]
     );
+}
+
+struct HaltFont;
+
+impl sveltenative_core::text::TextMeasurer for HaltFont {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let size = style.font_size;
+        let features: Vec<&str> = style.font_settings.split(',').collect();
+        let halt = features.contains(&"halt=1");
+        let chws = features.contains(&"chws=1") && style.font_family.contains("Chws");
+        let kind = |ch: char| match ch {
+            '\u{300C}' | '\u{FF08}' | '\u{3010}' => 'o',
+            '\u{300D}' | '\u{FF09}' | '\u{3011}' | '\u{3001}' | '\u{3002}' | '\u{FF0C}'
+            | '\u{FF0E}' => 'c',
+            '\u{FF1A}' | '\u{FF1B}' | '\u{30FB}' => 'm',
+            '\u{201C}' | '\u{2018}' | '\u{201D}' | '\u{2019}' | '\u{6587}' | '\u{3000}' => 'f',
+            _ => 'n',
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let mut width = 0.0;
+        let excess = if style.font_family.contains("Android") {
+            size * 2.906_44e-7
+        } else {
+            0.0
+        };
+        for (index, &ch) in chars.iter().enumerate() {
+            let full = if kind(ch) == 'n' {
+                size / 2.0
+            } else {
+                size + excess
+            };
+            let kerned = halt && matches!(kind(ch), 'o' | 'c' | 'm')
+                || chws
+                    && (kind(ch) == 'c'
+                        && chars
+                            .get(index + 1)
+                            .is_some_and(|&next| matches!(kind(next), 'c' | 'm'))
+                        || kind(ch) == 'o'
+                            && index > 0
+                            && matches!(kind(chars[index - 1]), 'o' | 'c' | 'm'));
+            width += if kerned { full - size / 2.0 } else { full };
+        }
+        sveltenative_core::text::Measured {
+            width,
+            ascent: size * 0.88,
+            descent: size * 0.12,
+            line_height: size,
+            ..Default::default()
+        }
+    }
+}
+
+#[test]
+fn text_spacing_trim_kerns_like_blink() {
+    let cases: [(&str, &str, f32, f32); 18] = [
+        ("", "\u{6587}\u{300D}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{3002}\u{300D}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{FF08}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{300D}\u{30FB}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{FF1A}\u{300D}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{201D}\u{300C}\u{6587}", 80.0, 20.0),
+        ("", "\u{6587}\u{201C}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{300C}\u{6587}", 40.0, 20.0),
+        (
+            "text-spacing-trim: trim-start",
+            "\u{300C}\u{6587}",
+            30.0,
+            20.0,
+        ),
+        (
+            "text-spacing-trim: space-first",
+            "\u{300C}\u{6587}",
+            40.0,
+            20.0,
+        ),
+        (
+            "text-spacing-trim: space-all",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+        (
+            "font-feature-settings: 'palt'",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+        (
+            "width: 75px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 75px",
+            "\u{6587}\u{6587}\u{6587}\u{3002}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 75px; text-spacing-trim: space-all",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 60px; text-spacing-trim: space-first",
+            "\u{6587}\u{6587}\u{6587}\u{300C}\u{6587}\u{6587}",
+            60.0,
+            40.0,
+        ),
+        (
+            "font-family: HaltChws",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            70.0,
+            20.0,
+        ),
+        (
+            "font-family: HaltChws",
+            "\u{6587}\u{3000}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+    ];
+    let mut b = Builder::new();
+    let ids: Vec<u32> = cases
+        .iter()
+        .map(|(style, text, _, _)| {
+            let id = b.element(
+                BODY,
+                "div",
+                &[(
+                    "style",
+                    &format!("font: 20px/1 Halt; width: max-content; {style}"),
+                )],
+            );
+            b.text(id, text);
+            id
+        })
+        .collect();
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.update();
+    for (id, (style, text, width, height)) in ids.iter().zip(cases) {
+        let frame = core.frame(*id).expect("laid out");
+        assert_eq!(
+            (frame.width, frame.height),
+            (width, height),
+            "{style} {text}"
+        );
+    }
+    let wrapped = ids[15];
+    let fragments = fragments(&mut core, wrapped + 1);
+    let open = fragments
+        .iter()
+        .find(|(text, _)| text.starts_with('\u{300C}'))
+        .unwrap_or_else(|| panic!("{fragments:?}"));
+    assert_eq!(open.1.x, -2.0, "{fragments:?}");
+}
+
+#[test]
+fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
+    let cases = [
+        (
+            "60px",
+            "\u{6587}\u{6587}\u{300D}\u{300C}\u{6587}\u{6587}",
+            "\u{6587}",
+        ),
+        (
+            "70px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            "\u{6587}\u{6587}",
+        ),
+        (
+            "75px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}\u{300D}",
+        ),
+        (
+            "80px",
+            "\u{6587}\u{6587}\u{6587}\u{201D}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}\u{201D}",
+        ),
+        (
+            "60px",
+            "\u{6587}\u{6587}\u{6587}\u{201C}\u{6587}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}",
+        ),
+    ];
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 }");
+    let mut ids = Vec::new();
+    for family in ["HaltAndroid", "HaltChwsAndroid"] {
+        for (width, text, _) in cases {
+            let id = b.element(
+                BODY,
+                "div",
+                &[("style", &format!("font: 20px/1 {family}; width: {width}"))],
+            );
+            b.text(id, text);
+            ids.push(id);
+        }
+    }
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    core.update();
+    for (id, (width, text, first)) in ids.iter().zip(cases.iter().cycle()) {
+        let fragments = fragments(&mut core, id + 1);
+        let top = fragments.first().map_or(0.0, |(_, frame)| frame.y);
+        let line: String = fragments
+            .iter()
+            .filter(|(_, frame)| frame.y == top)
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert_eq!(line, *first, "{width} {text} {fragments:?}");
+    }
+}
+
+#[test]
+fn text_widths_ceil_a_fraction_of_a_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 }");
+    let one = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(one, "\u{6587}");
+    let two = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(two, "\u{6587}\u{6587}");
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    core.update();
+    let units = 64.0 * 2.625;
+    for (id, expected) in [(one, 3361.0), (two, 6721.0)] {
+        let width = core.frame(id).map_or(0.0, |frame| frame.width);
+        assert!((width * units - expected).abs() < 1e-2, "{width}");
+    }
 }
 
 #[test]

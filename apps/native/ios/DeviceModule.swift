@@ -1,3 +1,4 @@
+import Foundation
 import SvelteNative
 import UIKit
 
@@ -60,6 +61,23 @@ final class DeviceModule: DeviceSpec {
     var sum = 0
     for index in 0..<total { sum += try await step(index + 1) }
     return sum
+  }
+
+  func probes() -> Int {
+    Probe.live
+  }
+
+  func same(probe: Probe) -> Probe {
+    probe
+  }
+
+  func team(roster: Roster) -> [Probe] {
+    [roster.lead] + (1..<max(roster.size, 1)).map { Probe(label: "member \($0)") }
+  }
+
+  func stamp(file: BlobRef, when: Date, at: URL) -> BlobRef {
+    let text = "\(file.name ?? "")|\(file.data.count)|\(file.type)|\(Int(when.timeIntervalSince1970 * 1000))|\(at.host() ?? "")"
+    return BlobRef(type: "text/plain", data: Data(text.utf8))
   }
 
   func observe(_ member: DeviceObservable, active: Bool) {

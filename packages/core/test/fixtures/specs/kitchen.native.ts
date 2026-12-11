@@ -1,5 +1,5 @@
 import type { Event, Int, Latest, Observed } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import { defineModule, NativeObject } from "@sveltenative/core/native";
 
 export type Mode = "fast" | "slow-motion";
 
@@ -11,6 +11,25 @@ export interface Point {
 export type Shape =
   | { kind: "circle"; center: Point; radius: number }
   | { kind: "square"; side: number };
+
+export interface Take {
+  session: Session;
+  marks: Array<Session>;
+}
+
+/** A recording session. */
+export declare class Session extends NativeObject {
+  readonly name: string;
+  rate: number;
+  readonly state: Observed<Mode>;
+  level: Event<number>;
+  constructor(name: string, limit?: Int);
+  start(data: Uint8Array): Promise<void>;
+  stop(): Promise<Blob>;
+  next(): Session | null;
+  siblings(): Array<Session>;
+  close(): void;
+}
 
 /**
 Exercises every type the generators handle.
@@ -33,11 +52,16 @@ export interface Kitchen {
   each(items: Array<string>, isKept: (item: string) => boolean): Int;
   ping(done: () => void): Promise<void>;
   big(value: bigint): bigint;
+  open(name: string): Session;
+  join(first: Session, second?: Session): Int;
+  stamp(file: File, when: Date, at: URL): Promise<File>;
+  takes(all: Record<string, Session>): Promise<Array<Take>>;
   readonly version: string;
   volume: number;
   readonly level: Observed<number>;
   moved: Event<Point>;
   ready: Event<void>;
+  cut: Event<Take>;
 }
 
 export default defineModule<Kitchen>("Kitchen", {});

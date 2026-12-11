@@ -44,6 +44,100 @@ pub struct Sheet {
     pub properties: Vec<(String, Registration)>,
     pub font_faces: Vec<FontFace>,
     pub keyframes: Vec<Keyframes>,
+    pub feature_values: Vec<FeatureValues>,
+    pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FeatureValues {
+    pub families: Vec<String>,
+    pub values: Vec<(u8, String, Vec<u32>)>,
+}
+
+const FEATURE_BLOCKS: [(&str, u8); 6] = [
+    ("stylistic", 0),
+    ("swash", 2),
+    ("ornaments", 3),
+    ("annotation", 4),
+    ("styleset", 5),
+    ("character-variant", 6),
+];
+
+fn feature_families(input: &mut Parser) -> Result<Vec<String>, ParseError<()>> {
+    input.parse_comma_separated(|item| {
+        if let Ok(name) = item.try_parse(|i| i.expect_string().map(|s| s.to_string())) {
+            return Ok(name.to_lowercase());
+        }
+        let mut words = vec![item.expect_ident()?.to_string()];
+        while let Ok(word) = item.try_parse(|i| i.expect_ident().map(|s| s.to_string())) {
+            words.push(word);
+        }
+        Ok(words.join(" ").to_lowercase())
+    })
+}
+
+fn named_numbers(input: &mut Parser, kind: u8) -> Option<Vec<(String, Vec<u32>)>> {
+    let mut out = Vec::new();
+    while !input.is_exhausted() {
+        let entry = input.parse_until_after(Delimiter::Semicolon, |item| {
+            let name = item.expect_ident()?.to_string();
+            item.expect_colon()?;
+            let mut numbers = Vec::new();
+            while !item.is_exhausted() {
+                match *item.next()? {
+                    Token::Number {
+                        int_value: Some(value),
+                        has_sign: false,
+                        ..
+                    } if value >= 0 => numbers.push(value as u32),
+                    _ => return Err(ParseError::custom(())),
+                }
+            }
+            Ok::<_, ParseError<()>>((name, numbers))
+        });
+        let (name, numbers) = entry.ok()?;
+        let fits = match kind {
+            5 => !numbers.is_empty(),
+            6 => (1..=2).contains(&numbers.len()),
+            _ => numbers.len() == 1,
+        };
+        if !fits {
+            return None;
+        }
+        out.push((name, numbers));
+    }
+    Some(out)
+}
+
+fn feature_values(families: Vec<String>, input: &mut Parser) -> FeatureValues {
+    let mut out = FeatureValues {
+        families,
+        values: Vec::new(),
+    };
+    while let Ok(token) = input.next() {
+        let Token::AtKeyword(name) = token.clone() else {
+            continue;
+        };
+        let kind = FEATURE_BLOCKS
+            .iter()
+            .find(|(known, _)| name.eq_ignore_ascii_case(known))
+            .map(|(_, kind)| *kind);
+        if input.expect_curly_bracket_block().is_err() {
+            continue;
+        }
+        let Some(kind) = kind else {
+            continue;
+        };
+        let declarations = input
+            .parse_nested_block(|inner| Ok::<_, ParseError<()>>(named_numbers(inner, kind)))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        for (name, numbers) in declarations {
+            out.values.push((kind, name, numbers));
+        }
+    }
+    out
 }
 
 pub type Supports<'a> = &'a dyn Fn(&str, &str) -> bool;
@@ -223,6 +317,8 @@ enum Prelude {
     Layer(Vec<Vec<String>>),
     Property(String),
     FontFace,
+    FontFeatureValues(Vec<String>),
+    FontPaletteValues(String),
     Keyframes(String),
     Namespace(Option<String>, String),
     StartingStyle,
@@ -524,6 +620,14 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
             "font-face" => Prelude::FontFace,
+            "font-feature-values" => Prelude::FontFeatureValues(feature_families(input)?),
+            "font-palette-values" => {
+                let name = input.expect_ident()?.to_string();
+                if !name.starts_with("--") {
+                    return Err(ParseError::custom(()));
+                }
+                Prelude::FontPaletteValues(name)
+            }
             "starting-style" => Prelude::StartingStyle,
             "namespace" => {
                 let prefix = input
@@ -637,6 +741,26 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 if let Some(face) = font::parse(&parse_declarations(input)) {
                     self.sheet.font_faces.push(face);
                 }
+            }
+            Prelude::FontPaletteValues(name) => {
+                let declarations = parse_declarations(input);
+                let families = declarations
+                    .iter()
+                    .rev()
+                    .find(|declaration| declaration.name == "font-family")
+                    .and_then(|declaration| {
+                        let mut parser = Parser::new(&declaration.value);
+                        let families = feature_families(&mut parser).ok()?;
+                        parser.expect_exhausted().ok()?;
+                        Some(families)
+                    })
+                    .unwrap_or_default();
+                let values = std::rc::Rc::new(crate::palette::values(&declarations));
+                self.sheet.palette_values.push((name, families, values));
+            }
+            Prelude::FontFeatureValues(families) => {
+                let values = feature_values(families, input);
+                self.sheet.feature_values.push(values);
             }
             Prelude::Keyframes(name) => {
                 let keyframes = motion::parse_keyframes(name, input);

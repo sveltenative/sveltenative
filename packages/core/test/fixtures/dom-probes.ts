@@ -3218,6 +3218,29 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  inlineRects() {
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position: absolute; left: 10px; top: 20px; width: 50px; font-size: 0";
+    box.innerHTML =
+      '<span><i style="display: inline-block; width: 30px; height: 10px"></i><i style="display: inline-block; width: 30px; height: 12px"></i><i style="display: inline-block; width: 15px; height: 4px"></i></span><b style="display: none"></b>';
+    document.body.append(box);
+    const describe = (element: Element | null): Array<Array<number>> =>
+      [...(element?.getClientRects() ?? [])].map((rect) => [
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+      ]);
+    const out = [
+      describe(box.querySelector("span")),
+      describe(box.querySelector("b")),
+      describe(box),
+    ];
+    box.remove();
+    return out;
+  },
+
   selectElement() {
     const box = document.createElement("div");
     document.body.append(box);

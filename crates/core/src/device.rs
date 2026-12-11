@@ -28,6 +28,12 @@ pub fn trunc_unit(px: f32) -> f32 {
     (px * units + UNIT_EPSILON.copysign(px)).trunc() / units
 }
 
+pub fn scale_unit(px: f32, factor: f32) -> f32 {
+    let units = units();
+    let layout = (px * units).round() / 64.0;
+    (layout * factor * 64.0).trunc() / units
+}
+
 pub fn unit_span(start: f32, size: f32) -> f32 {
     let units = f64::from(units());
     let edge = |px: f32| (f64::from(px) * units + f64::from(UNIT_EPSILON.copysign(px))).trunc();
@@ -46,8 +52,11 @@ pub fn round_unit(px: f32) -> f32 {
 
 pub fn ceil_unit(px: f64) -> f32 {
     let units = f64::from(units());
-    ((px * units - 1e-3).ceil() / units) as f32
+    let value = px * units;
+    ((value - value.abs() * F32_SPAN).ceil() / units) as f32
 }
+
+const F32_SPAN: f64 = 1.0 / (1u64 << 23) as f64;
 
 pub fn trunc(px: f32) -> f32 {
     let scale = scale();

@@ -1,6 +1,8 @@
+import type { HeadlessViewContext } from "@sveltenative/core/headless";
 import { render } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
+import { Probe as NativeProbe } from "./device.native.ts";
 
 type Rendered = ReturnType<typeof render>;
 
@@ -10,7 +12,29 @@ function byClass(app: Rendered, name: string): HTMLElement {
   );
 }
 
-const counts = { taps: 0, producing: 0 };
+const counts = { taps: 0, producing: 0, probes: 0 };
+
+const made: Array<Probe> = [];
+
+class Probe {
+  readonly label: string;
+  hits = 0;
+
+  constructor(label: string) {
+    this.label = label;
+    counts.probes += 1;
+    made.push(this);
+  }
+
+  hit(): number {
+    this.hits += 1;
+    return this.hits;
+  }
+
+  close(): void {
+    counts.probes -= 1;
+  }
+}
 
 async function* count(): AsyncGenerator<number> {
   counts.producing += 1;
@@ -23,6 +47,7 @@ async function* count(): AsyncGenerator<number> {
 
 function stubbed(): Rendered {
   counts.taps = 0;
+  counts.probes = 0;
   return render(App, {
     modules: {
       Device: {
@@ -40,7 +65,35 @@ function stubbed(): Rendered {
           for (let index = 1; index <= total; index += 1) sum += step(index);
           return sum;
         },
+        Probe,
+        probes: () => counts.probes,
+        same: (probe: object) => probe,
+        team: ({ lead, size }: { lead: object; size: number }) => [
+          lead,
+          ...Array.from({ length: size - 1 }, () => new Probe("member")),
+        ],
+        stamp: (file: File, when: Date, at: URL) =>
+          new Blob([`${file.name}|${file.size}|${when.getTime()}|${at.host}`], {
+            type: "text/plain",
+          }),
       },
+      Contacts: { count: async () => 12 },
+      Lab: {
+        spawn: (label: string) => new Probe(label),
+        weigh: (probes: Array<{ hits: number }>) => {
+          let total = 0;
+          for (const probe of probes) total += probe.hits;
+          return total;
+        },
+      },
+    },
+    views: {
+      Slider: {
+        reset(this: HeadlessViewContext) {
+          this.emit("change", { value: this.props.min });
+        },
+      },
+      Meter: {},
     },
   });
 }
@@ -72,6 +125,33 @@ it("resets the slider through its method", async () => {
   expect(app.natives.log).toContainEqual({
     name: "Slider",
     method: "reset",
+    args: [],
+  });
+  expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
+  expect(app.natives.view("Slider").props.value).toBe(0);
+  await app.destroy();
+});
+
+it("answers the meter's pinged event and logs its methods", async () => {
+  const app = stubbed();
+  const meter = app.natives.view("Meter");
+  expect(meter.props).toEqual({ level: 40, label: "Level" });
+  expect(app.natives.emit(meter, "pinged", { level: 21 })).toBe(42);
+  app.tap(
+    app.find(
+      (element) =>
+        element.localName === "button" && app.text(element) === "Ping",
+    ),
+  );
+  await settled(app);
+  expect(app.natives.log).toContainEqual({
+    name: "Meter",
+    method: "ping",
+    args: [],
+  });
+  expect(app.natives.log).toContainEqual({
+    name: "Meter",
+    method: "currentWidth",
     args: [],
   });
   await app.destroy();
@@ -144,5 +224,97 @@ it("passes a callback that native code calls", async () => {
   app.tap(app.byText("Steps"));
   await settled(app);
   expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
+  await app.destroy();
+});
+
+it("creates, identifies, and closes native objects", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Probe"));
+  await settled(app);
+  expect(app.text(byClass(app, "probed"))).toBe(
+    "Probed same team kept 2 struck 0 lab 3, 5004 open then no GC",
+  );
+  expect(counts.probes).toBe(5003);
+  await app.destroy();
+});
+
+it("passes a file, a date, and a URL, and gets a blob back", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Stamp"));
+  await settled(app);
+  expect(app.text(byClass(app, "stamped"))).toBe(
+    "Stamped text/plain a.txt|5|1000|example.com",
+  );
+  await app.destroy();
+});
+
+it("lets a test fire a native object's events", async () => {
+  const app = stubbed();
+  const probe = new NativeProbe("fired");
+  const heard: Array<number> = [];
+  const stop = probe.on("struck", (hits) => {
+    heard.push(hits);
+  });
+  expect(app.natives.isObserved(probe, "struck")).toBe(true);
+  app.natives.emit(probe, "struck", 4);
+  app.natives.emit(made.at(-1) ?? {}, "struck", 5);
+  expect(heard).toEqual([4, 5]);
+  stop();
+  expect(app.natives.isObserved(probe, "struck")).toBe(false);
+  await app.destroy();
+});
+
+it("runs the web implementations when the test gives no stubs", async () => {
+  const app = render(App);
+  expect(app.text(app.find((element) => element.localName === "h1"))).toBe(
+    "Native code on Web",
+  );
+  app.tap(app.byText("Reset"));
+  expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
+  app.tap(app.byText("Tap"));
+  expect(app.text(byClass(app, "taps"))).toBe("Taps 1");
+  app.tap(app.byText("Battery"));
+  app.tap(
+    app.find(
+      (element) =>
+        element.localName === "button" && app.text(element) === "Ping",
+    ),
+  );
+  app.tap(app.byText("Steps"));
+  app.tap(app.byText("Probe"));
+  app.tap(app.byText("Stamp"));
+  await settled(app, 10);
+  expect(app.text(byClass(app, "battery"))).toBe("Battery 100%");
+  expect(app.text(byClass(app, "pinged"))).toBe("Pinged 0, width measured");
+  expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
+  expect(app.text(byClass(app, "probed"))).toMatch(
+    /^Probed same team kept 2 struck 2 lab 3, 5004 open then /,
+  );
+  expect(app.text(byClass(app, "stamped"))).toBe(
+    "Stamped text/plain a.txt|5|text/plain|1000|example.com",
+  );
+  await app.destroy();
+});
+
+it("asks for contacts before counting them and follows the answer", async () => {
+  const app = stubbed();
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe("People idle, contacts prompt");
+  app.tap(app.byText("People"));
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe(
+    "People NotAllowedError, contacts prompt",
+  );
+  expect(app.permissions.prompted).toEqual(["contacts"]);
+  app.permissions.set("contacts", "granted");
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe(
+    "People NotAllowedError, contacts granted",
+  );
+  app.tap(app.byText("People"));
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe("People 12, contacts granted");
+  app.tap(app.byText("Settings"));
+  expect(app.permissions.settingsOpened).toBe(1);
   await app.destroy();
 });

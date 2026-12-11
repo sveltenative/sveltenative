@@ -327,6 +327,7 @@ async function run(): Promise<void> {
     env: {
       ...process.env,
       ...device?.env,
+      ...(deviceName != null && { SN_DEVICE: deviceName }),
       SN_HEAVY_LOCK: "held",
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
