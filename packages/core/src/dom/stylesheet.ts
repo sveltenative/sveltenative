@@ -925,7 +925,7 @@ function linkURL(element: SNElement): string | null {
 }
 
 function sourceKey(element: SNElement): string | null {
-  if (!element.isConnected) return null;
+  if (!element.isConnected || element.ownerDocument !== document) return null;
   if (slots(element).tag === "link") return linkURL(element);
   return isStyleType(element) ? (element.textContent ?? "") : null;
 }

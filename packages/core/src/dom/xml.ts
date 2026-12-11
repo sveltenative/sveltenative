@@ -1,14 +1,16 @@
 import { parseFragment } from "parse5";
-import type { SNChild, SNElement } from "#renderer";
+import type { SNChild, SNElement, SNFragment } from "#renderer";
 import {
   createComment,
   createdIn,
   createElement,
+  createFragment,
   createInstruction,
   createText,
   document,
   insertIntoDocument,
   linked,
+  ownerOf,
   reacting,
   setOwner,
   slots,
@@ -17,6 +19,7 @@ import {
   SNNode,
   writeAttribute,
 } from "#renderer";
+import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
 import { renderDocument } from "./document-members.ts";
 import { createCData, newDocument } from "./documents.ts";
@@ -60,7 +63,7 @@ const ERROR_STYLE =
 class Stop extends Error {}
 
 type Frame = {
-  element: SNElement;
+  element: SNElement | SNFragment;
   name: string;
   line: number;
   scope: Map<string, string | null>;
@@ -107,6 +110,7 @@ class XMLParser {
   private isXHTML = false;
   private hasExternal = false;
   private error: string | null = null;
+  private failure: string | null = null;
 
   constructor(owner: SNDocument, source: string) {
     this.owner = owner;
@@ -601,6 +605,11 @@ class XMLParser {
       const { prefix, local } = split(attribute.name);
       if (prefix == null) continue;
       const namespace = scope.get(prefix);
+      if (namespace == null && this.failure != null)
+        throw new DOMException(
+          `${this.failure}Namespace prefix ${prefix} for attribute ${local} is not declared.`,
+          "NamespaceError",
+        );
       if (namespace == null)
         this.fail(
           `Namespace prefix ${prefix} for ${local} on ${split(name).local} is not defined\n`,
@@ -751,6 +760,45 @@ class XMLParser {
     target.insertBefore(error, target.firstChild);
   }
 
+  fragment(context: SNElement, target: SNFragment, failure: string): void {
+    this.failure = failure;
+    const scope = new Map<string, string | null>([["xml", XML_NAMESPACE]]);
+    for (
+      let element: SNElement | null = context;
+      element != null;
+      element = element.parentElement
+    ) {
+      const { namespaceURI } = element;
+      if (namespaceURI != null && !scope.has(element.prefix ?? ""))
+        scope.set(element.prefix ?? "", namespaceURI);
+      for (const attribute of element.attributes) {
+        if (attribute.namespaceURI !== XMLNS_NAMESPACE) continue;
+        const prefix =
+          attribute.prefix === "xmlns"
+            ? attribute.localName
+            : attribute.localName === "xmlns"
+              ? ""
+              : null;
+        if (prefix != null && !scope.has(prefix))
+          scope.set(prefix, attribute.value === "" ? null : attribute.value);
+      }
+    }
+    this.stack.push({ element: target, name: "", line: 1, scope, text: "" });
+    let isWellFormed = true;
+    try {
+      while (!this.atEnd()) this.step();
+    } catch (error) {
+      if (!(error instanceof Stop)) throw error;
+      isWellFormed = false;
+    }
+    if (!isWellFormed || this.stack.length !== 1)
+      throw new DOMException(
+        `${failure}The provided markup is invalid XML, and therefore cannot be inserted into an XML document.`,
+        "SyntaxError",
+      );
+    this.flush();
+  }
+
   run(): void {
     try {
       this.document();
@@ -814,6 +862,20 @@ for (const [prototype, name, length] of [
   const method: unknown = Reflect.get(prototype, name);
   if (typeof method === "function")
     Object.defineProperty(method, "length", { value: length });
+}
+
+export function parseXMLFragment(
+  context: SNElement,
+  markup: string,
+  failure: string,
+): SNFragment {
+  const owner = ownerOf(context);
+  const fragment = createdIn(owner, () => reacting(() => createFragment()));
+  setOwner(fragment, owner);
+  if (["script", "style"].includes(context.localName))
+    fragment.append(createdIn(owner, () => reacting(() => createText(markup))));
+  else new XMLParser(owner, markup).fragment(context, fragment, failure);
+  return fragment;
 }
 
 export const xmlGlobals = { DOMParser, XMLSerializer };

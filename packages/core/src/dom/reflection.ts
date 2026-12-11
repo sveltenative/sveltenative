@@ -422,9 +422,9 @@ function read(element: SNElement, attribute: string): string | null {
   return slots(element).attributes.get(attribute) ?? null;
 }
 
-function resolved(value: string): string {
+function resolved(value: string, element: SNElement): string {
   try {
-    return new URL(value, document.baseURI).href;
+    return new URL(value, element.baseURI).href;
   } catch {
     return value;
   }
@@ -457,7 +457,7 @@ function simple(kind: Kind, attribute: string): PropertyDescriptor {
     (element) => {
       const value = read(element, attribute);
       if (value == null) return "";
-      return kind === "url" ? resolved(value) : value;
+      return kind === "url" ? resolved(value, element) : value;
     },
     (element, value) =>
       writeAttribute(
@@ -775,7 +775,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       const href = read(element, "href");
       if (href == null) return "";
       try {
-        return new URL(href, document.baseURI)[part];
+        return new URL(href, element.baseURI)[part];
       } catch {
         return "";
       }
@@ -785,7 +785,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       if (href == null) return;
       let url: URL;
       try {
-        url = new URL(href, document.baseURI);
+        url = new URL(href, element.baseURI);
       } catch {
         return;
       }

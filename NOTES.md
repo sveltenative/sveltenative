@@ -94,6 +94,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `DOMStringMap` is the prototype of the `dataset` proxy, which now matches Chromium's errors for invalid names, symbol keys, and `defineProperty`. `structuredClone` copies `DOMQuad`, which is in `web/geometry.ts` for windows and workers.
 - The interface probes in `packages/core/test/fixtures/interface-probes.ts` compare 150 cases with Chromium, including 20 error documents. The prior art I checked: roxmltree (Rust; non-validating with its own error types, and it would need a second tree in the core), @xmldom/xmldom (builds its own DOM and reports different errors), and saxes (a SAX parser with no entity tables or Blink error documents). Each would still need the code that maps libxml2's errors.
 
+### 2026-12-10: Other documents get their own `:root`, base URL, collections, clones, and XML fragments
+
+- `:scope` matches the element that a query, `matches`, or `closest` starts from, because the core now sets the selectors crate's scope element (`sn_core_matches` takes the scope element). The core marks the root element of every document other than the main one with a state bit, so `:root` matches it.
+- Each node resolves URLs against its own document. The base URL comes from the first HTML `<base>` with an `href` anywhere in that document, in tree order, or else from the document's URL. A `<base>` in a shadow tree or in SVG doesn't count, and an `href` that doesn't parse gives `about:blank`, as in Chromium. `forms`, `images`, `links`, `anchors`, `scripts`, `embeds`, `plugins`, `applets`, and `all` list each document's own elements.
+- `cloneNode` on a document returns a document of the same kind, with the same content type, URL, and quirks mode. `importNode` throws when it gets a document.
+- In an XML document, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, a shadow root's `innerHTML`, and `Range.createContextualFragment` parse an XML fragment with the parser in `dom/xml.ts`. The prefixes and default namespace in scope come from the context element, as `lookupNamespaceURI` finds them. Markup that isn't well formed throws Chromium's `SyntaxError`, and an undeclared attribute prefix throws its `NamespaceError`. HTML entities don't work in fragments, even in XHTML documents. In a `script` or `style` context, the parser takes the markup as text. Template contents in an XML document belong to a plain XML `Document`. `Range.createContextualFragment`, which was missing, now works in HTML documents too.
+- `<style>` and `<link>` elements in other documents no longer add style sheets to the app.
+
 ### 2026-12-10: Intl.PluralRules matches each platform's browser
 
 - `PluralRules` still runs on FormatJS with the bundled CLDR plural table, because both browsers agree with CLDR and the table is small. Three fixes make it match Chrome 145 and Safari 26.0 in 238 of 240 probes on each platform. Before them, Android matched Chrome in 188.
@@ -832,5 +840,5 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A long press that opens a Tier 2 context menu fires no `contextmenu` event, because the host claims the press and the renderer skips the event.
 - `scrollTo`, `scroll`, `scrollBy`, and `scrollIntoView` ignore `behavior: "smooth"` and jump (`scroll-behavior` isn't supported).
 - SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
-- `:root` doesn't match the root of a document that isn't the main one.
-- Documents other than the main one ignore their own `<base>` and report no `links`. `cloneNode` on them returns a `DocumentFragment`, and setting `innerHTML` in an XML document parses HTML instead of XML.
+- `styleSheets` on a document other than the main one lists the main document's sheets instead of its own.
+- `setHTMLUnsafe` in an XML document builds a different tree from Chromium's.

@@ -836,7 +836,7 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_root(&self) -> bool {
-        self.id == HTML
+        self.id == HTML || self.data().state.has(State::DOCUMENT_ROOT)
     }
 
     fn add_element_unique_hashes(&self, _filter: &mut BloomFilter) -> bool {

@@ -52,12 +52,16 @@ export const selectionHooks: {
   parent: (node: object) => object | null;
   children: (node: object) => Array<object>;
   type: (node: object) => number;
+  fragment: (start: TreeNode, markup: string) => object;
 } = {
   text: (range) => range.toString(),
   changed: () => {},
   nodeId: () => null,
   parent: (node) => (node as TreeNode).parentNode,
   children: (node) => [...(node as TreeNode).childNodes],
+  fragment: () => {
+    throw new Error("markup parsing needs the renderer");
+  },
   type: (node) => (node as TreeNode).nodeType,
 };
 
@@ -628,6 +632,17 @@ export class Range extends NodeRange<TreeNode> {
     return cloneContents(slotOf(this));
   }
 
+  createContextualFragment(...args: [fragment?: unknown]): object {
+    if (args.length === 0)
+      throw new TypeError(
+        "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.",
+      );
+    return selectionHooks.fragment(
+      slotOf(this).startContainer,
+      String(args[0]),
+    );
+  }
+
   cloneRange(): Range {
     const range = new Range();
     Object.assign(slotOf(range), slotOf(this));
@@ -788,6 +803,12 @@ export class Range extends NodeRange<TreeNode> {
 }
 
 idl(Range, COMPARISONS);
+const contextualFragment: unknown = Reflect.get(
+  Range.prototype,
+  "createContextualFragment",
+);
+if (typeof contextualFragment === "function")
+  Object.defineProperty(contextualFragment, "length", { value: 1 });
 
 function doesRangeContain(range: Range, node: TreeNode): boolean {
   return isContained(slotOf(range), node);
