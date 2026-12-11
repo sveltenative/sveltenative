@@ -67,7 +67,8 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { hostDataStore } from "./web/data-store.ts";
-import { report } from "./web/events.ts";
+import { ProgressEvent, report } from "./web/events.ts";
+import { FileReader } from "./web/file-reader.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
@@ -377,7 +378,7 @@ class Headless {
       transformHandler,
     };
     connectMessaging(host);
-    Object.assign(globalThis, messagingGlobals);
+    Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
     connect(host);
     settleAfterHostEvents(() => {
       this.settle();

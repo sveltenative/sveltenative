@@ -2326,6 +2326,198 @@ export const interfaceProbes = {
     globalThis.removeEventListener("error", onError);
     return out;
   },
+  async fileReader() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const TYPES = [
+      "loadstart",
+      "progress",
+      "load",
+      "abort",
+      "error",
+      "loadend",
+    ];
+    const shown = (result: unknown): unknown =>
+      result instanceof ArrayBuffer ? [...new Uint8Array(result)] : result;
+    const read = async (
+      method:
+        | "readAsArrayBuffer"
+        | "readAsBinaryString"
+        | "readAsText"
+        | "readAsDataURL",
+      blob: Blob,
+      label?: string,
+    ): Promise<Array<unknown>> =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        const log: Array<unknown> = [];
+        for (const type of TYPES)
+          reader.addEventListener(type, (event) => {
+            const { loaded, total, lengthComputable } = event as ProgressEvent;
+            log.push([
+              type,
+              reader.readyState,
+              loaded,
+              total,
+              lengthComputable,
+              event instanceof ProgressEvent,
+              type !== "loadstart" && type.startsWith("load")
+                ? shown(reader.result)
+                : reader.result,
+            ]);
+          });
+        reader.onloadend = () => {
+          resolve(log);
+        };
+        Reflect.apply(
+          reader[method],
+          reader,
+          label == null ? [blob] : [blob, label],
+        );
+        log.unshift([reader.readyState, reader.result]);
+      });
+    const readText = (reader: FileReader, source: unknown): void => {
+      Reflect.apply(FileReader.prototype.readAsText, reader, [source]);
+    };
+    const blob = new Blob(["héllo"], { type: "Text/Plain;charset=utf-8" });
+    await t("shape", () => [
+      FileReader.length,
+      FileReader.EMPTY,
+      FileReader.LOADING,
+      FileReader.DONE,
+      FileReader.prototype.DONE,
+      Object.getOwnPropertyNames(FileReader.prototype).toSorted().join(","),
+      Object.getPrototypeOf(FileReader.prototype) === EventTarget.prototype,
+      String(new FileReader()),
+      new FileReader().result,
+      new FileReader().error,
+      typeof Reflect.get(globalThis, "FileReaderSync"),
+    ]);
+    await t("arrayBuffer", async () => read("readAsArrayBuffer", blob));
+    await t("text", async () => read("readAsText", blob));
+    await t("labels", async () => [
+      await read("readAsText", blob, "latin1"),
+      await read(
+        "readAsText",
+        new Blob([new Uint8Array([0xe9])], {
+          type: "text/plain;charset=windows-1252",
+        }),
+        "nope",
+      ),
+      await read(
+        "readAsText",
+        new Blob([new Uint8Array([0xfe, 0xff, 0, 0x41])]),
+      ),
+      await read("readAsText", new Blob([new Uint8Array([0xff, 0x41])])),
+    ]);
+    await t("binary", async () => read("readAsBinaryString", blob));
+    await t("dataURL", async () => [
+      await read("readAsDataURL", blob),
+      await read("readAsDataURL", new Blob([])),
+      await read("readAsDataURL", new Blob(["ab"])),
+      await read(
+        "readAsDataURL",
+        new File(["ab"], "f.txt", { type: "image/png" }),
+      ),
+    ]);
+    await t("empty", async () => read("readAsText", new Blob([])));
+    await t("arguments", () => {
+      const reader = new FileReader();
+      const messages: Array<string> = [];
+      for (const run of [
+        () => {
+          readText(reader, "x");
+        },
+        () => {
+          Reflect.apply(reader.readAsArrayBuffer, reader, []);
+        },
+        () => {
+          readText(reader, blob);
+          readText(reader, blob);
+        },
+        () => {
+          Reflect.apply(FileReader, undefined, []);
+        },
+      ])
+        try {
+          run();
+        } catch (error) {
+          messages.push(
+            `${(error as Error).name}: ${(error as Error).message}`,
+          );
+        }
+      return messages;
+    });
+    await t(
+      "abort",
+      async () =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          const log: Array<unknown> = [];
+          for (const type of TYPES)
+            reader.addEventListener(type, () =>
+              log.push([type, reader.readyState]),
+            );
+          readText(reader, blob);
+          reader.abort();
+          log.push(["after", reader.readyState, reader.result]);
+          const idle = new FileReader();
+          idle.abort();
+          log.push(["idle", idle.readyState]);
+          const early = new FileReader();
+          early.onloadstart = () => {
+            early.abort();
+            log.push(["early", early.readyState]);
+          };
+          readText(early, blob);
+          setTimeout(() => {
+            resolve(log);
+          }, 50);
+        }),
+    );
+    await t(
+      "reuse",
+      async () =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          const log: Array<unknown> = [];
+          reader.onload = () => {
+            log.push(["load", reader.result]);
+            if (log.length === 1) readText(reader, new Blob(["second"]));
+          };
+          reader.onloadend = () => log.push(["loadend", reader.result]);
+          readText(reader, blob);
+          setTimeout(() => {
+            resolve(log);
+          }, 80);
+        }),
+    );
+    await t(
+      "order",
+      async () =>
+        new Promise((resolve) => {
+          const log: Array<string> = [];
+          const reader = new FileReader();
+          reader.onload = () => log.push("load");
+          readText(reader, blob);
+          queueMicrotask(() => log.push("microtask"));
+          setTimeout(() => log.push("timeout"), 0);
+          setTimeout(() => {
+            resolve(log);
+          }, 50);
+        }),
+    );
+    return out;
+  },
   async inlineScripts() {
     const out: Array<unknown> = [];
     const t = async (label: string, run: () => unknown): Promise<void> => {
