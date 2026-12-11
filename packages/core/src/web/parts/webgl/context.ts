@@ -169,6 +169,7 @@ const BROWSER_DEFAULT_WEBGL = 0x92_44;
 const UNMASKED_VENDOR_WEBGL = 0x92_45;
 const UNMASKED_RENDERER_WEBGL = 0x92_46;
 const REQUESTABLE_EXTENSIONS = 0x93_a8;
+const COMPLETION_STATUS = 0x91_b1;
 const VERTEX_ARRAY_BINDING_OES = 0x85_b5;
 const MAX_DRAW_BUFFERS = 0x88_24;
 const MAX_COLOR_ATTACHMENTS = 0x8c_df;
@@ -1397,6 +1398,8 @@ const EXTENSION_PARAMS: Record<number, [string, "i" | "f" | "b"]> = {
   0x82_f9: ["WEBGL_clip_cull_distance", "i"],
   0x82_fa: ["WEBGL_clip_cull_distance", "i"],
   0x82_fb: ["WEBGL_clip_cull_distance", "i"],
+  0x8e_4f: ["WEBGL_provoking_vertex", "i"],
+  0x88_fc: ["WEBGL_blend_func_extended", "i"],
 };
 
 function getInteger(s: State, pname: number): number {
@@ -2103,14 +2106,17 @@ const IMPL: Record<string, Impl> = {
     if (name == null) return null;
     const p = Number(pname);
     if (p === C.DELETE_STATUS) return entryOf(shader)?.isDeleted ?? false;
-    if (p !== C.SHADER_TYPE && p !== C.COMPILE_STATUS) {
+    const flags = [C.COMPILE_STATUS];
+    if (s.extensions.has("KHR_parallel_shader_compile"))
+      flags.push(COMPLETION_STATUS);
+    if (p !== C.SHADER_TYPE && !flags.includes(p)) {
       synthesize(s, C.INVALID_ENUM);
       return null;
     }
     const value = scratchInt(s, (buffer, offset, length) => {
       s.host.getShaderiv(s.ctx, name, p, buffer, offset, length);
     });
-    return p === C.COMPILE_STATUS ? value !== 0 : value;
+    return flags.includes(p) ? value !== 0 : value;
   },
   getProgramParameter: (s, [program, pname]) => {
     const name = nameOf(s, program, "program");
@@ -2130,6 +2136,8 @@ const IMPL: Record<string, Impl> = {
         C.TRANSFORM_FEEDBACK_VARYINGS,
         C.ACTIVE_UNIFORM_BLOCKS,
       );
+    if (s.extensions.has("KHR_parallel_shader_compile"))
+      allowed.push(COMPLETION_STATUS);
     if (!allowed.includes(p)) {
       synthesize(s, C.INVALID_ENUM);
       return null;
@@ -2137,7 +2145,9 @@ const IMPL: Record<string, Impl> = {
     const value = scratchInt(s, (buffer, offset, length) => {
       s.host.getProgramiv(s.ctx, name, p, buffer, offset, length);
     });
-    return p === C.LINK_STATUS || p === C.VALIDATE_STATUS ? value !== 0 : value;
+    return [C.LINK_STATUS, C.VALIDATE_STATUS, COMPLETION_STATUS].includes(p)
+      ? value !== 0
+      : value;
   },
   getShaderPrecisionFormat: (s, [shaderType, precisionType]) => {
     absorb(s);
@@ -3215,6 +3225,7 @@ const EXTENSION_ORDER: Array<[string, Array<string>, 1 | 2 | 3]> = [
   ["EXT_float_blend", ["GL_EXT_float_blend"], 3],
   ["EXT_frag_depth", ["GL_EXT_frag_depth"], 1],
   ["EXT_polygon_offset_clamp", ["GL_EXT_polygon_offset_clamp"], 3],
+  ["EXT_render_snorm", ["GL_EXT_render_snorm"], 2],
   ["EXT_shader_texture_lod", ["GL_EXT_shader_texture_lod"], 1],
   ["EXT_texture_compression_bptc", ["GL_EXT_texture_compression_bptc"], 3],
   ["EXT_texture_compression_rgtc", ["GL_EXT_texture_compression_rgtc"], 3],
@@ -3224,7 +3235,9 @@ const EXTENSION_ORDER: Array<[string, Array<string>, 1 | 2 | 3]> = [
     ["GL_EXT_texture_mirror_clamp_to_edge"],
     3,
   ],
+  ["EXT_texture_norm16", ["GL_EXT_texture_norm16"], 2],
   ["EXT_sRGB", ["GL_EXT_sRGB"], 1],
+  ["KHR_parallel_shader_compile", ["GL_KHR_parallel_shader_compile"], 3],
   [
     "NV_shader_noperspective_interpolation",
     ["GL_NV_shader_noperspective_interpolation"],
@@ -3246,6 +3259,7 @@ const EXTENSION_ORDER: Array<[string, Array<string>, 1 | 2 | 3]> = [
   ["OES_texture_half_float_linear", ["GL_OES_texture_half_float_linear"], 1],
   ["OES_vertex_array_object", ["GL_OES_vertex_array_object"], 1],
   ["OVR_multiview2", ["GL_OVR_multiview2"], 2],
+  ["WEBGL_blend_func_extended", ["GL_EXT_blend_func_extended"], 3],
   ["WEBGL_clip_cull_distance", ["GL_ANGLE_clip_cull_distance"], 2],
   ["WEBGL_color_buffer_float", ["GL_CHROMIUM_color_buffer_float_rgba"], 1],
   ["WEBGL_compressed_texture_astc", ["GL_KHR_texture_compression_astc_ldr"], 3],
@@ -3273,6 +3287,7 @@ const EXTENSION_ORDER: Array<[string, Array<string>, 1 | 2 | 3]> = [
   ["WEBGL_lose_context", [], 3],
   ["WEBGL_multi_draw", ["GL_ANGLE_multi_draw"], 3],
   ["WEBGL_polygon_mode", ["GL_ANGLE_polygon_mode"], 3],
+  ["WEBGL_provoking_vertex", ["GL_ANGLE_provoking_vertex"], 2],
   [
     "WEBGL_shader_pixel_local_storage",
     ["GL_ANGLE_shader_pixel_local_storage"],
@@ -3303,6 +3318,13 @@ function requestable(s: State): Set<string> {
 }
 
 const SAFARI_ABSENT = new Set(["WEBGL_shader_pixel_local_storage"]);
+const SAFARI_ONLY = new Set([
+  "EXT_render_snorm",
+  "EXT_texture_norm16",
+  "KHR_parallel_shader_compile",
+  "WEBGL_blend_func_extended",
+  "WEBGL_provoking_vertex",
+]);
 
 function isSafari(): boolean {
   const host = Reflect.get(globalThis, "__sveltenative") as
@@ -3315,7 +3337,7 @@ function supportedExtensions(s: State): Array<string> {
   if (s.supported != null) return s.supported;
   const available = requestable(s);
   const bit = s.version === 2 ? 2 : 1;
-  const absent = isSafari() ? SAFARI_ABSENT : new Set<string>();
+  const absent = isSafari() ? SAFARI_ABSENT : SAFARI_ONLY;
   s.supported = EXTENSION_ORDER.filter(
     ([name, gl, versions]) =>
       (versions & bit) !== 0 &&
@@ -3557,6 +3579,9 @@ const EXTENSION_IMPL: Record<string, Impl> = {
   },
   polygonModeWEBGL: (s, [face, mode]) => {
     s.host.polygonModeANGLE(s.ctx, Number(face), Number(mode));
+  },
+  provokingVertexWEBGL: (s, [mode]) => {
+    s.host.provokingVertexANGLE(s.ctx, Number(mode));
   },
   enableiOES: (s, [target, index]) => {
     s.host.enableiOES(s.ctx, Number(target), Number(index));

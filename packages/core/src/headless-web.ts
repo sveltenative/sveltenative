@@ -9,6 +9,7 @@ import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
@@ -108,6 +109,9 @@ export class HeadlessWeb {
   );
   readonly sensors = new HeadlessSensors((event, detail) =>
     this.emit("sn.sensors", event, detail),
+  );
+  readonly geolocation = new HeadlessGeolocation((event, detail) =>
+    this.emit("sn.geolocation", event, detail),
   );
 
   readonly data: HeadlessData;
@@ -413,6 +417,7 @@ export class HeadlessWeb {
       },
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
+      "sn.geolocation": this.geolocation.stubs(),
       "sn.share": {
         share: async (
           title: string,
