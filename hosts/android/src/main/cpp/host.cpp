@@ -1812,10 +1812,23 @@ struct Host {
     };
     bridge.setProperty(rt, "scrollTo", byOffset("scrollTo", &scrollTo));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
-    bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      jstring text = javaString(env(), args[1].asString(rt).utf16(rt));
-      call(rt, type, static_cast<jint>(args[0].asNumber()), text);
-      env()->DeleteLocalRef(text);
+    bridge.setProperty(rt, "type", hostFunction("type", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[1].asString(rt).utf16(rt));
+      jsi::Array steps = count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)
+                             ? args[2].getObject(rt).getArray(rt)
+                             : jsi::Array(rt, 0);
+      jclass stringClass = e->FindClass("java/lang/String");
+      jobjectArray marked = e->NewObjectArray(static_cast<jsize>(steps.size(rt)), stringClass, nullptr);
+      for (size_t index = 0; index < steps.size(rt); index++) {
+        jstring step = javaString(e, steps.getValueAtIndex(rt, index).asString(rt).utf16(rt));
+        e->SetObjectArrayElement(marked, static_cast<jsize>(index), step);
+        e->DeleteLocalRef(step);
+      }
+      call(rt, type, static_cast<jint>(args[0].asNumber()), text, marked);
+      e->DeleteLocalRef(marked);
+      e->DeleteLocalRef(stringClass);
+      e->DeleteLocalRef(text);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "randomBytes", hostFunction("randomBytes", 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2263,11 +2276,12 @@ struct Host {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
   }
 
-  std::optional<std::u16string> input(uint32_t id, const std::u16string& value) {
+  std::optional<std::u16string> input(uint32_t id, const std::u16string& value, int start, int end) {
     std::optional<std::u16string> out;
     enter([&] {
       jsi::Value result = callBridge("input", static_cast<double>(id),
-                                     jsi::String::createFromUtf16(*runtime, value.data(), value.size()));
+                                     jsi::String::createFromUtf16(*runtime, value.data(), value.size()),
+                                     static_cast<double>(start), static_cast<double>(end));
       if (result.isString()) out = result.getString(*runtime).utf16(*runtime);
     });
     return out;
@@ -2494,7 +2508,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
   host->scrollBy = env->GetMethodID(type, "scrollBy", "(IFF)V");
-  host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;)V");
+  host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;[Ljava/lang/String;)V");
   host->requestFrame = env->GetMethodID(type, "requestFrame", "()V");
   host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
@@ -2588,8 +2602,8 @@ JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeAttribute(JNIEn
 }
 
 JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeInput(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                       jstring value) {
-  auto result = from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value));
+                                                                       jstring value, jint start, jint end) {
+  auto result = from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value), start, end);
   return result ? javaString(env, *result) : nullptr;
 }
 

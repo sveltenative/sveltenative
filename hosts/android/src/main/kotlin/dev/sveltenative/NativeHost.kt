@@ -162,7 +162,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
-  fun input(id: Int, value: String): String? = if (handle == 0L) null else nativeInput(handle, id, value)
+  fun input(id: Int, value: String, start: Int, end: Int): String? =
+    if (handle == 0L) null else nativeInput(handle, id, value, start, end)
 
   fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
 
@@ -365,7 +366,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrollBy(id: Int, dx: Float, dy: Float) = view.scrollBy(id, dx, dy)
 
-  fun type(id: Int, text: String) = view.type(id, text)
+  fun type(id: Int, text: String, marked: Array<String>) = view.type(id, text, marked)
 
   fun requestFrame() = view.requestFrame()
 
@@ -458,7 +459,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
-  private external fun nativeInput(handle: Long, id: Int, value: String): String?
+  private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray

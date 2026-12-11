@@ -5,6 +5,7 @@ import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
 import { looksNative } from "./idl.ts";
+import { installStackFrames } from "./stack.ts";
 
 export const PARSER_PATH = "/__sveltenative/script-parser.js";
 
@@ -287,4 +288,7 @@ function installFunction(): void {
   looksNative(Function, "Function");
 }
 
-if (Reflect.get(globalThis, "HermesInternal") != null) installFunction();
+if (Reflect.get(globalThis, "HermesInternal") != null) {
+  installFunction();
+  installStackFrames(Error);
+}

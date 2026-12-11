@@ -55,6 +55,13 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
+  dismissShare?: () => void;
+  pendingShares?: () => Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }>;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
@@ -72,10 +79,10 @@ export type Host = Backend & {
   focus?: (id: number) => void;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;
-  type?: (id: number, text: string) => void;
+  type?: (id: number, text: string, marked?: Array<string>) => void;
   scrollBy?: (id: number, dx: number, dy: number) => void;
   dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
-  input?: (id: number, value: string) => string;
+  input?: (id: number, value: string, start?: number, end?: number) => string;
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
   action?: (id: number, action: string, value?: string) => boolean;

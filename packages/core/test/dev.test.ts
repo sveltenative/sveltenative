@@ -147,6 +147,20 @@ it("drives the app over the hub", async () => {
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
+it("lists and dismisses a pending share sheet", async () => {
+  await drive("eval", [
+    "globalThis.shareResult = 'pending'; navigator.share({ title: 'notes', text: 'hello' }).catch((error) => { globalThis.shareResult = error.name; }); 0",
+  ]);
+  expect(await drive("surfaces")).toEqual([
+    { handle: 0, name: "share", text: "notes hello" },
+  ]);
+  expect(await drive("dismiss")).toEqual({ dismissed: "share" });
+  await until(
+    async () => (await drive("eval", ["shareResult"])) === "AbortError",
+  );
+  expect(await drive("surfaces")).toEqual([]);
+});
+
 it("gives the app the same web classes that the globals use", async () => {
   expect(
     await drive("eval", [

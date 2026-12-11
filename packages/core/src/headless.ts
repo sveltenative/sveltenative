@@ -46,6 +46,7 @@ import renderer, {
   didHostKey,
   didPerformAction,
   elementById,
+  emulateComposition,
   emulateTyping,
   endFrame,
   flush,
@@ -350,6 +351,10 @@ class Headless {
       },
       share: (id, title, text, url) => {
         this.internal.shares.push({ id, title, text, url });
+      },
+      dismissShare: () => {
+        const share = this.internal.shares.shift();
+        if (share != null) nativeHost()?.shared?.(share.id, false);
       },
       canvas: canvasRun,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
@@ -658,6 +663,12 @@ class Headless {
     });
   }
 
+  compose(element: Element, text: string, marked: Array<string>): void {
+    emulateComposition(own(element), text, marked, () => {
+      this.settle();
+    });
+  }
+
   press(element: Element, key: string): boolean {
     const isDefault = shouldInsertKey(slots(own(element)).nodeId, key);
     this.settle();
@@ -705,6 +716,11 @@ class Headless {
   }
 
   dismiss(reason: "outside" | "escape" = "outside"): boolean {
+    if (this.internal.shares.length > 0) {
+      nativeHost()?.dismissShare?.();
+      this.settle();
+      return true;
+    }
     const top = this.internal.natives.top();
     if (top == null) throw new Error("nothing is presented");
     const isDismissed = this.internal.natives.dismiss(top.handle, reason);
