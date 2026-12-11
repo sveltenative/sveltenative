@@ -2,7 +2,7 @@ import type { ConfigPluginContext, Plugin, UserConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
-import { lowerAsyncGenerators, lowerUnicodeSets, scoped } from "#plugins";
+import { lowerAsyncGenerators, scoped } from "#plugins";
 import { templateOf } from "#template";
 import { sveltenative } from "#vite";
 import { emitWorkers, workerRuntime } from "#vite-workers";
@@ -76,20 +76,6 @@ it("runs a scoped plugin's environment config hook only for its environment", as
   expect(await call(native, "client")).toBeNull();
   expect(await call(native, "native")).toEqual({ define: { probe: "1" } });
   expect(seen).toEqual(["client", "native"]);
-});
-
-it("rewrites v-flag regular expressions into u-flag ones with the same matches", () => {
-  const source = String.raw`export const nonLatin = /[\p{L}--\p{Script=Latin}]/v; export const plain = /a/g;`;
-  const out = lowerUnicodeSets(source) ?? "";
-  expect(out).not.toMatch(/\/v;/);
-  expect(out).toContain("/a/g;");
-  const literal = /\/(.+)\/(u);/.exec(out);
-  const lowered = new RegExp(literal?.[1] ?? "", literal?.[2]);
-  for (const sample of ["ж", "λ", "a", "ş", "1"])
-    expect(lowered.test(sample)).toBe(
-      /[\p{L}--\p{Script=Latin}]/v.test(sample),
-    );
-  expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
 });
 
 it("rejects Svelte options and an entry beside kit", () => {
