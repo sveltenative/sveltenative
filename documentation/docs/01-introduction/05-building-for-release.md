@@ -196,7 +196,7 @@ export default defineConfig({
 - `resources`, Android resource folders
 - `blockedPermissions`, permissions to remove from the final manifest, even if a library asks for them
 
-A library sets the same keys in the `sveltenative` field of its `package.json`. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails and names both, along with the key.
+A library sets the same keys in the `sveltenative` field of its `package.json`. The build checks that field against the JSON schema in `@sveltenative/core/schema.json`, and an unknown key or a value of the wrong type fails the build with an error that gives the path to it. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails with an error that names both of them and the key.
 
 The build adds what a web API needs on each platform (a permission or a purpose string, for example) only when the app uses that API. It looks for the APIs that the app's code uses, such as `navigator.geolocation`, and writes what it finds to `.sveltenative/capabilities.json`. If an API needs a purpose string on iOS and `permissions` lacks one, the build fails with an error that lists where the app uses the API. Permission names are the web's (`geolocation`, `camera`, and `microphone`). To translate a purpose string, pass an object of locales instead, such as `{ en: "Show stores near you", fr: "Afficher les magasins proches" }`.
 

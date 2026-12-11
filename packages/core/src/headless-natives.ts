@@ -33,6 +33,11 @@ export type HeadlessView = {
   readonly props: Record<string, unknown>;
 };
 
+export type HeadlessViewContext = {
+  readonly props: Record<string, unknown>;
+  emit: (type: string, detail?: unknown) => unknown;
+};
+
 type CustomView = {
   readonly handle: number;
   readonly name: string;
@@ -234,13 +239,19 @@ export class HeadlessNatives implements HeadlessNativeTools {
         specViews.delete(created);
       },
     };
+    const context: HeadlessViewContext = {
+      get props() {
+        return created.props;
+      },
+      emit: (type, detail = {}) => this.emit(created, type, detail),
+    };
     for (const method of methods)
       members[method] = (...args) => {
         this.log.push({ name, method, args });
         const body = stub?.[method] as
-          | ((...each: Array<unknown>) => unknown)
+          | ((this: HeadlessViewContext, ...each: Array<unknown>) => unknown)
           | undefined;
-        return body?.(...args);
+        return body?.apply(context, args);
       };
     Object.assign(created, members);
     specViews.add(created);
