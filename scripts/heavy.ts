@@ -261,6 +261,46 @@ function resolveDevice(name: string): Device {
   };
 }
 
+const STALE_APP = /^package:((?:dev\.sveltenative|com\.example)\.\S+)$/gm;
+
+function isBooted(serial: string): boolean {
+  return (
+    output("adb", [
+      "-s",
+      serial,
+      "shell",
+      "getprop",
+      "sys.boot_completed",
+    ]).trim() === "1"
+  );
+}
+
+function stopStaleApps(serial: string): void {
+  const listed = output("adb", [
+    "-s",
+    serial,
+    "shell",
+    "pm",
+    "list",
+    "packages",
+  ]);
+  for (const [, id = ""] of listed.matchAll(STALE_APP))
+    output("adb", ["-s", serial, "shell", "am", "force-stop", id]);
+}
+
+async function stopStaleAppsOnBoot(
+  serial: string,
+  isRunning: () => boolean,
+): Promise<void> {
+  while (isRunning()) {
+    if (isBooted(serial)) {
+      stopStaleApps(serial);
+      return;
+    }
+    await delay(500);
+  }
+}
+
 const owned: Array<string> = [];
 process.on("exit", () => {
   for (const file of owned) rmSync(file, { force: true });
@@ -279,6 +319,9 @@ async function run(): Promise<void> {
     const holder = await acquire(budget);
     owned.push(holder, `${holder}.protocol`);
   }
+  const serial = device?.env.ANDROID_SERIAL;
+  const isBootedFirst = serial != null && isBooted(serial);
+  if (serial != null && isBootedFirst) stopStaleApps(serial);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
     env: {
@@ -294,9 +337,13 @@ async function run(): Promise<void> {
       child.kill(signal);
     });
   }
+  let isRunning = true;
   child.on("exit", (code, signal) => {
+    isRunning = false;
     process.exitCode = code ?? (signal == null ? 1 : 128);
   });
+  if (serial != null && !isBootedFirst)
+    await stopStaleAppsOnBoot(serial, () => isRunning);
 }
 
 try {

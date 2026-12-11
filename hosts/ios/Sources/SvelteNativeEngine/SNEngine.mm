@@ -610,6 +610,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Object host(rt);
   host.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "ios"));
   host.setProperty(rt, "name", jsString(rt, name));
+  host.setProperty(rt, "app", jsString(rt, NSBundle.mainBundle.bundleIdentifier ?: @""));
   host.setProperty(rt, "baseURL", jsString(rt, baseURL));
   host.setProperty(rt, "url", jsString(rt, url));
   NSArray<NSString *> *preferred = NSLocale.preferredLanguages;

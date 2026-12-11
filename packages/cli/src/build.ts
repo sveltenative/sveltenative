@@ -127,18 +127,27 @@ export function compile(bundle: string): void {
       compileFile(path.join(internal, file), ["-emit-async-break-check"]);
 }
 
-export function devShell(root: string, platform: NativePlatform): Shell {
-  const linked = link(root);
+export function devAppId(
+  root: string,
+  platform: NativePlatform,
+  linked: Linked = link(root),
+): string {
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string };
   const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  const hasNative = hasNativeCode(linked, platform) && own !== "";
+  return own !== "" && hasNativeCode(linked, platform)
+    ? `${DEV_APP}.${idSegment(own)}`
+    : DEV_APP;
+}
+
+export function devShell(root: string, platform: NativePlatform): Shell {
+  const linked = link(root);
   return {
     root,
     name: "Svelte Native",
     product: "DevApp",
-    id: hasNative ? `${DEV_APP}.${idSegment(own)}` : DEV_APP,
+    id: devAppId(root, platform, linked),
     version: "1.0",
     build: 1,
     icon: ICON,
