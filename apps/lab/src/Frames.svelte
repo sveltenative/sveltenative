@@ -113,7 +113,10 @@
   </div>
   {#if key != null}
     {#key key}
-      <div class="turnstile min-h-[65px]" {@attach turnstile(KEYS[key])}></div>
+      <div
+        class="turnstile min-h-[65px] mask-[linear-gradient(black,black)]"
+        {@attach turnstile(KEYS[key])}
+      ></div>
     {/key}
   {/if}
   <p class="turnstile-status text-sm">{status}</p>
