@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.LocaleList
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
+import android.webkit.WebView
 import android.widget.ListPopupWindow
 import android.widget.PopupWindow
 import android.widget.SimpleAdapter
@@ -109,6 +111,12 @@ internal class WebBridge(
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         return isOnline.toString()
       }
+      "system" ->
+        return JSONObject()
+          .put("os", Build.VERSION.RELEASE)
+          .put("model", if (Build.VERSION.CODENAME == "REL") Build.MODEL else "")
+          .apply { WebView.getCurrentWebViewPackage()?.versionName?.let { put("browser", it) } }
+          .toString()
       "scale" -> return (if (scale == 0f) view.resources.displayMetrics.density else scale).toDouble().toString()
       "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
       "session.set" -> storeSession(detail)

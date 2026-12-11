@@ -1,5 +1,7 @@
 import type { Host } from "#host";
+import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
+import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { profile } from "#profile";
 import {
   beginFrame,
@@ -87,6 +89,13 @@ import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { StorageEvent } from "#web/storage";
+import {
+  browserIdentity,
+  DEVICE_SYSTEMS,
+  NavigatorUAData,
+  navigatorUAData,
+  setIdentitySource,
+} from "#web/user-agent";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -925,15 +934,62 @@ function navigatorMember(key: string, value: unknown): PropertyDescriptor {
   };
 }
 
+function navigatorFields(kind: Profile): Record<string, unknown> {
+  let identity: BrowserIdentity | null = null;
+  let data: NavigatorUAData | null = null;
+  const current = (): BrowserIdentity => {
+    identity ??= browserIdentity(kind, {
+      ...DEVICE_SYSTEMS[kind],
+      ...(callHost("system", 0, {
+        profile: kind,
+      }) as Partial<DeviceSystem> | null),
+    });
+    return identity;
+  };
+  setIdentitySource(current);
+  const fields: Record<string, unknown> = {
+    appCodeName: "Mozilla",
+    appName: "Netscape",
+    product: "Gecko",
+    productSub: "20030107",
+    vendorSub: "",
+    ...(kind === "ios" && { standalone: false }),
+  };
+  const lazy = (key: string, read: () => unknown): void => {
+    Object.defineProperty(fields, key, {
+      get: read,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  lazy("userAgent", () => current().userAgent);
+  lazy("appVersion", () => current().appVersion);
+  lazy("platform", () => current().platform);
+  lazy("vendor", () => current().vendor);
+  if (kind === "android")
+    lazy("userAgentData", () => {
+      const { hints } = current();
+      if (hints != null) data ??= navigatorUAData(hints);
+      return data;
+    });
+  return fields;
+}
+
 class Navigator {
   constructor(token?: symbol, fields: Record<string, unknown> = {}) {
     if (token !== INTERNAL) throw illegalConstructor("Navigator");
     navigators.slots.set(this, fields);
-    for (const [key, value] of Object.entries(fields))
+    for (const key of Object.getOwnPropertyNames(Navigator.prototype))
+      if (key !== "constructor" && !Object.hasOwn(fields, key))
+        Reflect.deleteProperty(Navigator.prototype, key);
+    const descriptors = Object.entries(
+      Object.getOwnPropertyDescriptors(fields),
+    );
+    for (const [key, descriptor] of descriptors)
       Object.defineProperty(
         Navigator.prototype,
         key,
-        navigatorMember(key, value),
+        navigatorMember(key, descriptor.value),
       );
   }
 }
@@ -1008,30 +1064,33 @@ export function installWindow(): void {
       ? [...host.languages]
       : ["en-US"],
   );
+  const kind = profile();
+  if (kind === "android") define("NavigatorUAData", NavigatorUAData);
+  else Reflect.deleteProperty(globalThis, "NavigatorUAData");
   define(
     "navigator",
-    new Navigator(INTERNAL, {
-      userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
-      language: languages[0],
-      languages,
-      onLine: callHost("network") !== false,
-      cookieEnabled: true,
-      maxTouchPoints: 5,
-      hardwareConcurrency: host?.hardwareConcurrency ?? 1,
-      platform: host?.platform ?? "",
-      vendor: "",
-      webdriver: false,
-      userActivation,
-      ...installSharing(host, () => location.href),
-      ...(hasHostChannel() &&
-        installClipboard({
-          profile,
-          hasFocus: () => document.hasFocus(),
-          baseURL: () => document.baseURI,
-          stage: stagedHtml,
-        })),
-      ...installStorageManager(),
-    }),
+    new Navigator(
+      INTERNAL,
+      Object.assign(navigatorFields(kind), {
+        language: languages[0],
+        languages,
+        onLine: callHost("network") !== false,
+        cookieEnabled: true,
+        maxTouchPoints: 5,
+        hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+        webdriver: false,
+        userActivation,
+        ...installSharing(host, () => location.href),
+        ...(hasHostChannel() &&
+          installClipboard({
+            profile,
+            hasFocus: () => document.hasFocus(),
+            baseURL: () => document.baseURI,
+            stage: stagedHtml,
+          })),
+        ...installStorageManager(),
+      }),
+    ),
   );
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {

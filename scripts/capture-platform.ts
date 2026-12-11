@@ -9,6 +9,7 @@ import { platformProbes } from "#oracle/platform-probes";
 type Capture = {
   browser: string;
   os: string;
+  model?: string;
   userAgent: string;
   probes: Record<string, unknown>;
 };
@@ -186,6 +187,7 @@ async function captureAndroid(serial: string): Promise<void> {
   if (version == null) throw new Error(`Chrome is not installed on ${serial}`);
   const release = shell("getprop", "ro.build.version.release");
   const sdk = shell("getprop", "ro.build.version.sdk");
+  const model = shell("getprop", "ro.product.model");
   shell(
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
   );
@@ -206,6 +208,7 @@ async function captureAndroid(serial: string): Promise<void> {
     write("android", {
       browser: `Chrome ${version}`,
       os: `Android ${release} (API ${sdk})`,
+      model,
       userAgent,
       probes: results,
     });

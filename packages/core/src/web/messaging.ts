@@ -15,6 +15,7 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { currentIdentity } from "./user-agent.ts";
 
 type Receiver = (
   kind: number,
@@ -519,7 +520,7 @@ export class Worker extends EventTarget {
         port: theirs,
         runtime: runtimeURL(),
         languages: navigator?.languages ?? [],
-        userAgent: navigator?.userAgent ?? "",
+        identity: currentIdentity(),
         platform: native.platform ?? "",
       }),
     );

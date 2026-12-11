@@ -1,6 +1,7 @@
 {
   "browser": "Chrome 145.0.7632.218",
   "os": "Android 17 (API 37)",
+  "model": "sdk_gphone64_arm64",
   "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
   "probes": {
     "temporalInputs": [
@@ -1457,6 +1458,140 @@
         0,
         "check"
       ]
-    ]
+    ],
+    "navigatorIdentity": {
+      "window": {
+        "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
+        "appVersion": "5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
+        "appCodeName": "Mozilla",
+        "appName": "Netscape",
+        "product": "Gecko",
+        "productSub": "20030107",
+        "vendor": "Google Inc.",
+        "vendorSub": "",
+        "platform": "Linux armv81",
+        "oscpu": "(absent)",
+        "buildID": "(absent)",
+        "standalone": "(absent)",
+        "userAgentData": {
+          "tag": "[object NavigatorUAData]",
+          "brands": [
+            { "brand": "Not:A-Brand", "version": "99" },
+            { "brand": "Google Chrome", "version": "145" },
+            { "brand": "Chromium", "version": "145" }
+          ],
+          "mobile": true,
+          "platform": "Android",
+          "json": {
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "mobile": true,
+            "platform": "Android"
+          },
+          "isFrozen": true,
+          "isSame": false,
+          "high": {
+            "architecture": "",
+            "bitness": "",
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "formFactors": ["Mobile"],
+            "fullVersionList": [
+              { "brand": "Not:A-Brand", "version": "99.0.0.0" },
+              { "brand": "Google Chrome", "version": "145.0.7632.218" },
+              { "brand": "Chromium", "version": "145.0.7632.218" }
+            ],
+            "mobile": true,
+            "model": "sdk_gphone64_arm64",
+            "platform": "Android",
+            "platformVersion": "17.0.0",
+            "uaFullVersion": "145.0.7632.218",
+            "wow64": false
+          },
+          "some": {
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "mobile": true,
+            "model": "sdk_gphone64_arm64",
+            "platform": "Android"
+          }
+        }
+      },
+      "worker": {
+        "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
+        "appVersion": "5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36",
+        "appCodeName": "Mozilla",
+        "appName": "Netscape",
+        "product": "Gecko",
+        "productSub": "(absent)",
+        "vendor": "(absent)",
+        "vendorSub": "(absent)",
+        "platform": "Linux armv81",
+        "oscpu": "(absent)",
+        "buildID": "(absent)",
+        "standalone": "(absent)",
+        "userAgentData": {
+          "tag": "[object NavigatorUAData]",
+          "brands": [
+            { "brand": "Not:A-Brand", "version": "99" },
+            { "brand": "Google Chrome", "version": "145" },
+            { "brand": "Chromium", "version": "145" }
+          ],
+          "mobile": true,
+          "platform": "Android",
+          "json": {
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "mobile": true,
+            "platform": "Android"
+          },
+          "isFrozen": true,
+          "isSame": false,
+          "high": {
+            "architecture": "",
+            "bitness": "",
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "formFactors": ["Mobile"],
+            "fullVersionList": [
+              { "brand": "Not:A-Brand", "version": "99.0.0.0" },
+              { "brand": "Google Chrome", "version": "145.0.7632.218" },
+              { "brand": "Chromium", "version": "145.0.7632.218" }
+            ],
+            "mobile": true,
+            "model": "sdk_gphone64_arm64",
+            "platform": "Android",
+            "platformVersion": "17.0.0",
+            "uaFullVersion": "145.0.7632.218",
+            "wow64": false
+          },
+          "some": {
+            "brands": [
+              { "brand": "Not:A-Brand", "version": "99" },
+              { "brand": "Google Chrome", "version": "145" },
+              { "brand": "Chromium", "version": "145" }
+            ],
+            "mobile": true,
+            "model": "sdk_gphone64_arm64",
+            "platform": "Android"
+          }
+        }
+      }
+    }
   }
 }
