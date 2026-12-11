@@ -123,6 +123,7 @@ import {
   accelerator,
   CompositionEvent,
   consumeActivation,
+  ContentVisibilityAutoStateChangeEvent,
   createSnapEvent,
   dispatch,
   DOMException,
@@ -5290,8 +5291,16 @@ const frames: {
   lag: number;
   isInside: boolean;
   isRequested: boolean;
+  isWatchingSkips: boolean;
   queue: Array<{ at: number; target: EventTarget; event: Event }>;
-} = { index: 0, lag: 0, isInside: false, isRequested: false, queue: [] };
+} = {
+  index: 0,
+  lag: 0,
+  isInside: false,
+  isRequested: false,
+  isWatchingSkips: false,
+  queue: [],
+};
 
 function requestFrame(): void {
   if (frames.isRequested || !("requestAnimationFrame" in globalThis)) return;
@@ -5346,6 +5355,10 @@ function layoutRead(): void {
 
 export function beginFrame(): void {
   if (fixup.isPending) fixFocus();
+  if (frames.isWatchingSkips) {
+    const skips = askCore({ op: "skips" }) as Skips | null;
+    if (skips != null) dispatchSkips(skips);
+  }
   if (!frames.isInside) {
     frames.isInside = true;
     frames.index += 1;
@@ -5385,6 +5398,10 @@ function queueScroll(
 ): void {
   const target = scrollTarget(scroller);
   queueEvent(target, new Event(type, { bubbles: target !== scroller }), at);
+}
+
+export function isContentSkipped(element: SNElement): boolean {
+  return askCore({ op: "skipped", id: slots(element).nodeId }) === true;
 }
 
 function askCore(request: Record<string, unknown>): unknown {
@@ -5592,10 +5609,27 @@ function settle(isScheduled: boolean): void {
   const settled = askCore({ op: "settled" }) as {
     anchored: Array<{ id: number; x: number; y: number }>;
     shapes: Array<string>;
+    skips: Skips;
   } | null;
   if (settled == null) return;
   for (const url of settled.shapes) void shapeAccess(url);
   applyAnchoring(isScheduled, settled.anchored);
+  dispatchSkips(settled.skips);
+}
+
+type Skips = { watching: boolean; changes: Array<[number, boolean]> };
+
+function dispatchSkips({ watching, changes }: Skips): void {
+  frames.isWatchingSkips = watching;
+  for (const [id, isSkipped] of changes) {
+    const target = bridge.element(id);
+    if (target?.isConnected !== true) continue;
+    const event = new ContentVisibilityAutoStateChangeEvent(
+      "contentvisibilityautostatechange",
+      { bubbles: true, cancelable: true, skipped: isSkipped },
+    );
+    queueEvent(target, event, frames.index + 1);
+  }
 }
 
 function applyAnchoring(

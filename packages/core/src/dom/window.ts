@@ -49,6 +49,7 @@ import {
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   CompositionEvent,
+  ContentVisibilityAutoStateChangeEvent,
   currentEvent,
   CustomEvent,
   dispatch,
@@ -1245,6 +1246,7 @@ export function installWindow(): void {
     ErrorEvent,
     EventTarget,
     ToggleEvent,
+    ContentVisibilityAutoStateChangeEvent,
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,

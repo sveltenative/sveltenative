@@ -708,6 +708,7 @@ pub struct LayoutState {
     fragmented: bool,
     cuts: HashMap<NodeId, u8>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
+    pub remembered: HashMap<NodeId, [f32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -796,10 +797,12 @@ impl LayoutState {
             Fonts::default()
         };
         let surfaces = std::mem::take(&mut self.surfaces);
+        let remembered = std::mem::take(&mut self.remembered);
         *self = Self {
             stats: self.stats,
             fonts,
             surfaces,
+            remembered,
             restructured: true,
             ..Self::default()
         };
@@ -954,6 +957,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.container_type != b.container_type
         || a.contain != b.contain
         || a.contain_intrinsic != b.contain_intrinsic
+        || a.content_visibility != b.content_visibility
+        || a.skipped != b.skipped
         || a.shape_outside != b.shape_outside
         || a.shape_margin != b.shape_margin
         || a.shape_image_threshold != b.shape_image_threshold
@@ -973,6 +978,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
     a.display != b.display
         || a.position != b.position
         || a.multicol.is_container() != b.multicol.is_container()
+        || a.skipped != b.skipped
 }
 
 pub struct Layout<'a> {
@@ -2479,9 +2485,17 @@ impl<'a> Layout<'a> {
         {
             return inputs;
         }
-        let [width, tall] = style
-            .contain_intrinsic
-            .map(|value| value.length.unwrap_or(0.0));
+        let remembered = node
+            .element
+            .filter(|_| style.skipped)
+            .and_then(|id| self.state.remembered.get(&id));
+        let [width, tall] = [0, 1].map(|axis| {
+            let value = style.contain_intrinsic[axis];
+            match remembered {
+                Some(size) if value.auto => size[axis],
+                _ => value.length.unwrap_or(0.0),
+            }
+        });
         let empty = taffy::compute_leaf_layout(
             LayoutInput {
                 run_mode: RunMode::ComputeSize,
