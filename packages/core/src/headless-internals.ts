@@ -93,6 +93,8 @@ export type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  wantedImages: () => Array<string>;
+  setImageData: (url: string, data: Uint8Array | null) => void;
   frame: () => number;
   stats: () => CoreStats;
 };

@@ -416,7 +416,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `render`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `render`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -427,6 +427,7 @@ export type HeadlessOptions = {
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => [width: number, height: number] | null;
+  cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
 };

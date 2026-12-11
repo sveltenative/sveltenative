@@ -55,6 +55,7 @@ const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
 const SIZE_SCROLL_FIXTURES = new Set(["ScrollSize"]);
 
 const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
+const LOADING_FIXTURES = new Set(["ShapeLoad"]);
 
 const SCALE = Number(process.env.SN_ORACLE_SCALE ?? 1);
 const STYLE_TOLERANCE = SCALE === 1 ? 0 : 1 / (64 * SCALE) + 1e-3;
@@ -604,7 +605,8 @@ group("chromium oracle", () => {
       RTL_SCROLL_FIXTURES.has(name) ||
       POSITIONED_SCROLL_FIXTURES.has(name) ||
       SIZE_SCROLL_FIXTURES.has(name) ||
-      FALLBACK_FONT_FIXTURES.has(name)
+      FALLBACK_FONT_FIXTURES.has(name) ||
+      LOADING_FIXTURES.has(name)
     )
       continue;
     test(name, async () => {
