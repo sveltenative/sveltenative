@@ -828,3 +828,78 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn boxes_snap_to_device_pixels_from_their_exact_position() {
+    let strings = [
+        "div",
+        "style",
+        "position: absolute; left: 0.2px; top: 0.2px; width: 10px; height: 10px",
+        "margin: 0.2px; width: 5.1px; height: 5.1px",
+        "body { margin: 0 }",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 300.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        let page = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::CREATE_ELEMENT,
+            3,
+            0,
+            op::SET_ATTR,
+            3,
+            1,
+            3,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &page, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let device = |id: u32| {
+            let node = nodes.iter().find(|node| node.id == id).expect("sent");
+            [node.x, node.y, node.width, node.height].map(|value| value * 2.625)
+        };
+        let close = |found: [f32; 4], expected: [f32; 4]| {
+            assert!(
+                found
+                    .iter()
+                    .zip(expected)
+                    .all(|(found, expected)| (found - expected).abs() < 1e-3),
+                "{found:?} != {expected:?}"
+            );
+        };
+        close(device(2), [1.0, 1.0, 26.0, 26.0]);
+        close(device(3), [0.0, 0.0, 13.0, 13.0]);
+        sn_core_free(core);
+    }
+}

@@ -36,7 +36,6 @@ final class Renderer {
   private var top = UInt32(0)
   private var pools: Dictionary<ViewKind, Array<NodeView>> = [:]
   private var regions: Dictionary<UInt32, CGRect> = [:]
-  private var origins: Dictionary<UInt32, CGPoint> = [:]
   private var waiting: Dictionary<URL, Set<UInt32>> = [:]
   private var masks: Dictionary<URL, Array<String>> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
@@ -357,7 +356,6 @@ final class Renderer {
     isBusy = true
     stamp += 1
     regions.removeAll(keepingCapacity: true)
-    origins.removeAll(keepingCapacity: true)
     scale = root.traitCollection.displayScale
     tint = (
       owner.tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor,
@@ -491,13 +489,7 @@ final class Renderer {
     let node = entry.node
     entry.stamp = stamp
     configured += 1
-    let parentOrigin = origin(node.parent)
-    let exact = node.frame.offsetBy(dx: parentOrigin.x, dy: parentOrigin.y)
-    let snapped = CGRect(
-      x: snap(exact.minX), y: snap(exact.minY), width: snap(exact.maxX) - snap(exact.minX),
-      height: snap(exact.maxY) - snap(exact.minY))
-    let local = snapped.offsetBy(dx: -parentOrigin.x, dy: -parentOrigin.y)
-    let frame = entries[node.parent]?.view?.childFrame(local) ?? local
+    let frame = entries[node.parent]?.view?.childFrame(node.frame) ?? node.frame
     let owner = owner
     let field =
       node.isTextControl
@@ -569,19 +561,6 @@ final class Renderer {
     if let image = backgroundImage(source, for: id) { return image }
     guard let url = imageURL(source), images.didFail(url) else { return nil }
     return Images.broken
-  }
-
-  private func snap(_ value: CGFloat) -> CGFloat {
-    (value * scale).rounded() / scale
-  }
-
-  private func origin(_ id: UInt32) -> CGPoint {
-    if let found = origins[id] { return found }
-    guard let node = entries[id]?.node else { return .zero }
-    let base = origin(node.parent)
-    let found = CGPoint(x: snap(base.x + node.frame.minX), y: snap(base.y + node.frame.minY))
-    origins[id] = found
-    return found
   }
 
   private func insert(_ entry: Entry, _ view: NodeView) {

@@ -666,6 +666,7 @@ pub struct SnClip {
 pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
     let SnCore {
         core,
+        frames,
         clip_paths,
         clip_levels,
         ..
@@ -673,13 +674,14 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
     core.update();
     clip_paths.clear();
     clip_levels.clear();
+    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
     if let Some((list, levels)) = core.svg_clip(id) {
         for &level in levels {
             clip_levels.push(level.1);
             clip_paths.extend(
                 list.clips[crate::vector::span(level)]
                     .iter()
-                    .map(|shape| svg_path(list, shape)),
+                    .map(|shape| shifted(svg_path(list, shape), shift)),
             );
         }
     }
@@ -689,6 +691,12 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
         levels: clip_levels.as_ptr(),
         level_count: clip_levels.len(),
     }
+}
+
+pub(crate) fn shifted(mut path: SnSvgPath, [x, y]: [f32; 2]) -> SnSvgPath {
+    path.transform[4] += x;
+    path.transform[5] += y;
+    path
 }
 
 #[repr(C)]
@@ -737,10 +745,11 @@ fn node_of(
     node: &crate::layout::RenderNode,
     style: &ComputedStyle,
     position: usize,
-    slot: Slot,
+    placed: &Placement,
 ) -> SnNode {
+    let slot = placed.slot;
+    let snapped = placed.frame;
     let frame = node.frame;
-    let pin = core.pin(position, true);
     let transform = core.host_transform(position, &slot);
     let decoration = style.used_decoration();
     let is_text = matches!(node.paint, Paint::Text { .. });
@@ -889,15 +898,23 @@ fn node_of(
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
-        clip: core.html_clip_key(node.id),
+        clip: match core.html_clip_key(node.id) {
+            0 => 0,
+            key => key
+                .wrapping_add(
+                    u64::from(placed.subpixel[0].to_bits()) << 32
+                        | u64::from(placed.subpixel[1].to_bits()),
+                )
+                .max(1),
+        },
         mask: core.html_mask_key(node.id),
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
-        x: slot.offset[0] + pin[0],
-        y: slot.offset[1] + pin[1],
-        width: frame.width,
-        height: frame.height,
+        x: snapped[0],
+        y: snapped[1],
+        width: snapped[2],
+        height: snapped[3],
         visible: style.visible && !node.hidden && !core.in_collapsed_cell(node),
         clips: is_box
             && (crate::container::clips(style)
@@ -1291,9 +1308,12 @@ struct Sent {
     place: u64,
 }
 
-fn place_of(slot: &Slot, ordinal: u32) -> u64 {
+fn place_of(placed: &Placement, ordinal: u32) -> u64 {
     let mut hasher = rustc_hash::FxHasher::default();
+    let slot = &placed.slot;
     (
+        placed.frame.map(f32::to_bits),
+        placed.subpixel.map(f32::to_bits),
         slot.parent,
         slot.target,
         slot.chain,
@@ -1308,19 +1328,104 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
     hasher.finish()
 }
 
-pub(crate) fn host_nodes(core: &Core) -> Vec<SnNode> {
+#[derive(Clone, Copy)]
+pub(crate) struct Placement {
+    slot: Slot,
+    pub frame: [f32; 4],
+    pub subpixel: [f32; 2],
+}
+
+pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
+    let rendered = core.rendered();
+    let mut grids: Vec<[f32; 4]> = Vec::with_capacity(rendered.len());
+    let mut out = Vec::with_capacity(rendered.len());
+    for (position, node) in rendered.iter().enumerate() {
+        let slot = tree.slot(core, position);
+        let pin = core.pin(position, true);
+        let [phase_x, phase_y, carry_x, carry_y] = tree.host_parents[position - tree.start]
+            .and_then(|parent| grids.get(parent - tree.start))
+            .copied()
+            .unwrap_or_default();
+        let [x, y] = [slot.offset[0] + pin[0], slot.offset[1] + pin[1]];
+        let [width, height] = [node.frame.width, node.frame.height];
+        let member = core.member(node.id);
+        let transform =
+            if member.is_none_or(|member| matches!(member.role, crate::Role::Foreign { .. })) {
+                core.host_transform(position, &slot)
+            } else {
+                paint::IDENTITY_PROJECTIVE
+            };
+        let affine = slot.projection.is_none() && paint::is_affine(&transform);
+        let axis_aligned = affine && transform[1] == 0.0 && transform[3] == 0.0;
+        let translates = axis_aligned && transform[0] == 1.0 && transform[4] == 1.0;
+        let inner = |carry: [f32; 2]| match () {
+            _ if phase_x.is_nan() || !axis_aligned => [f32::NAN; 4],
+            _ if translates => [0.0, 0.0, carry[0], carry[1]],
+            _ => [
+                transform[6] / transform[0],
+                transform[7] / transform[4],
+                0.0,
+                0.0,
+            ],
+        };
+        if node.id & crate::layout::SYNTHETIC != 0 || member.is_some() {
+            out.push(Placement {
+                slot,
+                frame: [x, y, width, height],
+                subpixel: [0.0; 2],
+            });
+            grids.push(if translates && !phase_x.is_nan() {
+                [
+                    phase_x + x + transform[6],
+                    phase_y + y + transform[7],
+                    0.0,
+                    0.0,
+                ]
+            } else {
+                inner([0.0; 2])
+            });
+            continue;
+        }
+        if phase_x.is_nan() {
+            out.push(Placement {
+                slot,
+                frame: [x, y, width, height],
+                subpixel: [0.0; 2],
+            });
+            grids.push([f32::NAN; 4]);
+            continue;
+        }
+        let [x, y] = [carry_x + x, carry_y + y];
+        let edge = |phase: f32, value: f32| crate::device::snap(phase + value) - phase;
+        let [left, top] = [edge(phase_x, x), edge(phase_y, y)];
+        let [right, bottom] = [edge(phase_x, x + width), edge(phase_y, y + height)];
+        out.push(Placement {
+            slot,
+            frame: [left, top, right - left, bottom - top],
+            subpixel: [x - left, y - top],
+        });
+        grids.push(inner([x - left, y - top]));
+    }
+    out
+}
+
+pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
     let tree = core.paint_tree(0..core.rendered().len());
     let ordinals = tree.ordinals();
+    let placements = placements(core, &tree);
     let mut out = Vec::with_capacity(ordinals.len());
+    let mut subpixels = HashMap::default();
     for (position, node) in core.rendered().iter().enumerate() {
         let Some(style) = core.style(node.style_of) else {
             continue;
         };
-        let mut converted = node_of(core, node, style, position, tree.slot(core, position));
+        let placed = placements[position];
+        let mut converted = node_of(core, node, style, position, &placed);
         converted.index = ordinals[position];
+        subpixels.insert(converted.id, placed.subpixel);
         out.push(converted);
     }
-    out
+    (out, subpixels)
 }
 
 #[derive(Default)]
@@ -1328,6 +1433,7 @@ pub struct Frames {
     pub nodes: Vec<SnNode>,
     pub removed: Vec<u32>,
     pub pieces: HashMap<u32, Vec<f32>>,
+    pub subpixels: HashMap<u32, [f32; 2]>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1381,13 +1487,18 @@ impl Frames {
         let ordinals = tree.ordinals();
         let previous = std::mem::take(&mut self.seen);
         self.seen.reserve(previous.len());
+        self.subpixels.clear();
+        let placements = placements(core, tree);
         for (position, node) in rendered.iter().enumerate() {
             let Some(style) = core.style(node.style_of) else {
                 continue;
             };
-            let slot = tree.slot(core, position);
-            let mut converted = node_of(core, node, style, position, slot);
+            let placed = placements[position];
+            let mut converted = node_of(core, node, style, position, &placed);
             converted.index = ordinals[position];
+            if converted.clip != 0 {
+                self.subpixels.insert(converted.id, placed.subpixel);
+            }
             let pieces = tree.pieces(position);
             if !pieces.is_empty() {
                 let mut hasher = rustc_hash::FxHasher::default();
@@ -1408,7 +1519,7 @@ impl Frames {
                 Sent {
                     print,
                     index: converted.index,
-                    place: place_of(&slot, converted.index),
+                    place: place_of(&placed, converted.index),
                 },
             );
         }
@@ -1428,6 +1539,7 @@ impl Frames {
         let ordinals = paint.ordinals();
         for &id in &changes.removed {
             if core.render_node(id).is_none() && self.seen.remove(&id).is_some() {
+                self.subpixels.remove(&id);
                 self.removed.push(id);
             }
         }
@@ -1470,14 +1582,14 @@ impl Frames {
                 }
             }
         }
-        let mut places: Vec<(Slot, u64)> = Vec::with_capacity(rendered.len());
+        let placements = placements(core, paint);
+        let mut places: Vec<u64> = Vec::with_capacity(rendered.len());
         for (position, node) in rendered.iter().enumerate() {
-            let slot = paint.slot(core, position);
-            let place = place_of(&slot, ordinals[position]);
+            let place = place_of(&placements[position], ordinals[position]);
             if self.seen.get(&node.id).map(|sent| sent.place) != Some(place) {
                 pending.push((position, false));
             }
-            places.push((slot, place));
+            places.push(place);
         }
         pending.sort_unstable_by_key(|&(position, forced)| (position, !forced));
         pending.dedup_by_key(|&mut (position, _)| position);
@@ -1486,8 +1598,14 @@ impl Frames {
             let Some(style) = core.style(node.style_of) else {
                 continue;
             };
-            let (slot, place) = places[position];
-            let mut converted = node_of(core, node, style, position, slot);
+            let placed = placements[position];
+            let mut converted = node_of(core, node, style, position, &placed);
+            if converted.clip == 0 {
+                self.subpixels.remove(&converted.id);
+            } else {
+                self.subpixels.insert(converted.id, placed.subpixel);
+            }
+            let place = places[position];
             converted.index = ordinals[position];
             self.send(converted, place, forced);
         }

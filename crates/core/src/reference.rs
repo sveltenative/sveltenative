@@ -25,7 +25,7 @@ pub struct Painted {
 
 pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Painted> {
     core.update();
-    let nodes = ffi::host_nodes(core);
+    let (nodes, subpixels) = ffi::host_nodes(core);
     let mut drawings = HashMap::default();
     for node in nodes.iter().filter(|node| node.svg != 0) {
         let key = core.svg_key(node.id);
@@ -47,7 +47,10 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
                 list.clips[vector::span(level)]
                     .iter()
                     .filter_map(|shape| {
-                        let path = ffi::svg_path(list, shape);
+                        let path = ffi::shifted(
+                            ffi::svg_path(list, shape),
+                            subpixels.get(&node.id).copied().unwrap_or_default(),
+                        );
                         Some((self::path(&path)?, rule(path.rule), affine(path.transform)))
                     })
                     .collect()
@@ -102,6 +105,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         size,
         scale,
         root: [0.0, 0.0],
+        subpixels,
         drawings,
         clips,
         masks,
@@ -143,6 +147,7 @@ struct Painter<'a> {
     size: IntSize,
     scale: f32,
     root: [f32; 2],
+    subpixels: HashMap<u32, [f32; 2]>,
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
@@ -224,6 +229,7 @@ impl Painter<'_> {
             self.pop();
         }
         if node.visible && node.text.len > 0 {
+            let [x, y] = self.subpixels.get(&node.id).copied().unwrap_or_default();
             let text = String::from_utf8_lossy(unsafe { slice(node.text.ptr, node.text.len) });
             self.glyphs(
                 &TextRequest {
@@ -234,7 +240,7 @@ impl Painter<'_> {
                     kerning: true,
                     rtl: node.rtl,
                 },
-                matrix.pre_translate(0.0, node.baseline),
+                matrix.pre_translate(x, y + node.baseline),
                 Some(solid(node.color)),
                 None,
             );
@@ -260,12 +266,7 @@ impl Painter<'_> {
     }
 
     fn decoration(&mut self, node: &SnNode, matrix: Transform) {
-        let outer = snapped(
-            [0.0, 0.0, node.width, node.height],
-            matrix,
-            self.scale,
-            self.root,
-        );
+        let outer = [0.0, 0.0, node.width, node.height];
         let radii = node.border_radius;
         if node.background.a > 0.0
             && let Some(path) = rounded(outer, radii)
