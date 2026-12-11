@@ -27,12 +27,7 @@ async function emitted(): Promise<Map<string, string>> {
   await plugin.generateBundle.call({ emitFile });
   await emitWorkers(
     { emitFile },
-    {
-      workers: new Set(),
-      assets: new Map(),
-      isRuntimeNeeded: true,
-      serve: (file) => file,
-    },
+    { workers: new Set(), assets: new Map(), serve: (file) => file },
   );
   return files;
 }
@@ -124,4 +119,10 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
     "Failed to execute 'measure' on 'Performance': When converting a mark name ('navigationStart') to a timestamp given a name that is a read only attribute in the PerformanceTiming interface, the global object has to be a Window object.",
   ]);
   expect(loads.at(-1)).toBe("https://localhost/__sveltenative/timing.js");
+  expect(
+    runInContext(
+      `Object.getOwnPropertyNames(globalThis).filter((key) => /^[A-Z]/.test(key) && typeof globalThis[key] === "function" && Object.hasOwn(globalThis[key], "prototype") && globalThis[key].name !== key)`,
+      context,
+    ),
+  ).toEqual([]);
 }, 120_000);
