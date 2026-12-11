@@ -220,6 +220,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     images.cancelAll()
     overlays.destroy()
     natives.destroy()
+    nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
   }
@@ -414,8 +415,17 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun nodeView(id: Int): NodeView? = views[id]
 
+  private val nativeViews = HashMap<Int, View>()
+
   internal fun embed(id: Int) {
-    views[id]?.embed(natives.view(id))
+    views[id]?.embed(embedded(id))
+  }
+
+  internal fun embedded(id: Int): View? = nativeViews[id] ?: natives.view(id)
+
+  internal fun embedNative(id: Int, view: View?) {
+    if (view == null) nativeViews.remove(id) else nativeViews[id] = view
+    embed(id)
   }
 
   internal val isDark get() = views[0]?.isDark == true
@@ -541,7 +551,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
         strings[record * NodeView.SLOTS + 5],
         parentView,
       )
-      view.embed(natives.view(id))
+      view.embed(embedded(id))
       if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)

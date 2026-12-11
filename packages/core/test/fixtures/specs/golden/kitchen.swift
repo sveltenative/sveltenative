@@ -158,7 +158,7 @@ protocol KitchenSpec: NativeModule {
 extension KitchenSpec {
   static var nativeName: String { "Kitchen" }
 
-  static var nativeHash: String { "bc0b3232dd75c0a1" }
+  static var nativeHash: String { "f08fff355e868ef2" }
 
   func nativeSlots() -> [NativeSlot] {
     [

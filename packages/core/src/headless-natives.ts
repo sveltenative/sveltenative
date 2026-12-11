@@ -1,7 +1,10 @@
 import type { HeadlessFrame } from "./headless-frames.ts";
 import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
-import type { HeadlessNatives as SpecNatives } from "./native/types.ts";
+import type {
+  Descriptor,
+  HeadlessNatives as SpecNatives,
+} from "./native/types.ts";
 import { FRAME_VIEW } from "./dom/frame-wire.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia, MEDIA_VIEW } from "./headless-media.ts";
@@ -35,6 +38,11 @@ type CustomView = {
   readonly name: string;
   readonly element: HTMLElement;
   props: Record<string, unknown>;
+};
+
+type SpecView = HeadlessView & {
+  props: Record<string, unknown>;
+  size: { width: number; height: number };
 };
 
 export type HeadlessCall = {
@@ -116,6 +124,8 @@ export class HeadlessNatives implements HeadlessNativeTools {
   private readonly stubs = new Map<string, HeadlessStub>();
   private readonly viewStubs = new Map<string, HeadlessStub>();
   private readonly observed = new Map<string, Set<string>>();
+  private readonly descriptors = new Map<string, Descriptor>();
+  private readonly specViews = new Set<SpecView>();
   private readonly emitters = new Map<
     string,
     (event: string, detail: unknown) => unknown
@@ -126,8 +136,9 @@ export class HeadlessNatives implements HeadlessNativeTools {
   readonly media = new Map<number, HeadlessMedia>();
   readonly log: Array<HeadlessCall> = [];
   readonly specs: SpecNatives = {
-    bind: (name, _descriptor, emit) => {
+    bind: (name, descriptor, emit) => {
       this.emitters.set(name, emit);
+      this.descriptors.set(name, descriptor);
     },
     call: (name, member, args) => {
       this.log.push({ name, method: member, args });
@@ -148,6 +159,9 @@ export class HeadlessNatives implements HeadlessNativeTools {
       if (stub != null) Reflect.set(stub, member, value);
     },
     construct: (name, owner, args) => {
+      const view = this.descriptors.get(name)?.view;
+      if (view?.instance === owner)
+        return this.specView(name, view.methods, args);
       this.log.push({ name, method: `new ${owner}`, args });
       const Stub: unknown = this.stubs.get(name)?.[owner];
       if (typeof Stub !== "function")
@@ -189,6 +203,48 @@ export class HeadlessNatives implements HeadlessNativeTools {
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
     for (const [name, stub] of Object.entries(views))
       this.viewStubs.set(name, stub);
+  }
+
+  private specView(
+    name: string,
+    methods: Array<string>,
+    [node, props]: Array<unknown>,
+  ): SpecView {
+    const { elements, log, specViews } = this;
+    const stub = this.viewStubs.get(name);
+    const created: SpecView = {
+      name,
+      get element() {
+        const element = elements?.byId(Number(node));
+        if (element == null)
+          throw new Error(`the ${name} view's element is gone`);
+        return element;
+      },
+      props: { ...(props as Props) },
+      size: { width: 0, height: 0 },
+    };
+    const members: Record<string, (...args: Array<unknown>) => unknown> = {
+      update: (changed, next) => {
+        log.push({ name, method: "update", args: [changed, next] });
+        created.props = { ...(next as Props) };
+        return created.size;
+      },
+      close: () => {
+        log.push({ name, method: "close", args: [] });
+        specViews.delete(created);
+      },
+    };
+    for (const method of methods)
+      members[method] = (...args) => {
+        this.log.push({ name, method, args });
+        const body = stub?.[method] as
+          | ((...each: Array<unknown>) => unknown)
+          | undefined;
+        return body?.(...args);
+      };
+    Object.assign(created, members);
+    specViews.add(created);
+    return created;
   }
 
   private invoke(
@@ -447,13 +503,20 @@ export class HeadlessNatives implements HeadlessNativeTools {
   }
 
   view(name: string): HeadlessView {
+    for (const view of this.specViews) if (view.name === name) return view;
     for (const view of this.custom.values())
       if (view.name === name) return view;
     throw new Error(`no native view named ${name} is mounted`);
   }
 
   resize(view: HeadlessView, width: number, height: number): void {
-    this.send(this.handleOfView(view), SIZE, { width, height });
+    const object = nativeObjectOf(view);
+    if (object == null) {
+      this.send(this.handleOfView(view), SIZE, { width, height });
+      return;
+    }
+    (view as SpecView).size = { width, height };
+    emitToObject(object, "resize", { width, height });
   }
 
   isObserved(target: string | object, event: string): boolean {

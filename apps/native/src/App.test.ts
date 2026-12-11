@@ -120,6 +120,31 @@ it("resets the slider through its method", async () => {
   await app.destroy();
 });
 
+it("answers the meter's pinged event and logs its methods", async () => {
+  const app = stubbed();
+  const meter = app.natives.view("Meter");
+  expect(meter.props).toEqual({ level: 40, label: "Level" });
+  expect(app.natives.emit(meter, "pinged", { level: 21 })).toBe(42);
+  app.tap(
+    app.find(
+      (element) =>
+        element.localName === "button" && app.text(element) === "Ping",
+    ),
+  );
+  await settled(app);
+  expect(app.natives.log).toContainEqual({
+    name: "Meter",
+    method: "ping",
+    args: [],
+  });
+  expect(app.natives.log).toContainEqual({
+    name: "Meter",
+    method: "currentWidth",
+    args: [],
+  });
+  await app.destroy();
+});
+
 it("calls the device module synchronously and asynchronously", async () => {
   const app = stubbed();
   expect(app.text(app.find((element) => element.localName === "h1"))).toBe(

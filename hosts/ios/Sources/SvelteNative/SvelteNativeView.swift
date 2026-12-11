@@ -46,7 +46,7 @@ private let measure: SnMeasure = { context, text, font in
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
-    embedded: { [unowned self] in natives.view(for: $0) },
+    embedded: { [unowned self] in embedded($0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
@@ -87,6 +87,7 @@ private let measure: SnMeasure = { context, text, font in
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     renderer = Renderer(owner: self, root: root, text: textEngine)
+    modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
     isMultipleTouchEnabled = false
@@ -999,6 +1000,10 @@ private let measure: SnMeasure = { context, text, font in
 
   func embed(_ node: UInt32) {
     renderer.embed(node)
+  }
+
+  func embedded(_ node: UInt32) -> UIView? {
+    modules.view(for: node) ?? natives.view(for: node)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {

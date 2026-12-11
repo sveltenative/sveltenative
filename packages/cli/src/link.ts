@@ -1,4 +1,8 @@
-import type { Spec } from "@sveltenative/core/internal/specs";
+import type {
+  KotlinView,
+  Spec,
+  SwiftView,
+} from "@sveltenative/core/internal/specs";
 import {
   generateKotlin,
   generateSwift,
@@ -37,6 +41,7 @@ export type LinkedSpec = Implementers & {
   spec: Spec;
   file: string;
   classes: Record<string, Implementers>;
+  views: { ios: SwiftView | null; android: KotlinView | null };
 };
 
 export type Linked = {
@@ -90,10 +95,82 @@ const SWIFT_OBJECT = (name: string): RegExp =>
 const KOTLIN_OBJECT = (name: string): RegExp =>
   new RegExp(String.raw`class\s+(${name})\b[^{]*:\s*${name}Spec\s*\(\s*\)`);
 
+function viewImplementers(
+  type: string,
+  swift: Array<string>,
+  kotlin: Array<string>,
+): LinkedSpec["views"] {
+  const uikit = implementer(
+    swift,
+    ".swift",
+    (name) => new RegExp(String.raw`class\s+(\w+)\s*:[^{]*\b${name}\b`),
+    `${type}ViewSpec`,
+  );
+  const swiftui = implementer(
+    swift,
+    ".swift",
+    (name) => new RegExp(String.raw`struct\s+(\w+)\s*:[^{]*\b${name}\b`),
+    `${type}ContentSpec`,
+  );
+  const view = implementer(
+    kotlin,
+    ".kt",
+    (name) => new RegExp(String.raw`class\s+(\w+)\b[^{]*\b${name}\b`),
+    `${type}ViewSpec`,
+  );
+  const composeObject = implementer(
+    kotlin,
+    ".kt",
+    (name) => new RegExp(String.raw`object\s+(\w+)\s*:\s*${name}\b`),
+    `${type}ContentSpec`,
+  );
+  const composeClass = implementer(
+    kotlin,
+    ".kt",
+    (name) =>
+      new RegExp(String.raw`class\s+(\w+)\s*(?:\(\s*\))?\s*:\s*${name}\b`),
+    `${type}ContentSpec`,
+  );
+  if (uikit != null && swiftui != null)
+    throw new Error(
+      `${uikit} and ${swiftui} both implement the ${type} view; keep one`,
+    );
+  if (view != null && (composeObject ?? composeClass) != null)
+    throw new Error(
+      `${view} and ${composeObject ?? composeClass} both implement the ${type} view; keep one`,
+    );
+  const compose = composeObject ?? composeClass;
+  return {
+    ios:
+      uikit == null
+        ? swiftui == null
+          ? null
+          : { kind: "swiftui", type: swiftui }
+        : { kind: "uikit", type: uikit },
+    android:
+      view == null
+        ? compose == null
+          ? null
+          : { kind: "compose", type: compose, isObject: composeObject != null }
+        : { kind: "view", type: view, isObject: false },
+  };
+}
+
 function missing(spec: LinkedSpec, platform: "ios" | "android"): Error | null {
   const label = platform === "ios" ? "iOS" : "Android";
   const language = platform === "ios" ? "Swift" : "Kotlin";
   const where = `to the package's ${platform} sources`;
+  if (spec.spec.kind === "view") {
+    if (spec.views[platform] != null) return null;
+    const type = pascal(spec.spec.name);
+    const kinds =
+      platform === "ios"
+        ? `a UIView subclass that implements ${type}ViewSpec, or a SwiftUI view that implements ${type}ContentSpec`
+        : `a View subclass that implements ${type}ViewSpec, or a Compose object that implements ${type}ContentSpec`;
+    return new Error(
+      `the native view ${spec.spec.name} (${spec.file}) has no ${label} implementation; add ${kinds} ${where}`,
+    );
+  }
   if (spec[platform] == null)
     return new Error(
       `the native module ${spec.spec.name} (${spec.file}) has no ${label} implementation; add a ${language} class that implements ${pascal(spec.spec.name)}Spec ${where}`,
@@ -114,7 +191,11 @@ export function swiftSpecs(
     if (problem != null) throw problem;
     return {
       name: `${pascal(entry.spec.name)}Spec.swift`,
-      text: generateSwift(entry.spec, path.basename(entry.file)),
+      text: generateSwift(
+        entry.spec,
+        path.basename(entry.file),
+        entry.views.ios ?? undefined,
+      ),
       type: entry.ios ?? "",
     };
   });
@@ -131,7 +212,12 @@ export function kotlinSpecs(
       implementers[name] = found.android ?? name;
     return {
       name: `${KOTLIN_PACKAGE.replaceAll(".", "/")}/${pascal(entry.spec.name)}Spec.kt`,
-      text: generateKotlin(entry.spec, path.basename(entry.file), implementers),
+      text: generateKotlin(
+        entry.spec,
+        path.basename(entry.file),
+        implementers,
+        entry.views.android ?? undefined,
+      ),
       type: entry.android ?? "",
       module: entry.spec.name,
     };
@@ -211,7 +297,7 @@ function moduleSpecs(directory: string): Array<{ file: string; spec: Spec }> {
   const files = specFiles(path.join(directory, "src"));
   for (const file of files) {
     const spec = parseSpec(file, readFileSync(file, "utf8"));
-    if (spec?.kind === "module") out.push({ file, spec });
+    if (spec != null) out.push({ file, spec });
   }
   return out;
 }
@@ -261,16 +347,31 @@ function addSpecs(
       );
     const classes: Record<string, Implementers> = {};
     for (const owner of spec.classes)
-      classes[owner.name] = {
-        ios: implementer(swift, ".swift", SWIFT_OBJECT, owner.name),
-        android: implementer(kotlin, ".kt", KOTLIN_OBJECT, owner.name),
-      };
+      if (owner.isView !== true)
+        classes[owner.name] = {
+          ios: implementer(swift, ".swift", SWIFT_OBJECT, owner.name),
+          android: implementer(kotlin, ".kt", KOTLIN_OBJECT, owner.name),
+        };
+    if (spec.kind === "view") {
+      const views = viewImplementers(pascal(spec.name), swift, kotlin);
+      if (views.android?.kind === "compose") linked.android.compose = true;
+      linked.specs.push({
+        spec,
+        file,
+        ios: `${pascal(spec.name)}ViewModule`,
+        android: `${KOTLIN_PACKAGE}.${pascal(spec.name)}ViewModule`,
+        classes,
+        views,
+      });
+      continue;
+    }
     linked.specs.push({
       spec,
       file,
       ios: implementer(swift, ".swift", SWIFT_CLASS, type),
       android: implementer(kotlin, ".kt", KOTLIN_CLASS, type),
       classes,
+      views: { ios: null, android: null },
     });
   }
 }

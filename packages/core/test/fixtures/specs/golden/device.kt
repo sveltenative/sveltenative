@@ -38,7 +38,7 @@ enum class DeviceObservable {
 }
 
 /** The device's model, haptics, and battery. */
-abstract class DeviceSpec : NativeModule("Device", "ffa7e10bbd27ae87") {
+abstract class DeviceSpec : NativeModule("Device", "402cc1d24cd78180") {
   /** Plays one haptic impact. */
   abstract fun haptic(style: ImpactStyle)
 

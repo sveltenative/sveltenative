@@ -104,7 +104,7 @@ enum class KitchenObservable {
 }
 
 /** Exercises every type the generators handle. */
-abstract class KitchenSpec : NativeModule("Kitchen", "bc0b3232dd75c0a1") {
+abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
   /** Adds two numbers. */
   abstract fun add(a: Double, b: Double): Double
 

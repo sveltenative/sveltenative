@@ -412,7 +412,7 @@ class NativeBinding implements Binding {
 
 type Member = (...args: Array<never>) => unknown;
 
-class ModuleState {
+export class ModuleState {
   private readonly observers = new Observers();
   private host: Host | null = null;
   private binding: NativeBinding | null = null;
@@ -746,7 +746,8 @@ class ModuleState {
         ? undefined
         : event.decode(new Reader(data, data.byteLength, this.binding));
     const result = this.dispatch(event.name, detail, observers);
-    if (event.answer == null || this.host == null) return undefined;
+    if (result === undefined || event.answer == null || this.host == null)
+      return undefined;
     const writer = sharedOf(this.host).writer.reset();
     writer.objects = this.binding;
     event.answer(writer, result);

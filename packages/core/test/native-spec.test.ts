@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { descriptor, transformSpec } from "#native/generate-js";
+import { descriptor, transformSpec, viewComponent } from "#native/generate-js";
 import { generateKotlin } from "#native/generate-kotlin";
 import { generateSwift } from "#native/generate-swift";
 import { parseSpec, SpecError } from "#native/spec";
@@ -24,6 +24,13 @@ function parse(code: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
     `import { defineModule, type Event, type Int } from "@sveltenative/core/native";\n${code}`,
+  );
+}
+
+function view(body: string): ReturnType<typeof parseSpec> {
+  return parseSpec(
+    "inline.native.ts",
+    `import { defineView, type Bindable, type Event } from "@sveltenative/core/native";\nexport interface V { ${body} }\nexport const { Component } = defineView<V>("V", { web: async () => import("./V.svelte") });`,
   );
 }
 
@@ -55,6 +62,55 @@ describe("the generators", () => {
       );
     });
   }
+
+  it("matches the golden files for every kind of view", async () => {
+    const name = "gauge.native.ts";
+    const spec = load(name);
+    const code = readFileSync(path.join(fixtures, name), "utf8");
+    const golden$ = (file: string): string => path.join(golden, file);
+    await expect(generateSwift(spec, name)).toMatchFileSnapshot(
+      golden$("gauge.swift"),
+    );
+    await expect(
+      generateSwift(spec, name, { kind: "swiftui", type: "GaugeContent" }),
+    ).toMatchFileSnapshot(golden$("gauge.swiftui.swift"));
+    await expect(generateKotlin(spec, name)).toMatchFileSnapshot(
+      golden$("gauge.kt"),
+    );
+    await expect(
+      generateKotlin(
+        spec,
+        name,
+        {},
+        { kind: "compose", type: "GaugeContent", isObject: true },
+      ),
+    ).toMatchFileSnapshot(golden$("gauge.compose.kt"));
+    await expect(transformSpec(code, spec, "native")).toMatchFileSnapshot(
+      golden$("gauge.native.js"),
+    );
+    await expect(transformSpec(code, spec, "web")).toMatchFileSnapshot(
+      golden$("gauge.web.js"),
+    );
+    await expect(viewComponent(spec)).toMatchFileSnapshot(
+      golden$("gauge.view.svelte"),
+    );
+  });
+
+  it("rejects views that can't be generated", () => {
+    expect(view("props: { on: boolean }")?.view?.props).toEqual([
+      { name: "on", type: { kind: "boolean" }, bindable: null },
+    ]);
+    expect(() => view("props: { on: Bindable<boolean> }")).toThrow(
+      "V's on binds through the change event, which V doesn't declare",
+    );
+    expect(() =>
+      view("props: { on: boolean }; methods: { close(): void }"),
+    ).toThrow("V can't name a member close");
+    const many = Array.from({ length: 32 }, (_, index) => `p${index}: number`);
+    expect(() => view(`props: { ${many.join("; ")} }`)).toThrow(
+      "V has more than 31 props",
+    );
+  });
 
   it("changes the hash when the shape changes and keeps it when only docs change", () => {
     const one = parse(

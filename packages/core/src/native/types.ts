@@ -1,6 +1,10 @@
+import type { Component } from "svelte";
+import type { Attachment } from "svelte/attachments";
+import type { HTMLAttributes } from "svelte/elements";
 import type { NativeObject } from "./object.ts";
 import type { Reader, Writer } from "./wire.ts";
 
+declare const BINDABLE: unique symbol;
 declare const EVENT: unique symbol;
 declare const OBSERVED: unique symbol;
 declare const LATEST: unique symbol;
@@ -12,6 +16,10 @@ export type Event<Detail, Result = void> = {
 };
 
 export type Observed<Value> = Value & { readonly [OBSERVED]: Value };
+
+export type Bindable<Value, EventName extends string = "change"> = Value & {
+  readonly [BINDABLE]: EventName;
+};
 
 export type Latest<Item> = { readonly [LATEST]: Item };
 
@@ -94,6 +102,59 @@ export type WebModule<Spec> = {
 
 export type ModuleOptions<Spec> = {
   web?: () => Promise<{ default: WebModule<Spec> }>;
+};
+
+export type ViewSpec = { props: object; events?: object; methods?: object };
+
+export type ViewMethods<Spec extends ViewSpec> = NonNullable<Spec["methods"]>;
+
+export type ViewProps<Spec extends ViewSpec> = {
+  [Key in keyof Spec["props"]]: Spec["props"][Key] extends infer Value
+    ? Value extends Bindable<infer Inner, string>
+      ? Inner
+      : Value
+    : never;
+} & {
+  [
+    Key in keyof Spec["events"] as `on${Lowercase<Key & string>}`
+  ]?: Spec["events"][Key] extends Event<infer Detail, infer Result>
+    ? (detail: Detail) => Result
+    : never;
+};
+
+export type ViewAttachment<Spec extends ViewSpec> = ((
+  props: () => ViewProps<Spec>,
+  ref?: ViewMethods<Spec>,
+) => Attachment<HTMLElement>) & {
+  ref: () => ViewMethods<Spec>;
+  readonly supported: boolean;
+};
+
+export type NativeView<Spec extends ViewSpec> = {
+  attach: ViewAttachment<Spec>;
+  Component: Component<
+    ViewProps<Spec> &
+      Omit<HTMLAttributes<HTMLDivElement>, keyof ViewProps<Spec>>,
+    ViewMethods<Spec>,
+    {
+      [Key in keyof Spec["props"]]-?: NonNullable<
+        Spec["props"][Key]
+      > extends Bindable<unknown, string>
+        ? Key & string
+        : never;
+    }[keyof Spec["props"]]
+  >;
+};
+
+export type ViewOptions<Spec extends ViewSpec> = {
+  web: () => Promise<{
+    default: Component<ViewProps<Spec>, ViewMethods<Spec>>;
+  }>;
+};
+
+export type ViewComponentModule<Spec extends ViewSpec> = {
+  default: NativeView<Spec>["Component"];
+  connect$: (attach: ViewAttachment<Spec>) => void;
 };
 
 export type WireType =
@@ -197,6 +258,12 @@ export type Descriptor = {
   slots: Array<SlotDescriptor>;
   define?: (name: string, value: unknown) => void;
   external?: Record<string, () => { prototype: unknown }>;
+  view?: {
+    instance: string;
+    props: Array<{ name: string; bindable: string | null }>;
+    events: Array<string>;
+    methods: Array<string>;
+  };
 };
 
 export type HeadlessNatives = {
