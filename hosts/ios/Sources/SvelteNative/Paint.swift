@@ -499,7 +499,8 @@ func drawTableEdges(_ context: CGContext, _ edges: Array<TableEdge>, bounds: CGR
 
 func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {
   let w = edges.widths
-  let scale = max(1, abs(context.ctm.a))
+  let device = context.userSpaceToDeviceSpaceTransform
+  let scale = max(1, hypot(device.a, device.b))
   guard w.contains(where: { $0 > 0 }) else { return }
   let outer = roundedPath(rect, radii: radii)
   let (inner, innerRadii) = insetBox(rect, radii, w)
