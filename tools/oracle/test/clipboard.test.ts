@@ -2,7 +2,7 @@ import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtureNames } from "#fixtures";
-import { isolatedFixture, startOracle } from "./harness.ts";
+import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -183,9 +183,13 @@ async function headless(probe: Probe): Promise<unknown> {
 
 describe("the async Clipboard API matches Chromium", () => {
   for (const [name, probe] of Object.entries(PROBES))
-    it(name, async () => {
-      const ours = await headless(probe);
-      const theirs = await chromium(probe);
-      expect(ours).toEqual(theirs);
-    });
+    it(
+      name,
+      async () => {
+        const ours = await headless(probe);
+        const theirs = await chromium(probe);
+        expect(ours).toEqual(theirs);
+      },
+      ORACLE_TIMEOUT,
+    );
 });

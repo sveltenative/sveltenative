@@ -1,6 +1,6 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, startOracle } from "./harness.ts";
+import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -164,6 +164,6 @@ for (const [fixture, probes] of Object.entries(FIXTURES))
           const ours = await headless(fixture, probe);
           expect(ours).toEqual(theirs);
         },
-        probe === textContent ? undefined : 30_000,
+        ORACLE_TIMEOUT,
       );
   });
