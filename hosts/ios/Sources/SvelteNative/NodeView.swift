@@ -1217,19 +1217,20 @@ final class ClipTextLayer: CALayer {
     context.translateBy(x: 0, y: CGFloat(height))
     context.scaleBy(x: scale, y: -scale)
     let white = CGColor(gray: 1, alpha: 1)
-    func visit(_ view: UIView) {
+    nonisolated(unsafe) let canvas = context
+    @MainActor func visit(_ view: UIView) {
       for child in view.subviews {
         if let node = child as? NodeView, let text = node.textLayer {
           let origin = host.layer.convert(CGPoint.zero, from: text)
-          context.saveGState()
-          context.translateBy(x: origin.x, y: origin.y)
-          text.drawText(in: context, color: white)
-          context.restoreGState()
+          canvas.saveGState()
+          canvas.translateBy(x: origin.x, y: origin.y)
+          text.drawText(in: canvas, color: white)
+          canvas.restoreGState()
         }
         visit(child)
       }
     }
-    visit(host)
+    MainActor.assumeIsolated { visit(host) }
     return context.makeImage()
   }
 }
