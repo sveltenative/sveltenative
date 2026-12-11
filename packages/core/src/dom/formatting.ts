@@ -208,6 +208,21 @@ function didFormatBlock(range: Range, host: Element, value: string): boolean {
   return isValid;
 }
 
+function liftedNodes(
+  item: Element,
+  container: Element,
+  isFollowed: boolean,
+): Array<Node> {
+  const nodes: Array<Node> = [...item.childNodes];
+  const isSafari = profile() === "ios";
+  const isEnded = isFollowed || isSafari;
+  if (isEnded && tagOf(nodes.at(-1)) !== "br") nodes.push(breakElement());
+  if (!isSafari || LISTS.has(tagOf(container))) return nodes;
+  const wrapper = element("div");
+  wrapper.append(...nodes);
+  return [wrapper];
+}
+
 function liftOut(item: Element, container: Element, isKept: boolean): void {
   if (item === container) {
     container.replaceWith(...container.childNodes);
@@ -215,10 +230,10 @@ function liftOut(item: Element, container: Element, isKept: boolean): void {
   }
   const after = container.cloneNode(false) as Element;
   while (item.nextSibling != null) after.append(item.nextSibling);
-  const nodes: Array<Node> = isKept ? [item] : [...item.childNodes];
   const isFollowed = after.hasChildNodes() || container.nextSibling != null;
-  if (!isKept && isFollowed && tagOf(nodes.at(-1)) !== "br")
-    nodes.push(breakElement());
+  if (isKept && profile() === "ios" && tagOf(item.lastChild) !== "br")
+    item.append(breakElement());
+  const nodes = isKept ? [item] : liftedNodes(item, container, isFollowed);
   item.remove();
   if (after.hasChildNodes()) nodes.push(after);
   container.after(...nodes);
@@ -242,7 +257,8 @@ function createList(units: Array<Unit>, tag: string): Element {
       index === 0 && unit.block != null && tagOf(unit.block) !== "div";
     if (index === 0 && !isNested) placeFirst(unit, list);
     item.append(...contentOf(unit));
-    if (unit.block == null && profile() === "ios") item.append(breakElement());
+    if (profile() === "ios" && tagOf(item.lastChild) !== "br")
+      item.append(breakElement());
     list.append(item);
     if (isNested) unit.block?.append(list);
     else unit.block?.remove();
@@ -313,8 +329,13 @@ function outdentFrom(unit: Unit, host: Element): void {
   }
   const quote = block.closest("blockquote");
   if (quote == null || quote === host || !host.contains(quote)) return;
-  if (quote === block || block.parentElement === quote)
-    liftOut(block, quote, false);
+  const isWhole =
+    quote === block ||
+    [...quote.childNodes].every(
+      (child) => child === block || (isText(child) && child.data.trim() === ""),
+    );
+  if (isWhole) liftOut(quote, quote, false);
+  else if (block.parentElement === quote) liftOut(block, quote, false);
 }
 
 function didOutdent(range: Range, host: Element): boolean {
@@ -376,6 +397,29 @@ function background(value: string): Element {
   return span;
 }
 
+function isColored(candidate: Element): boolean {
+  return (
+    fontWith("color")(candidate) ||
+    (profile() === "ios" &&
+      tagOf(candidate) === "span" &&
+      (candidate as HTMLElement).style.getPropertyValue("color") !== "")
+  );
+}
+
+function fontColor(value: string): string | null {
+  const hex = hexColor(value);
+  if (hex == null || profile() !== "ios" || hex.startsWith("#")) return hex;
+  return cssColor(value) ?? hex;
+}
+
+function colored(value: string): Element {
+  if (profile() !== "ios" || value.startsWith("#"))
+    return element("font", { color: value });
+  const span = element("span");
+  (span as HTMLElement).style.setProperty("color", value);
+  return span;
+}
+
 function isBackground(candidate: Element): boolean {
   return (
     tagOf(candidate) === "span" &&
@@ -386,12 +430,7 @@ function isBackground(candidate: Element): boolean {
 const WRAPPERS = new Map<string, Wrapper>([
   [
     "forecolor",
-    {
-      inputType: "",
-      parse: hexColor,
-      create: (value) => element("font", { color: value }),
-      isMatch: fontWith("color"),
-    },
+    { inputType: "", parse: fontColor, create: colored, isMatch: isColored },
   ],
   [
     "backcolor",
@@ -519,6 +558,7 @@ function wrapped(command: string, wrapper: Wrapper): Command {
     if (command === "fontsize" && parsed == null) return false;
     if (range.collapsed) {
       if (parsed != null) setTyping(range, command, value);
+      if (profile() === "ios") fireInput(host, wrapper.inputType);
       return true;
     }
     if (parsed != null) wrapEach(range, host, wrapper, parsed);
@@ -625,8 +665,10 @@ for (const [command, wrapper] of WRAPPERS)
 
 for (const [command, style] of INLINE_STYLES)
   FORMATTING.set(command, (range, host) => {
-    if (range.collapsed) toggleTyping(range, host, command, style.tags);
-    else if (didWrapTexts(range, host, style.tags, () => element(style.tag)))
+    if (range.collapsed) {
+      toggleTyping(range, host, command, style.tags);
+      if (profile() === "ios") fireInput(host, style.inputType);
+    } else if (didWrapTexts(range, host, style.tags, () => element(style.tag)))
       fireInput(host, style.inputType);
     return true;
   });
@@ -722,6 +764,17 @@ function pendingValue(command: string, host: Element): string | null {
   const probe = element("span") as HTMLElement;
   probe.style.setProperty(property, pending);
   return probe.style.getPropertyValue(property);
+}
+
+export function isValidValue(command: string, value: string): boolean {
+  const wrapper = WRAPPERS.get(command);
+  return wrapper == null || wrapper.parse(value) != null;
+}
+
+export function cssColor(value: string): string | null {
+  const probe = element("span") as HTMLElement;
+  probe.style.setProperty("color", value);
+  return probe.style.getPropertyValue("color") || null;
 }
 
 export function styleValue(command: string, host: Element): string {
