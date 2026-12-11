@@ -210,7 +210,7 @@ export async function startOracle({
   const base = server.resolvedUrls?.local[0] ?? "";
   const open = async (fixture: string): Promise<void> => {
     await page.goto(`${base}?fixture=${encodeURIComponent(fixture)}`);
-    await page.waitForSelector("body[data-ready]");
+    await page.waitForSelector("body[data-ready]", { state: "attached" });
   };
   const [first = ""] = fixtureNames;
   await open(first);
