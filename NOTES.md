@@ -49,7 +49,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `WEBGL_debug_renderer_info` and `GPUAdapterInfo` follow each phone browser: Safari's masked `Apple GPU` strings on iOS and Chrome's ANGLE renderer strings on Android.
 - Capability families: `gl` covers a `"webgl"`, `"webgl2"`, or `"experimental-webgl"` literal in a module that reads `getContext`, plus the WebGL interface globals. `gpu` covers `navigator.gpu`, `getContext("webgpu")`, and the `GPU*` globals. If an app doesn't link a unit, `getContext` returns `null` for its types and `navigator.gpu` is `undefined`, as in a browser without them, and the dev runtime warns once.
 - The proof is a subset of the Khronos WebGL conformance suite and of the WebGPU CTS on sn-shared, sn-android (with `-gpu host`, checked against `swiftshader`), and the headless host. We compare pixels with Chrome on the emulator and Safari on the simulator. A size report shows that the counter links neither unit.
-  ||||||| f0c9e17f5
 
 ### 2026-12-11: vibrate, wake lock, screen orientation, battery, and network information
 
