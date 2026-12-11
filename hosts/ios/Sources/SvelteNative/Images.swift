@@ -65,6 +65,34 @@ final class Vector: Sendable {
   }
 }
 
+actor Downloads {
+  static let shared = Downloads()
+  private let cache: NSCache<NSURL, NSData> = {
+    let cache = NSCache<NSURL, NSData>()
+    cache.totalCostLimit = 32 * 1024 * 1024
+    return cache
+  }()
+  private var flying: Dictionary<URL, Task<Data, Error>> = [:]
+
+  func data(_ url: URL) async throws -> Data {
+    if let cached = cache.object(forKey: url as NSURL) { return cached as Data }
+    if let task = flying[url] { return try await task.value }
+    let task = Task { try await Self.fetch(url) }
+    flying[url] = task
+    let result = await task.result
+    flying[url] = nil
+    let data = try result.get()
+    cache.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
+    return data
+  }
+
+  private static func fetch(_ url: URL) async throws -> Data {
+    guard url.scheme == "blob" else { return try await ImagePipeline.shared.data(for: ImageRequest(url: url)).0 }
+    guard let entry = Blobs.read(url) else { throw URLError(.fileDoesNotExist) }
+    return entry.data
+  }
+}
+
 enum Picture {
   case bitmap(CGImage)
   case vector(Vector)
@@ -108,11 +136,7 @@ final class Images {
   var count: Int { sources.count }
 
   private static func request(_ url: URL) -> ImageRequest {
-    guard url.scheme == "blob" else { return ImageRequest(url: url) }
-    return ImageRequest(id: url.absoluteString) {
-      guard let entry = Blobs.read(url) else { throw URLError(.fileDoesNotExist) }
-      return entry.data
-    }
+    ImageRequest(id: url.absoluteString) { try await Downloads.shared.data(url) }
   }
 
   private static func key(_ url: URL, _ size: CGSize, _ pixels: CGSize) -> String {
@@ -200,10 +224,11 @@ final class Images {
     loading.insert(url)
     Task { [weak self, pipeline] in
       var vector: Vector?
-      var isLoaded = (try? await pipeline.image(for: request)) != nil
-      if !isLoaded, let response = try? await pipeline.data(for: request) {
-        vector = await Self.vector(of: response.0)
+      var isLoaded = false
+      if let data = try? await Downloads.shared.data(url) {
+        vector = await Self.vector(of: data)
         isLoaded = vector != nil
+        if !isLoaded { isLoaded = (try? await pipeline.image(for: request)) != nil }
       }
       guard let self else { return }
       self.loading.remove(url)
@@ -261,7 +286,7 @@ final class Images {
     source.load = Task { [weak self, pipeline] in
       let measured: (size: CGSize, vector: Vector?)?
       do {
-        let (data, _) = try await pipeline.data(for: Self.request(url))
+        let data = try await Downloads.shared.data(url)
         measured = await Self.measure(data)
       } catch {
         measured = nil
