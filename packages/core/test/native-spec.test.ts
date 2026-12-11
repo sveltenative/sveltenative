@@ -96,6 +96,14 @@ describe("the generators", () => {
     );
   });
 
+  it("leaves the web implementation out of a release build for devices", () => {
+    const name = "gauge.native.ts";
+    const code = readFileSync(path.join(fixtures, name), "utf8");
+    const release = transformSpec(code, load(name), "native", false);
+    expect(release).toContain("{ web: undefined }");
+    expect(release).not.toContain("WebGauge.svelte");
+  });
+
   it("rejects views that can't be generated", () => {
     expect(view("props: { on: boolean }")?.view?.props).toEqual([
       { name: "on", type: { kind: "boolean" }, bindable: null },

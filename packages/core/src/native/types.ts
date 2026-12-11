@@ -271,7 +271,8 @@ export type HeadlessNatives = {
     name: string,
     descriptor: Descriptor,
     emit: (event: string, detail: unknown) => unknown,
-  ) => void;
+    web: unknown,
+  ) => boolean;
   call: (name: string, member: string, args: Array<unknown>) => unknown;
   get: (name: string, member: string) => unknown;
   set: (name: string, member: string, value: unknown) => void;

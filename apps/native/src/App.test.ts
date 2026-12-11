@@ -92,6 +92,7 @@ function stubbed(): Rendered {
           this.emit("change", { value: this.props.min });
         },
       },
+      Meter: {},
     },
   });
 }
@@ -259,5 +260,37 @@ it("lets a test fire a native object's events", async () => {
   expect(heard).toEqual([4, 5]);
   stop();
   expect(app.natives.isObserved(probe, "struck")).toBe(false);
+  await app.destroy();
+});
+
+it("runs the web implementations when the test gives no stubs", async () => {
+  const app = render(App);
+  expect(app.text(app.find((element) => element.localName === "h1"))).toBe(
+    "Native code on Web",
+  );
+  app.tap(app.byText("Reset"));
+  expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
+  app.tap(app.byText("Tap"));
+  expect(app.text(byClass(app, "taps"))).toBe("Taps 1");
+  app.tap(app.byText("Battery"));
+  app.tap(
+    app.find(
+      (element) =>
+        element.localName === "button" && app.text(element) === "Ping",
+    ),
+  );
+  app.tap(app.byText("Steps"));
+  app.tap(app.byText("Probe"));
+  app.tap(app.byText("Stamp"));
+  await settled(app, 10);
+  expect(app.text(byClass(app, "battery"))).toBe("Battery 100%");
+  expect(app.text(byClass(app, "pinged"))).toBe("Pinged 0, width measured");
+  expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
+  expect(app.text(byClass(app, "probed"))).toMatch(
+    /^Probed same team kept 2 struck 2 lab 3, 5004 open then /,
+  );
+  expect(app.text(byClass(app, "stamped"))).toBe(
+    "Stamped text/plain a.txt|5|text/plain|1000|example.com",
+  );
   await app.destroy();
 });

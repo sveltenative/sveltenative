@@ -50,7 +50,7 @@ pnpm sveltenative dev --on "iPhone 17" --on emulator-5556
 
 ## Web and headless
 
-The `web` and `headless` devices have no window. They're useful when you want to check a change without a simulator running. `sveltenative drive` and `sveltenative verify` work on them as they do on a phone, with the `web` device for Chromium and the `headless` device for the core. To run the core in a test without a dev server, see [headless tests](headless-tests).
+The `web` and `headless` devices have no window. They're useful when you want to check a change without a simulator running. Both run each custom native module and view on its web implementation, the same way the web build does. `sveltenative drive` and `sveltenative verify` work on them as they do on a phone, with the `web` device for Chromium and the `headless` device for the core. To run the core in a test without a dev server, see [headless tests](headless-tests).
 
 The `web` device runs Playwright's Chromium headless shell. The first time you connect it, the command downloads the shell into Playwright's cache, which takes about 200 MB on disk. Later runs reuse that copy.
 

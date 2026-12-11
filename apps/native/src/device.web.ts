@@ -37,7 +37,7 @@ const changes = new Set<() => void>();
 
 export default {
   haptic: () => {
-    navigator.vibrate(10);
+    if ("vibrate" in navigator) navigator.vibrate(10);
     counts.taps += 1;
     for (const changed of changes) changed();
   },
