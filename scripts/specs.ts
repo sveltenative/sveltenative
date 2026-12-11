@@ -14,7 +14,11 @@ const out = process.argv[2] ?? root;
 const folders = ["native", "web"].map((folder) =>
   path.join(root, "packages/core/src", folder),
 );
-const swift = path.join(out, "hosts/ios/Sources/SvelteNative/Specs");
+const sources = path.join(out, "hosts/ios/Sources");
+const swift = path.join(sources, "SvelteNative/Specs");
+const units: Record<string, string> = {
+  "sn.geolocation": "SvelteNativeGeolocation",
+};
 const kotlin = path.join(
   out,
   "hosts/android/src/main/kotlin/dev/sveltenative/specs",
@@ -34,10 +38,18 @@ for (const file of files) {
   const spec = parseSpec(file, readFileSync(file, "utf8"));
   if (spec == null) continue;
   const type = `${pascal(spec.name)}Spec`;
-  writeFileSync(
-    path.join(swift, `${type}.swift`),
-    generateSwift(spec, name).replace("import SvelteNative\n", ""),
-  );
+  const unit = units[spec.name];
+  const generated = generateSwift(spec, name);
+  if (unit == null)
+    writeFileSync(
+      path.join(swift, `${type}.swift`),
+      generated.replace("import SvelteNative\n", ""),
+    );
+  else {
+    const folder = path.join(sources, unit, "Specs");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, `${type}.swift`), generated);
+  }
   writeFileSync(
     path.join(kotlin, `${type}.kt`),
     generateKotlin(spec, name)
