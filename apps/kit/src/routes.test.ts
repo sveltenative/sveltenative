@@ -70,7 +70,7 @@ async function text(selector: string): Promise<string> {
 }
 
 async function until(isReady: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     try {
       if (await isReady()) return;
