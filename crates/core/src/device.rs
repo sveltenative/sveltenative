@@ -46,8 +46,11 @@ pub fn round_unit(px: f32) -> f32 {
 
 pub fn ceil_unit(px: f64) -> f32 {
     let units = f64::from(units());
-    ((px * units - 1e-3).ceil() / units) as f32
+    let value = px * units;
+    ((value - value.abs() * F32_SPAN).ceil() / units) as f32
 }
+
+const F32_SPAN: f64 = 1.0 / (1u64 << 23) as f64;
 
 pub fn trunc(px: f32) -> f32 {
     let scale = scale();

@@ -3317,6 +3317,37 @@ fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
 }
 
 #[test]
+fn text_widths_ceil_a_fraction_of_a_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 }");
+    let one = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(one, "\u{6587}");
+    let two = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(two, "\u{6587}\u{6587}");
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    core.update();
+    let units = 64.0 * 2.625;
+    for (id, expected) in [(one, 3361.0), (two, 6721.0)] {
+        let width = core.frame(id).map_or(0.0, |frame| frame.width);
+        assert!((width * units - expected).abs() < 1e-2, "{width}");
+    }
+}
+
+#[test]
 fn fit_content_width_wraps_at_the_available_width() {
     let mut b = Builder::new();
     let outer = b.element(BODY, "div", &[("style", "width: 100px; font-size: 10px")]);
