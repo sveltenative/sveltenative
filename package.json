@@ -26,7 +26,7 @@
     "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
     "capture-platform": "node scripts/capture-platform.ts",
-    "android-text": "node scripts/android-text.ts"
+    "device-text": "node scripts/device-text.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

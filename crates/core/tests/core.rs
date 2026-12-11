@@ -3114,8 +3114,17 @@ impl sveltenative_core::text::TextMeasurer for HaltFont {
         };
         let chars: Vec<char> = text.chars().collect();
         let mut width = 0.0;
+        let excess = if style.font_family.contains("Android") {
+            size * 2.906_44e-7
+        } else {
+            0.0
+        };
         for (index, &ch) in chars.iter().enumerate() {
-            let full = if kind(ch) == 'n' { size / 2.0 } else { size };
+            let full = if kind(ch) == 'n' {
+                size / 2.0
+            } else {
+                size + excess
+            };
             let kerned = halt && matches!(kind(ch), 'o' | 'c' | 'm')
                 || chws
                     && (kind(ch) == 'c'
@@ -3125,7 +3134,7 @@ impl sveltenative_core::text::TextMeasurer for HaltFont {
                         || kind(ch) == 'o'
                             && index > 0
                             && matches!(kind(chars[index - 1]), 'o' | 'c' | 'm'));
-            width += if kerned { full / 2.0 } else { full };
+            width += if kerned { full - size / 2.0 } else { full };
         }
         sveltenative_core::text::Measured {
             width,
@@ -3242,6 +3251,59 @@ fn text_spacing_trim_kerns_like_blink() {
         .find(|(text, _)| text.starts_with('\u{300C}'))
         .unwrap_or_else(|| panic!("{fragments:?}"));
     assert_eq!(open.1.x, -2.0, "{fragments:?}");
+}
+
+#[test]
+fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
+    let cases = [
+        (
+            "60px",
+            "\u{6587}\u{6587}\u{300D}\u{300C}\u{6587}\u{6587}",
+            "\u{6587}",
+        ),
+        (
+            "70px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            "\u{6587}\u{6587}",
+        ),
+        (
+            "75px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}\u{300D}",
+        ),
+    ];
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 }");
+    let mut ids = Vec::new();
+    for family in ["HaltAndroid", "HaltChwsAndroid"] {
+        for (width, text, _) in cases {
+            let id = b.element(
+                BODY,
+                "div",
+                &[("style", &format!("font: 20px/1 {family}; width: {width}"))],
+            );
+            b.text(id, text);
+            ids.push(id);
+        }
+    }
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    core.update();
+    for (id, (width, text, first)) in ids.iter().zip(cases.iter().cycle()) {
+        let fragments = fragments(&mut core, id + 1);
+        let top = fragments.first().map_or(0.0, |(_, frame)| frame.y);
+        let line: String = fragments
+            .iter()
+            .filter(|(_, frame)| frame.y == top)
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert_eq!(line, *first, "{width} {text} {fragments:?}");
+    }
 }
 
 #[test]
