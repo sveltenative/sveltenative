@@ -31,7 +31,7 @@ Text uses the same fonts as HTML text, including `@font-face` fonts, with the pl
 
 `drawImage` takes an `<img>`, another canvas, an `OffscreenCanvas`, an `ImageBitmap`, or a `<video>` (which draws its current frame). `toDataURL` and `toBlob` encode PNG and JPEG. `createImageBitmap` and `OffscreenCanvas` work on the main thread and in workers, and `transferControlToOffscreen` hands a canvas to a worker that draws into it.
 
-`getContext("webgl")` and `getContext("webgl2")` return `null`.
+`getContext("webgl")` and `getContext("webgl2")` return a WebGL 1 or WebGL 2 context. They run on ANGLE, the same GL layer Chrome uses, over Metal on iOS and over the device's GLES on Android. They report the same version strings and extensions as Safari on iOS and Chrome on Android. An app links the GL library only when its code calls `getContext` with a WebGL type or uses the WebGL classes. If the build can't find ANGLE, it warns, and `getContext` returns `null` as it does in a browser without WebGL.
 
 ## Video and audio
 

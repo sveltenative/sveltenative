@@ -4,6 +4,7 @@ export type Family = {
   name: string;
   globals: Array<string>;
   elements: Array<string>;
+  contexts?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string };
@@ -65,5 +66,14 @@ export const FAMILIES: Array<Family> = [
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
+  },
+  {
+    name: "gl",
+    globals: ["WebGLRenderingContext", "WebGL2RenderingContext"],
+    elements: [],
+    contexts: ["webgl", "experimental-webgl", "webgl2"],
+    purposes: [],
+    native: {},
+    units: { ios: "SvelteNativeGL", android: "gl" },
   },
 ];

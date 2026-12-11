@@ -1,6 +1,7 @@
 import type { Canvas } from "#web/canvas.native";
 import { mountView } from "#native/view.svelte";
 import {
+  afterFrame,
   document,
   flush,
   hostFailed,
@@ -21,6 +22,7 @@ import {
   decodeImage,
   OffscreenCanvas,
   Surface,
+  webglContext,
 } from "#web/canvas";
 import { commands, OP } from "#web/canvas-commands";
 import CanvasView from "#web/canvas.native";
@@ -278,8 +280,20 @@ export function installCanvas(): void {
             "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.",
             "InvalidStateError",
           );
-        if (type !== "2d") return null;
         const { surface } = canvas;
+        if (type !== "2d") {
+          const gl = webglContext(surface, this, type, options, afterFrame);
+          if (gl != null) {
+            surface.ensure();
+            canvas.sync();
+          }
+          return (gl ?? null) as CanvasRenderingContext2D | null;
+        }
+        if (
+          surface.context != null &&
+          !(surface.context instanceof CanvasRenderingContext2D)
+        )
+          return null;
         surface.context ??= new CanvasRenderingContext2D(surface, options);
         surface.ensure();
         canvas.sync();
