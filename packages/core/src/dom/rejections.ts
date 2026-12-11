@@ -4,35 +4,44 @@ import { fireOnWindow } from "./window.ts";
 type Rejection = { promise: Promise<unknown>; reason: unknown };
 
 const aboutToBeNotified: Array<Rejection> = [];
+const newlyHandled: Array<Rejection> = [];
 const outstanding = new WeakMap<Promise<unknown>, unknown>();
 const state = { isScheduled: false };
 
-function fire(
+function dispatchRejection(
   type: string,
-  { promise, reason }: Rejection,
+  rejection: Rejection,
 ): PromiseRejectionEvent {
   const event = new PromiseRejectionEvent(type, {
     cancelable: type === "unhandledrejection",
-    promise,
-    reason,
+    promise: rejection.promise,
+    reason: rejection.reason,
   });
   fireOnWindow(event);
   return event;
 }
 
-function logUnhandled(reason: unknown): void {
-  const log: unknown = Reflect.get(console, "error");
-  if (typeof log === "function")
-    Reflect.apply(log, console, ["Uncaught (in promise)", reason]);
-}
-
-function notify(): void {
+function notifyRejections(): void {
   state.isScheduled = false;
   for (const rejection of aboutToBeNotified.splice(0)) {
-    if (!fire("unhandledrejection", rejection).defaultPrevented)
-      logUnhandled(rejection.reason);
+    if (!dispatchRejection("unhandledrejection", rejection).defaultPrevented) {
+      const log: unknown = Reflect.get(console, "error");
+      if (typeof log === "function")
+        Reflect.apply(log, console, [
+          "Uncaught (in promise)",
+          rejection.reason,
+        ]);
+    }
     outstanding.set(rejection.promise, rejection.reason);
   }
+  for (const rejection of newlyHandled.splice(0))
+    dispatchRejection("rejectionhandled", rejection);
+}
+
+function schedule(): void {
+  if (state.isScheduled) return;
+  state.isScheduled = true;
+  setTimeout(notifyRejections, 0);
 }
 
 export function trackRejection(
@@ -42,10 +51,7 @@ export function trackRejection(
 ): void {
   if (operation === "reject") {
     aboutToBeNotified.push({ promise, reason });
-    if (!state.isScheduled) {
-      state.isScheduled = true;
-      setTimeout(notify, 0);
-    }
+    schedule();
     return;
   }
   const index = aboutToBeNotified.findIndex(
@@ -57,5 +63,6 @@ export function trackRejection(
   }
   if (!outstanding.has(promise)) return;
   outstanding.delete(promise);
-  setTimeout(fire, 0, "rejectionhandled", { promise, reason });
+  newlyHandled.push({ promise, reason });
+  schedule();
 }
