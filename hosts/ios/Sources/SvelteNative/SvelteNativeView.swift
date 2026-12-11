@@ -707,7 +707,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func textControlDidChange(_ control: any TextControl) {
-    guard let result = engine?.input(control.nodeID, value: control.value) else { return }
+    guard let result = engine?.input(control.nodeID, value: control.value, marked: control.marked) else { return }
     control.show(result)
   }
 
@@ -1183,13 +1183,17 @@ private let measure: SnMeasure = { context, text, font in
     engine?.scrolledNow(target, x: position.x, y: position.y)
   }
 
-  public func engineType(_ target: UInt32, text: String) {
+  public func engineType(_ target: UInt32, text: String, marked: Array<String>) {
     if let frame = renderer.view(target)?.embedded as? FrameView {
       frame.insert(text)
       return
     }
     guard let control = renderer.view(target)?.control, control.isUsable else { return }
     if !control.isFirstResponder { _ = control.becomeFirstResponder() }
+    if !marked.isEmpty {
+      control.compose(text, marked: marked)
+      return
+    }
     for (index, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       if index > 0 { control.pressReturn() }
       if !part.isEmpty { control.insert(String(part)) }

@@ -860,8 +860,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineScrollBy:target(rt, args[0]) dx:args[1].asNumber() dy:args[2].asNumber()];
     return jsi::Value::undefined();
   });
-  method(host, "type", 2, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1])];
+  method(host, "type", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    NSMutableArray<NSString *> *marked = [NSMutableArray array];
+    if (count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)) {
+      jsi::Array steps = args[2].getObject(rt).getArray(rt);
+      for (size_t index = 0; index < steps.size(rt); index++)
+        [marked addObject:string(rt, steps.getValueAtIndex(rt, index))];
+    }
+    [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1]) marked:marked];
     return jsi::Value::undefined();
   });
   method(host, "web", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
@@ -1128,10 +1134,13 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   return proceed;
 }
 
-- (NSString *)input:(uint32_t)target value:(NSString *)value {
+- (NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked {
   NSString *out = nil;
+  bool isMarked = marked.location != NSNotFound;
+  double start = isMarked ? static_cast<double>(marked.location) : -1;
+  double end = isMarked ? static_cast<double>(NSMaxRange(marked)) : -1;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value));
+    jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value), start, end);
     if (result.isString()) out = string(rt, result);
   });
   return out;

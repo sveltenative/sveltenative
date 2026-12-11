@@ -14,6 +14,7 @@ import {
   didHostKey,
   document,
   elementById,
+  emulateComposition,
   emulateTyping,
   flush,
   html,
@@ -496,12 +497,17 @@ function driveEditor(
 }
 
 function compose(args: Array<string>): unknown {
+  const native = host();
   const [selector = "", text = "", ...marked] = args;
   const element = find(selector);
   actionable(element);
-  if (!isContentEditable(element))
+  if (isContentEditable(element)) return driveEditor(element, { text, marked });
+  if (!isTextControl(element))
     throw new Error(`<${slots(element).tag}> is not editable`);
-  return driveEditor(element, { text, marked });
+  if (native.type == null) emulateComposition(element, text, marked, settle);
+  else native.type(slots(element).nodeId, text, marked);
+  settle();
+  return { value: element.value };
 }
 
 const BASE64 = new Map(

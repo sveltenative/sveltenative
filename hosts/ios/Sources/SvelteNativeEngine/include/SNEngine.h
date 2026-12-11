@@ -57,7 +57,8 @@ NS_SWIFT_UI_ACTOR
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));
-- (void)engineType:(uint32_t)target text:(NSString *)text NS_SWIFT_NAME(engineType(_:text:));
+- (void)engineType:(uint32_t)target text:(NSString *)text marked:(NSArray<NSString *> *)marked
+    NS_SWIFT_NAME(engineType(_:text:marked:));
 - (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
@@ -114,7 +115,8 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(emitNative(_:bytes:length:));
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
-- (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
+- (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked
+    NS_SWIFT_NAME(input(_:value:marked:));
 - (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data
     NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));

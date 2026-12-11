@@ -395,7 +395,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
-  internal fun input(id: Int, value: String): String? = host.input(id, value)
+  internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
@@ -814,7 +814,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     keyboard.hideSoftInputFromWindow(field.windowToken, 0)
   }
 
-  internal fun type(id: Int, text: String) {
+  internal fun type(id: Int, text: String, marked: Array<String>) {
     (natives.view(id) as? FrameView)?.let {
       it.insert(text)
       return
@@ -824,7 +824,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       field.requestFocus()
       showKeyboard(field)
     }
-    field.type(text)
+    if (marked.isEmpty()) field.type(text) else field.compose(text, marked)
   }
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {

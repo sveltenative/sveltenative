@@ -45,6 +45,7 @@ import renderer, {
   didHostKey,
   didPerformAction,
   elementById,
+  emulateComposition,
   emulateTyping,
   endFrame,
   flush,
@@ -637,6 +638,12 @@ class Headless {
 
   type(element: Element, text: string): void {
     emulateTyping(own(element), text, () => {
+      this.settle();
+    });
+  }
+
+  compose(element: Element, text: string, marked: Array<string>): void {
+    emulateComposition(own(element), text, marked, () => {
       this.settle();
     });
   }
