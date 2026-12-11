@@ -214,3 +214,69 @@ fn disclosure_markers_draw_chromium_triangles() {
     assert!(left.abs() < 0.01 && (right - side).abs() < 0.01);
     assert!((bottom - top - 0.86 * side).abs() < 0.01);
 }
+
+#[test]
+fn temporal_inputs_without_appearance_drop_the_chooser_look() {
+    let words_and_strings = |style: &str| {
+        let strings = vec![
+            "input".to_owned(),
+            "type".to_owned(),
+            "date".to_owned(),
+            "style".to_owned(),
+            style.to_owned(),
+        ];
+        let words = vec![
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::SET_ATTR,
+            2,
+            3,
+            4,
+            op::INSERT,
+            BODY,
+            2,
+            op::NONE,
+        ];
+        (words, strings)
+    };
+    let computed = |profile: Profile, style: &str, names: &[&str]| {
+        let mut core = Core::new(Box::new(Ahem));
+        core.set_env(Env {
+            profile,
+            ..Env::default()
+        });
+        let (words, strings) = words_and_strings(style);
+        core.apply(&words, &strings).expect("ops apply");
+        names
+            .iter()
+            .map(|name| core.css_value(2, name).unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let ios = ["padding-top", "padding-left", "min-height", "color"];
+    assert_eq!(
+        computed(Profile::Ios, "appearance: none", &ios),
+        ["2.2px", "5.5px", "0px", "rgb(0, 136, 255)"]
+    );
+    assert_eq!(
+        computed(
+            Profile::Ios,
+            "appearance: none; padding: 1px; color: red",
+            &ios
+        ),
+        ["1px", "1px", "0px", "rgb(255, 0, 0)"]
+    );
+    assert_eq!(
+        computed(Profile::Ios, "", &ios),
+        ["0px", "5px", "20px", "rgb(0, 0, 0)"]
+    );
+    assert_eq!(
+        computed(Profile::Android, "appearance: none", &["overflow-x"]),
+        ["clip"]
+    );
+    assert_eq!(computed(Profile::Android, "", &["overflow-x"]), ["visible"]);
+}
