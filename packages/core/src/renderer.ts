@@ -5217,7 +5217,7 @@ function linkDocumentChild(
 function setDocumentRoot(
   element: SNElement,
   isRoot: boolean,
-  owner = element.ownerDocument,
+  owner = ownerOf(element),
 ): void {
   const state = isRoot
     ? DOCUMENT_ROOT_STATE | MODE_STATES[documentMode(owner)]
