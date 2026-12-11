@@ -664,7 +664,160 @@ pub struct ComputedStyle {
     pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
+    pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VarRefs(u128);
+
+impl PartialEq for VarRefs {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl VarRefs {
+    fn add(&mut self, name: &str) {
+        use std::hash::{Hash, Hasher};
+        if name.is_empty() {
+            return;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        name.hash(&mut hasher);
+        let hash = hasher.finish();
+        self.0 |= (1 << (hash & 127)) | (1 << ((hash >> 7) & 127));
+    }
+
+    fn scan(&mut self, value: &str, registered: &HashMap<String, Registration>) {
+        let mut rest = value;
+        while let Some(at) = rest.find("var(") {
+            rest = rest[at + 4..].trim_start();
+            let end = rest
+                .find(|c: char| c == ',' || c == ')' || c.is_whitespace())
+                .unwrap_or(rest.len());
+            if !registered.contains_key(&rest[..end]) {
+                self.add(&rest[..end]);
+            }
+            rest = &rest[end..];
+        }
+    }
+
+    fn meets(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+pub enum VarsChange {
+    Unchanged,
+    Changed(Rc<ChangedVars>),
+    Full,
+}
+
+pub struct ChangedVars {
+    resets: bool,
+    shares: bool,
+    names: Rc<[String]>,
+    refs: VarRefs,
+    before: Rc<HashMap<String, String>>,
+    after: Rc<HashMap<String, String>>,
+}
+
+impl VarsChange {
+    pub fn between(
+        previous: &ComputedStyle,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+        registered: &HashMap<String, Registration>,
+    ) -> Self {
+        if previous.display != style.display
+            || previous.container_type != style.container_type
+            || previous.container_name != style.container_name
+        {
+            return Self::Full;
+        }
+        let mut inherited = ComputedStyle::inheriting(previous, initial);
+        inherited.vars = style.vars.clone();
+        if inherited != ComputedStyle::inheriting(style, initial) {
+            return Self::Full;
+        }
+        if Rc::ptr_eq(&previous.vars, &style.vars) {
+            return Self::Unchanged;
+        }
+        let mut names = Vec::new();
+        for (name, value) in previous.vars.iter() {
+            if style.vars.get(name) != Some(value) {
+                names.push(name.clone());
+            }
+        }
+        for name in style.vars.keys() {
+            if !previous.vars.contains_key(name) {
+                names.push(name.clone());
+            }
+        }
+        let mut refs = VarRefs::default();
+        let mut inheriting = Vec::new();
+        let mut shares = true;
+        for name in names {
+            match registered.get(&name) {
+                Some(registration) if !registration.inherits => shares = false,
+                Some(_) => return Self::Full,
+                None => {
+                    refs.add(&name);
+                    inheriting.push(name);
+                }
+            }
+        }
+        if inheriting.is_empty() {
+            return Self::Unchanged;
+        }
+        let mut unchanged = previous.clone();
+        unchanged.vars = style.vars.clone();
+        Self::Changed(Rc::new(ChangedVars {
+            resets: unchanged != *style,
+            shares,
+            names: Rc::from(inheriting),
+            refs,
+            before: previous.vars.clone(),
+            after: style.vars.clone(),
+        }))
+    }
+}
+
+impl ChangedVars {
+    pub fn resets(&self) -> bool {
+        self.resets
+    }
+
+    pub fn inherit(&self, style: &mut ComputedStyle) -> Option<Option<Rc<Self>>> {
+        if (self.resets && style.explicit_inherit) || style.var_refs.meets(self.refs) {
+            return None;
+        }
+        let vars = if self.shares && Rc::ptr_eq(&style.vars, &self.before) {
+            self.after.clone()
+        } else {
+            let mut vars = (*style.vars).clone();
+            for name in self.names.iter() {
+                match self.after.get(name) {
+                    Some(value) => vars.insert(name.clone(), value.clone()),
+                    None => vars.remove(name),
+                };
+            }
+            Rc::new(vars)
+        };
+        if vars == style.vars {
+            return Some(None);
+        }
+        let before = std::mem::replace(&mut style.vars, vars);
+        Some(Some(Rc::new(Self {
+            resets: false,
+            shares: true,
+            names: self.names.clone(),
+            refs: self.refs,
+            before,
+            after: style.vars.clone(),
+        })))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -891,6 +1044,7 @@ impl ComputedStyle {
             accent_color: None,
             caret_color: None,
             explicit_inherit: false,
+            var_refs: VarRefs::default(),
             author_box: false,
             color_scheme: 0,
             dark: false,
@@ -4572,6 +4726,7 @@ pub struct Dependencies {
     pub ancestor_states: bool,
     pub focus_within: bool,
     pub containers: bool,
+    pub query_units: bool,
 }
 
 fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
@@ -5205,11 +5360,12 @@ impl Styler {
                 for selector in &rule.selectors {
                     invalidation.add(selector);
                 }
-                dependencies.containers |= !rule.containers.is_empty()
-                    || rule
-                        .declarations
-                        .iter()
-                        .any(|declaration| uses_query_units(&declaration.value));
+                let query_units = rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| uses_query_units(&declaration.value));
+                dependencies.query_units |= query_units;
+                dependencies.containers |= query_units || !rule.containers.is_empty();
                 for selector in &rule.selectors {
                     let text = selector.to_css_string();
                     let found = |markers: &[&str]| -> Option<bool> {
@@ -5595,7 +5751,6 @@ impl Styler {
             || !overrides.is_empty()
             || !hints.is_empty()
             || !inline.is_empty()
-            || self.dependencies().containers
             || parent.display == Display::Contents
         {
             return Some(self.resolve(
@@ -5632,12 +5787,17 @@ impl Styler {
             };
             style.is_some_and(|style| std::ptr::eq(style, parent) || style == parent)
         };
+        let query_units = self.dependencies().query_units;
         let mut shared = self.shared.borrow_mut();
         let entries = shared.entry(key.hash()).or_default();
-        if let Some(entry) = entries
-            .iter()
-            .find(|entry| entry.key == key && is_parent(entry.parent))
-        {
+        if let Some(entry) = entries.iter().find(|entry| {
+            entry.key == key
+                && if query_units {
+                    entry.parent == parent_id
+                } else {
+                    is_parent(entry.parent)
+                }
+        }) {
             return Some(entry.result.clone());
         }
         let result = self.resolve(lookup, id, false, matched, parent, initial, env, overrides);
@@ -5970,20 +6130,18 @@ impl Styler {
                 None => raw.remove(*name),
             };
         }
-        let mut resolved = raw.clone();
-        for (name, value) in &overrides {
-            if value.as_ref().is_some_and(|value| value.contains("var(")) {
-                match substitute(&raw[*name], &raw, 0) {
-                    Some(value) => resolved.insert((*name).to_owned(), value),
-                    None => resolved.remove(*name),
-                };
-            }
+        let substituted: Vec<(&str, Option<String>)> = overrides
+            .iter()
+            .filter(|(_, value)| value.as_ref().is_some_and(|value| value.contains("var(")))
+            .map(|(name, _)| (*name, substitute(&raw[*name], &raw, 0)))
+            .collect();
+        for (name, value) in substituted {
+            match value {
+                Some(value) => raw.insert(name.to_owned(), value),
+                None => raw.remove(name),
+            };
         }
-        if resolved == *parent.vars {
-            parent.vars.clone()
-        } else {
-            Rc::new(resolved)
-        }
+        Rc::new(raw)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6001,6 +6159,15 @@ impl Styler {
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
         matched.sort_by(compare);
+        let mut var_refs = VarRefs::default();
+        for m in &matched {
+            if m.declaration.name.starts_with("--")
+                && !self.registered.contains_key(&m.declaration.name)
+            {
+                var_refs.add(&m.declaration.name);
+            }
+            var_refs.scan(&m.declaration.value, &self.registered);
+        }
 
         let vars = self.custom_properties(&matched, parent, overrides);
 
@@ -6073,6 +6240,7 @@ impl Styler {
             _ => ComputedStyle::inheriting(parent, initial),
         };
         style.vars = vars;
+        style.var_refs = var_refs;
         let language = (!is_pseudo)
             .then(|| {
                 lookup
@@ -6229,6 +6397,9 @@ impl Styler {
                     };
                 }
             }
+        }
+        if style.vars == parent.vars {
+            style.vars = parent.vars.clone();
         }
         if !is_pseudo
             && lookup

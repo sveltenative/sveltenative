@@ -1634,8 +1634,15 @@ impl Core {
         let initial_line = self.initial_line();
         let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
-        let mut stack = vec![(HTML, full, false, false, op::NONE)];
-        while let Some((id, forced, reset, parent_hidden, surface)) = stack.pop() {
+        let mut stack = vec![(
+            HTML,
+            full,
+            false,
+            false,
+            op::NONE,
+            None::<Rc<style::ChangedVars>>,
+        )];
+        while let Some((id, forced, reset, parent_hidden, surface, inherited)) = stack.pop() {
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -1644,11 +1651,24 @@ impl Core {
             let flags = std::mem::take(&mut self.restyle[id]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             let mut reset_children = false;
-            let needs_compute = force_children
+            let mut changed_vars: Option<Rc<style::ChangedVars>> = None;
+            let mut needs_compute = force_children
                 || flags & RESTYLE_SELF != 0
+                || (reset && self.animation.has_base(id))
                 || self.styles[id]
                     .as_ref()
                     .is_none_or(|style| reset && style.explicit_inherit);
+            if let Some(inherited) = inherited.as_ref().filter(|_| !needs_compute) {
+                match self.inherit_vars(id, inherited) {
+                    Some(change) => {
+                        changed_vars = change;
+                        if changed_vars.is_some() {
+                            self.generate(id, rem, &initial);
+                        }
+                    }
+                    None => needs_compute = true,
+                }
+            }
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 self.layout.stats.restyled += 1;
                 let parent = self.tree.node(id).parent.filter(|_| id != HTML);
@@ -1796,10 +1816,24 @@ impl Core {
                 if let Some(previous) = &self.styles[id] {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
-                            if self.children_inherit(previous, &style, &initial) {
+                            if !self.children_inherit(previous, &style, &initial) {
+                                reset_children = true;
+                            } else if force_children || self.styler.has_highlights() {
                                 force_children = true;
                             } else {
-                                reset_children = true;
+                                match style::VarsChange::between(
+                                    previous,
+                                    &style,
+                                    &initial,
+                                    self.styler.registered(),
+                                ) {
+                                    style::VarsChange::Full => force_children = true,
+                                    style::VarsChange::Unchanged => reset_children = true,
+                                    style::VarsChange::Changed(change) => {
+                                        reset_children = change.resets();
+                                        changed_vars = Some(change);
+                                    }
+                                }
                             }
                         }
                         self.changes.styles.push(id);
@@ -1849,6 +1883,11 @@ impl Core {
                 } else {
                     self.snap_containers.remove(&id);
                 }
+                if let Some(previous) = &self.styles[id]
+                    && previous.vars == style.vars
+                {
+                    style.vars = previous.vars.clone();
+                }
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
@@ -1858,15 +1897,40 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
-            if force_children || reset_children || flags & RESTYLE_DESCENDANTS != 0 {
-                stack.extend(
-                    self.tree
-                        .element_children(id)
-                        .map(|child| (child, force_children, reset_children, hidden, surface)),
-                );
+            if force_children
+                || reset_children
+                || changed_vars.is_some()
+                || flags & RESTYLE_DESCENDANTS != 0
+            {
+                stack.extend(self.tree.element_children(id).map(|child| {
+                    (
+                        child,
+                        force_children,
+                        reset_children,
+                        hidden,
+                        surface,
+                        changed_vars.clone(),
+                    )
+                }));
             }
         }
         self.number();
+    }
+
+    fn inherit_vars(
+        &mut self,
+        id: NodeId,
+        inherited: &style::ChangedVars,
+    ) -> Option<Option<Rc<style::ChangedVars>>> {
+        if self.animation.has_base(id)
+            || self
+                .tree
+                .element(id)
+                .is_none_or(|element| matches!(&*element.tag, "input" | "textarea"))
+        {
+            return None;
+        }
+        inherited.inherit(self.styles[id].as_mut()?)
     }
 
     fn children_inherit(
