@@ -2982,12 +2982,12 @@ export class SNElement extends SNNode {
   }
 
   get scrollTop(): number {
-    bridge.flush();
-    return slots(scrollerOf(this)).scrollPosition.y;
+    return scrollPositionOf(this).y;
   }
 
   set scrollTop(y: number) {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     scrollWith(
       scroller,
       { x: slots(scroller).scrollPosition.x, y },
@@ -2996,12 +2996,12 @@ export class SNElement extends SNNode {
   }
 
   get scrollLeft(): number {
-    bridge.flush();
-    return slots(scrollerOf(this)).scrollPosition.x;
+    return scrollPositionOf(this).x;
   }
 
   set scrollLeft(x: number) {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     scrollWith(
       scroller,
       { x, y: slots(scroller).scrollPosition.y },
@@ -3014,6 +3014,7 @@ export class SNElement extends SNNode {
     y = 0,
   ): void {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     if (typeof x === "number") {
       scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
       return;
@@ -3038,6 +3039,7 @@ export class SNElement extends SNNode {
   scrollBy(x: number | { left?: number; top?: number } = {}, y = 0): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     const dx = delta.left ?? 0;
     const dy = delta.top ?? 0;
     const { x: left, y: top } = slots(scroller).scrollPosition;
@@ -5429,8 +5431,18 @@ function roots(): {
   return { html, body, head, document };
 }
 
-function scrollerOf(element: SNElement): SNElement {
-  return element === body ? html : element;
+function scrollerOf(element: SNElement): SNElement | null {
+  if (element === body) return html;
+  if (hostedFrames.has(element)) return null;
+  const owner = ownerOf(element);
+  const host = frameHosts.get(owner);
+  return host != null && element === viewportElement(owner) ? host : element;
+}
+
+function scrollPositionOf(element: SNElement): { x: number; y: number } {
+  bridge.flush();
+  const scroller = scrollerOf(element);
+  return scroller == null ? { x: 0, y: 0 } : slots(scroller).scrollPosition;
 }
 
 function lengthOf(value: string, basis: number): number {
@@ -5578,7 +5590,9 @@ function queueEvent(target: EventTarget, event: Event, at: number): void {
 }
 
 function scrollTarget(scroller: SNElement): EventTarget {
-  return scroller === roots().html ? roots().document : scroller;
+  return scroller === roots().html
+    ? roots().document
+    : (hostedFrames.get(scroller) ?? scroller);
 }
 
 function queueScroll(
@@ -5699,10 +5713,20 @@ export function viewportElement(owner: SNDocument): SNElement | null {
 }
 
 function scrollSize(element: SNElement): [number, number, number, number] {
+  if (hostedFrames.has(element)) return [0, 0, 0, 0];
   const owner = ownerOf(element);
-  const isViewport =
-    frameHosts.has(owner) && element === viewportElement(owner);
-  return contentSize(isViewport ? owner.documentElement : element);
+  const host = frameHosts.get(owner);
+  if (host == null || element !== viewportElement(owner))
+    return contentSize(element);
+  const [width, height, x, y] = contentSize(host);
+  const [clientWidth, clientHeight] = clientSize(host);
+  const [innerWidth = 0, innerHeight = 0] = frameViewport(owner).slice(2);
+  return [
+    width - clientWidth + innerWidth,
+    height - clientHeight + innerHeight,
+    x,
+    y,
+  ];
 }
 
 function clientSize(element: SNElement): [width: number, height: number] {

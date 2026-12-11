@@ -3702,6 +3702,18 @@ impl<'a> Layout<'a> {
                     queue(self.state, child, &mut work);
                 }
             }
+            let host = self.state.boxes[p].up;
+            if self.state.boxes[p].element.is_none()
+                && let Some(host_box) = self.state.boxes.get(host)
+                && let Some(element) = host_box.element
+                && let Some(content) = self.frame_content(host, host_box.layout)
+                && index
+                    .get(&element)
+                    .and_then(|&at| render.get(at))
+                    .is_some_and(|node| node.content != content)
+            {
+                queue(self.state, host, &mut work);
+            }
         }
         if top == HTML
             && let Some(html) = self.state.box_of(HTML)
@@ -4075,6 +4087,21 @@ impl<'a> Layout<'a> {
         true
     }
 
+    fn frame_content(&self, b: usize, used: taffy::Layout) -> Option<[f32; 2]> {
+        let [inner] = self.state.boxes[b].children[..] else {
+            return None;
+        };
+        let element = self.tree.element(self.state.boxes[b].element?)?;
+        if self.state.boxes[inner].element.is_some() || element.svg || element.tag != "iframe" {
+            return None;
+        }
+        let inner = self.state.boxes[inner].layout;
+        Some([
+            used.size.width - used.border.left - used.border.right + inner.scroll_width(),
+            used.size.height - used.border.top - used.border.bottom + inner.scroll_height(),
+        ])
+    }
+
     fn box_node(
         &self,
         b: usize,
@@ -4101,6 +4128,8 @@ impl<'a> Layout<'a> {
         };
         let content = if element == HTML {
             [viewport[0].max(w), viewport[1].max(h)]
+        } else if let Some(content) = self.frame_content(b, used) {
+            content
         } else {
             let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
             [
