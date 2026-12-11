@@ -6008,12 +6008,15 @@ impl Styler {
             }
         }
         style.rtl = rtl;
-        if !self.registered.is_empty() {
+        if !self.registered.is_empty() && !Rc::ptr_eq(&style.vars, &parent.vars) {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {
                 let Some(text) = style.vars.get(name) else {
                     continue;
                 };
+                if parent.vars.get(name) == Some(text) {
+                    continue;
+                }
                 let value = registered_value(&registration.syntax, text, &units, style.color)
                     .or_else(|| registration.initial.clone());
                 if value.as_ref() != Some(text) {
