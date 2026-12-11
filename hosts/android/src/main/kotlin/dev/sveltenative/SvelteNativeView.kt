@@ -62,6 +62,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+  internal val editor = ContentEditor(context) { op, detail ->
+    host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
+  }
   internal val selection = TextSelectionOverlay(context, { nodeView(it) }) { op, detail ->
     host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
   }
@@ -187,6 +190,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     isFocusableInTouchMode = true
     defaultFocusHighlightEnabled = false
     addView(viewport)
+    addView(editor)
     addView(selection)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
@@ -1017,7 +1021,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    for (child in listOf(viewport, selection)) {
+    for (child in listOf(viewport, editor, selection)) {
       child.measure(
         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
@@ -1028,6 +1032,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
     selection.layout(0, 0, r - l, b - t)
+    editor.layout(0, 0, r - l, b - t)
   }
 
   private fun updateEnv(width: Int, height: Int) {

@@ -49,7 +49,12 @@ export const OPERATIONS = {
   type: {
     args: "<selector> <text...>",
     summary:
-      "Types text into the matched input or textarea, where `\\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
+      "Types text into the matched input, textarea, or editable element, where `\\n` starts a new line. Text for an editable element goes in through the platform keyboard's input path. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
+  },
+  compose: {
+    args: "<selector> <text> [marked...]",
+    summary:
+      "Composes text in the matched editable element through the platform's input method, the way a Japanese, Chinese, or Korean keyboard does. Each `marked` string replaces the marked text in turn, and then `text` commits the composition.",
   },
   key: {
     args: "<Enter | Space | Tab> [shift]",

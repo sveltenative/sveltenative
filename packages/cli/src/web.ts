@@ -262,6 +262,8 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
     }
     case "value": {
       const element = find(first);
+      if (element instanceof HTMLElement && element.isContentEditable)
+        return { html: element.getHTML() };
       return element instanceof HTMLInputElement ||
         element instanceof HTMLTextAreaElement
         ? { value: element.value }
@@ -456,6 +458,21 @@ export class WebDevice {
     return { png: png.toString("base64") };
   }
 
+  private async compose(args: Array<string>): Promise<unknown> {
+    if (this.started == null) throw new Error("the browser has not started");
+    const { page, cdp } = this.started;
+    const [selector = "", text = "", ...marked] = args;
+    await page.evaluate(inPage, ["focus", [selector]] as const);
+    for (const step of marked)
+      await cdp.send("Input.imeSetComposition", {
+        text: step,
+        selectionStart: step.length,
+        selectionEnd: step.length,
+      });
+    await cdp.send("Input.insertText", { text });
+    return page.evaluate(inPage, ["value", [selector]] as const);
+  }
+
   private async drive(op: Op, args: Array<string>): Promise<unknown> {
     if (this.started == null) throw new Error("the browser has not started");
     const { page, cdp } = this.started;
@@ -499,6 +516,9 @@ export class WebDevice {
           if (segment !== "") await page.keyboard.insertText(segment);
         }
         return page.evaluate(inPage, ["value", [selector]] as const);
+      }
+      case "compose": {
+        return this.compose(args);
       }
       case "key": {
         const [name = "", modifier] = args;

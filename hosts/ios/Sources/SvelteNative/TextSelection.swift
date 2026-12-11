@@ -65,10 +65,15 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
   private var text = ""
   private var area = CGRect.null
   private var isMenuShown = false
+  private let caret = UIView()
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
+    caret.isUserInteractionEnabled = false
+    caret.isHidden = true
+    caret.layer.cornerRadius = 1
+    addSubview(caret)
     addInteraction(menu)
     for handle in [start, end] {
       addSubview(handle)
@@ -130,6 +135,7 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
       start.isHidden = true
       end.isHidden = true
     }
+    place(caret: state["caret"] as? Array<Any> ?? [])
     text = state["text"] as? String ?? ""
     let next = state["menu"] as? Array<String> ?? []
     let isChanged = next != items
@@ -143,6 +149,29 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     } else {
       menu.updateVisibleMenuPosition(animated: false)
     }
+  }
+
+  private func place(caret values: Array<Any>) {
+    let numbers = values.prefix(4).compactMap { ($0 as? NSNumber)?.doubleValue }
+    guard numbers.count == 4 else {
+      caret.layer.removeAnimation(forKey: "blink")
+      caret.isHidden = true
+      return
+    }
+    let frame = CGRect(x: numbers[0] - 1, y: numbers[1], width: 2, height: numbers[3])
+    let tint = values.count > 4 ? color(values[4]).flatMap { $0.cgColor.map(UIColor.init(cgColor:)) } : nil
+    caret.backgroundColor = tint ?? tintColor
+    guard caret.isHidden || caret.frame != frame else { return }
+    caret.frame = frame
+    caret.isHidden = false
+    let blink = CAKeyframeAnimation(keyPath: "opacity")
+    blink.values = [1, 1, 0, 0, 1]
+    blink.keyTimes = [0, 0.5, 0.6, 0.9, 1]
+    blink.duration = 1
+    blink.repeatCount = .infinity
+    blink.beginTime = CACurrentMediaTime() + 0.5
+    caret.layer.removeAnimation(forKey: "blink")
+    caret.layer.add(blink, forKey: "blink")
   }
 
   @objc private func dragged(_ pan: UIPanGestureRecognizer) {

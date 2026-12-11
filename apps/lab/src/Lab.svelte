@@ -12,6 +12,7 @@
   import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
   import Busy from "./Busy.svelte";
+  import Editing from "./Editing.svelte";
   import Frames from "./Frames.svelte";
   import Graphics from "./Graphics.svelte";
   import Media from "./Media.svelte";
@@ -70,6 +71,8 @@
     <h1 class="text-2xl font-semibold">Lab</h1>
     <p class="status text-sm text-muted-foreground">Last action: {last}</p>
   </header>
+
+  <Editing />
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Dialogs</h2>

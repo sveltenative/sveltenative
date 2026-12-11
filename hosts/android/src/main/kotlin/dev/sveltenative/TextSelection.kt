@@ -19,6 +19,7 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 private const val DEFAULT_HIGHLIGHT = 0x6633B5E5
+private const val BLINK = 500L
 
 private fun cssColor(value: Any?): Int? {
   val css = value as? String ?: return null
@@ -49,6 +50,17 @@ internal class TextSelectionOverlay(
   private var mode: ActionMode? = null
   private var isClosing = false
   private var dragging: String? = null
+  private var caret: RectF? = null
+  private var caretColor = Color.BLACK
+  private var isCaretShown = true
+  private val blink =
+    object : Runnable {
+      override fun run() {
+        isCaretShown = !isCaretShown
+        invalidate()
+        postDelayed(this, BLINK)
+      }
+    }
 
   init {
     setWillNotDraw(false)
@@ -91,6 +103,7 @@ internal class TextSelectionOverlay(
       Rect(left, bottom.toInt(), left + width, bottom.toInt() + drawable.intrinsicHeight)
     }
     for (handle in handles) area.bottom = maxOf(area.bottom, handle.bottom.toFloat())
+    placeCaret(state.optJSONArray("caret"))
     text = state.optString("text")
     val menu = state.optJSONArray("menu")
     val next = (0 until (menu?.length() ?: 0)).map { menu?.optString(it) ?: "" }
@@ -105,6 +118,27 @@ internal class TextSelectionOverlay(
     }
     items = next
     invalidate()
+  }
+
+  private fun placeCaret(values: JSONArray?) {
+    val next =
+      if (values == null || values.length() < 4) null
+      else {
+        val x = values.optDouble(0).toFloat() * density
+        val y = values.optDouble(1).toFloat() * density
+        RectF(x - density, y, x + density, y + values.optDouble(3).toFloat() * density)
+      }
+    caretColor = cssColor(values?.opt(4)) ?: Color.BLACK
+    if (next == caret) return
+    caret = next
+    removeCallbacks(blink)
+    isCaretShown = true
+    if (next != null) postDelayed(blink, BLINK)
+  }
+
+  override fun onDetachedFromWindow() {
+    removeCallbacks(blink)
+    super.onDetachedFromWindow()
   }
 
   private fun close() {
@@ -124,6 +158,10 @@ internal class TextSelectionOverlay(
       canvas.translate(piece.left, piece.top)
       node.drawSelectedText(canvas, piece.color)
       canvas.restoreToCount(saved)
+    }
+    caret?.takeIf { isCaretShown }?.let { bounds ->
+      paint.color = caretColor
+      canvas.drawRect(bounds, paint)
     }
     for ((index, bounds) in handles.withIndex()) {
       val drawable = drawables[index] ?: continue

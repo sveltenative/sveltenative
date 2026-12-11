@@ -9410,7 +9410,10 @@ export function didHostKey(
   const target = focus.element ?? body;
   if (key !== "Tab" && slots(target).tag === "select")
     return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
-  if (key !== "Tab" && (isTextControl(target) || codes.keyCode >= 35))
+  if (
+    key !== "Tab" &&
+    (isTextControl(target) || isContentEditable(target) || codes.keyCode >= 35)
+  )
     return false;
   const init = {
     bubbles: true,
