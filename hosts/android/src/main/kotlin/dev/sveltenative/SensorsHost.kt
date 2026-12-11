@@ -42,13 +42,13 @@ internal class SensorsHost : SnSensorsSpec() {
           val x = values[0].toDouble()
           val y = values[1].toDouble()
           val z = values[2].toDouble()
-          val real =
+          val w =
             when {
               !isQuaternion -> 0.0
               values.size > 3 -> values[3].toDouble()
               else -> sqrt((1 - x * x - y * y - z * z).coerceAtLeast(0.0))
             }
-          emitSampled(SensorSample(kind = kind, x = x, y = y, z = z, real = real))
+          emitSampled(SensorSample(kind = kind, x = x, y = y, z = z, w = w))
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit

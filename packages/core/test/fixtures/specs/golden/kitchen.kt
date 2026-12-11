@@ -25,8 +25,8 @@ data class Point(
   val y: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(x)
-    w.f64(y)
+    w.f64(this.x)
+    w.f64(this.y)
   }
 
   companion object {
@@ -41,8 +41,8 @@ data class ShapeCircle(
   override val nativeTag: Int get() = 0
 
   override fun write(w: NativeWriter) {
-    center.write(w)
-    w.f64(radius)
+    this.center.write(w)
+    w.f64(this.radius)
   }
 
   companion object {
@@ -56,7 +56,7 @@ data class ShapeSquare(
   override val nativeTag: Int get() = 1
 
   override fun write(w: NativeWriter) {
-    w.f64(side)
+    w.f64(this.side)
   }
 
   companion object {
@@ -69,8 +69,8 @@ data class Take(
   val marks: List<SessionSpec>,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.obj(session)
-    w.array(marks) { x1 -> this.obj(x1) }
+    w.obj(this.session)
+    w.array(this.marks) { x1 -> this.obj(x1) }
   }
 
   companion object {

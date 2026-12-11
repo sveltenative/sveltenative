@@ -17,8 +17,8 @@ export class HeadlessSensors {
 
   sample(kind: SensorKind, values: Array<number>): void {
     if (!this.running.has(kind)) return;
-    const [x = 0, y = 0, z = 0, real = 0] = values;
-    this.emit("sampled", { kind, x, y, z, real });
+    const [x = 0, y = 0, z = 0, w = 0] = values;
+    this.emit("sampled", { kind, x, y, z, w });
   }
 
   stubs(): Record<string, (...args: Array<never>) => unknown> {

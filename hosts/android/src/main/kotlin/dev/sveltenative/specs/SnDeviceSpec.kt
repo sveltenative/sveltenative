@@ -20,8 +20,8 @@ internal data class OrientationReading(
   val angle: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.f64(angle)
+    w.string(this.type)
+    w.f64(this.angle)
   }
 
   companion object {
@@ -36,10 +36,10 @@ internal data class BatteryReading(
   val level: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.bool(charging)
-    w.f64(chargingTime)
-    w.f64(dischargingTime)
-    w.f64(level)
+    w.bool(this.charging)
+    w.f64(this.chargingTime)
+    w.f64(this.dischargingTime)
+    w.f64(this.level)
   }
 
   companion object {
@@ -55,11 +55,11 @@ internal data class NetworkReading(
   val saveData: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.f64(rtt)
-    w.f64(downlink)
-    w.f64(downlinkMax)
-    w.bool(saveData)
+    w.string(this.type)
+    w.f64(this.rtt)
+    w.f64(this.downlink)
+    w.f64(this.downlinkMax)
+    w.bool(this.saveData)
   }
 
   companion object {

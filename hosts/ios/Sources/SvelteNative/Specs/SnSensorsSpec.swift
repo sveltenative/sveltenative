@@ -16,32 +16,32 @@ struct SensorSample: Sendable, Equatable {
   var x: Double
   var y: Double
   var z: Double
-  var real: Double
+  var w: Double
 
-  init(kind: SensorKind, x: Double, y: Double, z: Double, real: Double) {
+  init(kind: SensorKind, x: Double, y: Double, z: Double, w: Double) {
     self.kind = kind
     self.x = x
     self.y = y
     self.z = z
-    self.real = real
+    self.w = w
   }
 }
 
 extension SensorSample: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    kind = try r.enumeration(SensorKind.self)
-    x = try r.f64()
-    y = try r.f64()
-    z = try r.f64()
-    real = try r.f64()
+    self.kind = try r.enumeration(SensorKind.self)
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.z = try r.f64()
+    self.w = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.enumeration(kind)
-    w.f64(x)
-    w.f64(y)
-    w.f64(z)
-    w.f64(real)
+    w.enumeration(self.kind)
+    w.f64(self.x)
+    w.f64(self.y)
+    w.f64(self.z)
+    w.f64(self.w)
   }
 }
 
@@ -60,7 +60,7 @@ protocol SnSensorsSpec: NativeModule {
 extension SnSensorsSpec {
   static var nativeName: String { "sn.sensors" }
 
-  static var nativeHash: String { "6e354b5b87eee2d8" }
+  static var nativeHash: String { "f5bed3e824098f69" }
 
   func nativeSlots() -> [NativeSlot] {
     [
