@@ -294,25 +294,35 @@ internal object IntlFacts {
       put("week", MeasureUnit.WEEK)
       put("yard", MeasureUnit.YARD)
       put("year", MeasureUnit.YEAR)
-      if (Build.VERSION.SDK_INT >= 30) put("petabyte", MeasureUnit.PETABYTE)
+      if (Build.VERSION.SDK_INT >= 30) {
+        put("petabyte", MeasureUnit.PETABYTE)
+        put("percent", MeasureUnit.PERCENT)
+      }
     }
   }
 
   private fun unit(locale: ULocale, request: JSONObject): JSONObject? {
     val unit = units[request.optString("unit")] ?: return null
     val samples = samples(request.optJSONObject("samples") ?: JSONObject())
-    val widths = mapOf(
-      "long" to MeasureFormat.FormatWidth.WIDE,
-      "short" to MeasureFormat.FormatWidth.SHORT,
-      "narrow" to MeasureFormat.FormatWidth.NARROW,
+    val widths = listOf(
+      Triple("long", MeasureFormat.FormatWidth.WIDE, NumberFormatter.UnitWidth.FULL_NAME),
+      Triple("short", MeasureFormat.FormatWidth.SHORT, NumberFormatter.UnitWidth.SHORT),
+      Triple("narrow", MeasureFormat.FormatWidth.NARROW, NumberFormatter.UnitWidth.NARROW),
     )
     val perUnit = JSONObject()
     return JSONObject().apply {
-      for ((name, width) in widths) {
+      for ((name, width, unitWidth) in widths) {
         val format = MeasureFormat.getInstance(locale, width)
+        val text: (Double) -> String =
+          if (Build.VERSION.SDK_INT >= 30) {
+            val formatter = NumberFormatter.withLocale(locale).unit(unit).unitWidth(unitWidth);
+            { formatter.format(it).toString() }
+          } else {
+            { format.format(Measure(it, unit)) }
+          }
         val forms = JSONObject()
         for ((category, sample) in samples)
-          sampled(format.format(Measure(sample, unit)), numberText(locale, sample))?.let { forms.put(category, it) }
+          sampled(text(sample), numberText(locale, sample))?.let { forms.put(category, it) }
         put(name, forms)
         val numerator = format.format(Measure(7, MeasureUnit.BIT))
         val per = format.formatMeasurePerUnit(Measure(7, MeasureUnit.BIT), unit, StringBuilder(), FieldPosition(0)).toString()

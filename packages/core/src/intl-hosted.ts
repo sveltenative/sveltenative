@@ -386,6 +386,8 @@ function numberData(context: HostedContext): unknown {
 
 const REGIONAL = /^[a-z]{2,3}-([A-Z]{2}|\d{3})$/u;
 
+const SHORT_AS_NARROW = new Set(["language", "region", "script"]);
+
 function nameData(context: HostedContext): unknown {
   if (facts(context, "DisplayNames", {}) === undefined) return undefined;
   const names = (): Tree => tree(at(context.gap(), "names"));
@@ -428,6 +430,15 @@ function nameData(context: HostedContext): unknown {
         return;
       return long.replace(regionLong, () => short);
     });
+  const styles = (type: string, display?: string): Tree => {
+    const out: Tree = {};
+    for (const style of WIDTHS)
+      out[style] =
+        style === "narrow" && SHORT_AS_NARROW.has(type)
+          ? out.short
+          : table(type, style, display);
+    return out;
+  };
   for (const type of [
     "region",
     "script",
@@ -436,17 +447,11 @@ function nameData(context: HostedContext): unknown {
     "dateTimeField",
     "variant",
   ]) {
-    const styles: Tree = {};
-    for (const style of WIDTHS) styles[style] = table(type, style);
-    types[type] = styles;
+    types[type] = styles(type);
   }
   const language: Tree = {};
-  for (const display of ["dialect", "standard"]) {
-    const styles: Tree = {};
-    for (const style of WIDTHS)
-      styles[style] = table("language", style, display);
-    language[display] = styles;
-  }
+  for (const display of ["dialect", "standard"])
+    language[display] = styles("language", display);
   types.language = language;
   return { types, patterns: deferred(() => at(names(), "patterns")) };
 }

@@ -176,6 +176,77 @@ function isTrusted(this: Event): boolean {
 Object.defineProperty(isTrusted, "name", { value: "get isTrusted" });
 const TRUSTED = { get: isTrusted, enumerable: true, configurable: false };
 
+export function missingArguments(
+  owner: string,
+  required: number,
+  present: number,
+  method = "",
+): TypeError {
+  const action =
+    method === ""
+      ? `construct '${owner}'`
+      : `execute '${method}' on '${owner}'`;
+  return new TypeError(
+    `Failed to ${action}: ${required} argument${required === 1 ? "" : "s"} required, but only ${present} present.`,
+  );
+}
+
+export function int32(value: unknown): number {
+  return Int32Array.of(Number(value))[0] ?? 0;
+}
+
+export function domString(value: unknown, fallback = ""): string {
+  const { text = fallback } = { text: value };
+  return String(text);
+}
+
+export function interfaceOf(target: unknown): string {
+  for (
+    let type: unknown = target;
+    type != null;
+    type = Reflect.getPrototypeOf(type)
+  ) {
+    const prototype: unknown = Reflect.get(type, "prototype");
+    if (
+      typeof prototype === "object" &&
+      prototype != null &&
+      Object.hasOwn(prototype, Symbol.toStringTag)
+    )
+      return String(Reflect.get(prototype, Symbol.toStringTag));
+  }
+  return "Event";
+}
+
+export function finiteDouble(
+  value: unknown,
+  failure: () => string,
+  kind = "double",
+): number {
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(
+      `${failure()}The provided ${kind} value is non-finite.`,
+    );
+  return number;
+}
+
+function member(
+  target: unknown,
+  dictionary: string,
+): (value: unknown, key: string, kind?: string) => number {
+  return (value, key, kind) =>
+    finiteDouble(
+      value,
+      () =>
+        `Failed to construct '${interfaceOf(target)}': Failed to read the '${key}' property from '${dictionary}': `,
+      kind,
+    );
+}
+
+export function nullableString(value: unknown): string | null {
+  return value == null ? null : String(value);
+}
+
 export class Event {
   declare static readonly NONE: number;
   declare static readonly CAPTURING_PHASE: number;
@@ -188,10 +259,7 @@ export class Event {
   declare readonly isTrusted: boolean;
 
   constructor(type: string, init: EventInit = {}) {
-    if (arguments.length === 0)
-      throw new TypeError(
-        "Failed to construct 'Event': 1 argument required, but only 0 present.",
-      );
+    if (arguments.length === 0) throw missingArguments("Event", 1, 0);
     eventSlots.set(this, {
       type,
       bubbles: init.bubbles ?? false,
@@ -714,18 +782,57 @@ type UIEventInit = EventInit & { detail?: number; view?: unknown };
 
 const ui = family<{ detail: number; view: unknown }>("view");
 
+export function reinitialized<T>(
+  event: Event,
+  brand: (event: Event) => T,
+  owner: string,
+  method: string,
+  args: Array<unknown>,
+): T | null {
+  brand(event);
+  if (args.length === 0) throw missingArguments(owner, 1, 0, method);
+  if (eventSlot(event).isDispatching) return null;
+  event.initEvent(String(args[0]), Boolean(args[1]), Boolean(args[2]));
+  return brand(event);
+}
+
 export class UIEvent extends Event {
   constructor(type: string, init: UIEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("UIEvent", 1, 0);
     super(type, init);
-    ui.init(this, { detail: init.detail ?? 0, view: init.view ?? null });
+    ui.init(this, { detail: int32(init.detail ?? 0), view: init.view ?? null });
+  }
+
+  get view(): unknown {
+    return ui.of(this).view;
   }
 
   get detail(): number {
     return ui.of(this).detail;
   }
 
-  get view(): unknown {
-    return ui.of(this).view;
+  get sourceCapabilities(): null {
+    ui.of(this);
+    return null;
+  }
+
+  get which(): number {
+    const slot = ui.of(this) as EventSlot & Partial<MouseData & KeyboardData>;
+    if (slot.keyCode != null) return slot.keyCode;
+    if (slot.buttons != null) return (slot.button ?? 0) + 1;
+    return 0;
+  }
+
+  initUIEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(this, ui.of, "UIEvent", "initUIEvent", args);
+    if (slot == null) return;
+    slot.view = args[3] ?? null;
+    slot.detail = int32(args[4] ?? 0);
+  }
+
+  get pseudoTarget(): null {
+    ui.of(this);
+    return null;
   }
 }
 
@@ -733,16 +840,25 @@ const custom = family<{ customDetail: unknown }>("customDetail");
 
 export class CustomEvent<T = unknown> extends Event {
   constructor(type: string, init: EventInit & { detail?: T } = {}) {
-    if (arguments.length === 0)
-      throw new TypeError(
-        "Failed to construct 'CustomEvent': 1 argument required, but only 0 present.",
-      );
+    if (arguments.length === 0) throw missingArguments("CustomEvent", 1, 0);
     super(type, init);
     custom.init(this, { customDetail: init.detail ?? null });
   }
 
   get detail(): T | null {
     return custom.of(this).customDetail as T | null;
+  }
+
+  initCustomEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(
+      this,
+      custom.of,
+      "CustomEvent",
+      "initCustomEvent",
+      args,
+    );
+    if (slot == null) return;
+    slot.customDetail = args[3] ?? null;
   }
 }
 
@@ -804,6 +920,8 @@ export type MouseEventInit = UIEventInit &
     clientY?: number;
     screenX?: number;
     screenY?: number;
+    movementX?: number;
+    movementY?: number;
     relatedTarget?: EventTarget | null;
   };
 
@@ -816,42 +934,113 @@ type MouseData = {
   screenY: number;
   pageX: number;
   pageY: number;
+  movementX: number;
+  movementY: number;
 };
+
+type Box = {
+  getBoundingClientRect: () => { left: number; top: number };
+  clientLeft?: number;
+  clientTop?: number;
+  parentElement?: Box | null;
+};
+
+function isBox(value: unknown): value is Box {
+  return (
+    typeof (value as Partial<Box> | null)?.getBoundingClientRect === "function"
+  );
+}
+
+function isPositioned(box: Box): boolean {
+  const styles: unknown = Reflect.get(globalThis, "getComputedStyle");
+  if (typeof styles !== "function") return false;
+  const style: unknown = Reflect.apply(styles, globalThis, [box]);
+  return Reflect.get(style as object, "position") !== "static";
+}
+
+function isFractional(slot: EventSlot): boolean {
+  return Object.hasOwn(slot, "pointerType");
+}
+
+function coordinate(
+  slot: MouseData & EventSlot,
+  key: "screenX" | "screenY" | "clientX" | "clientY" | "pageX" | "pageY",
+): number {
+  return isFractional(slot) ? slot[key] : Math.floor(slot[key]);
+}
+
+function offsetOf(slot: MouseData & EventSlot, axis: "x" | "y"): number {
+  const { target } = slot;
+  let offset = axis === "x" ? slot.pageX : slot.pageY;
+  if (isBox(target)) {
+    const rect = target.getBoundingClientRect();
+    offset =
+      axis === "x"
+        ? slot.clientX - rect.left - (target.clientLeft ?? 0)
+        : slot.clientY - rect.top - (target.clientTop ?? 0);
+  }
+  if (isFractional(slot)) return offset;
+  return Math.sign(offset) * Math.round(Math.abs(offset)) || 0;
+}
+
+function layerOf(slot: MouseData & EventSlot, axis: "x" | "y"): number {
+  let layer: Box | null | undefined = isBox(slot.target) ? slot.target : null;
+  while (layer != null && !isPositioned(layer)) layer = layer.parentElement;
+  let position = axis === "x" ? slot.pageX : slot.pageY;
+  if (layer != null) {
+    const rect = layer.getBoundingClientRect();
+    position -=
+      axis === "x"
+        ? rect.left + scroll("scrollX")
+        : rect.top + scroll("scrollY");
+  }
+  return int32(
+    Math.max(-2_147_483_648, Math.min(2_147_483_647, Math.floor(position))),
+  );
+}
+
+function isLeaving(type: string): boolean {
+  return type === "mouseout" || type === "mouseleave";
+}
 
 const mouse = family<MouseData & Modifiers>("buttons");
 
 export class MouseEvent extends UIEvent {
   constructor(type: string, init: MouseEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("MouseEvent", 1, 0);
     super(type, init);
     setModifiers(this, init);
     const slot = eventSlot(this) as EventSlot & MouseData;
-    const clientX = init.clientX ?? 0;
-    const clientY = init.clientY ?? 0;
+    const read = member(new.target, "MouseEventInit");
+    const clientX = read(init.clientX ?? 0, "clientX");
+    const clientY = read(init.clientY ?? 0, "clientY");
     slot.button = init.button ?? 0;
     slot.buttons = init.buttons ?? 0;
     slot.clientX = clientX;
     slot.clientY = clientY;
-    slot.screenX = init.screenX ?? 0;
-    slot.screenY = init.screenY ?? 0;
+    slot.screenX = read(init.screenX ?? 0, "screenX");
+    slot.screenY = read(init.screenY ?? 0, "screenY");
     slot.pageX = clientX + scroll("scrollX");
     slot.pageY = clientY + scroll("scrollY");
+    slot.movementX = int32(init.movementX ?? 0);
+    slot.movementY = int32(init.movementY ?? 0);
     slot.related = init.relatedTarget ?? null;
   }
 
   get screenX(): number {
-    return mouse.of(this).screenX;
+    return coordinate(mouse.of(this), "screenX");
   }
 
   get screenY(): number {
-    return mouse.of(this).screenY;
+    return coordinate(mouse.of(this), "screenY");
   }
 
   get clientX(): number {
-    return mouse.of(this).clientX;
+    return coordinate(mouse.of(this), "clientX");
   }
 
   get clientY(): number {
-    return mouse.of(this).clientY;
+    return coordinate(mouse.of(this), "clientY");
   }
 
   get ctrlKey(): boolean {
@@ -883,23 +1072,164 @@ export class MouseEvent extends UIEvent {
   }
 
   get pageX(): number {
-    return mouse.of(this).pageX;
+    return coordinate(mouse.of(this), "pageX");
   }
 
   get pageY(): number {
-    return mouse.of(this).pageY;
+    return coordinate(mouse.of(this), "pageY");
   }
 
   get x(): number {
-    return mouse.of(this).clientX;
+    return coordinate(mouse.of(this), "clientX");
   }
 
   get y(): number {
-    return mouse.of(this).clientY;
+    return coordinate(mouse.of(this), "clientY");
+  }
+
+  get offsetX(): number {
+    return offsetOf(mouse.of(this), "x");
+  }
+
+  get offsetY(): number {
+    return offsetOf(mouse.of(this), "y");
+  }
+
+  get movementX(): number {
+    return mouse.of(this).movementX;
+  }
+
+  get movementY(): number {
+    return mouse.of(this).movementY;
+  }
+
+  get fromElement(): unknown {
+    const slot = mouse.of(this);
+    return isLeaving(slot.type) ? slot.target : slot.related;
+  }
+
+  get toElement(): unknown {
+    const slot = mouse.of(this);
+    return isLeaving(slot.type) ? slot.related : slot.target;
+  }
+
+  get layerX(): number {
+    return layerOf(mouse.of(this), "x");
+  }
+
+  get layerY(): number {
+    return layerOf(mouse.of(this), "y");
   }
 
   getModifierState(key: string): boolean {
     return isModifierActive(this, key);
+  }
+
+  initMouseEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(
+      this,
+      mouse.of,
+      "MouseEvent",
+      "initMouseEvent",
+      args,
+    );
+    if (slot == null) return;
+    Object.assign(slot, { view: args[3] ?? null, detail: int32(args[4] ?? 0) });
+    slot.screenX = int32(args[5] ?? 0);
+    slot.screenY = int32(args[6] ?? 0);
+    slot.clientX = int32(args[7] ?? 0);
+    slot.clientY = int32(args[8] ?? 0);
+    slot.pageX = slot.clientX + scroll("scrollX");
+    slot.pageY = slot.clientY + scroll("scrollY");
+    slot.ctrlKey = Boolean(args[9]);
+    slot.altKey = Boolean(args[10]);
+    slot.shiftKey = Boolean(args[11]);
+    slot.metaKey = Boolean(args[12]);
+    slot.button = Int16Array.of(Number(args[13] ?? 0))[0] ?? 0;
+    slot.related = args[14] ?? null;
+  }
+}
+
+export type WheelEventInit = MouseEventInit & {
+  deltaX?: number;
+  deltaY?: number;
+  deltaZ?: number;
+  deltaMode?: number;
+  wheelDeltaX?: number;
+  wheelDeltaY?: number;
+  momentum?: boolean;
+};
+
+type WheelData = {
+  deltaX: number;
+  deltaY: number;
+  deltaZ: number;
+  deltaMode: number;
+  wheelDeltaX: number;
+  wheelDeltaY: number;
+  momentum: boolean;
+};
+
+const wheel = family<WheelData>("deltaMode");
+
+function wheelDelta(delta: number): number {
+  return (
+    Math.max(-2_147_483_648, Math.min(2_147_483_647, Math.trunc(delta))) || 0
+  );
+}
+
+export class WheelEvent extends MouseEvent {
+  constructor(type: string, init: WheelEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("WheelEvent", 1, 0);
+    super(type, init);
+    const read = member(new.target, "WheelEventInit");
+    const deltaX = read(init.deltaX ?? 0, "deltaX");
+    const deltaY = read(init.deltaY ?? 0, "deltaY");
+    const deltaZ = read(init.deltaZ ?? 0, "deltaZ");
+    const wheelDeltaX = int32(init.wheelDeltaX ?? 0) || wheelDelta(deltaX);
+    const wheelDeltaY = int32(init.wheelDeltaY ?? 0) || wheelDelta(deltaY);
+    wheel.init(this, {
+      deltaX: deltaX || -wheelDeltaX || 0,
+      deltaY: deltaY || -wheelDeltaY || 0,
+      deltaZ,
+      deltaMode: Number(init.deltaMode ?? 0) >>> 0,
+      wheelDeltaX,
+      wheelDeltaY,
+      momentum: Boolean(init.momentum),
+    });
+  }
+
+  get deltaX(): number {
+    return wheel.of(this).deltaX;
+  }
+
+  get deltaY(): number {
+    return wheel.of(this).deltaY;
+  }
+
+  get deltaZ(): number {
+    return wheel.of(this).deltaZ;
+  }
+
+  get deltaMode(): number {
+    return wheel.of(this).deltaMode;
+  }
+
+  get wheelDeltaX(): number {
+    return wheel.of(this).wheelDeltaX;
+  }
+
+  get wheelDeltaY(): number {
+    return wheel.of(this).wheelDeltaY;
+  }
+
+  get wheelDelta(): number {
+    const slot = wheel.of(this);
+    return slot.wheelDeltaY || slot.wheelDeltaX;
+  }
+
+  get momentum(): boolean {
+    return wheel.of(this).momentum;
   }
 }
 
@@ -910,6 +1240,12 @@ export type PointerEventInit = MouseEventInit & {
   width?: number;
   height?: number;
   pressure?: number;
+  tangentialPressure?: number;
+  tiltX?: number;
+  tiltY?: number;
+  twist?: number;
+  altitudeAngle?: number;
+  azimuthAngle?: number;
 };
 
 type PointerData = {
@@ -919,20 +1255,101 @@ type PointerData = {
   width: number;
   height: number;
   pressure: number;
+  tangentialPressure: number;
+  tiltX: number;
+  tiltY: number;
+  twist: number;
+  altitudeAngle: number;
+  azimuthAngle: number;
 };
+
+const HALF_PI = Math.PI / 2;
+
+function radians(degrees: number): number {
+  return (degrees * Math.PI) / 180;
+}
+
+function azimuthFromTilt(tiltX: number, tiltY: number): number {
+  if (tiltX === 0) {
+    if (tiltY > 0) return HALF_PI;
+    return tiltY < 0 ? 3 * HALF_PI : 0;
+  }
+  if (tiltY === 0) return tiltX < 0 ? Math.PI : 0;
+  if (Math.abs(tiltX) === 90 || Math.abs(tiltY) === 90) return 0;
+  const azimuth = Math.atan2(
+    Math.tan(radians(tiltY)),
+    Math.tan(radians(tiltX)),
+  );
+  return azimuth >= 0 ? azimuth : azimuth + 2 * Math.PI;
+}
+
+function altitudeFromTilt(tiltX: number, tiltY: number): number {
+  const x = radians(tiltX);
+  const y = radians(tiltY);
+  if (Math.abs(x) === HALF_PI || Math.abs(y) === HALF_PI) return 0;
+  if (x === 0) return HALF_PI - Math.abs(y);
+  if (y === 0) return HALF_PI - Math.abs(x);
+  return Math.atan(1 / Math.hypot(Math.tan(x), Math.tan(y)));
+}
+
+function tiltFromAngles(
+  azimuth: number,
+  altitude: number,
+  project: (angle: number) => number,
+): number {
+  if (altitude === HALF_PI) return 0;
+  return (
+    Math.round(
+      (Math.atan(project(azimuth) / Math.tan(altitude)) * 180) / Math.PI,
+    ) || 0
+  );
+}
 
 const pointer = family<PointerData>("pointerType");
 
 export class PointerEvent extends MouseEvent {
   constructor(type: string, init: PointerEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("PointerEvent", 1, 0);
     super(type, init);
     const slot = eventSlot(this) as EventSlot & PointerData;
+    const read = member(new.target, "PointerEventInit");
+    const altitudeAngle = read(init.altitudeAngle ?? HALF_PI, "altitudeAngle");
+    const azimuthAngle = read(init.azimuthAngle ?? 0, "azimuthAngle");
+    slot.height = read(init.height ?? 1, "height");
     slot.pointerId = init.pointerId ?? 0;
-    slot.width = init.width ?? 1;
-    slot.height = init.height ?? 1;
-    slot.pressure = init.pressure ?? 0;
+    slot.pressure = Math.fround(read(init.pressure ?? 0, "pressure", "float"));
+    slot.tangentialPressure = Math.fround(
+      read(init.tangentialPressure ?? 0, "tangentialPressure", "float"),
+    );
+    slot.width = read(init.width ?? 1, "width");
+    slot.twist = int32(init.twist ?? 0);
     slot.pointerType = init.pointerType ?? "";
     slot.isPrimary = init.isPrimary ?? false;
+    const hasTilt = init.tiltX !== undefined || init.tiltY !== undefined;
+    const hasAngle =
+      init.altitudeAngle !== undefined || init.azimuthAngle !== undefined;
+    slot.tiltX = int32(init.tiltX ?? 0);
+    slot.tiltY = int32(init.tiltY ?? 0);
+    slot.azimuthAngle = azimuthAngle;
+    slot.altitudeAngle = altitudeAngle;
+    if (hasTilt && !hasAngle) {
+      slot.azimuthAngle = azimuthFromTilt(slot.tiltX, slot.tiltY);
+      slot.altitudeAngle = altitudeFromTilt(slot.tiltX, slot.tiltY);
+    }
+    if (!hasAngle || hasTilt) {
+      return;
+    }
+
+    slot.tiltX = tiltFromAngles(
+      slot.azimuthAngle,
+      slot.altitudeAngle,
+      Math.cos,
+    );
+    slot.tiltY = tiltFromAngles(
+      slot.azimuthAngle,
+      slot.altitudeAngle,
+      Math.sin,
+    );
   }
 
   get pointerId(): number {
@@ -951,12 +1368,46 @@ export class PointerEvent extends MouseEvent {
     return pointer.of(this).pressure;
   }
 
+  get tiltX(): number {
+    return pointer.of(this).tiltX;
+  }
+
+  get tiltY(): number {
+    return pointer.of(this).tiltY;
+  }
+
+  get azimuthAngle(): number {
+    return pointer.of(this).azimuthAngle;
+  }
+
+  get altitudeAngle(): number {
+    return pointer.of(this).altitudeAngle;
+  }
+
+  get tangentialPressure(): number {
+    return pointer.of(this).tangentialPressure;
+  }
+
+  get twist(): number {
+    return pointer.of(this).twist;
+  }
+
   get pointerType(): string {
     return pointer.of(this).pointerType;
   }
 
   get isPrimary(): boolean {
     return pointer.of(this).isPrimary;
+  }
+
+  get persistentDeviceId(): number {
+    pointer.of(this);
+    return 0;
+  }
+
+  getPredictedEvents(): Array<PointerEvent> {
+    pointer.of(this);
+    return [];
   }
 }
 
@@ -1089,6 +1540,7 @@ const touch = family<TouchData & Modifiers>("changedTouches");
 
 export class TouchEvent extends UIEvent {
   constructor(type: string, init: TouchEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("TouchEvent", 1, 0);
     super(type, init);
     setModifiers(this, init);
     const slot = eventSlot(this) as EventSlot & TouchData;
@@ -1124,10 +1576,6 @@ export class TouchEvent extends UIEvent {
   get shiftKey(): boolean {
     return touch.of(this).shiftKey;
   }
-
-  getModifierState(key: string): boolean {
-    return isModifierActive(this, key);
-  }
 }
 
 export type KeyboardEventInit = UIEventInit &
@@ -1139,7 +1587,6 @@ export type KeyboardEventInit = UIEventInit &
     location?: number;
     keyCode?: number;
     charCode?: number;
-    which?: number;
   };
 
 type KeyboardData = {
@@ -1150,13 +1597,13 @@ type KeyboardData = {
   keyComposing: boolean;
   charCode: number;
   keyCode: number;
-  which: number;
 };
 
 const keyboard = family<KeyboardData & Modifiers>("keyComposing");
 
 export class KeyboardEvent extends UIEvent {
   constructor(type: string, init: KeyboardEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("KeyboardEvent", 1, 0);
     super(type, init);
     setModifiers(this, init);
     const slot = eventSlot(this) as EventSlot & KeyboardData;
@@ -1167,7 +1614,6 @@ export class KeyboardEvent extends UIEvent {
     slot.keyComposing = init.isComposing ?? false;
     slot.charCode = init.charCode ?? 0;
     slot.keyCode = init.keyCode ?? 0;
-    slot.which = init.which ?? slot.keyCode;
   }
 
   get key(): string {
@@ -1214,12 +1660,26 @@ export class KeyboardEvent extends UIEvent {
     return keyboard.of(this).keyCode;
   }
 
-  get which(): number {
-    return keyboard.of(this).which;
-  }
-
   getModifierState(key: string): boolean {
     return isModifierActive(this, key);
+  }
+
+  initKeyboardEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(
+      this,
+      keyboard.of,
+      "KeyboardEvent",
+      "initKeyboardEvent",
+      args,
+    );
+    if (slot == null) return;
+    Object.assign(slot, { view: args[3] ?? null });
+
+    slot.location = Number(args[5] ?? 0) >>> 0;
+    slot.ctrlKey = Boolean(args[6]);
+    slot.altKey = Boolean(args[7]);
+    slot.shiftKey = Boolean(args[8]);
+    slot.metaKey = Boolean(args[9]);
   }
 }
 
@@ -1230,6 +1690,7 @@ export class FocusEvent extends UIEvent {
     type: string,
     init: UIEventInit & { relatedTarget?: EventTarget | null } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("FocusEvent", 1, 0);
     super(type, init);
     focus.init(this, { isFocus: true });
     eventSlot(this).related = init.relatedTarget ?? null;
@@ -1256,6 +1717,7 @@ const input = family<{
 
 export class InputEvent extends UIEvent {
   constructor(type: string, init: InputEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("InputEvent", 1, 0);
     super(type, init);
     input.init(this, {
       inputData: init.data ?? null,
@@ -1280,6 +1742,39 @@ export class InputEvent extends UIEvent {
   get dataTransfer(): object | null {
     return input.of(this).dataTransfer;
   }
+
+  getTargetRanges(): Array<unknown> {
+    input.of(this);
+    return [];
+  }
+}
+
+const composition = family<{ compositionData: string }>("compositionData");
+
+export class CompositionEvent extends UIEvent {
+  constructor(type: string, init: UIEventInit & { data?: unknown } = {}) {
+    if (arguments.length === 0)
+      throw missingArguments("CompositionEvent", 1, 0);
+    super(type, init);
+    composition.init(this, { compositionData: domString(init.data) });
+  }
+
+  get data(): string {
+    return composition.of(this).compositionData;
+  }
+
+  initCompositionEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(
+      this,
+      composition.of,
+      "CompositionEvent",
+      "initCompositionEvent",
+      args,
+    );
+    if (slot == null) return;
+    Object.assign(slot, { view: args[3] ?? null });
+    slot.compositionData = domString(args[4]);
+  }
 }
 
 const snap = family<{
@@ -1287,14 +1782,20 @@ const snap = family<{
   snapTargetInline: EventTarget | null;
 }>("snapTargetBlock");
 
+const SNAP = Symbol("SnapEvent");
+
+type SnapEventInit = EventInit & {
+  snapTargetBlock?: EventTarget | null;
+  snapTargetInline?: EventTarget | null;
+};
+
 export class SnapEvent extends Event {
-  constructor(
-    type: string,
-    init: EventInit & {
-      snapTargetBlock?: EventTarget | null;
-      snapTargetInline?: EventTarget | null;
-    } = {},
-  ) {
+  constructor(...args: [token?: symbol, type?: string, init?: SnapEventInit]) {
+    const [token, type = "", init = {}] = args;
+    if (token !== SNAP)
+      throw new TypeError(
+        "Failed to construct 'SnapEvent': Illegal constructor",
+      );
     super(type, init);
     snap.init(this, {
       snapTargetBlock: init.snapTargetBlock ?? null,
@@ -1313,11 +1814,16 @@ export class SnapEvent extends Event {
 
 const submit = family<{ submitter: EventTarget | null }>("submitter");
 
+export function createSnapEvent(type: string, init: SnapEventInit): SnapEvent {
+  return new SnapEvent(SNAP, type, init);
+}
+
 export class SubmitEvent extends Event {
   constructor(
     type: string,
     init: EventInit & { submitter?: EventTarget | null } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("SubmitEvent", 1, 0);
     super(type, init);
     submit.init(this, { submitter: init.submitter ?? null });
   }
@@ -1331,6 +1837,12 @@ const formData = family<{ formData: object }>("formData");
 
 export class FormDataEvent extends Event {
   constructor(type: string, init: EventInit & { formData: object }) {
+    if (arguments.length < 2)
+      throw missingArguments("FormDataEvent", 2, arguments.length);
+    if ((init as Partial<typeof init> | null)?.formData === undefined)
+      throw new TypeError(
+        "Failed to construct 'FormDataEvent': Failed to read the 'formData' property from 'FormDataEventInit': Required member is undefined.",
+      );
     super(type, init);
     formData.init(this, { formData: init.formData });
   }
@@ -1355,6 +1867,7 @@ export class ToggleEvent extends Event {
       source?: EventTarget | null;
     } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("ToggleEvent", 1, 0);
     super(type, init);
     toggle.init(this, {
       oldState: init.oldState ?? "",
@@ -1380,6 +1893,7 @@ const popState = family<{ state: unknown }>("state");
 
 export class PopStateEvent extends Event {
   constructor(type: string, init: EventInit & { state?: unknown } = {}) {
+    if (arguments.length === 0) throw missingArguments("PopStateEvent", 1, 0);
     super(type, init);
     popState.init(this, { state: init.state ?? null });
   }
@@ -1401,6 +1915,7 @@ export class HashChangeEvent extends Event {
     type: string,
     init: EventInit & { oldURL?: string; newURL?: string } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("HashChangeEvent", 1, 0);
     super(type, init);
     hashChange.init(this, {
       oldURL: init.oldURL ?? "",
@@ -1426,6 +1941,8 @@ export class MediaQueryListEvent extends Event {
     type: string,
     init: EventInit & { media?: string; matches?: boolean } = {},
   ) {
+    if (arguments.length === 0)
+      throw missingArguments("MediaQueryListEvent", 1, 0);
     super(type, init);
     mediaQuery.init(this, {
       mediaText: init.media ?? "",
@@ -1446,6 +1963,8 @@ const pageTransition = family<{ persisted: boolean }>("persisted");
 
 export class PageTransitionEvent extends Event {
   constructor(type: string, init: EventInit & { persisted?: boolean } = {}) {
+    if (arguments.length === 0)
+      throw missingArguments("PageTransitionEvent", 1, 0);
     super(type, init);
     pageTransition.init(this, { persisted: init.persisted ?? false });
   }
@@ -1474,6 +1993,7 @@ export class ErrorEvent extends Event {
       error?: unknown;
     } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("ErrorEvent", 1, 0);
     super(type, init);
     errorEvent.init(this, {
       message: init.message ?? "",
@@ -1537,6 +2057,7 @@ export class MessageEvent<T = unknown> extends Event {
       ports?: Iterable<unknown>;
     } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("MessageEvent", 1, 0);
     super(type, init);
     message.init(this, {
       data: init.data,
@@ -1566,6 +2087,11 @@ export class MessageEvent<T = unknown> extends Event {
   get ports(): ReadonlyArray<unknown> {
     return message.of(this).ports;
   }
+
+  get userActivation(): null {
+    message.of(this);
+    return null;
+  }
 }
 
 const close = family<{ code: number; reason: string; wasClean: boolean }>(
@@ -1581,6 +2107,7 @@ export class CloseEvent extends Event {
       wasClean?: boolean;
     } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("CloseEvent", 1, 0);
     super(type, init);
     close.init(this, {
       code: init.code ?? 0,
@@ -1617,6 +2144,7 @@ export class ProgressEvent extends Event {
       total?: number;
     } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("ProgressEvent", 1, 0);
     super(type, init);
     progress.init(this, {
       lengthComputable: init.lengthComputable ?? false,
@@ -1638,10 +2166,46 @@ export class ProgressEvent extends Event {
   }
 }
 
+const rejection = family<{ promise: Promise<unknown>; reason: unknown }>(
+  "promise",
+);
+
+export class PromiseRejectionEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { promise: unknown; reason?: unknown },
+  ) {
+    if (arguments.length < 2)
+      throw missingArguments("PromiseRejectionEvent", 2, arguments.length);
+    if (typeof init !== "object" && typeof init !== "function")
+      throw new TypeError(
+        "Failed to construct 'PromiseRejectionEvent': The provided value is not of type 'PromiseRejectionEventInit'.",
+      );
+    if ((init as Partial<typeof init> | null)?.promise === undefined)
+      throw new TypeError(
+        "Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.",
+      );
+    super(type, init);
+    rejection.init(this, {
+      promise: Promise.resolve(init.promise),
+      reason: init.reason,
+    });
+  }
+
+  get promise(): Promise<unknown> {
+    return rejection.of(this).promise;
+  }
+
+  get reason(): unknown {
+    return rejection.of(this).reason;
+  }
+}
+
 for (const type of [
   UIEvent,
   CustomEvent,
   MouseEvent,
+  WheelEvent,
   PointerEvent,
   Touch,
   TouchList,
@@ -1649,6 +2213,7 @@ for (const type of [
   KeyboardEvent,
   FocusEvent,
   InputEvent,
+  CompositionEvent,
   SnapEvent,
   SubmitEvent,
   FormDataEvent,
@@ -1661,8 +2226,16 @@ for (const type of [
   MessageEvent,
   CloseEvent,
   ProgressEvent,
+  PromiseRejectionEvent,
 ])
-  idl(type);
+  if (type !== KeyboardEvent && type !== WheelEvent) idl(type);
+idl(KeyboardEvent, {
+  DOM_KEY_LOCATION_STANDARD: 0,
+  DOM_KEY_LOCATION_LEFT: 1,
+  DOM_KEY_LOCATION_RIGHT: 2,
+  DOM_KEY_LOCATION_NUMPAD: 3,
+});
+idl(WheelEvent, { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 });
 
 const signals = slotted<{ aborted: boolean; reason: unknown }>();
 const SIGNAL = Symbol("AbortSignal");
