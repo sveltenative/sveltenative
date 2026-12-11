@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: media features
+
+- The core evaluates every media feature that Chromium ships. Each feature has one current value (a length, a ratio, a number, a resolution, or a keyword), which the core uses for the boolean form, the `name: value` form, the `min-` and `max-` prefixes, and range syntax. Features without a range type (such as `grid` or `orientation`) reject the prefixes, as Chromium does.
+- Unknown features and invalid values evaluate to unknown, not false. `not`, `and`, and `or` follow the three-valued logic in Media Queries 4, so `not (foo)` doesn't match and `(foo) or (width > 1px)` does.
+- `device-width`, `device-height`, and `device-aspect-ratio` report the viewport, because an app fills the screen.
+- `-webkit-transform-3d` matches. The fixed values follow the oracle's Chromium: `color` is 8, `color-index`, `monochrome`, and `grid` are 0, `update` is `fast`, `overflow-block` and `overflow-inline` are `scroll`, `color-gamut` is `srgb`, `dynamic-range` is `standard`, with each viewport segment count at 1.
+- `display-mode` is `standalone`, because an app shows no browser UI. Only this value differs from Chromium in a tab, which reports `browser`.
+- `prefers-contrast` and `prefers-reduced-transparency` are always `no-preference`, because the hosts don't pass the system settings yet. `scan` never matches, because Chromium applies it only to TV media.
+
 ### 2026-12-11: we build our own Hermes
 
 - We build Hermes from source, with our own patches for iOS, Android, and the headless host, instead of using the published hermes-android and hermesvm.xcframework binaries. Each patch also goes upstream as an issue or a pull request. We drop it once a Hermes release ships the fix.
