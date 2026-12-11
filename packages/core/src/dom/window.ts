@@ -21,6 +21,7 @@ import {
   nextNodeId,
   onFlush,
   onLayout,
+  pseudoNodeOf,
   scrollToFragment,
   selection,
   slots,
@@ -810,12 +811,26 @@ onLayout(() => {
 });
 
 const HIGHLIGHTED = ["color", "background-color"];
+const GENERATED_PSEUDOS = [
+  "::before",
+  "::after",
+  "::marker",
+  "::backdrop",
+  "::first-letter",
+];
+const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
 
 export function getComputedStyle(
   element: SNElement,
   pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
-  const isSelection = pseudo?.toLowerCase() === "::selection";
+  const lowered = pseudo?.toLowerCase() ?? "";
+  const isSelection = lowered === "::selection";
+  const tag = GENERATED_PSEUDOS.find(
+    (candidate) =>
+      lowered === candidate ||
+      (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
+  );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -827,7 +842,10 @@ export function getComputedStyle(
         result == null ? null : (JSON.parse(result) as Array<string> | null);
       return colors?.[slot] ?? null;
     }
-    return nativeHost()?.computed?.(slots(element).nodeId, name) ?? null;
+    const node = tag == null ? null : pseudoNodeOf(element, tag);
+    return (
+      nativeHost()?.computed?.(node ?? slots(element).nodeId, name) ?? null
+    );
   });
 }
 

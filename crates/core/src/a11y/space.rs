@@ -43,10 +43,11 @@ fn is_layout_inline(core: &Core, id: NodeId) -> bool {
 }
 
 fn out_of_flow(core: &Core, id: NodeId) -> bool {
-    core.style(id).is_some_and(|style| {
-        matches!(style.position, Position::Absolute | Position::Fixed)
-            || style.float != crate::style::Float::None
-    })
+    core.tree().is_first_letter(id)
+        || core.style(id).is_some_and(|style| {
+            matches!(style.position, Position::Absolute | Position::Fixed)
+                || style.float != crate::style::Float::None
+        })
 }
 
 pub fn has_layout(core: &Core, id: NodeId) -> bool {
@@ -526,10 +527,43 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         };
         return shown.chars().map(|_| mask).collect();
     }
-    if style.text_transform == TextTransform::None {
-        return out;
+    if style.text_transform != TextTransform::None {
+        out = transform(&out, style.text_transform, word_start);
     }
-    transform(&out, style.text_transform, word_start)
+    let Some(letter) = core
+        .letter_split(id)
+        .and_then(|(child, units)| Some((core.style(tree.node(child).parent?)?, units)))
+        .filter(|(letter, _)| {
+            !matches!(letter.text_transform, TextTransform::None)
+                && letter.text_transform != style.text_transform
+        })
+    else {
+        return out;
+    };
+    let (letter, units) = letter;
+    let mut taken = 0;
+    let mut count = text
+        .chars()
+        .take_while(|ch| {
+            taken += ch.len_utf16() as u32;
+            taken <= units
+        })
+        .filter(|ch| !ch.is_whitespace())
+        .count();
+    let split = out
+        .char_indices()
+        .find(|&(_, ch)| {
+            if ch.is_whitespace() {
+                return false;
+            }
+            if count == 0 {
+                return true;
+            }
+            count -= 1;
+            false
+        })
+        .map_or(out.len(), |(at, _)| at);
+    transform(&out[..split], letter.text_transform, word_start) + &out[split..]
 }
 
 pub fn wrapped_edges(core: &Core, id: NodeId) -> [bool; 2] {

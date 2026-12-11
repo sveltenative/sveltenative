@@ -991,6 +991,7 @@ function native(
                   strict: true,
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",
                   codeSplitting: false,
+                  keepNames: true,
                 },
               },
             },

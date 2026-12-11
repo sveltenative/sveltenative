@@ -10,12 +10,18 @@ import { canvasGlobals } from "./canvas.ts";
 import { installTransfer, structuredClone } from "./clone.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
+import {
+  TaskController,
+  TaskPriorityChangeEvent,
+  TaskSignal,
+} from "./events.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { installPerformance } from "./performance.ts";
+import { installScheduler, Scheduler } from "./scheduling.ts";
 import {
   CompressionStream,
   DecompressionStream,
@@ -52,6 +58,7 @@ define("URL", URL);
 installObjectURLs(URL);
 if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
+defineFrom("urlpattern", ["URLPattern"]);
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
@@ -71,6 +78,11 @@ defineFrom("streams", [
   "ByteLengthQueuingStrategy",
   "CountQueuingStrategy",
 ]);
+define("scheduler", installScheduler(native != null));
+define("Scheduler", Scheduler);
+define("TaskController", TaskController);
+define("TaskSignal", TaskSignal);
+define("TaskPriorityChangeEvent", TaskPriorityChangeEvent);
 define("TextDecoderStream", TextDecoderStream);
 define("TextEncoderStream", TextEncoderStream);
 if (native?.codec != null) {

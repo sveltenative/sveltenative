@@ -11,10 +11,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The counter's release sizes, before and after, in bytes: the iOS zipped download went from 8,312,035 to 8,590,733 (+278,698), the installed iOS app from 18,420 KB to 18,976 KB (+556 KB), the APK from 33,018,784 to 33,297,154 (+278,370), and the AAB from 27,529,817 to 27,808,384 (+278,567). The runtime's bytecode is 566,596 bytes, and the APK stores it deflated in 278,126.
 - On sn-shared and sn-android, a worker that `eval` creates in a `--driver` release build now posts back, where it used to fire an `error` event. The counter's first frame didn't change beyond the spread between runs. On the iOS simulator, the median of 9 launches went from 317 ms to 274 ms. On the Android emulator, the median of 18 launches went from 332 ms to 312 ms.
 
+### 2026-12-11: ::first-letter
+
+- The core gives each block container that matches a `::first-letter` rule (block, inline-block, table cell, or table caption) a pseudo-element node. The node holds a copy of the first letter and sits just before the text it came from, inside that text's parent, the way Chromium's layout tree does it. In layout, the original text node skips those UTF-16 units. Range rects, carets, and fragments map the first units back to the original node. The accessibility tree and accessible names leave the pseudo-element out.
+- The search follows Chromium. It descends through inline and block children and `::before` content, and skips floats, out-of-flow boxes, and markers. It stops at atomic inlines and flex, grid, and table boxes. The letter takes leading white space and all Unicode punctuation (spaces may follow the leading punctuation), then one grapheme, then any punctuation right after it. A text node that holds only punctuation becomes the first letter by itself when a later text node has the letter. When nested blocks both match, the innermost one wins.
+- The pseudo-element is always `position: static`. It is `display: inline` unless it floats, in which case it's a block. It inherits from the first letter's parent, as in Chromium. `getComputedStyle()` now resolves `::before`, `::after`, `::marker`, `::backdrop`, and `::first-letter` (and the legacy single-colon forms) to the generated node. When no node exists, it still returns the element's style.
+
 ### 2026-12-11: content-visibility
 
 - `hidden` and `auto` add layout, style, and paint containment. A box skips its content when it's `hidden`, or when it's `auto` and isn't relevant to the user. A skipped box also gets size containment, and an `auto` box adds `auto` to its `contain-intrinsic-size` (as Chromium's computed value does).
-- An `auto` box is relevant when its border box comes within 150% of the viewport on each side (Chromium's margin), when it contains the focus, or when it contains a top-layer element. The core checks relevance after every layout and every scroll, and lays out again until the states settle, so that the first frame already shows the settled state.
+- An `auto` box is relevant when it contains the focus, when it contains a top-layer element, or when its border box comes within 150% of the viewport on each side, measured through every clipping ancestor scroller with the same margin (Chromium's rule). After every layout and every scroll, the core checks relevance and lays out again until the states settle, so that the first frame already shows the settled state.
 - The core still lays out skipped content, so geometry queries return what Chromium's forced layout returns, but it doesn't paint or hit-test that content. `contentvisibilityautostatechange` fires on the first check and on every change; it bubbles and is cancelable, as in Chromium.
 
 ### 2026-12-11: WebGL on iOS and Android
@@ -271,6 +277,20 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `CompressionStream` and `DecompressionStream` run on the core's `flate2`, which the core already linked for PNG decoding. The gzip and zlib framing (headers, CRC-32 and Adler-32 checksums, and trailers) is ours, and `flate2` only handles raw deflate. Each runtime, including workers, gets `codec` and `codecPush` host functions: `sveltenative_workers.hpp` installs them on iOS and Android, and the headless hosts call the same Rust code through the Node binding.
 - We match Chromium's chunks: the header arrives with the first write, the rest when the stream closes, and output larger than 64 KB comes in 64 KB chunks. The formats, the constructor errors, and the `TypeError` messages for invalid, truncated, and trailing data are Chromium's. Chromium's own zlib fork produces different bytes than stock zlib for larger inputs, so only small outputs match Chromium byte for byte.
 - The streams part now also exports `ReadableStreamBYOBReader`, `ReadableStreamBYOBRequest`, `ReadableStreamDefaultController`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, and `TransformStreamDefaultController` from `web-streams-polyfill`.
+
+### 2026-12-11: Prioritized Task Scheduling
+
+- `scheduler.postTask()`, `scheduler.yield()`, `TaskController`, `TaskSignal`, and `TaskPriorityChangeEvent` are built in-house, in `web/scheduling.ts` and `web/events.ts`, for pages and workers. We don't use `scheduler-polyfill`, because it fakes priorities with `MessageChannel` and `setTimeout` and can't order its tasks against the rest of the event loop.
+- One queue holds the scheduler's tasks and the callbacks of `setTimeout` and `setInterval`. Each host turn runs one task from that queue, in Blink's order: user-blocking continuations, user-blocking tasks, user-visible continuations, user-visible tasks and timers in the order they were queued, background continuations, and background tasks. A timer still fires from the host's own timer, but its callback waits while anything ahead of it is queued.
+- `yield()` inherits the priority and signal of the task that called it, across promises. While a scheduler task runs, `Promise.prototype.then` and `queueMicrotask` bind their callbacks to that task, and Hermes resumes an async function through `then`, so an `await` keeps the task's priority. The headless host runs on V8, where an `await` drops the priority because `await` doesn't call `then`.
+- `AbortSignal.any()` now builds dependent signals as the DOM spec does: it links them to their source signals, marks every dependent aborted before any `abort` event fires, and reuses the source's reason. The `abort` event is trusted, as in Chromium.
+- Native bundles now keep their class names (`keepNames`), so that `AbortController.name` is `AbortController` rather than a bundler rename such as `AbortController$2`. The counter's `main.js` grows by 36 KB, about 2 percent.
+- The WPT `scheduler` directory (99 tests, run without the test that replaces `window.scheduler`) matches Chromium on iOS and Android.
+
+### 2026-12-11: URLPattern
+
+- `URLPattern` comes from `urlpattern-polyfill` 10.1.0, which loads on first use as its own part in the main runtime and in workers. Upstream hasn't released since May 2025, so a pnpm patch brings it up to the current spec: names in `:name` groups read whole code points, so names with characters outside the BMP work; a hostname drops tabs and newlines and stops at `/`, `?`, `#`, or `\`; and a port drops tabs and newlines and stops at the first character that isn't a digit.
+- With the patch, the WPT `urlpattern` directory (375 tests) matches Chromium on iOS, Android, and Node in all but 4 tests, which use set notation in a regular expression group and need the `v` flag that Hermes doesn't support. Without the patch, the polyfill passed 353.
 
 ### 2026-12-11: permissions
 
