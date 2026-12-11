@@ -1,4 +1,4 @@
-import "./event-globals.ts";
+import "./early-globals.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";

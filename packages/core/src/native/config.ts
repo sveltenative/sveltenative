@@ -34,7 +34,6 @@ export type PrivacyConfig = {
 
 export type IosConfig = {
   sources?: string;
-  modules?: Array<string>;
   info?: Record<string, PlistValue>;
   purposes?: Record<string, string>;
   entitlements?: Record<string, PlistValue>;
@@ -83,7 +82,6 @@ export type AndroidManifest = {
 
 export type AndroidConfig = {
   sources?: string;
-  modules?: Array<string>;
   manifest?: AndroidManifest;
   dependencies?: Array<string>;
   plugins?: Array<{ id: string; version?: string }>;

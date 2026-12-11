@@ -1,5 +1,11 @@
+import type { DataStore, Entry, Range, ReadOptions } from "./data-store.ts";
 import type { EventInit } from "./events.ts";
-import { callHost, hasHostChannel } from "./channel.ts";
+import {
+  decodeEntries,
+  encodeWrite,
+  frame,
+  splitEntries,
+} from "./data-store.ts";
 import {
   DOMException,
   domString,
@@ -10,6 +16,7 @@ import {
   reinitialized,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import Host from "./storage.native.ts";
 
 export type StorageBackend = {
   load: () => string;
@@ -269,14 +276,42 @@ export function createStorage(backend: StorageBackend | null): Storage {
 }
 
 export function sessionBackend(origin: string): StorageBackend | null {
-  if (!hasHostChannel()) return null;
+  if (!Host.supported) return null;
   return {
-    load: () => JSON.stringify(callHost("session.load", 0, { origin }) ?? {}),
+    load: () => JSON.stringify(Host.session(origin)),
     set: (key, value) => {
-      callHost("session.set", 0, { origin, key, value });
+      Host.setSession(origin, key, value);
     },
     clear: () => {
-      callHost("session.clear", 0, { origin });
+      Host.clearSession(origin);
     },
+  };
+}
+
+export function hostDataStore(origin: string): DataStore | null {
+  if (!Host.supported) return null;
+  const readRanges = async (
+    ranges: Array<Range>,
+    options?: ReadOptions,
+  ): Promise<Array<Array<Entry>>> => {
+    const reply = await Host.read(
+      origin,
+      frame(ranges.flat()).buffer,
+      options?.limit ?? null,
+      options?.isReverse === true,
+    );
+    return splitEntries(decodeEntries(new Uint8Array(reply)));
+  };
+  return {
+    readRanges,
+    read: async (lower, upper, options) => {
+      const [entries] = await readRanges([[lower, upper]], options);
+      return entries ?? [];
+    },
+    write: async (ops) => {
+      if (ops.length === 0) return;
+      await Host.write(origin, encodeWrite(ops).buffer);
+    },
+    estimate: () => Host.estimate(origin),
   };
 }

@@ -21,7 +21,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)
-  private val shareSheet = ShareSheet(view.context) { id, done -> if (handle != 0L) nativeShared(handle, id, done) }
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
 
@@ -150,11 +149,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
   fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
-
-  fun web(op: String, id: Double, json: String, data: ByteArray?): String = view.web.handle(op, id, json, data)
-
-  fun webEvent(op: String, id: Double, json: String, data: ByteArray? = null): String =
-    if (handle == 0L) "" else nativeWebEvent(handle, op, id, json, data)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
@@ -289,7 +283,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     view.drag(x, y, toX, toY, duration, surface)
 
   fun overlay(id: Int, name: String, method: String, props: String): String =
-    if (name in Overlays.KINDS) view.overlays.call(id, name, method, props) else view.natives.call(id, name, method, props)
+    view.overlays.call(id, name, method, props)
 
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
@@ -340,15 +334,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }
-
-  fun share(id: Int, title: String, text: String, url: String) {
-    val body = listOf(text, url).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { title }
-    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
-    if (title.isNotEmpty()) intent.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title)
-    shareSheet.share(id, intent, title.ifEmpty { null })
-  }
-
-  fun dismissShare() = shareSheet.dismiss()
 
   fun wordBreaks(text: String): IntArray {
     if (text.isEmpty()) return IntArray(0)
@@ -461,7 +446,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
-  private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
@@ -476,8 +460,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
-
-  private external fun nativeShared(handle: Long, id: Int, done: Boolean)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)

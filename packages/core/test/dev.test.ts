@@ -147,6 +147,30 @@ it("drives the app over the hub", async () => {
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
+it("delivers CSS images to the core", async () => {
+  await drive("eval", [
+    `(() => {
+      const box = document.createElement("div");
+      box.id = "shaped";
+      box.setAttribute("style", "display: flow-root; width: 300px");
+      const float = document.createElement("div");
+      float.setAttribute("style", "float: left; width: 100px; height: 100px; shape-outside: url(/triangle.svg)");
+      const text = document.createElement("p");
+      text.setAttribute("style", "margin: 0");
+      text.textContent = "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
+      box.append(float, text);
+      document.body.append(box);
+    })()`,
+  ]);
+  const starts = `(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector("#shaped p"));
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.left))).size;
+  })()`;
+  await until(async () => ((await drive("eval", [starts])) as number) > 2);
+  await drive("eval", ['document.querySelector("#shaped").remove()']);
+}, 20_000);
+
 it("lists and dismisses a pending share sheet", async () => {
   await drive("eval", [
     "globalThis.shareResult = 'pending'; navigator.share({ title: 'notes', text: 'hello' }).catch((error) => { globalThis.shareResult = error.name; }); 0",

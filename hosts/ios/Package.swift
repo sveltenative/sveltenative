@@ -25,6 +25,7 @@ let package = Package(
     .target(
       name: "SvelteNative",
       dependencies: ["SvelteNativeEngine", "SvelteNativeCore", .product(name: "Nuke", package: "Nuke")],
+      swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
     ),
   ],

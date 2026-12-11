@@ -1,4 +1,5 @@
 import { flushSync } from "svelte";
+import { connection } from "#connection";
 import { host } from "#host";
 import {
   activate,
@@ -15,7 +16,6 @@ import {
   hostScrollEnded,
   shouldInsertKey,
 } from "#renderer";
-import { settleAfterHostEvents } from "#web/channel";
 import { exposeInterfaces } from "#web/idl";
 import {
   IntersectionObserver,
@@ -30,7 +30,7 @@ export function settle(): void {
 
 const native = host();
 connect(native);
-settleAfterHostEvents(settle);
+connection.settle = settle;
 native.dispatch = (id, type, x, y) => {
   const target = elementById(id);
   if (target == null) return false;

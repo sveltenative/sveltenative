@@ -8,7 +8,6 @@ import { WebSocketServer } from "ws";
 import type { Host } from "#host";
 import type { CloseEvent } from "#web/events";
 import { HeadlessWeb, transfer } from "#headless-web";
-import { attachChannel } from "#web/channel";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
@@ -97,10 +96,8 @@ const host: Host = {
     requests.get(id)?.abort();
     web.cancel(id);
   },
-  web: (op, id, json, data) => web.call(op, id, json, data),
 };
-attachChannel(host);
-web.connect(host);
+web.serve(host);
 const fetch = createFetch(host);
 await new Promise<void>((resolve) => server.listen(0, resolve));
 const origin = `127.0.0.1:${(server.address() as AddressInfo).port}`;

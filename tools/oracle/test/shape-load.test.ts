@@ -1,6 +1,9 @@
 import "#window";
+import type { AddressInfo } from "node:net";
 import { installWindow, render } from "@sveltenative/core/headless";
-import { afterAll, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { afterAll, expect, it, vi } from "vitest";
 import {
   IMAGE_DELAY,
   isolatedFixture,
@@ -19,8 +22,26 @@ const realFetch = fetch;
 const oracle = await startOracle();
 const { page } = oracle;
 
+const TRIANGLE = readFileSync(
+  new URL("../fixtures/assets/triangle.svg", import.meta.url),
+);
+const other = createServer((request, response) => {
+  response.writeHead(200, {
+    "content-type": "image/svg+xml",
+    ...(request.url?.startsWith("/open/") === true && {
+      "access-control-allow-origin": "*",
+    }),
+  });
+  response.end(TRIANGLE);
+});
+await new Promise<void>((resolve) => {
+  other.listen(0, "127.0.0.1", resolve);
+});
+const OTHER = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+
 afterAll(async () => {
   await oracle.close();
+  other.close();
 });
 
 await page.addInitScript(() => {
@@ -83,6 +104,48 @@ it(
     expect(chromiumAfter).not.toEqual(chromiumBefore);
     expect(headlessBefore).toEqual(chromiumBefore);
     expect(headlessAfter).toEqual(chromiumAfter);
+  },
+  ORACLE_TIMEOUT,
+);
+
+it(
+  "ignores a cross-origin shape image that the server doesn't share with CORS",
+  async () => {
+    const results: Record<string, { chromium: Lines; headless: Lines }> = {};
+    for (const access of ["open", "closed"]) {
+      const url = `${OTHER}/${access}/triangle.svg`;
+      await oracle.open(FIXTURE);
+      await page.evaluate(`(() => {
+        const float = document.querySelector(".float");
+        float.style.shapeOutside = "url(${url})";
+        return new Promise((resolve) => setTimeout(resolve, ${IMAGE_DELAY * 3}));
+      })()`);
+      const chromium = await chromiumLines();
+
+      const component = await isolatedFixture(FIXTURE);
+      vi.stubGlobal("location", new URL(page.url()));
+      vi.stubGlobal("fetch", async (input: URL) =>
+        input.pathname.startsWith("/open/")
+          ? new Response(TRIANGLE)
+          : Promise.reject(new TypeError("Failed to fetch")),
+      );
+      const app = render(component, {
+        viewport: oracle.viewport,
+        cssImages: (wanted) => (wanted === url ? TRIANGLE : undefined),
+      });
+      const float = app.find((element) => element.className.includes("float"));
+      float.style.setProperty("shape-outside", `url(${url})`);
+      app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      app.settle();
+      const headless = headlessLines(app);
+      await app.destroy();
+      vi.unstubAllGlobals();
+      results[access] = { chromium, headless };
+    }
+    expect(results.open?.chromium).not.toEqual(results.closed?.chromium);
+    expect(results.open?.headless).toEqual(results.open?.chromium);
+    expect(results.closed?.headless).toEqual(results.closed?.chromium);
   },
   ORACLE_TIMEOUT,
 );

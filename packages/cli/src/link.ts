@@ -206,11 +206,8 @@ export function kotlinSpecs(
   });
 }
 
-export function hasNativeCode(
-  linked: Linked,
-  platform: "ios" | "android",
-): boolean {
-  return linked[platform].modules.length > 0 || linked.specs.length > 0;
+export function hasNativeCode(linked: Linked): boolean {
+  return linked.specs.length > 0;
 }
 
 type Manifest = {
@@ -354,14 +351,10 @@ function linkPackage(
       config: native ?? {},
     },
     specs,
-    ios:
-      hasSpecs || (native?.ios?.modules?.length ?? 0) > 0
-        ? nativeFiles(directory, native?.ios?.sources, "ios")
-        : null,
-    android:
-      hasSpecs || (native?.android?.modules?.length ?? 0) > 0
-        ? nativeFiles(directory, native?.android?.sources, "android")
-        : null,
+    ios: hasSpecs ? nativeFiles(directory, native?.ios?.sources, "ios") : null,
+    android: hasSpecs
+      ? nativeFiles(directory, native?.android?.sources, "android")
+      : null,
   };
 }
 

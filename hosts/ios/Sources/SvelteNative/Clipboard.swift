@@ -19,25 +19,6 @@ enum Clipboard {
     }
   }
 
-  static func decode(_ detail: Dictionary<String, Any>, _ data: Data?) -> Array<Entry> {
-    let bytes = data ?? Data()
-    var offset = 0
-    var entries: Array<Entry> = []
-    for type in detail["types"] as? Array<Dictionary<String, Any>> ?? [] {
-      let size = type["size"] as? Int ?? 0
-      let end = min(bytes.count, offset + size)
-      entries.append(Entry(type: type["type"] as? String ?? "", data: bytes.subdata(in: offset..<end)))
-      offset = end
-    }
-    return entries
-  }
-
-  static func encode(_ entries: Array<Entry>) -> (Dictionary<String, Any>, Data) {
-    var data = Data()
-    for entry in entries { data.append(entry.data) }
-    return (["types": entries.map { ["type": $0.type, "size": $0.data.count] }], data)
-  }
-
   static func write(_ entries: Array<Entry>) {
     var item: Dictionary<String, Any> = [:]
     var custom: Dictionary<String, String> = [:]

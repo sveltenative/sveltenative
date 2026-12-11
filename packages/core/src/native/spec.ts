@@ -842,9 +842,10 @@ function viewOf(
   for (const member of [...events, ...methods])
     if (RESERVED.has(member.name))
       parser.fail(declaration, `${name} can't name a member ${member.name}`);
+  const type = pascal(name);
   const records: Array<RecordSpec> = [
     {
-      name: `${name}Props`,
+      name: `${type}Props`,
       fields: props.map((prop) => ({
         name: prop.name,
         type: prop.type,
@@ -853,7 +854,7 @@ function viewOf(
       doc: "",
     },
     {
-      name: `${name}Size`,
+      name: `${type}Size`,
       fields: [
         { name: "width", type: { kind: "number" }, doc: "" },
         { name: "height", type: { kind: "number" }, doc: "" },
@@ -862,10 +863,10 @@ function viewOf(
     },
   ];
   const owner: ClassSpec = {
-    name: `${name}Instance`,
+    name: `${type}Instance`,
     constructor: [
       { name: "node", type: { kind: "int" }, optional: false },
-      { name: "props", type: recordType(`${name}Props`), optional: false },
+      { name: "props", type: recordType(`${type}Props`), optional: false },
     ],
     members: [
       {
@@ -873,9 +874,9 @@ function viewOf(
         name: "update",
         params: [
           { name: "changed", type: { kind: "int" }, optional: false },
-          { name: "props", type: recordType(`${name}Props`), optional: false },
+          { name: "props", type: recordType(`${type}Props`), optional: false },
         ],
-        returns: recordType(`${name}Size`),
+        returns: recordType(`${type}Size`),
         isAsync: false,
         requires: [],
         doc: "",
@@ -894,7 +895,7 @@ function viewOf(
       {
         kind: "event",
         name: "resize",
-        detail: recordType(`${name}Size`),
+        detail: recordType(`${type}Size`),
         result: { kind: "void" },
         doc: "",
       },

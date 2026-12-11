@@ -183,7 +183,7 @@ export function devAppId(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string };
   const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  return own !== "" && hasNativeCode(linked, platform)
+  return own !== "" && hasNativeCode(linked)
     ? `${DEV_APP}.${idSegment(own)}`
     : DEV_APP;
 }

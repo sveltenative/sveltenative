@@ -731,6 +731,11 @@ impl Engine {
     }
 
     fn update_finished(&mut self, i: usize, did_seek: bool) {
+        self.settle_finished(i, did_seek);
+        self.touch(i);
+    }
+
+    fn settle_finished(&mut self, i: usize, did_seek: bool) {
         let now = self.time();
         let a = &mut self.animations[i];
         let unconstrained = if did_seek {
@@ -772,7 +777,6 @@ impl Engine {
         } else if !finished {
             self.animations[i].notified = false;
         }
-        self.touch(i);
     }
 
     fn apply_pending_rate(a: &mut Animation) {
@@ -1529,6 +1533,8 @@ impl Engine {
     }
 
     pub fn set_scroll_time(&mut self, i: usize, progress: Option<Progress>) -> bool {
+        let now = self.time();
+        let before = self.animations[i].sample(now);
         let Some(scroll) = self.animations[i].scroll.as_mut() else {
             return false;
         };
@@ -1536,6 +1542,9 @@ impl Engine {
             return false;
         }
         scroll.progress = progress;
+        if self.animations[i].sample(now) == before {
+            return false;
+        }
         self.touch(i);
         true
     }
@@ -1752,10 +1761,16 @@ impl Engine {
                 }
                 Pending::None => {}
             }
-            self.update_finished(i, false);
+            let held = (self.animations[i].start_time, self.animations[i].hold_time);
+            self.settle_finished(i, false);
             self.css_events(i);
+            let after = self.animations[i].play_state(now);
+            if after != before
+                || (self.animations[i].start_time, self.animations[i].hold_time) != held
+            {
+                self.touch(i);
+            }
             let a = &self.animations[i];
-            let after = a.play_state(now);
             if let Some(target) = a.target
                 && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
                 && !changed.contains(&target)

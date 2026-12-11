@@ -193,7 +193,7 @@ value class GaugeChanges(val bits: Int) {
   }
 }
 
-class GaugeEvents internal constructor(private val instance: GaugeInstance) {
+class GaugeEvents internal constructor(internal val instance: GaugeInstance) {
   fun settle(detail: GaugeChange) = instance.emitSettle(detail)
 
   /** Asks the app whether a level is allowed. */

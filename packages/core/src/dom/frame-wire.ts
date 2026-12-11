@@ -1,5 +1,3 @@
-export const FRAME_VIEW = "#iframe";
-
 type Node = string | number | boolean | null | Array<unknown>;
 
 export const VIEWS = [
