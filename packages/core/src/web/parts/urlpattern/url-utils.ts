@@ -148,7 +148,7 @@ export function defaultPortForProtocol(protocol: string | undefined): string {
     case "http": {
       return "80";
     }
-    case "wws":
+    case "wss":
     case "https": {
       return "443";
     }
