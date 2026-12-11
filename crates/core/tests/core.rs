@@ -2832,6 +2832,33 @@ fn ahem_ascents_round_half_down_in_device_pixels() {
 }
 
 #[test]
+fn lines_fit_within_one_device_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { font: 16px/1 Ahem }");
+    let widths = [48.0 - 1.0 / 168.0, 48.0 - 2.0 / 168.0];
+    let ids: Vec<u32> = widths
+        .iter()
+        .map(|width| {
+            let div = b.element(BODY, "div", &[("style", &format!("width: {width}px"))]);
+            b.text(div, "X X");
+            div
+        })
+        .collect();
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let heights: Vec<f32> = ids
+        .iter()
+        .map(|&id| core.frame(id).map_or(0.0, |frame| frame.height))
+        .collect();
+    assert_eq!(heights, [16.0, 32.0]);
+}
+
+#[test]
 fn auto_phrase_breaks_where_chromium_does() {
     let expected = [
         "今日は|天気です。|あなたに|寄り添う|最先端の|テクノロジー。",
