@@ -6257,7 +6257,9 @@ impl Styler {
     fn passes(&self, tree: &crate::tree::Tree, id: NodeId) -> impl Iterator<Item = Pass> {
         let scope = tree.scope_of(id);
         let depth = tree.scope_depth(scope);
-        let host = scope.and_then(|root| tree.host_of(root));
+        let host = scope
+            .filter(|&root| !tree.is_frame_root(root))
+            .and_then(|root| tree.host_of(root));
         let base = match scope {
             None => Pass {
                 rules: Rules::Document,
@@ -6284,7 +6286,11 @@ impl Styler {
                 depth,
             });
         }
-        if let Some(root) = tree.element(id).and_then(|element| element.shadow) {
+        if let Some(root) = tree
+            .element(id)
+            .and_then(|element| element.shadow)
+            .filter(|&root| !tree.is_frame_root(root))
+        {
             passes.push(Pass {
                 rules: Rules::Scoped(root, SHADOW_HOST),
                 host: Some(id),
@@ -6305,7 +6311,7 @@ impl Styler {
             slot = tree.node(current).slot;
         }
         let mut inner = scope;
-        while let Some(root) = inner {
+        while let Some(root) = inner.filter(|&root| !tree.is_frame_root(root)) {
             let Some(owner) = tree.host_of(root) else {
                 break;
             };

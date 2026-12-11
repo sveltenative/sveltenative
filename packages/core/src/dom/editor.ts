@@ -4,7 +4,6 @@ import {
   caretPoint,
   computedOf,
   isTextControl,
-  document as root,
   SNElement,
   textHooks,
 } from "#renderer";
@@ -28,6 +27,7 @@ import type { EditKind } from "./history.ts";
 import type { Range as TreeRange } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
+import { page } from "./edit-tree.ts";
 import {
   deleteRange,
   didDeleteBackward,
@@ -109,11 +109,6 @@ const session: {
   sent: string;
   isEditing: boolean;
 } = { host: null, composition: null, sent: "", isEditing: false };
-
-function page(): Document {
-  const value: unknown = root;
-  return value as Document;
-}
 
 function isText(node: Node | null | undefined): node is Text {
   return node?.nodeType === 3;
