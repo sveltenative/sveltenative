@@ -381,6 +381,7 @@ pub struct Tree {
     retired: Vec<NodeId>,
     reflow: Vec<NodeId>,
     shadows: u32,
+    frames: Vec<NodeId>,
     namespaces: Vec<String>,
 }
 
@@ -399,6 +400,7 @@ impl Tree {
             retired: Vec::new(),
             reflow: Vec::new(),
             shadows: 0,
+            frames: Vec::new(),
             namespaces: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
@@ -783,6 +785,43 @@ impl Tree {
             element.shadow = Some(root);
         }
         self.reflow.push(host);
+    }
+
+    pub fn attach_frame(&mut self, host: NodeId, root: Option<NodeId>) {
+        let previous = self.element(host).and_then(|element| element.shadow);
+        if previous == root {
+            return;
+        }
+        if let Some(previous) = previous.filter(|previous| self.frames.contains(previous)) {
+            self.frames.retain(|&frame| frame != previous);
+            self.node_mut(previous).host = None;
+            self.shadows -= 1;
+        }
+        if let Some(root) = root {
+            if self.get(root).is_none() {
+                self.create(root, Kind::Fragment);
+            }
+            self.node_mut(root).host = Some(host);
+            self.frames.push(root);
+            self.shadows += 1;
+        }
+        if let Some(element) = self.element_mut(host) {
+            element.shadow = root;
+        }
+        self.reflow.push(host);
+    }
+
+    pub fn is_document_root(&self, id: NodeId) -> bool {
+        self.element(id)
+            .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
+    }
+
+    pub fn has_frames(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    pub fn is_frame_root(&self, id: NodeId) -> bool {
+        self.frames.contains(&id)
     }
 
     pub fn assign(&mut self, slot: NodeId, nodes: Vec<NodeId>) {

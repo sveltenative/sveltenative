@@ -1,5 +1,5 @@
 import type { SNElement } from "#renderer";
-import { document as root } from "#renderer";
+import { activeElement, ownerOf } from "#renderer";
 import { dispatch, InputEvent, trust } from "#web/events";
 
 export const BLOCKS = new Set(
@@ -11,7 +11,7 @@ export const LEAVES = new Set(["br", "img", "hr", "input", "textarea"]);
 export type Point = { node: Node; offset: number };
 
 export function page(): Document {
-  const value: unknown = root;
+  const value: unknown = ownerOf(activeElement());
   return value as Document;
 }
 

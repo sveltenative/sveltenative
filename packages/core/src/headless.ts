@@ -378,7 +378,7 @@ class Headless {
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
-      mediaMatches: (query) => this.core.mediaMatches(query),
+      mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
