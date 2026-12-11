@@ -50,9 +50,9 @@ const COLLATOR = JSON.stringify({
   ignorePunctuation: false,
 });
 
-function androidData(call: Call): Call {
+function icuData(call: Call): Call {
   return (kind, tag, request) => {
-    if (kind === "collatorLocales") return JSON.stringify(["ar", "en"]);
+    if (kind === "collatorLocales") return JSON.stringify(["ar", "en", "he"]);
     if (kind === "collator") return COLLATOR;
     if (kind === "collationKey") return request;
     return call(kind, tag, request);
@@ -111,7 +111,7 @@ function runtime(
     context,
   );
   const call = bundle.host.intlData as Call;
-  const intlData = platform === "android" ? androidData(call) : call;
+  const intlData = icuData(call);
   const hasLoaded = (url: string): boolean => {
     if (url === WORKER_URL) return true;
     if (url !== "https://localhost/intl.js") return false;
@@ -214,6 +214,45 @@ it.each(["ios", "android"])(
     expect(probes.map((probe) => scope(probe))).toEqual(
       probes.map((probe) => window(probe)),
     );
+  },
+  120_000,
+);
+
+it.each(["ios", "android"])(
+  "takes Intl.Collator from the host on %s, in workers too",
+  async (platform) => {
+    const probe = `[new Intl.Collator("en-US").resolvedOptions().locale, "B".localeCompare("a", "en-US")].join()`;
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    expect([window(probe), scope(probe)]).toEqual(["en,-1", "en,-1"]);
+  },
+  120_000,
+);
+
+it.each([
+  ["ios", "he,id,ak,bho,ekc,cls,nsl,dek-US;ak;he;he"],
+  ["android", "he,id,tw,bh,gll,sa,nsl,dek-US;ak;he;he"],
+])(
+  "maps deprecated locale tags on %s the way its browser does",
+  async (platform, expected) => {
+    const probe = `[Intl.getCanonicalLocales(["iw", "in", "tw", "bh", "nbx", "cls", "sgn-NO", "dek-US", "iw"]), new Intl.Locale("tw"), Intl.Collator.supportedLocalesOf("iw"), new Intl.Collator("iw").resolvedOptions().locale].join(";")`;
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    expect([window(probe), scope(probe)]).toEqual([expected, expected]);
+  },
+  120_000,
+);
+
+it.each(["ios", "android"])(
+  "keeps the device's default locale on %s after a formatter for another locale loads the polyfills",
+  async (platform) => {
+    const probe = `[new Intl.DateTimeFormat("ja-JP").resolvedOptions().locale, new Intl.DateTimeFormat().resolvedOptions().locale, new Intl.NumberFormat("de").resolvedOptions().locale, new Intl.NumberFormat().resolvedOptions().locale].join()`;
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    expect([window(probe), scope(probe)]).toEqual([
+      "ja-JP,de-DE,de,de-DE",
+      "ja-JP,de-DE,de,de-DE",
+    ]);
   },
   120_000,
 );

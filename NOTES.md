@@ -4,6 +4,22 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: Intl.Collator on iOS from libicucore
+
+- On iOS, `Intl.Collator` and `String.prototype.localeCompare` now use the system's ICU through the C API in `libicucore` (`ucol_open`, `ucol_setAttribute`, and `ucol_getSortKey`), the same way the Android host uses `android.icu`'s `RuleBasedCollator`. Because the iOS SDK ships `libicucore` but no ICU headers, `SNIntlICU.m` declares the few functions and attribute values it uses. The `SvelteNativeEngine` target links `icucore`. Both hosts answer the same `intlData` kinds (`collatorLocales`, `collator`, and `collationKey`), so `intl-collator.ts` runs unchanged on both platforms, in the window and in workers.
+- The host follows JavaScriptCore's choices, which differ from V8's in a few places: `caseFirst` resolves to `"false"` unless the caller sets it, `collation` resolves to `"default"` unless the caller asks for one, and a `usage: "search"` collator leaves `-u-co-` out of its resolved locale. A collation that comes only from the options never shows up in the resolved locale. Normalization is always on.
+- Hermes's own collator matched Safari 26.0 in 113 of 289 probes. The new one matches it in all 329 collator probes, and in the resolved options of a collator for each of 672 locale tags (every locale Safari collates, plus deprecated tags such as `iw` and `in`).
+- Sorting 5,000 words with one `Intl.Collator("de")` takes 22 ms the first time and 15 ms once the keys are cached, and with `localeCompare` it takes 36 ms. In Safari, the same sorts take 3 ms, 1 ms, and 94 ms.
+- Prior art checked: JavaScriptCore's `IntlCollator.cpp` behavior, as Safari 26.0 on iOS shows it, and ICU's `ucol.h`.
+
+### 2026-12-11: deprecated locale tags map as in each browser
+
+- Hermes's own `Intl.getCanonicalLocales` doesn't map deprecated tags on iOS (`iw` stays `iw`), and on Android it accepts tags that browsers reject (such as `und-AAA` and `i-klingon`). Before this change, iOS mapped them only after the `Intl` payload had loaded, and only in some entry points.
+- On iOS and Android, `intl-canonical.ts` now puts its own `getCanonicalLocales` on `Intl` and registers it as FormatJS's canonicalizer (`Symbol.for("@formatjs/intlCanonicalizeLocaleList")`), so that `getCanonicalLocales`, `Intl.Locale`, `supportedLocalesOf`, and `resolvedOptions().locale` all map tags the same way. The function canonicalizes with FormatJS's CLDR alias data, which comes from the lazy `Intl` payload, and then corrects the few tags where a newer CLDR release disagrees with the browser on that platform. Both browsers keep `dek`, `mrd`, `nte`, `shl`, and `yol` and map `sgn-NO` to `nsl`. Safari also keeps `cls` and maps `nbx` to `ekc`, and in Chrome `getCanonicalLocales` keeps `bh` and `tw`, though `Intl.Locale` maps them. A pnpm patch on `@formatjs/intl-locale` makes `Intl.Locale` canonicalize through the registered canonicalizer instead of its own import.
+- The host's ICU doesn't help here. `uloc_canonicalize` in `libicucore` maps only the oldest aliases (`iw`, `in`, `ji`), and `ULocale.createCanonical` needs API 31 and still differs from Chrome.
+- Against 1,395 deprecated and alias tags taken from FormatJS's alias tables, `getCanonicalLocales` and `Intl.Locale` now match Safari on iOS and Chrome on Android for every tag. On iOS, `Collator.supportedLocalesOf` and `Collator` match Safari for every tag too.
+- The runtime now sets FormatJS's host default locale before the polyfills load. Before this change, a worker that first formatted a date in `ja-JP` made `ja-JP` the default for every later formatter in that worker.
+
 ### 2026-12-10: a smaller worker runtime, with web streams and EventSource loaded on first use
 
 - The worker runtime was 525,388 bytes of bytecode on `main` before this work and 588,004 once workers got `Intl`. By module, its minified JavaScript was mostly core-js (90 KB, nearly all of it core-js internals behind the five polyfills that Hermes V1 lacks), web-streams-polyfill (87 KB), the canvas for `OffscreenCanvas` (56 KB), `events.ts` (56 KB), worker IndexedDB (45 KB), fetch (37 KB), the URL parser (63 KB with its IDNA data), the `Intl` runtime (76 KB), structured clone (21 KB), messaging (19 KB), and XHR (18 KB).
@@ -242,7 +258,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Locales resolve as in V8: lookup against the platform's collation locales, plus each of those locales without its script. For example, `zh-HK` resolves to `zh-HK` and sorts by stroke. ICU's legacy collation names are mapped to BCP 47 ones (`phonebook` becomes `phonebk`). Like V8, the runtime puts `-u-co-` into the resolved locale when the `collation` option names a collation the locale has.
 - Android's ICU orders Japanese kana before Latin, while newer CLDR data (which Chrome uses) puts Latin first. When the host finds the older order, it moves Latin first.
 - Chrome on Android ships no collation data for 41 languages (such as `cy`, `eo`, and `mt`), so it sorts them as `en-US`. The runtime uses those tailorings, which Android does have.
-- iOS still uses Hermes's collator, which matches Safari in 113 of 289 probes, because Foundation has no options for punctuation, case order, or search collation.
 - Prior art checked: V8's `js-collator.cc` behavior, as Chrome 145 on Android shows it, and `android.icu.text.Collator` at API 28 through 37.
 
 ### 2026-12-10: Intl number, list, relative time, and display name data from the platform

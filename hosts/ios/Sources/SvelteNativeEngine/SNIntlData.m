@@ -1,5 +1,7 @@
 #import "SNIntlData.h"
 
+#import "SNIntlICU.h"
+
 #import <compression.h>
 
 static NSTimeZone *utc(void) { return [NSTimeZone timeZoneForSecondsFromGMT:0]; }
@@ -498,6 +500,8 @@ static NSString *gapTable(NSString *tag) {
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
   @synchronized(self) {
     if ([kind isEqualToString:@"gap"]) return gapTable(tag);
+    NSString *icu = SNIntlICUData(kind, tag, request);
+    if (icu != nil) return icu;
     NSSet<NSString *> *hosted = [NSSet setWithArray:@[ @"ListFormat", @"RelativeTimeFormat", @"NumberFormat", @"currency", @"unit", @"DisplayNames" ]];
     BOOL isCached = [@[ @"DateTimeFormat", @"ListFormat", @"RelativeTimeFormat", @"NumberFormat" ] containsObject:kind];
     NSURL *file = cacheFile(kind, tag, request);

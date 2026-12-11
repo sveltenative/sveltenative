@@ -1,3 +1,4 @@
+import type { Canonicalize } from "./intl-canonical.ts";
 import type {
   DayTable,
   FormatRequest,
@@ -6,6 +7,7 @@ import type {
   Tables,
 } from "./intl-data.ts";
 import type { Call } from "./intl-hosted.ts";
+import { installCanonicalLocales } from "./intl-canonical.ts";
 import { installCollator } from "./intl-collator.ts";
 import {
   ADAR_II,
@@ -27,6 +29,7 @@ import { assembleHosted, gapLoader } from "./intl-hosted.ts";
 import { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 
 type Payload = {
+  canonicalize: Canonicalize;
   checks: Record<string, () => boolean>;
   runs: Record<string, Array<() => void>>;
   tables: Tables;
@@ -424,11 +427,18 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
       throw new TypeError("the Intl polyfills could not be loaded");
     return payload;
   };
+  const device = defaultLocale(deviceLanguage());
+  Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
+  const native = host();
+  const platform = native?.platform;
+  const isDevice = platform === "android" || platform === "ios";
+  const claimCanonical = isDevice
+    ? installCanonicalLocales(platform, () => loaded().canonicalize)
+    : undefined;
   const restores = new Map<string, Array<() => void>>();
   const stubs = new Map<string, unknown>();
   const bundled = new Map<string, Map<string, LocaleEntry>>();
   const ready = new Map<string, Map<string, boolean>>();
-  const device = defaultLocale(deviceLanguage());
 
   const isAliased = (name: string, tag: string): boolean => {
     if (loaded().tables.regional.includes(tag)) return false;
@@ -858,7 +868,6 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     const { checks, runs } = loaded();
     if (checks[name]?.() !== true) return;
     for (const dependency of polyfill.after) install(dependency);
-    Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
     const [first, ...rest] = runs[name] ?? [];
     first?.();
     const installed = constructorOf(name);
@@ -872,6 +881,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
       };
     }
     for (const run of rest) run();
+    claimCanonical?.();
     if (typeof add === "function") installed.__addLocaleData = add;
     adjust(name, installed, new Set(bundled.get(name)?.keys()));
     const isComposed = name === "DurationFormat";
@@ -928,9 +938,7 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     restores.set(name, [restoreIntl, ...restoreTriggers]);
   }
 
-  const native = host();
   if (native != null) native.intl = true;
   const call = native?.intlData;
-  if (call != null && native?.platform === "android")
-    installCollator(call, () => device);
+  if (isDevice && call != null) installCollator(call, () => device);
 }

@@ -26,6 +26,7 @@ patchedDependencies:
   "@acemir/cssom@0.10.1": patches/@acemir__cssom@0.10.1.patch
   "@formatjs/intl-datetimeformat@8.2.3": patches/@formatjs__intl-datetimeformat@8.2.3.patch
   "@formatjs/intl-enumerator@2.1.2": patches/@formatjs__intl-enumerator@2.1.2.patch
+  "@formatjs/intl-locale@5.5.3": patches/@formatjs__intl-locale@5.5.3.patch
   "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
   "@formatjs/intl-pluralrules@7.2.1": patches/@formatjs__intl-pluralrules@7.2.1.patch
 allowBuilds:

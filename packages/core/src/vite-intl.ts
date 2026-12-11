@@ -232,7 +232,9 @@ async function collect(
 ): Promise<Sources> {
   const locales = requested.includes("en") ? requested : [...requested, "en"];
   const require = createRequire(import.meta.url);
-  const imports: Array<string> = [];
+  const imports: Array<string> = [
+    `import { getCanonicalLocales as canonicalize } from ${JSON.stringify(normalizePath(createRequire(require.resolve("@formatjs/intl-locale/polyfill-force.js")).resolve("@formatjs/intl-getcanonicallocales")))};`,
+  ];
   const checks: Array<string> = [];
   const runs = await Promise.all(
     INTL_APIS.map(async (spec, index) => {
@@ -282,7 +284,7 @@ async function collect(
   const needs = `const locales = ${JSON.stringify(locales)};\nconst needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; const device = globalThis.__sveltenative?.languages ?? []; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };`;
   return {
     imports,
-    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, zoneIds: ${JSON.stringify(zoneIds(directoryOf("intl-datetimeformat")))}, zoneList: ${JSON.stringify(Intl.supportedValuesOf("timeZone"))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
+    payload: `${needs}\nconst payload = { canonicalize, checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, zoneIds: ${JSON.stringify(zoneIds(directoryOf("intl-datetimeformat")))}, zoneList: ${JSON.stringify(Intl.supportedValuesOf("timeZone"))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
   };
 }
 
