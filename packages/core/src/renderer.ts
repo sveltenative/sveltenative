@@ -349,7 +349,11 @@ export type CustomHooks = {
   formReset: (element: SNElement) => void;
 };
 
-export type FormAssociation = { value: unknown; validity: Validity };
+export type FormAssociation = {
+  value: unknown;
+  state: unknown;
+  validity: Validity;
+};
 
 const custom: { hooks: CustomHooks | null } = { hooks: null };
 
@@ -713,6 +717,7 @@ export function setDefined(element: SNElement, isDefined: boolean): void {
 export function associate(element: SNElement): void {
   slots(element).association ??= {
     value: null,
+    state: null,
     validity: { flags: new Set(), message: "" },
   };
   validated.add(element);
