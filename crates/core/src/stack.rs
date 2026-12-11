@@ -394,6 +394,15 @@ impl Core {
     fn flow_kind(&self, node: &RenderNode) -> Flow {
         match node.paint {
             Paint::Text { .. } | Paint::Inline { .. } => Flow::Inline,
+            Paint::Box
+                if node.id == node.node
+                    && (self
+                        .style(node.node)
+                        .is_some_and(|style| style.float != crate::style::Float::None)
+                        || self.is_flex_item(node.node)) =>
+            {
+                Flow::Inline
+            }
             Paint::Box if node.id == node.node => {
                 match self.style(node.node).map(|style| style.display) {
                     Some(
@@ -421,6 +430,28 @@ impl Core {
             }
             _ => Flow::Other,
         }
+    }
+
+    fn is_flex_item(&self, id: NodeId) -> bool {
+        if self
+            .style(id)
+            .is_none_or(|style| matches!(style.position, Position::Absolute | Position::Fixed))
+        {
+            return false;
+        }
+        let mut parent = self.tree().get(id).and_then(|item| item.parent);
+        while let Some(at) = parent {
+            match self.style(at).map(|style| style.display) {
+                Some(Display::Contents) => {
+                    parent = self.tree().get(at).and_then(|item| item.parent)
+                }
+                Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) => {
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn is_ancestor(&self, ancestor: usize, mut index: usize) -> bool {

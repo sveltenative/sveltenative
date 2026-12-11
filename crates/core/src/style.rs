@@ -171,6 +171,150 @@ impl Display {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Float {
+    None,
+    Left,
+    Right,
+    InlineStart,
+    InlineEnd,
+    Both,
+}
+
+impl Float {
+    const NAMES: [&str; 6] = [
+        "none",
+        "left",
+        "right",
+        "inline-start",
+        "inline-end",
+        "both",
+    ];
+    const ALL: [Self; 6] = [
+        Self::None,
+        Self::Left,
+        Self::Right,
+        Self::InlineStart,
+        Self::InlineEnd,
+        Self::Both,
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    fn parse(value: &str, clear: bool) -> Option<Self> {
+        let index = Self::NAMES.iter().position(|name| *name == value)?;
+        (clear || index < 5).then_some(Self::ALL[index])
+    }
+
+    pub fn physical(self, rtl: bool) -> Self {
+        match (self, rtl) {
+            (Self::InlineStart, false) | (Self::InlineEnd, true) => Self::Left,
+            (Self::InlineStart, true) | (Self::InlineEnd, false) => Self::Right,
+            (other, _) => other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeOutside {
+    Shape(crate::shape::ClipShape, bool),
+    Image(paint::Image),
+}
+
+impl ShapeOutside {
+    fn parse(value: &str, units: &Units, dark: bool) -> Option<Option<Rc<Self>>> {
+        if value == "none" {
+            return Some(None);
+        }
+        if let Some(image) = paint::image(value, units, dark)
+            && image != paint::Image::None
+        {
+            return Some(Some(Rc::new(Self::Image(image))));
+        }
+        let shape = crate::shape::parse(value, units)?;
+        if shape.reference > 3 {
+            return None;
+        }
+        let boxed = value.split_whitespace().any(|word| {
+            crate::shape::BOXES
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(word))
+        });
+        Some(Some(Rc::new(Self::Shape(shape, boxed))))
+    }
+
+    fn css(&self, current: values::Rgba) -> String {
+        match self {
+            Self::Image(image) => paint::image_css(image, current),
+            Self::Shape(shape, boxed) => {
+                let mut out = shape
+                    .shape
+                    .as_ref()
+                    .map(crate::shape::Shape::css)
+                    .unwrap_or_default();
+                if *boxed && (out.is_empty() || shape.reference != 3) {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(crate::shape::BOXES[usize::from(shape.reference)]);
+                }
+                out
+            }
+        }
+    }
+
+    pub fn reference(&self) -> u8 {
+        match self {
+            Self::Shape(shape, true) => shape.reference,
+            Self::Shape(_, false) => 3,
+            Self::Image(_) => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadingFlow {
+    Normal,
+    FlexVisual,
+    FlexFlow,
+    GridRows,
+    GridColumns,
+    GridOrder,
+    SourceOrder,
+}
+
+impl ReadingFlow {
+    const NAMES: [&str; 7] = [
+        "normal",
+        "flex-visual",
+        "flex-flow",
+        "grid-rows",
+        "grid-columns",
+        "grid-order",
+        "source-order",
+    ];
+    const ALL: [Self; 7] = [
+        Self::Normal,
+        Self::FlexVisual,
+        Self::FlexFlow,
+        Self::GridRows,
+        Self::GridColumns,
+        Self::GridOrder,
+        Self::SourceOrder,
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        let index = Self::NAMES.iter().position(|name| *name == value)?;
+        Some(Self::ALL[index])
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
     Static,
     Relative,
@@ -340,6 +484,9 @@ pub struct ComputedStyle {
     pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
     pub display: Display,
     pub position: Position,
+    pub float: Float,
+    pub clear: Float,
+    pub flow_root: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
     pub height: Option<Len>,
@@ -377,6 +524,12 @@ pub struct ComputedStyle {
     pub object_fit: ObjectFit,
     pub object_position: [Len; 2],
     pub z_index: Option<i32>,
+    pub order: i32,
+    pub reading_flow: ReadingFlow,
+    pub reading_order: i32,
+    pub shape_outside: Option<Rc<ShapeOutside>>,
+    pub shape_margin: Len,
+    pub shape_image_threshold: f32,
     pub opacity: f32,
     pub background_color: ColorValue,
     pub color: Rgba,
@@ -570,6 +723,9 @@ impl ComputedStyle {
         Self {
             display: Display::Inline,
             position: Position::Static,
+            float: Float::None,
+            clear: Float::None,
+            flow_root: false,
             inset: [None; 4],
             width: None,
             height: None,
@@ -613,6 +769,12 @@ impl ComputedStyle {
             placeholder: None,
             highlight: None,
             z_index: None,
+            order: 0,
+            reading_flow: ReadingFlow::Normal,
+            reading_order: 0,
+            shape_outside: None,
+            shape_margin: Len::ZERO,
+            shape_image_threshold: 0.0,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
@@ -2014,11 +2176,14 @@ impl ComputedStyle {
         match name {
             "display" => {
                 self.display = from.display;
+                self.flow_root = from.flow_root;
                 if self.generated.list_item != from.generated.list_item {
                     Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
                 }
             }
             "position" => self.position = from.position,
+            "float" => self.float = from.float,
+            "clear" => self.clear = from.clear,
             "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
                 match name {
                     "width" => self.width = from.width,
@@ -2072,6 +2237,12 @@ impl ComputedStyle {
             "user-select" => self.user_select = from.user_select,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
+            "order" => self.order = from.order,
+            "reading-flow" => self.reading_flow = from.reading_flow,
+            "reading-order" => self.reading_order = from.reading_order,
+            "shape-outside" => self.shape_outside.clone_from(&from.shape_outside),
+            "shape-margin" => self.shape_margin = from.shape_margin,
+            "shape-image-threshold" => self.shape_image_threshold = from.shape_image_threshold,
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
             "color" => self.color = from.color,
@@ -2280,6 +2451,7 @@ impl ComputedStyle {
                     ["-webkit-box"] => Display::WebkitBox,
                     _ => return false,
                 };
+                self.flow_root = matches!(parts.as_slice(), ["flow-root"] | ["block", "flow-root"]);
                 let list_item = matches!(parts.as_slice(), ["list-item"]);
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
@@ -2287,6 +2459,17 @@ impl ComputedStyle {
                 self.display = display;
                 true
             }
+            "float" | "clear" => match Float::parse(value, name == "clear") {
+                Some(side) => {
+                    if name == "float" {
+                        self.float = side;
+                    } else {
+                        self.clear = side;
+                    }
+                    true
+                }
+                None => false,
+            },
             "position" => {
                 self.position = match value {
                     "static" => Position::Static,
@@ -2472,6 +2655,25 @@ impl ComputedStyle {
                 );
                 ratio.map(|r| self.aspect_ratio = Some(r)).is_some()
             }
+            "order" => values::integer(value, units)
+                .map(|v| self.order = v)
+                .is_some(),
+            "reading-order" => values::integer(value, units)
+                .map(|v| self.reading_order = v)
+                .is_some(),
+            "reading-flow" => ReadingFlow::parse(value)
+                .map(|v| self.reading_flow = v)
+                .is_some(),
+            "shape-outside" => ShapeOutside::parse(value, units, self.dark)
+                .map(|v| self.shape_outside = v)
+                .is_some(),
+            "shape-margin" => values::length(value, units)
+                .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
+                .map(|v| self.shape_margin = v)
+                .is_some(),
+            "shape-image-threshold" => values::number(value, units)
+                .map(|v| self.shape_image_threshold = v.clamp(0.0, 1.0))
+                .is_some(),
             "z-index" => match value {
                 "auto" => {
                     self.z_index = None;
@@ -3071,6 +3273,7 @@ impl ComputedStyle {
             {
                 "flow-root".to_owned()
             }
+            "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
             }
@@ -3104,6 +3307,8 @@ impl ComputedStyle {
             }
             .to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
+            "float" => self.float.name().to_owned(),
+            "clear" => self.clear.name().to_owned(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
             "font-size" => px(self.font_size),
@@ -3221,6 +3426,15 @@ impl ComputedStyle {
             "z-index" => self
                 .z_index
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
+            "order" => self.order.to_string(),
+            "reading-order" => self.reading_order.to_string(),
+            "reading-flow" => self.reading_flow.name().to_owned(),
+            "shape-outside" => self
+                .shape_outside
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), |shape| shape.css(self.color)),
+            "shape-margin" => self.shape_margin.css(),
+            "shape-image-threshold" => trim_float(self.shape_image_threshold),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
@@ -5380,6 +5594,9 @@ impl Styler {
             }
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
+        if is_out_of_flow {
+            style.float = Float::None;
+        }
         let container = if is_pseudo {
             parent.display
         } else {
@@ -5390,7 +5607,8 @@ impl Styler {
                 container,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
             )
-            || is_out_of_flow;
+            || is_out_of_flow
+            || style.float != Float::None;
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,

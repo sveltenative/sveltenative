@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: floats, order, and shapes
+
+- Floats use Taffy's float layout. Like Blink, a run of inline, floated, and out-of-flow siblings that holds real inline content goes into one anonymous block; a run with only floats and out-of-flow boxes stays as block children. Inline content places a float on the current line when the line's content so far (without trailing spaces) plus the float fits, and after the line otherwise.
+- A float with `shape-outside` that lands mid-line leaves that line alone (Chromium neither shortens nor shifts it); one at the start of a line shifts it. When a line doesn't fit beside a shape, it moves down one device pixel at a time, as Chromium does with zoom-for-DSF, instead of jumping below the float.
+- `margin-box` shapes keep the border radii unchanged; padding and content boxes shrink them. `shape-margin` grows ellipses and rounded rectangles by the margin and polygons by their exact Minkowski sum.
+- Image and gradient shapes follow Blink's `RasterShape`: the image is drawn at its natural size (a gradient at the content box size) in device pixels, rows keep pixels whose alpha is above `threshold * 255`, the margin is a whole number of device pixels with truncated ellipse spreads, and line bands snap to layout units before truncation. The core doesn't check CORS for shape images.
+- Flex and grid items paint atomically, in order-modified document order, like inline blocks, which matches Chromium's paint order.
+- `reading-flow` and `reading-order` reorder the accessibility tree's children and the Tab order: `flex-visual`, `grid-rows`, and `grid-columns` sort visually, while `flex-flow` and `grid-order` follow `order` without reversing for `row-reverse`.
+- Prior art checked: Chromium through the oracle and Playwright line probes at 1 and 2.625. The raster rules follow Blink's `RasterShape` model, which those probes confirm.
+
 ### 2026-12-10: platform references
 
 - The owner split the spec (axiom 2): Chromium emulating a phone is correct for layout, CSS, paint, the DOM, and events, while editing, selection, the UI and values of form controls, and the keyboard follow each platform's mobile browser (Chrome on Android and Safari on iOS).
