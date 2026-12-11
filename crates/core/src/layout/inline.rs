@@ -150,6 +150,7 @@ pub(super) struct Inline {
     pub memo: Option<(u32, f32, f32)>,
     pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
+    pub lines: Vec<[f32; 4]>,
     pub changed: bool,
     pub height: Option<f32>,
     pub lead: f32,
@@ -644,6 +645,7 @@ impl Layout<'_> {
             arranged: None,
             changed: true,
             fragments: Vec::new(),
+            lines: Vec::new(),
             height: None,
             lead: 0.0,
             trim: [false; 2],
@@ -2689,6 +2691,10 @@ impl Layout<'_> {
                     fragment.x += origin.0 - x;
                     fragment.y += origin.1 - y;
                 }
+                for line in &mut inline.lines {
+                    line[0] += origin.0 - x;
+                    line[1] += origin.1 - y;
+                }
                 inline.changed = true;
                 inline.arranged = Some(Cached {
                     origin: Some(origin),
@@ -2739,6 +2745,7 @@ impl Layout<'_> {
             });
         if emit {
             inline.fragments.clear();
+            inline.lines.clear();
             inline.changed = true;
         }
         let mut arranged = Arranged {
@@ -2854,6 +2861,14 @@ impl Layout<'_> {
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
+            if emit && placed.content && !hidden {
+                inline.lines.push([
+                    origin.0 + placed.left,
+                    origin.1 + line_top,
+                    placed.right - placed.left,
+                    placed.height,
+                ]);
+            }
             top = line_top + placed.height;
             if !hidden {
                 arranged.height = top;
@@ -3173,6 +3188,7 @@ impl Layout<'_> {
         let mut after_hard = false;
         if emit {
             inline.fragments.clear();
+            inline.lines.clear();
             inline.changed = true;
         }
         inline.arranged = None;
@@ -3374,6 +3390,14 @@ impl Layout<'_> {
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
+            if emit && placed.content {
+                inline.lines.push([
+                    origin.0 + placed.left,
+                    origin.1 + slot[1],
+                    placed.right - placed.left,
+                    placed.height,
+                ]);
+            }
             top = slot[1] + placed.height;
             arranged.height = top;
             if inline.trim[1] && last && placed.content {

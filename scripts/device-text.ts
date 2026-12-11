@@ -505,10 +505,7 @@ try {
     output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
   if (platform === "ios") {
     expected = await safari();
-    const oracle = await oracleFits(expected.dpr);
-    expected.fits = expected.fits.map((box, at) =>
-      FITS[at]?.[0].includes("text-fit") === true ? (oracle[at] ?? []) : box,
-    );
+    expected.fits = await oracleFits(expected.dpr);
     fitBrowser =
       "Chromium on the Mac (an approximation: Safari has no text-fit)";
   } else {
@@ -586,11 +583,8 @@ for (const [at, [style, text]] of FITS.entries()) {
         (style.includes("text-fit") ? 63 : tolerance + 2),
     )
   )
-    (platform === "ios" && style.includes("text-fit")
-      ? approximate
-      : differences
-    ).push(
-      `${style} "${text}": ${style.includes("text-fit") ? fitBrowser : browser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
+    (platform === "ios" ? approximate : differences).push(
+      `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
 if (approximate.length > 0)

@@ -5,10 +5,12 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import process from "node:process";
 
 const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
 
@@ -36,6 +38,54 @@ export function host(platform: NativePlatform): Host {
       ? checkout
       : null,
   };
+}
+
+const LOCK = ".build-lock";
+const LOCK_WAIT = 250;
+const UNOWNED_LOCK_AGE = 10_000;
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function ownerOf(lock: string): number {
+  try {
+    return Number(readFileSync(path.join(lock, "pid"), "utf8"));
+  } catch {
+    return 0;
+  }
+}
+
+function isStale(lock: string): boolean {
+  const owner = ownerOf(lock);
+  if (owner > 0) return !isAlive(owner);
+  const created = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+  return created != null && Date.now() - created > UNOWNED_LOCK_AGE;
+}
+
+export function lockDirectory(directory: string): () => void {
+  const lock = path.join(directory, LOCK);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(path.join(lock, "pid"), String(process.pid));
+      return () => rmSync(lock, { recursive: true, force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (isStale(lock)) rmSync(lock, { recursive: true, force: true });
+      else Atomics.wait(pause, 0, 0, LOCK_WAIT);
+    }
+  }
+}
+
+export function lockHost(platform: NativePlatform): () => void {
+  return lockDirectory(host(platform).directory);
 }
 
 export function run(command: string, args: Array<string>, cwd: string): void {

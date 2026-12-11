@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import type { WorkerFiles } from "#vite-workers";
-import { templateOf } from "#kit/vite";
 import { lowerAsyncGenerators, lowerUnicodeSets, scoped } from "#plugins";
+import { templateOf } from "#template";
 import { sveltenative } from "#vite";
 import { emitWorkers, workerPlugins, workerRuntime } from "#vite-workers";
 
@@ -225,6 +225,42 @@ async function shippedFiles(id: string, code: string): Promise<Array<string>> {
   );
   return files;
 }
+
+it("gives the native document the html and body attributes of index.html", async () => {
+  const root = fileURLToPath(new URL("fixtures/document", import.meta.url));
+  const plugin = sveltenative().find(
+    (candidate) => candidate.name === "sveltenative:native-source",
+  );
+  const { configResolved, transform } = plugin ?? {};
+  if (typeof configResolved !== "function" || typeof transform !== "function")
+    throw new TypeError("no native source hooks");
+  await Reflect.apply(configResolved, {}, [{ root, command: "serve" }]);
+  const result = (await Reflect.apply(transform, { addWatchFile: () => {} }, [
+    "export const isReady = true;",
+    `${root}/src/main.ts`,
+  ])) as { code: string } | null;
+  const set: Array<[string, string, string]> = [];
+  const element = (tag: string) => ({
+    setAttribute: (name: string, value: string): void => {
+      set.push([tag, name, value]);
+    },
+  });
+  const statements = (result?.code ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("for "))
+    .join("\n");
+  const run = Reflect.apply(Function, null, [
+    "__sveltenative_html",
+    "__sveltenative_body",
+    statements,
+  ]) as (html: object, body: object) => void;
+  run(element("html"), element("body"));
+  expect(set).toEqual([
+    ["html", "lang", "tr"],
+    ["html", "dir", "ltr"],
+    ["body", "class", "app"],
+  ]);
+});
 
 it("ships the worker runtime only when app code refers to Worker", async () => {
   const app = fileURLToPath(
