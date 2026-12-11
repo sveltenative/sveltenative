@@ -2912,6 +2912,117 @@ fn font_variants_reach_the_host_as_features_and_directives() {
 }
 
 #[test]
+fn font_feature_values_resolve_for_each_family() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-feature-values Alt, \"Two Words\" { @stylistic { one: 1; Up: 2; } @stylistic { bad: 1 2; one: 9; } @styleset { nice: 2 21 3; } @swash { s: 2; } @character-variant { c: 4 2; } @character-variant { d: 100 1; } }
+         @font-feature-values alt { @swash { dropped: 1; bad: x; } }
+         @font-feature-values alt { @stylistic { one: 3; } @ornaments { o: 4; } @annotation { n: 5; } }
+         @font-feature-values Other { @stylistic { other: 2; } }",
+    );
+    let all = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: Other, ALT; font-variant-alternates: stylistic(one) styleset(nice, missing) swash(s) ornaments(o) annotation(n) character-variant(c) historical-forms",
+        )],
+    );
+    let case = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: 'two words'; font-variant-alternates: stylistic(up)",
+        )],
+    );
+    let child = b.element(all, "span", &[("style", "font-family: Alt")]);
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(
+        settings(all),
+        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+    assert_eq!(settings(case), "");
+    assert_eq!(
+        settings(child),
+        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+}
+
+#[test]
+fn font_palettes_resolve_against_cpal() {
+    use sveltenative_core::palette::colors;
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-palette-values --two { font-family: P; base-palette: 2; }
+         @font-palette-values --two { font-family: p, Other; base-palette: 1; override-colors: 1 #808080; }
+         @font-palette-values --cur { font-family: P; override-colors: 0 currentcolor; }
+         @font-palette-values --none { base-palette: 2; }",
+    );
+    let named = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: Q, P; font-palette: --two")],
+    );
+    let mixed = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: P; font-palette: palette-mix(in srgb, light 25%, --two)",
+        )],
+    );
+    let ignored = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --cur")],
+    );
+    let unnamed = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --none")],
+    );
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(settings(named), "*p:i1 o1=808080ff");
+    assert_eq!(
+        settings(mixed),
+        "*:m0.75~srgb~ l n,*p:m0.75~srgb~ l i1 o1=808080ff"
+    );
+    assert_eq!(settings(ignored), "*p:n");
+    assert_eq!(settings(unnamed), "");
+    let mut table = vec![
+        0, 1, 0, 2, 0, 3, 0, 6, 0, 0, 0, 30, 0, 0, 0, 2, 0, 4, 0, 0, 0, 54, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    for bgra in [
+        [0, 0, 255, 255],
+        [0, 128, 0, 255],
+        [0, 0, 0, 255],
+        [255, 0, 0, 255],
+        [255, 255, 255, 255],
+        [0, 255, 255, 255],
+    ] {
+        table.extend(bgra);
+    }
+    table.extend([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]);
+    assert_eq!(colors("n", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(colors("l", &table), Some(vec![0x000000ff, 0x0000ffff]));
+    assert_eq!(colors("d", &table), Some(vec![0xffffffff, 0xffff00ff]));
+    assert_eq!(colors("i9", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(
+        colors("i1 o1=808080ff o7=ffffffff", &table),
+        Some(vec![0x000000ff, 0x808080ff])
+    );
+    assert_eq!(
+        colors("m0.5~srgb~ n d", &table),
+        Some(vec![0xff8080ff, 0x80c000ff])
+    );
+}
+
+#[test]
 fn small_caps_synthesis_follows_blink() {
     use sveltenative_core::variant::{SMCP, synthesize};
     let parts = |text, caps, allowed, support| synthesize(text, caps, allowed, support);

@@ -1,5 +1,5 @@
 import type { Event, Int, Latest, Observed } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import { defineModule, NativeObject } from "@sveltenative/core/native";
 
 export type Mode = "fast" | "slow-motion";
 
@@ -11,6 +11,9 @@ export interface Point {
 export type Shape =
   | { kind: "circle"; center: Point; radius: number }
   | { kind: "square"; side: number };
+
+/** A recording session. */
+
 
 /**
 Exercises every type the generators handle.
@@ -33,6 +36,9 @@ export interface Kitchen {
   each(items: Array<string>, isKept: (item: string) => boolean): Int;
   ping(done: () => void): Promise<void>;
   big(value: bigint): bigint;
+  open(name: string): Session;
+  join(first: Session, second?: Session): Int;
+  stamp(file: File, when: Date, at: URL): Promise<File>;
   readonly version: string;
   volume: number;
   readonly level: Observed<number>;
@@ -42,6 +48,7 @@ export interface Kitchen {
 
 export default defineModule<Kitchen>("Kitchen", {}, desc$());
 
+export var Session;
 const Mode$ = ["fast","slow-motion"];
 function e$Point(w, v) { w.f64(v["x"]); w.f64(v["y"]); }
 function d$Point(r) { const o = {}; o["x"] = r.f64(); o["y"] = r.f64(); return o; }
@@ -52,7 +59,7 @@ function d$ShapeSquare(r) { const o = {}; o["side"] = r.f64(); return o; }
 function e$Shape(w, v) { switch (v["kind"]) { case "circle": w.u8(0); e$ShapeCircle(w, v); return; case "square": w.u8(1); e$ShapeSquare(w, v); return; default: throw new TypeError("Shape.kind must be " + "circle, square"); } }
 function d$Shape(r) { switch (r.u8()) { case 0: return { "kind": "circle", ...d$ShapeCircle(r) }; case 1: return { "kind": "square", ...d$ShapeSquare(r) }; default: return r.bad(); } }
 function desc$() {
-  return { name: "Kitchen", hash: "2f5b688380b5be10", isDev: true, permissions: [], types: {"enums":{"Mode":["fast","slow-motion"]},"records":{"Point":[{"name":"x","type":{"kind":"number"}},{"name":"y","type":{"kind":"number"}}],"ShapeCircle":[{"name":"center","type":{"kind":"record","name":"Point"}},{"name":"radius","type":{"kind":"number"}}],"ShapeSquare":[{"name":"side","type":{"kind":"number"}}]},"unions":{"Shape":{"name":"Shape","tag":"kind","variants":[{"value":"circle","record":"ShapeCircle"},{"value":"square","record":"ShapeSquare"}]}}}, slots: [
+  return { name: "Kitchen", hash: "143bf86ced1174f4", isDev: true, permissions: [], types: {"enums":{"Mode":["fast","slow-motion"]},"records":{"Point":[{"name":"x","type":{"kind":"number"}},{"name":"y","type":{"kind":"number"}}],"ShapeCircle":[{"name":"center","type":{"kind":"record","name":"Point"}},{"name":"radius","type":{"kind":"number"}}],"ShapeSquare":[{"name":"side","type":{"kind":"number"}}]},"unions":{"Shape":{"name":"Shape","tag":"kind","variants":[{"value":"circle","record":"ShapeCircle"},{"value":"square","record":"ShapeSquare"}]}}}, define: (k$, v$) => { switch (k$) { case "Session": Session = v$; break; } }, slots: [
   {"k":"f","name":"add","async":false,"params":[{"name":"a","type":{"kind":"number"},"optional":false},{"name":"b","type":{"kind":"number"},"optional":false}],"returns":{"kind":"number"},"requires":[], make: (n, id) => { const h = n.h; return (a0, a1) => { return h.nativeCall(id, a0, a1); }; } },
   {"k":"f","name":"count","async":false,"params":[{"name":"items","type":{"kind":"array","item":{"kind":"string"}},"optional":false}],"returns":{"kind":"int"},"requires":[], make: (n, id) => { const h = n.h; return (a0) => { const w = n.w(); w.arr(a0, (w, x1) => { w.str(x1); }); return h.nativeCall(id); }; } },
   {"k":"f","name":"mode","async":false,"params":[],"returns":{"kind":"enum","name":"Mode"},"requires":[], make: (n, id) => { const h = n.h; return () => { return Mode$[h.nativeCall(id)]; }; } },
@@ -69,12 +76,26 @@ function desc$() {
   {"k":"f","name":"each","async":false,"params":[{"name":"items","type":{"kind":"array","item":{"kind":"string"}},"optional":false},{"name":"isKept","type":{"kind":"callback","params":[{"name":"item","type":{"kind":"string"},"optional":false}],"returns":{"kind":"boolean"}},"optional":false}],"returns":{"kind":"int"},"requires":[], make: (n, id) => { const h = n.h; return (a0, a1) => { const w = n.w(); w.arr(a0, (w, x4) => { w.str(x4); }); return h.nativeCall(id, n.callback(a1, (r) => r.str(), (w, v) => { w.bool(v); })); }; } },
   {"k":"f","name":"ping","async":true,"params":[{"name":"done","type":{"kind":"callback","params":[],"returns":{"kind":"void"}},"optional":false}],"returns":{"kind":"void"},"requires":[], make: (n, id) => { const h = n.h; return (a0) => n.async((c) => { h.nativeCall(id, c, n.callback(a0, null, null)); }, null); } },
   {"k":"f","name":"big","async":false,"params":[{"name":"value","type":{"kind":"bigint"},"optional":false}],"returns":{"kind":"bigint"},"requires":[], make: (n, id) => { const h = n.h; return (a0) => { const w = n.w(); w.i64(a0); return n.read(h.nativeCall(id), (r) => r.i64()); }; } },
+  {"k":"f","name":"open","async":false,"params":[{"name":"name","type":{"kind":"string"},"optional":false}],"returns":{"kind":"object","name":"Session"},"requires":[], make: (n, id) => { const h = n.h; return (a0) => { return n.object(h.nativeCall(id, a0), "Session"); }; } },
+  {"k":"f","name":"join","async":false,"params":[{"name":"first","type":{"kind":"object","name":"Session"},"optional":false},{"name":"second","type":{"kind":"optional","inner":{"kind":"object","name":"Session"},"isNull":false},"optional":true}],"returns":{"kind":"int"},"requires":[], make: (n, id) => { const h = n.h; return (a0, a1) => { return h.nativeCall(id, n.handle(a0), n.handle(a1)); }; } },
+  {"k":"f","name":"stamp","async":true,"params":[{"name":"file","type":{"kind":"file"},"optional":false},{"name":"when","type":{"kind":"date"},"optional":false},{"name":"at","type":{"kind":"url"},"optional":false}],"returns":{"kind":"file"},"requires":[], make: (n, id) => { const h = n.h; return (a0, a1, a2) => n.async((c) => { const w = n.w(); w.file(a0); w.f64(a1.getTime()); w.str(String(a2)); h.nativeCall(id, c); }, (v) => n.decode(v, (r) => r.file())); } },
   {"k":"g","name":"version","type":{"kind":"string"},"observed":false, make: (n, id) => { const h = n.h; return () => h.nativeCall(id); } },
   {"k":"g","name":"volume","type":{"kind":"number"},"observed":false, make: (n, id) => { const h = n.h; return () => h.nativeCall(id); } },
   {"k":"s","name":"volume","type":{"kind":"number"},"observed":false, make: (n, id) => { const h = n.h; return (v) => { h.nativeCall(id, v); }; } },
   {"k":"g","name":"level","type":{"kind":"number"},"observed":true, make: (n, id) => { const h = n.h; return () => h.nativeCall(id); } },
   {"k":"o","name":"level"},
   {"k":"e","name":"moved","detail":{"kind":"record","name":"Point"},"result":{"kind":"void"}, ...{ decode: (r) => d$Point(r) } },
-  {"k":"e","name":"ready","detail":{"kind":"void"},"result":{"kind":"void"}, ...{ decode: (r) => undefined } }
+  {"k":"e","name":"ready","detail":{"kind":"void"},"result":{"kind":"void"}, ...{ decode: (r) => undefined } },
+  {"k":"c","name":"Session","params":[{"name":"name","type":{"kind":"string"},"optional":false},{"name":"limit","type":{"kind":"optional","inner":{"kind":"int"},"isNull":false},"optional":true}],"owner":"Session", make: (n, id) => { const h = n.h; return (a0, a1) => { const w = n.w(); w.opt(a1, (w, x5) => { w.i32(x5); }); return h.nativeCall(id, a0); }; } },
+  {"k":"g","name":"name","owner":"Session","type":{"kind":"string"},"observed":false, make: (n, id) => { const h = n.h; return (o) => h.nativeCall(id, o); } },
+  {"k":"g","name":"rate","owner":"Session","type":{"kind":"number"},"observed":false, make: (n, id) => { const h = n.h; return (o) => h.nativeCall(id, o); } },
+  {"k":"s","name":"rate","owner":"Session","type":{"kind":"number"},"observed":false, make: (n, id) => { const h = n.h; return (o, v) => { h.nativeCall(id, o, v); }; } },
+  {"k":"g","name":"state","owner":"Session","type":{"kind":"enum","name":"Mode"},"observed":true, make: (n, id) => { const h = n.h; return (o) => Mode$[h.nativeCall(id, o)]; } },
+  {"k":"o","name":"state","owner":"Session"},
+  {"k":"e","name":"level","owner":"Session","detail":{"kind":"number"},"result":{"kind":"void"}, ...{ decode: (r) => r.f64() } },
+  {"k":"f","name":"start","owner":"Session","async":true,"params":[{"name":"data","type":{"kind":"buffer","view":"Uint8Array"},"optional":false}],"returns":{"kind":"void"},"requires":[], make: (n, id) => { const h = n.h; return (o, a0) => n.async((c) => { const w = n.w(); w.buf(a0); h.nativeCall(id, c, o); }, null); } },
+  {"k":"f","name":"stop","owner":"Session","async":true,"params":[],"returns":{"kind":"blob"},"requires":[], make: (n, id) => { const h = n.h; return (o) => n.async((c) => { h.nativeCall(id, c, o); }, (v) => n.decode(v, (r) => r.blob())); } },
+  {"k":"f","name":"next","owner":"Session","async":false,"params":[],"returns":{"kind":"optional","inner":{"kind":"object","name":"Session"},"isNull":true},"requires":[], make: (n, id) => { const h = n.h; return (o) => { return n.object(h.nativeCall(id, o), "Session"); }; } },
+  {"k":"f","name":"close","owner":"Session","async":false,"params":[],"returns":{"kind":"void"},"requires":[], make: (n, id) => { const h = n.h; return (o) => { return void h.nativeCall(id, o); }; } }
 ] };
 }

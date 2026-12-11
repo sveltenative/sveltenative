@@ -2320,6 +2320,9 @@ impl ComputedStyle {
         settings.extend(self.variant.caps_directive());
         settings.extend(self.variant.adjust_directive());
         settings.extend(self.variant.synthesis_directive());
+        if !self.variant.family_features.is_empty() {
+            settings.push(self.variant.family_features.to_string());
+        }
         if let Some(language) = self.variant.shaping_language() {
             settings.push(format!("&{language}"));
         }
@@ -2583,6 +2586,11 @@ impl ComputedStyle {
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
+        }
+        if name == "math-depth" {
+            return typography::math_depth(value, &parent.text, units)
+                .map(|depth| Rc::make_mut(&mut self.text).math_depth = depth)
+                .is_some();
         }
         if typography::is_longhand(name) {
             return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
@@ -2963,6 +2971,10 @@ impl ComputedStyle {
                 .or(match value {
                     "smaller" => Some(parent_size / 1.2),
                     "larger" => Some(parent_size * 1.2),
+                    "math" => Some(
+                        parent_size
+                            * typography::math_scale(parent.text.math_depth, self.text.math_depth),
+                    ),
                     _ => None,
                 })
                 .or_else(|| {
@@ -4470,6 +4482,28 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     font_generation: u32,
+    feature_values: variant::FeatureValues,
+    palettes: crate::palette::Rules,
+}
+
+fn register_feature_values(
+    into: &mut variant::FeatureValues,
+    palettes: &mut crate::palette::Rules,
+    sheet: &Sheet,
+) {
+    for (name, families, values) in &sheet.palette_values {
+        for family in families {
+            palettes.insert((name.clone(), family.clone()), values.clone());
+        }
+    }
+    for rule in &sheet.feature_values {
+        for family in &rule.families {
+            let defined = into.entry(family.clone()).or_default();
+            for (kind, name, numbers) in &rule.values {
+                defined.insert((*kind, name.clone()), numbers.clone());
+            }
+        }
+    }
 }
 
 const UA: &str = include_str!("ua.css");
@@ -4871,6 +4905,8 @@ impl Styler {
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
+            feature_values: variant::FeatureValues::default(),
+            palettes: crate::palette::Rules::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -4902,6 +4938,9 @@ impl Styler {
         }
         for (name, registration) in &sheet.properties {
             self.registered.insert(name.clone(), registration.clone());
+        }
+        if scope.is_none() {
+            register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
         }
         let ranks = sheet
             .rules
@@ -4961,7 +5000,12 @@ impl Styler {
     fn rank_entries(&mut self) {
         self.layers = Layers::default();
         self.registered.clear();
+        self.feature_values.clear();
+        self.palettes.clear();
         for entry in &mut self.entries {
+            if entry.scope.is_none() {
+                register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
+            }
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -5968,6 +6012,9 @@ impl Styler {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
+            apply(&mut style, "math-depth", value, &units);
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-size") {
             apply(&mut style, "font-size", value, &units);
         }
@@ -5990,12 +6037,21 @@ impl Styler {
         for (name, value) in &declared {
             if !matches!(
                 name.as_str(),
-                "font-size" | "line-height" | "color" | "color-scheme"
+                "font-size" | "line-height" | "color" | "color-scheme" | "math-depth"
             ) {
                 apply(&mut style, name, value, &units);
             }
         }
         style.rtl = rtl;
+        let family_features = style.variant.family_directives(
+            &style.font_family,
+            &self.feature_values,
+            &self.palettes,
+        );
+        if *style.variant.family_features != *family_features {
+            style.variant.family_features = Rc::from(family_features);
+            style.settle_font();
+        }
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

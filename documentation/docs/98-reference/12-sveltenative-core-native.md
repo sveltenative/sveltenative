@@ -10,6 +10,7 @@ These declare the [custom native code](custom-native-code) that your components 
 import {
   defineModule,
   hasNativeView,
+  NativeObject,
   nativeView,
 } from "@sveltenative/core/native";
 ```
@@ -58,6 +59,25 @@ export function nativeView<
   name: string,
   options: NativeViewOptions<Props, Events, Methods>,
 ): NativeViewFactory<Props, Events, Methods>;
+```
+
+<!-- end generated -->
+
+## NativeObject
+
+The base class of a `declare class` in a spec. Its `on` method listens to one object's events and returns a function that stops listening. On the web, `on` calls the object's `observe` method when you add the first listener for an event.
+
+<!-- generated: native-NativeObject -->
+
+```ts
+export class NativeObject {
+  on<Name extends keyof this & string>(
+    type: Name,
+    listener: this[Name] extends Event<infer Detail, infer Result>
+      ? (detail: Detail) => Result
+      : never,
+  ): () => void;
+}
 ```
 
 <!-- end generated -->
@@ -273,7 +293,7 @@ Declares a property in a spec that the native side reports whenever its value ch
 <!-- generated: native-Observed -->
 
 ```ts
-export type Observed<Value> = { readonly [OBSERVED]: Value };
+export type Observed<Value> = Value & { readonly [OBSERVED]: Value };
 ```
 
 <!-- end generated -->

@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 6] = [
+const KEYWORDS: [(&str, &[&str]); 8] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -25,6 +25,8 @@ const KEYWORDS: [(&str, &[&str]); 6] = [
         &["auto", "none", "inter-word", "inter-character"],
     ),
     ("text-autospace", &["no-autospace", "normal"]),
+    ("math-style", &["normal", "compact"]),
+    ("math-shift", &["normal", "compact"]),
 ];
 
 pub const FROM_FONT: u8 = 1;
@@ -80,6 +82,7 @@ pub struct Typography {
     pub emphasis_left: bool,
     pub hyphenate_character: Option<Rc<str>>,
     pub hyphenate_limits: [u8; 3],
+    pub math_depth: i32,
 }
 
 impl Default for Typography {
@@ -96,11 +99,12 @@ impl Default for Typography {
             emphasis_left: false,
             hyphenate_character: None,
             hyphenate_limits: [0; 3],
+            math_depth: 0,
         }
     }
 }
 
-pub const INHERITED: [&str; 15] = [
+pub const INHERITED: [&str; 18] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -116,6 +120,9 @@ pub const INHERITED: [&str; 15] = [
     "text-align-last",
     "text-justify",
     "text-autospace",
+    "math-style",
+    "math-shift",
+    "math-depth",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -229,6 +236,32 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
     }
 }
 
+pub fn math_depth(value: &str, parent: &Typography, units: &Units) -> Option<i32> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("auto-add") {
+        return Some(parent.math_depth + i32::from(parent.keyword("math-style") == "compact"));
+    }
+    let lower = value.to_ascii_lowercase();
+    if let Some(inner) = lower
+        .strip_prefix("add(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return values::integer(inner.trim(), units)
+            .map(|step| parent.math_depth.saturating_add(step));
+    }
+    values::integer(value, units)
+}
+
+pub fn math_scale(parent_depth: i32, depth: i32) -> f32 {
+    let (low, high) = (parent_depth.min(depth), parent_depth.max(depth));
+    let factor = 0.71_f32.powi(high - low);
+    if depth < parent_depth {
+        1.0 / factor
+    } else {
+        factor
+    }
+}
+
 pub fn is_emphasis_word(word: &str) -> bool {
     let word = word.to_ascii_lowercase();
     matches!(word.as_str(), "none" | "filled" | "open") || SHAPES.contains(&word.as_str())
@@ -327,6 +360,7 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
                 .hyphenate_character
                 .clone_from(&from.hyphenate_character),
             "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
+            "math-depth" => text.math_depth = from.math_depth,
             _ => {}
         }
     }
@@ -357,6 +391,7 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
                     .join(" ")
             }
         }
+        "math-depth" => text.math_depth.to_string(),
         "text-shadow" if text.shadows.is_empty() => "none".to_owned(),
         "text-shadow" => text
             .shadows

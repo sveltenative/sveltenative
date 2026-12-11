@@ -35,7 +35,7 @@ const ALTERNATES: [&str; 7] = [
     "character-variant",
 ];
 
-pub const LONGHANDS: [&str; 12] = [
+pub const LONGHANDS: [&str; 13] = [
     "font-kerning",
     "font-variant-ligatures",
     "font-variant-caps",
@@ -48,6 +48,7 @@ pub const LONGHANDS: [&str; 12] = [
     "font-synthesis-small-caps",
     "font-language-override",
     "font-size-adjust",
+    "font-palette",
 ];
 
 pub const VARIANT: [&str; 7] = [
@@ -87,7 +88,12 @@ pub struct Variant {
     synthesis: u8,
     pub language: Option<Rc<str>>,
     pub size_adjust: SizeAdjust,
+    pub family_features: Rc<str>,
+    pub palette: crate::palette::Palette,
 }
+
+pub type FeatureValues =
+    rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<(u8, String), Vec<u32>>>;
 
 impl Default for Variant {
     fn default() -> Self {
@@ -104,6 +110,8 @@ impl Default for Variant {
             synthesis: 0,
             language: None,
             size_adjust: SizeAdjust::None,
+            family_features: Rc::from(""),
+            palette: crate::palette::Palette::Normal,
         }
     }
 }
@@ -306,6 +314,9 @@ pub fn set(variant: &mut Variant, name: &str, value: &str) -> bool {
         "font-size-adjust" => size_adjust(value)
             .map(|adjust| variant.size_adjust = adjust)
             .is_some(),
+        "font-palette" => crate::palette::parse(value)
+            .map(|palette| variant.palette = palette)
+            .is_some(),
         _ => false,
     }
 }
@@ -330,6 +341,7 @@ pub fn copy(variant: &mut Variant, name: &str, from: &Variant) {
         }
         "font-language-override" => variant.language = from.language.clone(),
         "font-size-adjust" => variant.size_adjust = from.size_adjust,
+        "font-palette" => variant.palette = from.palette.clone(),
         _ => {}
     }
 }
@@ -421,6 +433,7 @@ pub fn css_value(variant: &Variant, name: &str, adjusted: Option<f32>) -> Option
                 on.join(" ")
             }
         }
+        "font-palette" => crate::palette::serialize(&variant.palette, true),
         "font-language-override" => variant
             .language
             .as_ref()
@@ -748,6 +761,76 @@ pub fn adjusted_size(size: f32, features: &str, aspects: &[f32; 5]) -> f32 {
 }
 
 impl Variant {
+    pub fn family_directives(
+        &self,
+        family: &str,
+        values: &FeatureValues,
+        palettes: &crate::palette::Rules,
+    ) -> String {
+        let mut out = vec![self.resolve_alternates(family, values)];
+        out.extend(crate::palette::directive(&self.palette, family, palettes));
+        out.retain(|part| !part.is_empty());
+        out.join(",")
+    }
+
+    fn resolve_alternates(&self, family: &str, values: &FeatureValues) -> String {
+        let named = || {
+            self.alternates
+                .iter()
+                .filter(|alternate| alternate.kind != 1)
+        };
+        if values.is_empty() || named().next().is_none() {
+            return String::new();
+        }
+        let mut out = Vec::new();
+        for family in family.split(',') {
+            let family = family
+                .trim_matches(|ch: char| ch.is_whitespace() || ch == '"' || ch == '\'')
+                .to_lowercase();
+            let Some(defined) = values.get(&family) else {
+                continue;
+            };
+            let mut features = Vec::new();
+            for kind in [0, 2, 3, 4, 5, 6] {
+                for alternate in named().filter(|alternate| alternate.kind == kind) {
+                    for name in &alternate.names {
+                        let Some(numbers) = defined.get(&(kind, name.to_string())) else {
+                            continue;
+                        };
+                        match kind {
+                            0 => features.push(format!("salt={}", numbers[0])),
+                            2 => {
+                                features.push(format!("swsh={}", numbers[0]));
+                                features.push(format!("cswh={}", numbers[0]));
+                            }
+                            3 => features.push(format!("ornm={}", numbers[0])),
+                            4 => features.push(format!("nalt={}", numbers[0])),
+                            5 => features.extend(
+                                numbers
+                                    .iter()
+                                    .filter(|set| (1..=20).contains(*set))
+                                    .map(|set| format!("ss{set:02}=1")),
+                            ),
+                            _ => {
+                                if (1..=99).contains(&numbers[0]) {
+                                    features.push(format!(
+                                        "cv{:02}={}",
+                                        numbers[0],
+                                        numbers.get(1).copied().unwrap_or(1)
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !features.is_empty() {
+                out.push(format!("${family}:{}", features.join(";")));
+            }
+        }
+        out.join(",")
+    }
+
     pub fn adjust_directive(&self) -> Option<String> {
         match self.size_adjust {
             SizeAdjust::Number(metric, number) => Some(format!("@{metric}:{number}")),

@@ -351,7 +351,7 @@ final class TextEngine {
   }
 
   private func webFont(_ face: WebFace, _ style: TextStyle) -> CTFont? {
-    guard let descriptor = face.descriptor else {
+    guard let descriptor = face.descriptor(palette: Self.palette(style, family: face.family)) else {
       want(face)
       return nil
     }
@@ -366,7 +366,7 @@ final class TextEngine {
       let value = axis.tag == Self.wdth ? min(max(axis.value, face.stretch.lowerBound), face.stretch.upperBound) : axis.value
       varied = CTFontDescriptorCreateCopyWithVariation(varied, axis.tag as CFNumber, value)
     }
-    let features = Self.features(style)
+    let features = Self.features(style, family: face.family)
     if !features.isEmpty {
       varied = (varied as UIFontDescriptor).addingAttributes([.featureSettings: features]) as CTFontDescriptor
     }
@@ -532,13 +532,17 @@ final class TextEngine {
 
   private func resolve(_ style: TextStyle) -> CTFont {
     var descriptor: UIFontDescriptor?
+    var matched = ""
     for family in families(style) {
       if faces[family] != nil {
         if let font = web(family, style, covering: 0x20) { return font }
         continue
       }
       descriptor = system(family, style)
-      if descriptor != nil { break }
+      if descriptor != nil {
+        matched = family
+        break
+      }
     }
     var resolved = descriptor ?? Self.times(Self.weight(style.weight))
     var slanted = false
@@ -549,12 +553,20 @@ final class TextEngine {
         slanted = style.synthesis & 2 == 0
       }
     }
-    let features = Self.features(style)
+    let features = Self.features(style, family: matched)
     if !features.isEmpty {
       resolved = resolved.addingAttributes([.featureSettings: features])
     }
     let font = UIFont(descriptor: Self.varied(resolved, style), size: style.size) as CTFont
     return slanted ? Self.oblique(font) : font
+  }
+
+  private static func palette(_ style: TextStyle, family: String) -> String {
+    let entries = style.features.split(separator: ",")
+    guard let entry = entries.first(where: { $0.hasPrefix("*\(family):") }) ?? entries.first(where: { $0.hasPrefix("*:") }),
+      let colon = entry.firstIndex(of: ":")
+    else { return "" }
+    return String(entry[entry.index(after: colon)...])
   }
 
   private static let wdth: UInt32 = 0x7764_7468
@@ -589,15 +601,23 @@ final class TextEngine {
     return optical(descriptor.addingAttributes([attribute: variation]), style)
   }
 
-  private static func features(_ style: TextStyle) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
+  private static func features(_ style: TextStyle, family: String) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
     var settings: Array<(String, Int)> = Self.capsFeatures(style.caps).map { ($0, 1) }
     for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero"), (32, "frac"), (64, "afrc"), (128, "ordn")] where style.numeric & UInt8(bit) != 0 {
       settings.append((tag, 1))
     }
-    for feature in style.features.split(separator: ",") {
+    for feature in style.features.split(separator: ",") where !feature.hasPrefix("$") && !feature.hasPrefix("*") {
       let parts = feature.split(separator: "=")
       guard parts.count == 2, let value = Int(parts[1]) else { continue }
       settings.append((String(parts[0]), value))
+    }
+    let prefix = "$\(family):"
+    for entry in style.features.split(separator: ",") where entry.hasPrefix(prefix) {
+      for feature in entry.dropFirst(prefix.count).split(separator: ";") {
+        let parts = feature.split(separator: "=")
+        guard parts.count == 2, let value = Int(parts[1]) else { continue }
+        settings.append((String(parts[0]), value))
+      }
     }
     return settings.map { tag, value in
       [

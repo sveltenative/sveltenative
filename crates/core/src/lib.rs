@@ -22,6 +22,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod paint;
+pub mod palette;
 pub mod parts;
 pub mod ports;
 mod pseudo;

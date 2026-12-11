@@ -2,10 +2,12 @@
 package dev.sveltenative.specs
 
 import androidx.annotation.Keep
+import dev.sveltenative.BlobRef
 import dev.sveltenative.DOMException
 import dev.sveltenative.JSFunction
 import dev.sveltenative.JSONValue
 import dev.sveltenative.NativeModule
+import dev.sveltenative.NativeObject
 import dev.sveltenative.NativeReader
 import dev.sveltenative.NativeRecord
 import dev.sveltenative.NativeResult
@@ -62,7 +64,7 @@ abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
 
   final override val nativeSignatures: Array<String> = arrayOf("(I)V", "()Ljava/lang/String;", "(D)V", "")
 
-  final override fun nativeObserve(slot: Int, active: Boolean) {
+  final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
       3 -> observe(DeviceObservable.Tick, active)
     }

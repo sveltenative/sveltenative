@@ -125,9 +125,10 @@ it("finds every dependency before the first load", () => {
 
 it("drives the app over the hub", async () => {
   expect(await controller.devices()).toEqual([
-    { name: "headless", platform: "headless" },
-    { name: "second", platform: "headless" },
+    { name: "headless", platform: "headless", id: "1" },
+    { name: "second", platform: "headless", id: "2" },
   ]);
+  expect(await drive("eval", ["1 + 1"], "2")).toBe(2);
   const tree = (await drive("tree")) as Tree;
   expect(find(tree, (node) => node.tag === "h1")?.text).toBe("Counter");
 

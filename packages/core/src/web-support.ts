@@ -24,6 +24,8 @@ const SHIPPED: ReadonlySet<string> = new Set(support.properties);
 
 export const DESCRIPTORS = new Set([
   "font-face",
+  "font-feature-values",
+  "font-palette-values",
   "property",
   "counter-style",
   "page",

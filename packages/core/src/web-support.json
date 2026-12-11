@@ -1,8 +1,6 @@
 {
   "unsupported": [
     "at-rule:@counter-style",
-    "at-rule:@font-feature-values",
-    "at-rule:@font-palette-values",
     "at-rule:@function",
     "at-rule:@import",
     "at-rule:@page",

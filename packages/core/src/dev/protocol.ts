@@ -136,7 +136,12 @@ export type Op = keyof typeof OPERATIONS;
 
 export const OPS = Object.keys(OPERATIONS) as Array<Op>;
 
-export type Device = { name: string; platform: Platform };
+export type Device = {
+  name: string;
+  platform: Platform;
+  app?: string;
+  id?: string;
+};
 
 export type Log = { level: string; text: string; time: number };
 

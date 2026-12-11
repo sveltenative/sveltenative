@@ -2740,6 +2740,34 @@ fn svg_paint(
 }
 
 /// # Safety
+/// `program` must be valid, `table` must point to `len` readable bytes, and `out` to `capacity`
+/// writable colors. Resolves a font palette program from the `*` font settings entry against the
+/// font's CPAL table and writes the palette's colors as 0xRRGGBBAA. Returns the number of colors,
+/// or 0 when the table can't be read or the colors don't fit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_font_palette(
+    program: SnStr,
+    table: *const u8,
+    len: usize,
+    out: *mut u32,
+    capacity: usize,
+) -> usize {
+    if table.is_null() || out.is_null() {
+        return 0;
+    }
+    let program = unsafe { program.to_string() };
+    let table = unsafe { std::slice::from_raw_parts(table, len) };
+    let Some(colors) = crate::palette::colors(&program, table) else {
+        return 0;
+    };
+    if colors.len() > capacity {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(colors.as_ptr(), out, colors.len()) };
+    colors.len()
+}
+
+/// # Safety
 /// `out` must point to two writable floats. Computes Chromium's dash intervals for a dashed or
 /// dotted border side of `thickness` along a path of `length`. Returns 0 when the side draws
 /// solid, 1 for butt-capped dashes, and 2 for round-capped dots; `out` gets the on and off

@@ -56,30 +56,34 @@ Because `Device.on` returns a cleanup function, it fits in `$effect`. The native
 
 A spec can use these types:
 
-| TypeScript                                          | Swift                           | Kotlin                 |
-| --------------------------------------------------- | ------------------------------- | ---------------------- |
-| `number`                                            | `Double`                        | `Double`               |
-| `Int`                                               | `Int`                           | `Int`                  |
-| `bigint`                                            | `Int64`                         | `Long`                 |
-| `boolean`                                           | `Bool`                          | `Boolean`              |
-| `string`                                            | `String`                        | `String`               |
-| a union of string literals                          | `enum`                          | `enum class`           |
-| an interface or an object type                      | `struct`                        | `data class`           |
-| a union of object types that share a literal field  | `enum` with associated values   | `sealed interface`     |
-| `Array<T>`                                          | `[T]`                           | `List<T>`              |
-| `Record<string, T>`                                 | `[String: T]`                   | `Map<String, T>`       |
-| `T \| null`, `T \| undefined`, or an optional field | `T?`                            | `T?`                   |
-| `ArrayBuffer` or a typed array                      | `Data`                          | `ByteArray`            |
-| `unknown`                                           | `JSONValue`                     | `JSONValue`            |
-| `Date`                                              | `Date`                          | `java.util.Date`       |
-| `URL`                                               | `URL`                           | `java.net.URI`         |
-| `AbortSignal` (a parameter)                         | task cancellation               | coroutine cancellation |
-| a function type (a parameter)                       | `JSFunction<A, R>`              | `JSFunction<A, R>`     |
-| `ReadableStream<T>` (a result)                      | `AsyncThrowingStream<T, Error>` | `Flow<T>`              |
+| TypeScript                                          | Swift                                               | Kotlin                                                               |
+| --------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------- |
+| `number`                                            | `Double`                                            | `Double`                                                             |
+| `Int`                                               | `Int`                                               | `Int`                                                                |
+| `bigint`                                            | `Int64`                                             | `Long`                                                               |
+| `boolean`                                           | `Bool`                                              | `Boolean`                                                            |
+| `string`                                            | `String`                                            | `String`                                                             |
+| a union of string literals                          | `enum`                                              | `enum class`                                                         |
+| an interface or an object type                      | `struct`                                            | `data class`                                                         |
+| a union of object types that share a literal field  | `enum` with associated values                       | `sealed interface`                                                   |
+| `Array<T>`                                          | `[T]`                                               | `List<T>`                                                            |
+| `Record<string, T>`                                 | `[String: T]`                                       | `Map<String, T>`                                                     |
+| `T \| null`, `T \| undefined`, or an optional field | `T?`                                                | `T?`                                                                 |
+| `ArrayBuffer` or a typed array                      | `RawSpan` in a synchronous method, otherwise `Data` | `java.nio.ByteBuffer` in a synchronous method, otherwise `ByteArray` |
+| `Blob` or `File`                                    | `BlobRef`                                           | `BlobRef`                                                            |
+| `unknown`                                           | `JSONValue`                                         | `JSONValue`                                                          |
+| `Date`                                              | `Date`                                              | `java.util.Date`                                                     |
+| `URL`                                               | `URL`                                               | `java.net.URI`                                                       |
+| `AbortSignal` (a parameter)                         | task cancellation                                   | coroutine cancellation                                               |
+| a function type (a parameter)                       | `JSFunction<A, R>`                                  | `JSFunction<A, R>`                                                   |
+| `ReadableStream<T>` (a result)                      | `AsyncThrowingStream<T, Error>`                     | `Flow<T>`                                                            |
+| a `declare class`                                   | the class                                           | the class's `Spec` class                                             |
 
 Inline object types take their names from their owner, which is why the detail of the `tick` event above is `DeviceTickDetail`. Any other type (such as `any`, a tuple, or a generic) fails the build with an error that points to its line. In development, each call checks its arguments against the spec and throws a `TypeError` that names the argument that doesn't match.
 
-An `AbortSignal`, a function, or a `ReadableStream` can appear only directly in a method's parameters or result. Anywhere else, the build fails.
+A synchronous method gets its buffer arguments without a copy: a `RawSpan` in Swift and a direct `ByteBuffer` in Kotlin, which point at the JavaScript memory. Since that memory is valid only until the method returns, copy the bytes if you need them later. An asynchronous method gets a copy instead. A `BlobRef` holds a blob's type and bytes, and for a `File`, its name and modification time.
+
+An `AbortSignal`, a function, or a `ReadableStream` can appear only directly in a method's parameters or result. A native object can appear only directly in a method's parameters or result, in a property, or in a constructor's parameters. The build fails anywhere else, such as inside a record, an array, or an event.
 
 A native error reaches JavaScript as a `DOMException`. To choose its name, throw `DOMError.notAllowed("...")` in Swift or `DOMException.notAllowed("...")` in Kotlin. Any other error becomes an `OperationError`, except a canceled task, which becomes an `AbortError`.
 
@@ -225,6 +229,88 @@ export interface Device {
 ```
 
 Native code receives a `JSFunction`. It can call one from any thread with `try await step(1)` in Swift or `step(1)` in a Kotlin coroutine, which runs the function on the main thread. On the main thread, `callSync` calls it and returns at once. Pass a record when a function needs more than one value, since a function takes at most one argument. The JavaScript function stays alive until the native code releases its `JSFunction`.
+
+### Native objects
+
+A spec can declare a class with `declare class`. JavaScript then gets a real class backed by a native object, which suits a resource that outlives one call, such as a recorder or an open file:
+
+```ts
+/// file: src/device.native.ts
+import type { Event, Observed } from "@sveltenative/core/native";
+import { defineModule, NativeObject } from "@sveltenative/core/native";
+
+export declare class Recorder extends NativeObject {
+  readonly level: Observed<number>;
+  clipped: Event<number>;
+  constructor(name: string);
+  stop(): Promise<File>;
+  close(): void;
+}
+```
+
+Because the spec file exports the class, app code imports it next to the module and creates objects with `new`. Create one in `$effect` and close it in the cleanup:
+
+```svelte
+<script lang="ts">
+  import { Recorder } from "./device.native.ts";
+
+  $effect(() => {
+    const recorder = new Recorder("memo");
+    const stop = recorder.on("clipped", (db) => console.log(db));
+    return () => {
+      stop();
+      recorder.close();
+    };
+  });
+</script>
+```
+
+A class follows the same rules as a module for its methods, properties, `Observed` values, and events, and `on` listens to the events of one object. Extending `NativeObject` gives the class its typed `on`. Objects also work as parameters and results of a module's methods, such as `Device.same(recorder)`. When native code passes back an object that JavaScript already holds, JavaScript gets that same object, so that `===` works.
+
+`close()` releases the native object at once, after which calling the object throws an `InvalidStateError`. The garbage collector releases an object that nobody closed. In development, when a class declares `close()`, the first object of that class that the garbage collector releases logs where it was created.
+
+On iOS, a class with the same name implements the generated protocol and extends `NativeObject`. Swift frees it in `deinit` once neither JavaScript nor native code holds it. Override `nativeSize` with an estimate of the memory an object holds, so that the garbage collector frees large objects sooner:
+
+```swift
+/// file: ios/Recorder.swift
+import SvelteNative
+
+final class Recorder: NativeObject, RecorderSpec {
+  init(name: String) {
+    super.init()
+  }
+
+  var level: Double { 0 }
+
+  override var nativeSize: Int { 4_000_000 }
+
+  func stop() async throws -> BlobRef {
+    BlobRef(type: "audio/mp4", data: Data(), name: "memo.m4a")
+  }
+
+  func close() {}
+}
+```
+
+On Android, a class with the same name extends the generated class. Kotlin has no `deinit`, so override `onRelease()` to free resources when the object is released. In Kotlin signatures, a parameter or result of a class type uses the generated `RecorderSpec`:
+
+```kotlin
+/// file: android/com/example/Recorder.kt
+package com.example
+
+import dev.sveltenative.BlobRef
+import dev.sveltenative.specs.RecorderSpec
+
+class Recorder(name: String) : RecorderSpec() {
+  override val level: Double get() = 0.0
+
+  override suspend fun stop(): BlobRef = BlobRef("audio/mp4", ByteArray(0), "memo.m4a")
+
+  override fun close() {}
+
+  override fun onRelease() {}
+}
+```
 
 ### Lifecycle
 
@@ -467,6 +553,8 @@ export default {
 
 For an `Observed` property, the web implementation has a getter, and `observe` receives the property's name with a function to call when the value changes. Stream methods return a `ReadableStream`, and methods that take an `AbortSignal` receive one.
 
+For a class, the web file also exports a class with the same name, which can extend `NativeObject` and implement `observe` for its events. Without one, `new` throws a `NotSupportedError`.
+
 The web build bundles this file, but native builds leave it out. Without a web implementation, `Device.supported` is `false` on the web, where a call throws a `NotSupportedError` naming the missing function.
 
 Because there's no native code on the web, `nativeView` requires a `web` component. The attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
@@ -532,6 +620,8 @@ it("binds the slider and reads the battery", async () => {
 ```
 
 `app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
+
+A stub for a class is a class under the module's stubs, as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`. Its methods and properties stand in for the objects that the app creates.
 
 ## Accessibility
 

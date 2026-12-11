@@ -38,7 +38,10 @@ export type HeadlessCall = {
   args: Array<unknown>;
 };
 
-export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+export type HeadlessStub = Record<
+  string,
+  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
+>;
 
 export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
@@ -138,6 +141,16 @@ export class HeadlessNatives implements HeadlessNativeTools {
       this.log.push({ name, method: member, args: [value] });
       const stub = this.stubs.get(name);
       if (stub != null) Reflect.set(stub, member, value);
+    },
+    construct: (name, owner, args) => {
+      this.log.push({ name, method: `new ${owner}`, args });
+      const Stub: unknown = this.stubs.get(name)?.[owner];
+      if (typeof Stub !== "function")
+        throw new DOMException(
+          `the headless stub for ${name} has no ${owner} class`,
+          "NotSupportedError",
+        );
+      return Reflect.construct(Stub, args) as object;
     },
     observe: (name, member, isActive) => {
       this.log.push({

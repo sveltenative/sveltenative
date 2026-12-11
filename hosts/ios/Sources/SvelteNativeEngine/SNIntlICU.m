@@ -38,6 +38,8 @@ int32_t ucol_getSortKey(const UCollator *collator, const UChar *source, int32_t 
 UEnumeration *ucol_getKeywordValuesForLocale(const char *key, const char *locale, UBool commonlyUsed, UErrorCode *status);
 const char *uenum_next(UEnumeration *enumeration, int32_t *length, UErrorCode *status);
 void uenum_close(UEnumeration *enumeration);
+int32_t uloc_countAvailable(void);
+const char *uloc_getAvailable(int32_t index);
 int32_t uloc_toLanguageTag(const char *locale, char *tag, int32_t capacity, UBool strict, UErrorCode *status);
 int32_t uloc_forLanguageTag(const char *tag, char *locale, int32_t capacity, int32_t *parsed, UErrorCode *status);
 const char *uloc_toUnicodeLocaleType(const char *keyword, const char *value);
@@ -46,13 +48,13 @@ const char *uloc_toLegacyType(const char *keyword, const char *value);
 static NSMutableArray<NSValue *> *collators;
 static NSMutableDictionary<NSString *, NSString *> *opened;
 
-static NSString *availableLocales(void) {
+static NSString *availableLocales(int32_t (*countAvailable)(void), const char *(*getAvailable)(int32_t)) {
   NSMutableArray<NSString *> *tags = [NSMutableArray array];
-  int32_t count = ucol_countAvailable();
+  int32_t count = countAvailable();
   for (int32_t index = 0; index < count; index++) {
     char tag[LOCALE_CAPACITY];
     UErrorCode status = U_ZERO_ERROR;
-    uloc_toLanguageTag(ucol_getAvailable(index), tag, sizeof tag, false, &status);
+    uloc_toLanguageTag(getAvailable(index), tag, sizeof tag, false, &status);
     if (U_SUCCESS(status)) [tags addObject:@(tag)];
   }
   NSData *data = [NSJSONSerialization dataWithJSONObject:tags options:0 error:nil];
@@ -162,7 +164,8 @@ NSString *_Nullable SNIntlICUData(NSString *kind, NSString *tag, NSString *reque
     collators = [NSMutableArray array];
     opened = [NSMutableDictionary dictionary];
   }
-  if ([kind isEqualToString:@"collatorLocales"]) return availableLocales();
+  if ([kind isEqualToString:@"collatorLocales"]) return availableLocales(ucol_countAvailable, ucol_getAvailable);
+  if ([kind isEqualToString:@"locales"]) return availableLocales(uloc_countAvailable, uloc_getAvailable);
   if ([kind isEqualToString:@"collator"]) {
     NSString *key = [NSString stringWithFormat:@"%@ %@", tag, request];
     NSString *answer = opened[key];

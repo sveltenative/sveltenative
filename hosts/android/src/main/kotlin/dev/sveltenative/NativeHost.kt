@@ -36,7 +36,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
 
-  fun nativeControl(target: Double, op: Int) = modules.control(target, op)
+  fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
 
   fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
     deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
@@ -55,7 +55,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
-  fun emitSpec(id: Int, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeEmitSpec(handle, id, data)
+  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
+    if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
 
   fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
@@ -120,6 +121,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
+
+  fun fontPalette(program: String, table: ByteArray): IntArray? = nativeFontPalette(program, table)
 
   fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
 
@@ -424,6 +427,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
+
+  private external fun nativeFontPalette(program: String, table: ByteArray): IntArray?
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
@@ -446,7 +451,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     message: String?,
     data: ByteArray?,
   )
-  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?): ByteArray?
+  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
