@@ -2070,11 +2070,11 @@ impl Core {
         id: NodeId,
         inherited: &style::ChangedVars,
     ) -> Option<Option<Rc<style::ChangedVars>>> {
-        if self.animation.has_base(id)
-            || self
-                .tree
-                .element(id)
-                .is_none_or(|element| matches!(&*element.tag, "input" | "textarea"))
+        if self
+            .tree
+            .element(id)
+            .is_none_or(|element| matches!(&*element.tag, "input" | "textarea"))
+            || !self.animation.inherit_vars(id, inherited)
         {
             return None;
         }

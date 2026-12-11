@@ -804,6 +804,10 @@ impl ChangedVars {
         self.resets
     }
 
+    pub fn mentioned<'a>(&self, mut texts: impl Iterator<Item = &'a str>) -> bool {
+        texts.any(|text| self.names.iter().any(|name| text.contains(name.as_str())))
+    }
+
     pub fn inherit(&self, style: &mut ComputedStyle) -> Option<Option<Rc<Self>>> {
         if (self.resets && style.explicit_inherit) || style.var_refs.meets(self.refs) {
             return None;
