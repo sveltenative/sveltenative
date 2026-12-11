@@ -51,6 +51,10 @@ public final class ViewContext {
     natives?.resize(handle)
   }
 
+  func resolved(_ url: URL) -> URL {
+    natives?.owner.bundled(url) ?? url
+  }
+
   @discardableResult
   public func emit(_ event: String, _ detail: some Encodable) -> Any? {
     send(event, encodeJSON(detail))

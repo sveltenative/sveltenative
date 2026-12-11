@@ -2,7 +2,6 @@ package dev.sveltenative
 
 import android.app.Dialog
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -36,9 +35,8 @@ import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.wav.WavExtractor
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
-import java.net.URL
 import java.nio.ByteBuffer
-import kotlin.concurrent.thread
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -48,7 +46,7 @@ internal class Media : Module() {
       Name("#media-views")
 
       View("#media", ::MediaView) {
-        Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen")
+        Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen", "poster")
         Prop("kind") { view: MediaView, kind: String -> view.kind = kind }
         Prop("src") { view: MediaView, src: String -> view.load(src) }
         Prop("controls") { view: MediaView, isShown: Boolean -> view.showsControls = isShown }
@@ -101,6 +99,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   private var isApplying = false
   private var level = 0
   private var posterBitmap: Bitmap? = null
+  private var posterLoading: Loading? = null
   private var dialog: Dialog? = null
   private val ticker = object : Runnable {
     override fun run() {
@@ -202,7 +201,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
       player.clearMediaItems()
       return
     }
-    player.setMediaItem(MediaItem.fromUri(src))
+    player.setMediaItem(MediaItem.fromUri(events.root.appFiles.uri(src)))
     player.prepare()
   }
 
@@ -373,19 +372,33 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   }
 
   private fun loadPoster(url: String) {
+    posterLoading?.dispose()
     posterBitmap = null
     posterView.setImageDrawable(null)
     posterView.visibility = GONE
     if (url.isEmpty()) return
-    thread(isDaemon = true) {
-      val bitmap = runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull() ?: return@thread
-      main.post {
-        if (poster != url) return@post
-        posterBitmap = bitmap
-        posterView.setImageBitmap(bitmap)
-        posterView.visibility = if (showsPoster) VISIBLE else GONE
-      }
-    }
+    val density = resources.displayMetrics.density
+    posterLoading = events.root.images.picture(
+      url,
+      {},
+      { vector ->
+        val bitmap = vector.render(
+          vector.naturalWidth,
+          vector.naturalHeight,
+          ceil(vector.naturalWidth * density).toInt(),
+          ceil(vector.naturalHeight * density).toInt(),
+        )
+        showPoster(url, bitmap, vector.naturalWidth, vector.naturalHeight)
+      },
+    ) { bitmap -> showPoster(url, bitmap, bitmap.width.toFloat(), bitmap.height.toFloat()) }
+  }
+
+  private fun showPoster(url: String, bitmap: Bitmap?, width: Float, height: Float) {
+    if (poster != url || bitmap == null) return
+    posterBitmap = bitmap
+    posterView.setImageBitmap(bitmap)
+    posterView.visibility = if (showsPoster) VISIBLE else GONE
+    events.emit("poster", mapOf("width" to width, "height" to height))
   }
 
   override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = fitVideo()
@@ -397,6 +410,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
   fun close() {
+    posterLoading?.dispose()
     main.removeCallbacks(ticker)
     dialog?.dismiss()
     controls.player = null

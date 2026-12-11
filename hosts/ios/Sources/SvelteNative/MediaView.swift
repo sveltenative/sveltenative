@@ -9,7 +9,7 @@ final class Media: Module {
     Name("#media-views")
 
     View("#media", MediaView.init) {
-      Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen")
+      Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen", "poster")
       Prop("kind") { (view: MediaView, kind: String) in view.kind = kind }
       Prop("src") { (view: MediaView, src: String) in view.load(src) }
       Prop("controls") { (view: MediaView, isShown: Bool) in view.showsControls = isShown }
@@ -248,7 +248,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       item = AVPlayerItem(asset: asset)
     } else {
       blobLoader = nil
-      item = AVPlayerItem(url: url)
+      item = AVPlayerItem(url: context.resolved(url))
     }
     let video = AVPlayerItemVideoOutput(pixelBufferAttributes: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -427,16 +427,29 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     posterView.image = nil
     posterView.isHidden = true
     guard !poster.isEmpty, let url = URL(string: poster) else { return }
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      guard let data, let image = UIImage(data: data) else { return }
+    let scale = traitCollection.displayScale
+    let task = URLSession.shared.dataTask(with: context.resolved(url)) { [weak self] data, _, _ in
+      guard let data, let picture = Self.picture(data, scale: scale) else { return }
       Task { @MainActor in
         guard let self, self.poster == url.absoluteString else { return }
-        self.posterView.image = image
+        self.posterView.image = picture.image
         self.posterView.isHidden = !self.showsPoster
+        self.context.emit("poster", ["width": picture.natural.width, "height": picture.natural.height])
       }
     }
     posterTask = task
     task.resume()
+  }
+
+  private nonisolated static func picture(_ data: Data, scale: CGFloat) -> (image: UIImage, natural: CGSize)? {
+    if let image = UIImage(data: data) {
+      return (image, CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
+    }
+    guard let vector = Vector(data),
+      let image = vector.render(
+        vector.natural, pixels: CGSize(width: vector.natural.width * scale, height: vector.natural.height * scale))
+    else { return nil }
+    return (UIImage(cgImage: image, scale: scale, orientation: .up), vector.natural)
   }
 
   private func togglePressed() {

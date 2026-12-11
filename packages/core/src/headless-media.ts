@@ -1,5 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { nodeFetch } from "./headless-web.ts";
+import { imageSize } from "./image-size.ts";
+import { resolveBlobURL } from "./web/blob-url.ts";
+import { blobBytes } from "./web/form-data.ts";
 
 type Send = (type: string, detail: Record<string, unknown>) => void;
 type Props = Record<string, unknown>;
@@ -144,7 +148,12 @@ function probeMedia(bytes: Uint8Array): Probe | null {
 async function bytesOf(src: string): Promise<Uint8Array> {
   if (src.startsWith("file:"))
     return new Uint8Array(await readFile(fileURLToPath(src)));
-  const response = await fetch(src);
+  if (src.startsWith("blob:")) {
+    const blob = resolveBlobURL(src);
+    if (blob == null) throw new Error("404");
+    return blobBytes(blob);
+  }
+  const response = await nodeFetch(src);
   if (!response.ok) throw new Error(String(response.status));
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -152,6 +161,7 @@ async function bytesOf(src: string): Promise<Uint8Array> {
 export class HeadlessMedia {
   private readonly send: Send;
   private src = "";
+  private poster = "";
   private probe: Probe | null = null;
   private time = 0;
   private rate = 1;
@@ -201,6 +211,18 @@ export class HeadlessMedia {
     this.run();
   }
 
+  private async loadPoster(poster: string): Promise<void> {
+    if (poster === "") return;
+    let size: ReturnType<typeof imageSize> = null;
+    try {
+      size = imageSize(await bytesOf(poster));
+    } catch {
+      return;
+    }
+    if (size == null || poster !== this.poster) return;
+    this.send("poster", { width: size[0], height: size[1] });
+  }
+
   private run(): void {
     const shouldRun = this.isPlaying && this.probe != null;
     if (!shouldRun) {
@@ -234,6 +256,10 @@ export class HeadlessMedia {
     this.props = { ...this.props, ...props };
     if (typeof props.rate === "number") this.rate = props.rate;
     if (typeof props.playing === "boolean") this.isPlaying = props.playing;
+    if (typeof props.poster === "string" && props.poster !== this.poster) {
+      this.poster = props.poster;
+      void this.loadPoster(props.poster);
+    }
     if (typeof props.src === "string" && props.src !== this.src) {
       this.src = props.src;
       void this.load(props.src);
