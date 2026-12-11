@@ -500,23 +500,35 @@ final class TextEngine {
     }
   }
 
-  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+  private static func named(_ family: String, _ weight: UIFont.Weight) -> UIFontDescriptor {
     UIFontDescriptor(fontAttributes: [
-      .family: "Times New Roman",
+      .family: family,
       .traits: [UIFontDescriptor.TraitKey.weight: weight],
     ])
+  }
+
+  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+    named("Times New Roman", weight)
   }
 
   private func system(_ family: String, _ style: TextStyle) -> UIFontDescriptor? {
     let weight = Self.weight(style.weight)
     switch family {
-    case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
+    case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
+    case "sans-serif":
+      return Self.named("Helvetica", weight)
     case "serif", "times", "times new roman":
       return Self.times(weight)
+    case "monospace":
+      return Self.named("Courier", weight)
+    case "cursive":
+      return Self.named("Snell Roundhand", weight)
+    case "fantasy":
+      return Self.named("Papyrus", weight)
     case "ui-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
-    case "monospace", "ui-monospace":
+    case "ui-monospace":
       return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
     case "ui-rounded":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
