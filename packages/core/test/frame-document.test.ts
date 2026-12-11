@@ -445,3 +445,74 @@ it("scrolls the frame's viewport", async () => {
     return results;
   });
 });
+
+it("parses quirky values through the CSSOM of a quirks-mode frame", async () => {
+  await compare(async () => {
+    const results: Array<unknown> = [];
+    for (const isStandard of [false, true]) {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      const content = frame.contentDocument;
+      const view = frame.contentWindow;
+      if (content == null || view == null) return null;
+      if (isStandard) {
+        content.open();
+        Reflect.get(content, "write").call(content, "<!doctype html>");
+        content.close();
+      }
+      const set = content.createElement("div");
+      content.body.append(set);
+      set.style.width = "100";
+      set.style.color = "00ff00";
+      set.style.margin = "7";
+      set.style.borderWidth = "2 3";
+      set.style.backgroundColor = "abc";
+      set.style.setProperty("height", "50");
+      set.style.borderTopColor = "123456";
+      set.style.top = "-4.5";
+      set.style.fontSize = "12";
+      set.style.lineHeight = "5";
+      set.style.borderColor = "f00";
+      set.style.padding = "1 2 3";
+      set.style.zIndex = "3";
+      set.style.borderSpacing = "4";
+      const attribute = content.createElement("div");
+      attribute.setAttribute(
+        "style",
+        "margin-left: 7; color: f00; padding: 3 4; background-color: 100",
+      );
+      content.body.append(attribute);
+      const sheet = content.createElement("style");
+      sheet.textContent =
+        ".x { height: 50; background-color: abc; margin: 1 2 } .z { color: 0f0; border-top-color: 1ef }";
+      content.head.append(sheet);
+      const rules = sheet.sheet?.cssRules;
+      const first = rules?.[0];
+      const firstStyle: unknown =
+        first == null ? null : Reflect.get(first, "style");
+      if (typeof firstStyle === "object" && firstStyle != null)
+        Reflect.set(firstStyle, "width", "30");
+      sheet.sheet?.insertRule(".y { left: 9; color: 0f0 }", 2);
+      const styled = content.createElement("div");
+      styled.className = "z";
+      content.body.append(styled);
+      const computed = view.getComputedStyle(styled);
+      results.push({
+        set: [
+          set.style.cssText,
+          set.style.width,
+          view.getComputedStyle(set).width,
+        ],
+        attribute: [
+          attribute.style.marginLeft,
+          attribute.style.cssText,
+          view.getComputedStyle(attribute).backgroundColor,
+        ],
+        rules: Array.from(rules ?? [], (rule) => rule.cssText),
+        computed: [computed.color, computed.borderTopColor],
+      });
+      frame.remove();
+    }
+    return results;
+  });
+});
