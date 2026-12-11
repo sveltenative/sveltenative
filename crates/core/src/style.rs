@@ -3388,9 +3388,12 @@ fn media_length(token: &Token, env: &Env) -> Option<f32> {
     }
 }
 
-fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_feature(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     let state = input.state();
     if let Ok(name) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
+        if !agent && name.starts_with("-internal-") {
+            return Err(input.new_error_for_next_token());
+        }
         if input.is_exhausted() {
             return Ok(match name.as_str() {
                 "hover" | "any-hover" => env.hover,
@@ -3501,13 +3504,13 @@ fn compare_feature(
     }
 }
 
-fn media_condition(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_condition(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     if input.try_parse(|i| i.expect_ident_matching("not")).is_ok() {
-        return media_in_parens(input, env).map(|v| !v);
+        return media_in_parens(input, env, agent).map(|v| !v);
     }
-    let mut result = media_in_parens(input, env)?;
+    let mut result = media_in_parens(input, env, agent)?;
     while let Ok(op) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
-        let next = media_in_parens(input, env)?;
+        let next = media_in_parens(input, env, agent)?;
         result = if op == "and" {
             result && next
         } else {
@@ -3517,20 +3520,21 @@ fn media_condition(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>
     Ok(result)
 }
 
-fn media_in_parens(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|inner| {
         if let Ok(result) = inner.try_parse(|i| {
-            media_feature(i, env).and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
+            media_feature(i, env, agent)
+                .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
         }) {
             return Ok(result);
         }
-        media_condition(inner, env)
+        media_condition(inner, env, agent)
     })
 }
 
-fn media_query(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
-    if let Ok(result) = input.try_parse(|i| media_condition(i, env)) {
+fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+    if let Ok(result) = input.try_parse(|i| media_condition(i, env, agent)) {
         return Ok(result);
     }
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
@@ -3538,7 +3542,7 @@ fn media_query(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
     let media_type = input.expect_ident()?.to_ascii_lowercase();
     let mut result = matches!(media_type.as_str(), "all" | "screen");
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
-        result = media_in_parens(input, env)? && result;
+        result = media_in_parens(input, env, agent)? && result;
     }
     Ok(result != negate)
 }
@@ -3567,9 +3571,63 @@ pub fn uses_viewport(value: &str) -> bool {
     false
 }
 
+const BARE_CHOOSER: [(Profile, &str, &str, &str); 8] = [
+    (Profile::Android, "overflow-x", "visible", "clip"),
+    (Profile::Android, "overflow-y", "visible", "clip"),
+    (Profile::Ios, "padding-top", "0", "0.2em"),
+    (Profile::Ios, "padding-bottom", "0", "0.2em"),
+    (
+        Profile::Ios,
+        "padding-left",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+    (
+        Profile::Ios,
+        "padding-right",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+    (
+        Profile::Ios,
+        "min-height",
+        "max(15px, round(to-zero, calc(20em / 11), 1px))",
+        "auto",
+    ),
+    (
+        Profile::Ios,
+        "color",
+        "light-dark(black, white)",
+        "light-dark(rgb(0, 136, 255), rgb(0, 145, 255))",
+    ),
+];
+
+fn bare_chooser(declared: &mut [(String, String)], profile: Profile) {
+    if !declared
+        .iter()
+        .any(|(name, value)| name == "appearance" && value == "none")
+    {
+        return;
+    }
+    for (name, value) in declared.iter_mut() {
+        if let Some((.., bare)) = BARE_CHOOSER
+            .iter()
+            .find(|(p, n, native, _)| *p == profile && n == name && native == value)
+        {
+            *value = (*bare).to_owned();
+        }
+    }
+}
+
 pub fn media_matches(query: &str, env: &Env) -> bool {
+    media_list_matches(query, env, false)
+}
+
+fn media_list_matches(query: &str, env: &Env, agent: bool) -> bool {
     Parser::new(query)
-        .parse_comma_separated(|q| Ok::<bool, ParseError<()>>(media_query(q, env).unwrap_or(false)))
+        .parse_comma_separated(|q| {
+            Ok::<bool, ParseError<()>>(media_query(q, env, agent).unwrap_or(false))
+        })
         .map(|results| results.into_iter().any(|r| r))
         .unwrap_or(false)
 }
@@ -4258,8 +4316,16 @@ impl Styler {
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
-                let matches = rule.media.iter().all(|query| media_matches(query, new));
-                if matches != rule.media.iter().all(|query| media_matches(query, old))
+                let agent = entry.origin == Origin::Agent;
+                let matches = rule
+                    .media
+                    .iter()
+                    .all(|query| media_list_matches(query, new, agent));
+                if matches
+                    != rule
+                        .media
+                        .iter()
+                        .all(|query| media_list_matches(query, old, agent))
                     || matches
                         && rule
                             .declarations
@@ -4295,7 +4361,12 @@ impl Styler {
         self.highlights = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
-                if !rule.media.iter().all(|query| media_matches(query, env)) {
+                let agent = entry.origin == Origin::Agent;
+                if !rule
+                    .media
+                    .iter()
+                    .all(|query| media_list_matches(query, env, agent))
+                {
                     continue;
                 }
                 self.starting |= rule.starting;
@@ -4995,6 +5066,14 @@ impl Styler {
             }
         }
 
+        if !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(|e| e.labeled_input() == Some(crate::tree::LabeledInput::Temporal))
+        {
+            bare_chooser(&mut declared, env.profile);
+        }
         let mut style = match all.as_deref() {
             Some("initial") => ComputedStyle::inheriting(initial, initial),
             Some("inherit") => ComputedStyle::inheriting(parent, parent),

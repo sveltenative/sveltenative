@@ -28,6 +28,13 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
         ["date", "2026-12-10", "font-size: 20px"],
         ["datetime-local", "2026-12-10T21:30", "font-size: 20px"],
         ["date", "2026-12-10", "padding: 0; border: 0"],
+        ["date", "2026-12-10", "appearance: none"],
+        ["date", "2026-12-10", "background-color: rgb(255, 236, 179)"],
+        ["date", "2026-12-10", "width: 200px"],
+        ["time", "09:30", "width: 200px"],
+        ["date", "2026-12-10", "border: 2px solid rgb(0, 0, 255)"],
+        ["date", "2026-12-10", "appearance: none; color-scheme: dark"],
+        ["date", "2026-12-10", "appearance: none; disabled"],
         ["date", "2026-12-10", "display: block"],
         ["date", "2026-12-10", "color-scheme: dark"],
         ["date", "2026-12-10", "disabled"],
@@ -47,15 +54,18 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
         "box-sizing",
         "align-items",
         "overflow-x",
+        "appearance",
+        "border-top-left-radius",
+        "text-align",
       ];
       const out: Array<Record<string, string | null>> = [];
       for (const [type = "", value = "", style = ""] of cases) {
         const input = Object.assign(document.createElement("input"), {
           type,
           value,
-          disabled: style === "disabled",
+          disabled: style.split(";").some((part) => part.trim() === "disabled"),
         });
-        if (style !== "disabled") input.setAttribute("style", style);
+        input.setAttribute("style", style);
         host.append(input);
         const computed = getComputedStyle(input);
         const row: Record<string, string | null> = {
