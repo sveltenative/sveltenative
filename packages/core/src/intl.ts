@@ -74,6 +74,8 @@ function dateKind(trigger: string): DateKind {
 
 type Polyfilled = {
   __addLocaleData: (...entries: Array<LocaleEntry>) => void;
+  __hostDefault?: boolean;
+  __defaultLocale?: string;
   __addCalendarLocaleData?: (
     ...entries: Array<{
       locale: string;
@@ -366,7 +368,7 @@ function isSafari(): boolean {
 }
 
 function byLookup(name: string, options: unknown): unknown {
-  if (name !== "PluralRules" || options === null || isSafari()) return options;
+  if (name !== "PluralRules" || options === null) return options;
   if (
     typeof options === "object" &&
     Reflect.get(options, "localeMatcher") !== undefined
@@ -839,8 +841,11 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     installed: Polyfilled,
     locales: Set<string>,
   ): void => {
-    if (name === "PluralRules" && !isSafari()) dropAliases(installed, locales);
-    else if (name === "DateTimeFormat") hostZones(installed);
+    if (name === "PluralRules" && !isSafari()) {
+      dropAliases(installed, locales);
+      installed.__hostDefault = false;
+      installed.__defaultLocale = device;
+    } else if (name === "DateTimeFormat") hostZones(installed);
     else if (name === "ListFormat" && isSafari()) isolateLists(installed);
     else if (name === "supportedValuesOf")
       listZones(
