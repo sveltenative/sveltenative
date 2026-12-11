@@ -124,6 +124,7 @@ impl Core {
                 continue;
             }
             self.hits.get_mut().clear();
+            self.timing.anchored(scroller, next - y);
             if self.animation.has_timelines() || !self.pins.is_empty() {
                 self.dirty = true;
             }

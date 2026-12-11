@@ -59,10 +59,11 @@ internal class Layer(reader: SvgDrawing.Reader) {
       offsets[index] = reader.float()
     }
     step = FloatArray(2) { reader.float() }
-    raw = FloatArray(13)
+    raw = FloatArray(14)
     for (index in 0 until 11) raw[index] = reader.float()
     raw[11] = repeat[0].toFloat()
     raw[12] = repeat[1].toFloat()
+    raw[13] = reader.float()
     val length = reader.int()
     val bytes = ByteArray(length) { reader.int().toByte() }
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null

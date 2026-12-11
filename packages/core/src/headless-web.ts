@@ -45,7 +45,7 @@ type Upload = {
 };
 
 const NodeWebSocket = WebSocket;
-const nodeFetch = fetch;
+export const nodeFetch = fetch;
 const encoder = new TextEncoder();
 
 function slice(bytes: Uint8Array): ArrayBuffer {

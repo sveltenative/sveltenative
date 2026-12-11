@@ -1,5 +1,5 @@
 import type { EventInit } from "#web/events";
-import { flush, nativeHost, SNDocument } from "#renderer";
+import { document, flush, nativeHost, SNDocument } from "#renderer";
 import {
   DOMException,
   Event,
@@ -9,6 +9,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import { loadedResource } from "#web/performance";
 
 type FontFaceStatus = "unloaded" | "loading" | "loaded" | "error";
 
@@ -21,6 +22,9 @@ type Described = {
   unicodeRange: string;
   display: string;
   status: FontFaceStatus;
+  url?: string;
+  start?: number;
+  end?: number;
 };
 
 type Wanted = {
@@ -481,6 +485,18 @@ class FontRegistry {
     }, 0);
   }
 
+  fetch(entry: Described): void {
+    const { url, start, end } = entry;
+    if (
+      url == null ||
+      start == null ||
+      end == null ||
+      (entry.status !== "loaded" && entry.status !== "error")
+    )
+      return;
+    loadedResource(new URL(url, document.baseURI).href, "css", start, end);
+  }
+
   update(face: FontFace, status: FontFaceStatus): void {
     this.record(face, status);
     this.recount();
@@ -501,6 +517,7 @@ class FontRegistry {
       }
       describe(face, entry, index);
       faces.push(face);
+      this.fetch(entry);
       this.record(face, entry.status);
     }
     this.faces = faces;

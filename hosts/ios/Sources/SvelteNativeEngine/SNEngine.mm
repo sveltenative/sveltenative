@@ -308,6 +308,7 @@ static void wakePorts(void *context) {
   double _frameLag;
   bool _following;
   int _depth;
+  int _taskDepth;
   bool _batching;
   bool _appliedInBatch;
   double _viewport[2];
@@ -353,12 +354,18 @@ template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
   bool ok = true;
+  bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
+  double start = isTask ? CACurrentMediaTime() * 1000 : 0;
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
   engine->_depth--;
   if (engine->_depth > 0) return ok;
   bool isDrained = false;
   while (!isDrained && attempt(rt, [&] { isDrained = rt.drainMicrotasks(); }, ok)) {
+  }
+  if (isTask && engine->_core != nullptr) {
+    sn_core_task(engine->_core, start, CACurrentMediaTime() * 1000, !engine->_frames.empty());
+    if (sn_core_animating(engine->_core)) [engine wake];
   }
   return ok;
 }
@@ -1015,6 +1022,17 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)tick:(CADisplayLink *)link {
+  double started = CACurrentMediaTime() * 1000;
+  _taskDepth++;
+  [self frame:link];
+  _taskDepth--;
+  if (sn_core_frame(_core, started, CACurrentMediaTime() * 1000) & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (sn_core_animating(_core)) _link.paused = NO;
+}
+
+- (void)frame:(CADisplayLink *)link {
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
   auto ends = std::move(_pendingScrollEnd);

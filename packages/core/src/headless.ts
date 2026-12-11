@@ -39,7 +39,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
-import { HeadlessWeb, transfer } from "./headless-web.ts";
+import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -72,13 +72,16 @@ import renderer, {
   slots,
   SNElement,
 } from "./renderer.ts";
+import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import { ProgressEvent, report } from "./web/events.ts";
+import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
+import { Blob, File, FormData } from "./web/form-data.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -92,6 +95,11 @@ import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
+import {
+  XMLHttpRequest,
+  XMLHttpRequestEventTarget,
+  XMLHttpRequestUpload,
+} from "./web/xhr.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -157,6 +165,21 @@ export type HeadlessViewport = {
 const PHONE: HeadlessViewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
 const SETTLE_ROUNDS = 50;
+
+const pageFetches = new WeakSet<object>();
+
+function isOwnFetch(current: unknown): boolean {
+  return (
+    current === nodeFetch ||
+    (typeof current === "function" && pageFetches.has(current))
+  );
+}
+
+function pageFetch(host: Parameters<typeof createFetch>[0]): unknown {
+  const fetch = createFetch(host);
+  pageFetches.add(fetch);
+  return fetch;
+}
 
 type ImageSize = [width: number, height: number] | null;
 
@@ -416,7 +439,18 @@ class Headless {
     };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
+    installObjectURLs(URL);
     const webGlobals = {
+      ...(isOwnFetch(fetch) && { fetch: pageFetch(host) }),
+      Blob,
+      File,
+      FormData,
+      Headers,
+      Request,
+      Response,
+      XMLHttpRequestEventTarget,
+      XMLHttpRequestUpload,
+      XMLHttpRequest,
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
