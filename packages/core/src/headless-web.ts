@@ -8,6 +8,7 @@ import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
+import { HeadlessDevice } from "./headless-device.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -97,6 +98,13 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   private readonly sharing: Array<(isDone: boolean) => void> = [];
+  readonly device = new HeadlessDevice(
+    (event, detail) => this.emit("sn.device", event, detail),
+    () => {
+      const [width = 390, height = 844] = this.host?.viewport?.() ?? [];
+      return [width, height];
+    },
+  );
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
   readonly selections = new Map<
@@ -398,6 +406,7 @@ export class HeadlessWeb {
           });
         },
       },
+      "sn.device": this.device.stubs(),
       "sn.share": {
         share: async (
           title: string,

@@ -42,7 +42,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
       return (client, "sveltenative-client.js")
     }
-    let controller = UIViewController()
+    let controller = SvelteNativeHostController()
     controller.view = dev.view
     let window = UIWindow(windowScene: scene)
     window.rootViewController = controller
