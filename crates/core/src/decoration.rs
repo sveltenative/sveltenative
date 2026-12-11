@@ -50,8 +50,7 @@ pub struct TextPaint {
     pub mark_color: Rgba,
     pub mark_size: f32,
     pub mark_y: f32,
-    pub gaps: Vec<u32>,
-    pub gap: f32,
+    pub gaps: Vec<(u32, f32)>,
 }
 
 pub fn is_decorated(style: &ComputedStyle) -> bool {
@@ -63,10 +62,7 @@ pub fn is_decorated(style: &ComputedStyle) -> bool {
 pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
     let node = core.rendered().get(position)?;
     let Paint::Text {
-        baseline,
-        ref gaps,
-        gap,
-        ..
+        baseline, ref gaps, ..
     } = node.paint
     else {
         return None;
@@ -126,7 +122,6 @@ pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
         mark_size,
         mark_y,
         gaps: gaps.to_vec(),
-        gap,
     })
 }
 

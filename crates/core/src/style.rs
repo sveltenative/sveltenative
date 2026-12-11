@@ -880,7 +880,7 @@ impl ComputedStyle {
             font_variations: Rc::from(""),
             font_stretch: 100.0,
             optical_sizing: true,
-            font_settings: Rc::from(""),
+            font_settings: Rc::from("chws=1"),
             language: Rc::from(""),
             variant: Variant::default(),
             appearance: false,
@@ -2311,6 +2311,15 @@ impl ComputedStyle {
                 .filter(|feature| !feature.is_empty())
                 .map(str::to_owned),
         );
+        if self.text.keyword("text-spacing-trim") != "space-all"
+            && !settings.iter().any(|entry| {
+                entry.split_once('=').is_some_and(|(tag, value)| {
+                    tag == "chws" || (matches!(tag, "halt" | "palt") && value != "0")
+                })
+            })
+        {
+            settings.push("chws=1".to_owned());
+        }
         if let Some(tag) = self.variant.position() {
             settings.push(format!("{tag}=1"));
         }
@@ -2545,6 +2554,9 @@ impl ComputedStyle {
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
             _ if typography::is_longhand(name) => {
                 typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+                if name == "text-spacing-trim" {
+                    self.settle_font();
+                }
             }
             _ if variant::is_longhand(name) => {
                 variant::copy(&mut self.variant, name, &from.variant);
@@ -2593,7 +2605,11 @@ impl ComputedStyle {
                 .is_some();
         }
         if typography::is_longhand(name) {
-            return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            let set = typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            if set && name == "text-spacing-trim" {
+                self.settle_font();
+            }
+            return set;
         }
         if variant::is_longhand(name) {
             if !variant::set(&mut self.variant, name, value) {

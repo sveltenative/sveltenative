@@ -323,8 +323,8 @@ typedef struct {
   float mark_size;
   float mark_y;
   const uint32_t *gaps;
+  const float *gap_sizes;
   size_t gap_count;
-  float gap;
 } SnTextPaint;
 
 typedef struct {

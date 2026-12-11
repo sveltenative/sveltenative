@@ -220,7 +220,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("text-fit", "none"),
     ("text-justify", "auto"),
     ("text-shadow", "none"),
-    ("text-spacing-trim", "normal"),
     ("text-underline-offset", "auto"),
     ("text-underline-position", "auto"),
     ("text-wrap-mode", "wrap"),

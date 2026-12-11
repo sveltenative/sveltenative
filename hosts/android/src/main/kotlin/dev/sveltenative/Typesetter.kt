@@ -127,9 +127,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray = IntArray(0),
-    gap: Float = 0f,
+    gapSizes: FloatArray = FloatArray(0),
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, _ ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes) { piece, source, start, end, left, _ ->
       if (piece !== paint) {
         piece.color = paint.color
         piece.shader = paint.shader
@@ -151,10 +151,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray,
-    gap: Float,
+    gapSizes: FloatArray,
     visit: (Int, Int, Float, Float, TextPaint) -> Unit,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, advance ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes) { piece, source, start, end, left, advance ->
       val widths = FloatArray(end - start)
       piece.getTextWidths(source, start, end, widths)
       var offset = 0f
@@ -179,7 +179,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray,
-    gap: Float,
+    gapSizes: FloatArray,
     action: (TextPaint, String, Int, Int, Float, Float) -> Unit,
   ) {
     var cursor = if (rtl) width else 0f
@@ -191,9 +191,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           while (end < segment.end && !isSpace(text[end])) end++
           while (end < segment.end && isSpace(text[end])) end++
         }
-        if (gap != 0f) end = gaps.firstOrNull { it in start + 1 until end } ?: end
-        val spaced = gap != 0f && end in gaps
-        val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced) gap else 0f
+        if (gaps.isNotEmpty()) end = gaps.firstOrNull { it in start + 1 until end } ?: end
+        val spaced = gaps.indexOf(end)
+        val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced >= 0) gapSizes[spaced] else 0f
         val advance = segment.paint.getRunAdvance(segment.source, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
         action(segment.paint, segment.source, start, end, if (rtl) cursor + extra else cursor, advance)

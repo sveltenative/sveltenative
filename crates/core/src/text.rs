@@ -45,6 +45,8 @@ pub struct Fonts {
     metrics: Vec<Measured>,
     widths: Vec<HashMap<Box<str>, f32>>,
     entries: usize,
+    halts: HashMap<(u32, char), f32>,
+    contextual: HashMap<u32, bool>,
     pub hits: u32,
     pub misses: u32,
 }
@@ -96,6 +98,50 @@ impl Fonts {
         self.widths[id as usize].insert(text.into(), width);
         self.entries += 1;
         width
+    }
+}
+
+impl Fonts {
+    pub fn halt(
+        &mut self,
+        id: u32,
+        ch: char,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> f32 {
+        if let Some(&delta) = self.halts.get(&(id, ch)) {
+            return delta;
+        }
+        let mut buffer = [0; 4];
+        let text = ch.encode_utf8(&mut buffer);
+        let mut halted = style.clone();
+        halted.font_settings = Rc::from(format!("{},halt=1", style.font_settings));
+        let full = self.width(id, text, style, measurer);
+        let half = measurer.measure(text, &halted).width;
+        let delta = if full - half > 0.01 && full >= style.font_size * 0.9 {
+            full - half
+        } else {
+            0.0
+        };
+        self.halts.insert((id, ch), delta);
+        delta
+    }
+
+    pub fn contextual(
+        &mut self,
+        id: u32,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> bool {
+        if let Some(&known) = self.contextual.get(&id) {
+            return known;
+        }
+        let pair = self.width(id, "\u{300D}\u{300C}", style, measurer);
+        let apart = self.width(id, "\u{300D}", style, measurer)
+            + self.width(id, "\u{300C}", style, measurer);
+        let known = pair < apart - 0.01;
+        self.contextual.insert(id, known);
+        known
     }
 }
 
