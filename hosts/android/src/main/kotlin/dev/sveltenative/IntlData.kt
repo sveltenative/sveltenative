@@ -17,6 +17,9 @@ import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.Inflater
 
 internal object IntlData {
   private val utc: TimeZone = TimeZone.getTimeZone("Etc/UTC")
@@ -28,6 +31,35 @@ internal object IntlData {
   private val cached = setOf("DateTimeFormat", "ListFormat", "RelativeTimeFormat", "NumberFormat")
 
   private val universal = setOf("UTC", "UCT", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "Universal", "Zulu")
+
+  private class GapPack(val index: JSONObject, val bytes: ByteArray, val start: Int)
+
+  private var gapPack: GapPack? = null
+
+  fun gap(files: AppFiles, tag: String): String {
+    val pack = gapPack ?: run {
+      val bytes = files.bytes("intl/android.gaps") ?: return ""
+      if (bytes.size < 4) return ""
+      val size = ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
+      if (size < 0 || 4 + size > bytes.size) return ""
+      GapPack(JSONObject(String(bytes, 4, size, Charsets.UTF_8)), bytes, 4 + size).also { gapPack = it }
+    }
+    val entry = pack.index.optJSONArray(tag) ?: return ""
+    val out = ByteArray(entry.getInt(2))
+    val inflater = Inflater(true)
+    return try {
+      inflater.setInput(pack.bytes, pack.start + entry.getInt(0), entry.getInt(1))
+      var done = 0
+      while (done < out.size && !inflater.finished()) {
+        val read = inflater.inflate(out, done, out.size - done)
+        if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+        done += read
+      }
+      if (done == out.size) String(out, Charsets.UTF_8) else ""
+    } finally {
+      inflater.end()
+    }
+  }
 
   fun data(context: Context, kind: String, tag: String, request: String): String {
     val parsed = runCatching { JSONObject(request) }.getOrDefault(JSONObject())

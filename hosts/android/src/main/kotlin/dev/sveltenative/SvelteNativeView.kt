@@ -226,9 +226,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal fun workerScript(url: String): ByteArray? {
-    val path = url.substringBefore('?')
-    val bundled = (if (path.endsWith(".js")) appFiles.asset("${path.removeSuffix(".js")}.hbc") else null) ?: appFiles.asset(path)
-    if (bundled != null) return runCatching { context.assets.open(bundled).use { it.readBytes() } }.getOrNull()
+    val bytecode = if (url.substringBefore('?').endsWith(".js")) appFiles.asset("${url.substringBefore('?').removeSuffix(".js")}.hbc") else null
+    if (bytecode != null) return runCatching { context.assets.open(bytecode).use { it.readBytes() } }.getOrNull()
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
     return runCatching { http.newCall(request).execute().use { if (it.isSuccessful) it.body.bytes() else null } }.getOrNull()
   }

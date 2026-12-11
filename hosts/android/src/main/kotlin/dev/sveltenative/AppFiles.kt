@@ -24,6 +24,9 @@ internal class AppFiles(private val assets: AssetManager, baseURL: String, priva
     return asset.takeIf { known.getOrPut(it) { runCatching { assets.open(it).close() }.isSuccess } }
   }
 
+  fun bytes(path: String): ByteArray? =
+    root?.let { runCatching { assets.open("$it/$path").use { stream -> stream.readBytes() } }.getOrNull() }
+
   fun type(asset: String): String =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(asset.substringAfterLast('.', "").lowercase())
       ?: "application/octet-stream"

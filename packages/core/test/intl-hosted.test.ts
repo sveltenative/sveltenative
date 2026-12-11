@@ -1,12 +1,14 @@
+import { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
+import { inflateRawSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { intlSource } from "#vite-intl";
-import { gapFiles } from "#vite-intl-gaps";
+import { gapPack } from "#vite-intl-gaps";
 
 type Tree = Record<string, unknown>;
 
@@ -147,9 +149,7 @@ const FOUNDATION: Record<string, (tag: string, parsed: Tree) => string> = {
   currency: (tag, parsed) => {
     const data = raw("intl-numberformat", tag);
     const currency = tree(tree(data?.currencies)[String(parsed.code)]);
-    return Object.keys(currency).length === 0
-      ? ""
-      : json(without(currency, ["narrow"]));
+    return Object.keys(currency).length === 0 ? "" : json(currency);
   },
   unit: (tag, parsed) => {
     const unit = String(parsed.unit);
@@ -275,17 +275,12 @@ async function withIntl(
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(locales));
   try {
-    if (host != null) {
-      Reflect.set(globalThis, "__sveltenative", host);
-      Reflect.set(globalThis, "location", new URL("https://localhost/"));
-    }
+    if (host != null) Reflect.set(globalThis, "__sveltenative", host);
     for (const name of APIS) Reflect.deleteProperty(Intl, name);
     await import(pathToFileURL(file).href);
     run();
   } finally {
     Reflect.deleteProperty(globalThis, "__sveltenative");
-    Reflect.deleteProperty(globalThis, "__sveltenativeIntlGap");
-    Reflect.deleteProperty(globalThis, "location");
     Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
     for (const [name, descriptor] of saved)
       if (descriptor != null) Reflect.defineProperty(Intl, name, descriptor);
@@ -304,20 +299,25 @@ it("formats numbers, relative times, lists, and names in any device locale from 
   await withIntl(undefined, LOCALES, () => {
     for (const locale of LOCALES) expected.set(locale, probes(locale));
   });
-  const files = gapFiles();
+  const { pack } = gapPack("ios");
+  const headerSize = Buffer.from(pack).readUInt32LE(0);
+  const index = JSON.parse(
+    Buffer.from(pack.subarray(4, 4 + headerSize)).toString(),
+  ) as Record<string, [number, number, number]>;
   const loads: Array<string> = [];
+  const gap = (locale: string): string => {
+    const entry = index[locale];
+    if (entry == null) return "";
+    loads.push(locale);
+    const [offset, length] = entry;
+    const start = 4 + headerSize + offset;
+    return inflateRawSync(pack.subarray(start, start + length)).toString();
+  };
   await withIntl(
     {
       languages: ["de-DE"],
-      intlData: foundationHost,
-      load: (url: string) => {
-        const locale = /\/intl\/([\w-]+)\.js$/u.exec(url)?.[1] ?? "";
-        const source = files.get(locale);
-        if (source == null) return false;
-        loads.push(locale);
-        runInNewContext(source, { globalThis });
-        return true;
-      },
+      intlData: (kind: string, tag: string, request: string) =>
+        kind === "gap" ? gap(tag) : foundationHost(kind, tag, request),
     },
     ["en"],
     () => {

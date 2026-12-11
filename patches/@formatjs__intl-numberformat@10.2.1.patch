@@ -1,0 +1,53 @@
+diff --git a/polyfill-force.js b/polyfill-force.js
+index 7b22adf3bccfc73e2ae642009de331d8618301b6..07973cb6b5ff0bf204411d413da2eb2a669850e7 100755
+--- a/polyfill-force.js
++++ b/polyfill-force.js
+@@ -2777,13 +2777,36 @@ function PartitionNumberPattern(internalSlots, _x, approximateStyle) {
+ 			if (x.isNegative() && !x.isZero()) sign = -1;
+ 			else sign = 0;
+ 	}
+-	return formatToParts$1({
++	return splitBidiMarks(formatToParts$1({
+ 		roundedNumber: x,
+ 		formattedString: n,
+ 		exponent,
+ 		magnitude,
+ 		sign
+-	}, internalSlots.dataLocaleData, selectPlural, internalSlots, approximateStyle);
++	}, internalSlots.dataLocaleData, selectPlural, internalSlots, approximateStyle));
++}
++function splitBidiMarks(parts) {
++	const result = [];
++	const append = (type, value) => {
++		if (value === "") return;
++		const last = result[result.length - 1];
++		if (type === "literal" && last?.type === "literal") last.value += value;
++		else result.push({
++			type,
++			value
++		});
++	};
++	for (const part of parts) {
++		if (part.type !== "minusSign" && part.type !== "plusSign" && part.type !== "percentSign" && part.type !== "exponentMinusSign") {
++			append(part.type, part.value);
++			continue;
++		}
++		const [, leading, sign, trailing] = /^([\u061c\u200e\u200f]*)([\s\S]*?)([\u061c\u200e\u200f]*)$/u.exec(part.value);
++		append("literal", leading);
++		append(part.type, sign);
++		append("literal", trailing);
++	}
++	return result;
+ }
+ // packages/ecma402-abstract/NumberFormat/FormatNumeric.js
+ function joinNumberParts(parts) {
+@@ -2828,7 +2851,8 @@ function canCollapse(parts, start, end, otherStart, otherEnd, sharedUnit = false
+ 		value += lhs.value;
+ 	}
+ 	const multipleCodePoints = value.length > 2 || value.length === 2 && apply$5(codePointAt, value, [0]) <= 65535;
+-	return nonLiteral && (multipleCodePoints || sharedUnit && end - start === 1 && parts[start].type === "plusSign");
++	if (!nonLiteral) return sharedUnit && end > start;
++	return multipleCodePoints || sharedUnit && end - start === 1 && parts[start].type === "plusSign";
+ }
+ function appendRange(target, parts, start, end, shared = false) {
+ 	for (let i = start; i < end; i++) {
