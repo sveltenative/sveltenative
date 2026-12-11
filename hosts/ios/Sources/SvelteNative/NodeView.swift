@@ -1358,6 +1358,7 @@ final class TextLayer: CALayer {
     context.saveGState()
     context.textMatrix = .identity
     context.setFillColor(color)
+    context.setStrokeColor(color)
     context.translateBy(x: start, y: baseline)
     context.scaleBy(x: 1, y: -1)
     context.textPosition = .zero

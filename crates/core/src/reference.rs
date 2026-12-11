@@ -1323,7 +1323,12 @@ fn font_spec(font: &SnFont) -> FontSpec {
 }
 
 fn caps_spec(features: &[u8]) -> FontSpec {
-    let directive = String::from_utf8_lossy(features)
+    let features = String::from_utf8_lossy(features);
+    let synthesis = features
+        .split(',')
+        .find_map(|part| part.strip_prefix('~')?.parse().ok())
+        .unwrap_or(0);
+    let directive = features
         .split(',')
         .find_map(|part| part.strip_prefix('^').map(str::to_owned));
     let caps = directive
@@ -1332,6 +1337,7 @@ fn caps_spec(features: &[u8]) -> FontSpec {
     FontSpec {
         caps,
         caps_synthesis: !directive.is_some_and(|text| text.ends_with('!')),
+        synthesis,
         ..FontSpec::default()
     }
 }

@@ -21,6 +21,8 @@ const HTML_PIXELS = new Set([
   "BrokenImages",
   "ClipPathHtml",
   "FilterHtml",
+  "FontSynthesis",
+  "FontVariants",
   "MaskCompositeLegacy",
   "MaskHtml",
   "TextDecorationPaint",

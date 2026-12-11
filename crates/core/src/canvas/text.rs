@@ -1,5 +1,5 @@
 use std::sync::{Arc, RwLock};
-use tiny_skia::{Path, PathBuilder, Rect};
+use tiny_skia::{Path, PathBuilder};
 
 use crate::values::{self, Units};
 
@@ -12,6 +12,7 @@ pub struct FontSpec {
     pub oblique: bool,
     pub caps: u8,
     pub caps_synthesis: bool,
+    pub synthesis: u8,
     pub stretch: f32,
 }
 
@@ -25,6 +26,7 @@ impl Default for FontSpec {
             oblique: false,
             caps: 0,
             caps_synthesis: true,
+            synthesis: 0,
             stretch: 100.0,
         }
     }
@@ -256,19 +258,30 @@ impl GlyphSource for AhemGlyphs {
             request.font.caps_synthesis,
             0,
         );
+        let skew =
+            if (request.font.italic || request.font.oblique) && request.font.synthesis & 2 == 0 {
+                0.25
+            } else {
+                0.0
+            };
+        let bold = request.font.weight >= 600 && request.font.synthesis & 1 == 0;
         for (part, synthetic) in &parts {
             let size = if *synthetic {
                 crate::variant::small_caps_size(size)
             } else {
                 size
             };
+            let outset = if bold { embolden(size) / 2.0 } else { 0.0 };
+            let side = outset * (1.0f32 + skew * skew).sqrt();
             for c in part.chars().filter(|&c| !crate::text::is_invisible(c)) {
-                if c != ' '
-                    && c != '\u{a0}'
-                    && !c.is_control()
-                    && let Some(rect) = Rect::from_xywh(x, -size * 0.8, size, size)
-                {
-                    builder.push_rect(rect);
+                if c != ' ' && c != '\u{a0}' && !c.is_control() {
+                    let (top, bottom) = (-size * 0.8 - outset, size * 0.2 + outset);
+                    let (left, right) = (x - side, x + size + side);
+                    builder.move_to(left - skew * top, top);
+                    builder.line_to(right - skew * top, top);
+                    builder.line_to(right - skew * bottom, bottom);
+                    builder.line_to(left - skew * bottom, bottom);
+                    builder.close();
                 }
                 x += size + request.letter_spacing;
                 if c == ' ' {
@@ -283,6 +296,19 @@ impl GlyphSource for AhemGlyphs {
             descent: size * 0.2,
         }
     }
+}
+
+fn embolden(size: f32) -> f32 {
+    let scale = crate::device::scale();
+    let device = size * scale;
+    let ratio = if device <= 9.0 {
+        1.0 / 24.0
+    } else if device >= 36.0 {
+        1.0 / 32.0
+    } else {
+        1.0 / 24.0 + (device - 9.0) / 27.0 * (1.0 / 32.0 - 1.0 / 24.0)
+    };
+    device * ratio / scale
 }
 
 static SOURCE: RwLock<Option<Arc<dyn GlyphSource>>> = RwLock::new(None);

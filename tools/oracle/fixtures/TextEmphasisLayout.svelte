@@ -40,6 +40,21 @@
 <div><span style="text-emphasis: 'X'; font-size: 25px">XpX</span> X</div>
 <div>X</div>
 <div style="text-emphasis: 'X'; line-height: 2">XpX XpX</div>
+<div style="margin-bottom: 4px">X</div>
+<div style="text-emphasis: 'X'; margin-top: 10px">XpX XpX</div>
+<div style="line-height: 1.5">X</div>
+<div style="text-emphasis: 'X'">XpX XpX</div>
+<section style="padding-bottom: 3px">
+  <div style="line-height: 1.5">X</div>
+</section>
+<div style="text-emphasis: 'X'">XpX XpX</div>
+<section style="margin-top: 12px">
+  <div style="text-emphasis: 'X'">XpX XpX</div>
+</section>
+<div style="margin-bottom: 30px">X</div>
+<div style="text-emphasis: 'X'; margin-top: -5px">XpX XpX</div>
+<div style="line-height: 1.5; border-bottom: 1px solid">X</div>
+<div style="text-emphasis: 'X'">XpX XpX</div>
 
 <style>
   div {

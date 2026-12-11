@@ -15,6 +15,8 @@ struct TextStyle: Hashable {
   var caps: UInt8
   var capsSynthesis: Bool
   var adjust: String
+  var synthesis: UInt8
+  var shaping: String
 
   init(_ font: SnFont) {
     family = String(font.family)
@@ -30,6 +32,8 @@ struct TextStyle: Hashable {
     caps = directive.flatMap { UInt8($0.dropFirst().filter(\.isNumber)) } ?? 0
     capsSynthesis = directive?.hasSuffix("!") != true
     adjust = features.split(separator: ",").first { $0.hasPrefix("@") }.map { String($0.dropFirst()) } ?? ""
+    synthesis = features.split(separator: ",").first { $0.hasPrefix("~") }.flatMap { UInt8($0.dropFirst()) } ?? 0
+    shaping = features.split(separator: ",").first { $0.hasPrefix("&") }.map { String($0.dropFirst()) } ?? ""
   }
 }
 
@@ -62,6 +66,7 @@ final class TextEngine {
   private var substitutes: Dictionary<Substitute, CTFont?> = [:]
   private var stubs: Dictionary<String, Bool> = [:]
   private var capsSupport: Dictionary<String, UInt8> = [:]
+  private var bolds: Dictionary<TextStyle, Bool> = [:]
   private(set) var all: Array<WebFace> = []
   private(set) var generation = 0
 
@@ -79,6 +84,7 @@ final class TextEngine {
 
   func reset() {
     fonts = [:]
+    bolds = [:]
     webFonts = [:]
     substitutes = [:]
     generation += 1
@@ -246,7 +252,13 @@ final class TextEngine {
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
     ]
     if style.letterSpacing != 0 { attributes[.kern] = style.letterSpacing }
-    if !style.language.isEmpty { attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = style.language }
+    let language = style.shaping.isEmpty ? style.language : style.shaping
+    if !language.isEmpty { attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language }
+    if emboldens(style) {
+      let device = style.size * scale
+      let ratio = device <= 9 ? 1.0 / 24 : device >= 36 ? 1.0 / 32 : 1.0 / 24 + (device - 9) / 27 * (1.0 / 32 - 1.0 / 24)
+      attributes[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = -ratio * 100
+    }
     let presented = textPresentation(text, style.presentation)
     let string = NSMutableAttributedString(
       string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
@@ -304,6 +316,25 @@ final class TextEngine {
     return font
   }
 
+  private func emboldens(_ style: TextStyle) -> Bool {
+    guard style.weight >= 600, style.synthesis & 1 == 0 else { return false }
+    var key = style
+    key.letterSpacing = 0
+    if let known = bolds[key] { return known }
+    let font = font(for: style)
+    let traits = CTFontCopyTraits(font) as NSDictionary
+    let name = CTFontCopyPostScriptName(font) as String
+    let face = all.first { face in face.descriptor.flatMap { CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String } == name }
+    let light = face.map { $0.weight.upperBound < 600 } ?? (((traits[kCTFontWeightTrait] as? NSNumber)?.doubleValue ?? 0) < 0.3)
+    bolds[key] = light
+    return light
+  }
+
+  private static func oblique(_ font: CTFont) -> CTFont {
+    var matrix = CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
+    return CTFontCreateCopyWithAttributes(font, 0, &matrix, nil)
+  }
+
   private func families(_ style: TextStyle) -> Array<String> {
     style.family.split(separator: ",").map {
       $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'"))).lowercased()
@@ -339,7 +370,8 @@ final class TextEngine {
     if !features.isEmpty {
       varied = (varied as UIFontDescriptor).addingAttributes([.featureSettings: features]) as CTFontDescriptor
     }
-    let font = CTFontCreateWithFontDescriptor(Self.optical(varied as UIFontDescriptor, style) as CTFontDescriptor, style.size, nil)
+    let upright = CTFontCreateWithFontDescriptor(Self.optical(varied as UIFontDescriptor, style) as CTFontDescriptor, style.size, nil)
+    let font = style.italic && face.style == 0 && style.synthesis & 2 == 0 ? Self.oblique(upright) : upright
     webFonts[cacheKey] = font
     return font
   }
@@ -509,14 +541,20 @@ final class TextEngine {
       if descriptor != nil { break }
     }
     var resolved = descriptor ?? Self.times(Self.weight(style.weight))
-    if style.italic, let italic = resolved.withSymbolicTraits(resolved.symbolicTraits.union(.traitItalic)) {
-      resolved = italic
+    var slanted = false
+    if style.italic {
+      if let italic = resolved.withSymbolicTraits(resolved.symbolicTraits.union(.traitItalic)) {
+        resolved = italic
+      } else {
+        slanted = style.synthesis & 2 == 0
+      }
     }
     let features = Self.features(style)
     if !features.isEmpty {
       resolved = resolved.addingAttributes([.featureSettings: features])
     }
-    return UIFont(descriptor: Self.varied(resolved, style), size: style.size) as CTFont
+    let font = UIFont(descriptor: Self.varied(resolved, style), size: style.size) as CTFont
+    return slanted ? Self.oblique(font) : font
   }
 
   private static let wdth: UInt32 = 0x7764_7468

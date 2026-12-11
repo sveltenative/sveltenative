@@ -64,6 +64,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           fontFeatureSettings = settings(numeric, features)
           locales(features)?.let { textLocales = it }
           adjust(this, size, letterSpacing, features)
+          val synthesis = synthesis(features)
+          face(family, weight, italic, font)?.let { face ->
+            isFakeBoldText = weight >= 600 && face.weight.endInclusive < 600 && synthesis and 1 == 0
+            textSkewX = if (italic && face.style == 0 && synthesis and 2 == 0) -0.25f else 0f
+          }
           val axes = axes(font)
           if (axes.isNotEmpty() && names(family).none { fonts.faces.containsKey(it) }) {
             fontVariationSettings = axes.joinToString { "'${it.first}' ${it.second}" }
@@ -236,15 +241,30 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   }
 
   private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Typeface {
+    val synthesis = synthesis(font.features)
     for (name in names(family)) {
       if (fonts.faces.containsKey(name)) {
         web(name, weight, italic, 0x20, font)?.let { return it }
         continue
       }
-      resolve(name)?.let { return Typeface.create(it, weight.coerceIn(1, 1000), italic) }
+      val base = resolve(name) ?: continue
+      val system = system(name)
+      val bold = weight >= 600 && synthesis and 1 != 0 && !FontTables.has(system, bold = true, italic = false)
+      val slant = italic && (synthesis and 2 == 0 || FontTables.has(system, bold = false, italic = true))
+      return Typeface.create(base, (if (bold) 599 else weight).coerceIn(1, 1000), slant)
     }
     return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic)
   }
+
+  private fun face(family: String, weight: Int, italic: Boolean, font: Font): WebFace? {
+    for (name in names(family)) {
+      if (!fonts.faces.containsKey(name)) return null
+      matching(name, weight, italic, font)?.firstOrNull { it.covers(0x20) && it.state is WebFace.State.Loaded }?.let { return it }
+    }
+    return null
+  }
+
+  private fun synthesis(features: String): Int = features.split(',').firstOrNull { it.startsWith('~') }?.substring(1)?.toIntOrNull() ?: 0
 
   private fun widths(family: String, weight: Int, italic: Boolean, font: Font?): FloatArray? {
     for (name in names(family)) {
@@ -384,7 +404,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private fun locales(features: String): LocaleList? {
     val parts = features.split(',')
-    val language = parts.firstOrNull { it.startsWith('#') }?.substring(1)
+    val language = (parts.firstOrNull { it.startsWith('&') } ?: parts.firstOrNull { it.startsWith('#') })?.substring(1)
     val emoji = parts.firstOrNull { it.startsWith('%') }?.substring(1)
     if (language == null && emoji == null) return null
     val base = language?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getDefault()

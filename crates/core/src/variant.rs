@@ -819,4 +819,28 @@ impl Variant {
     pub fn synthesizes(&self, bit: u8) -> bool {
         self.synthesis & bit == 0
     }
+
+    pub fn synthesis_directive(&self) -> Option<String> {
+        (self.synthesis & 3 != 0).then(|| format!("~{}", self.synthesis & 3))
+    }
+
+    pub fn shaping_language(&self) -> Option<&'static str> {
+        let tag: String = self.language.as_deref()?.chars().take(4).collect();
+        ot_language(tag.trim_end_matches(' '))
+    }
+}
+
+fn ot_language(tag: &str) -> Option<&'static str> {
+    static TABLE: std::sync::OnceLock<rustc_hash::FxHashMap<&'static str, &'static str>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            include_str!("../data/ot-languages.txt")
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .filter_map(|line| line.split_once(' '))
+                .collect()
+        })
+        .get(tag)
+        .copied()
 }
