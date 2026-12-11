@@ -118,7 +118,7 @@ it("checks a stylesheet such as Tailwind's output once per feature", () => {
   ).toEqual([":target", "@media (scripting)"]);
 });
 
-it("warns about vertical writing modes that can reach HTML elements or SVG text spans", () => {
+it("warns about writing modes only on SVG text spans", () => {
   expect(
     flagged(`
 <div style="writing-mode: vertical-rl"></div>
@@ -142,11 +142,6 @@ it("warns about vertical writing modes that can reach HTML elements or SVG text 
   ).toEqual([
     "writing-mode: vertical-rl",
     "writing-mode: vertical-rl",
-    "writing-mode: vertical-rl",
-    "writing-mode: sideways-rl",
-    "text-orientation: upright",
-    "writing-mode: vertical-rl",
     "-webkit-writing-mode: vertical-lr",
-    "writing-mode: tb",
   ]);
 });

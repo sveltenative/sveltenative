@@ -185,10 +185,14 @@ impl Core {
     }
 
     pub fn text_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Frame> {
-        self.text_pieces(node, start, end)
-            .into_iter()
-            .map(|(frame, ..)| frame)
-            .collect()
+        let mut pieces = self.text_pieces(node, start, end);
+        if pieces.is_empty() && start < end {
+            pieces = self.text_pieces(node, start, start);
+        }
+        if pieces.is_empty() && start < end {
+            pieces = self.text_pieces(node, end, end);
+        }
+        pieces.into_iter().map(|(frame, ..)| frame).collect()
     }
 
     fn line_box(&self, frame: Frame, index: usize) -> Frame {

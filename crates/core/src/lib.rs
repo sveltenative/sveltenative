@@ -4,6 +4,7 @@ mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
+pub mod capability;
 pub mod codec;
 pub mod compositor;
 pub mod computed;
@@ -1562,10 +1563,20 @@ impl Core {
             nodes.retain(|&node| self.tree.get(node).is_some());
             self.tree.assign(slot, nodes);
         }
+        let mut unlinked = Vec::new();
         for id in self.tree.take_reflow() {
+            unlinked.extend(self.tree.children(id));
             let touched = self.tree.reflat(id);
             for changed in std::iter::once(id).chain(touched) {
                 self.flat_changed(changed);
+            }
+        }
+        unlinked.retain(|&id| self.tree.get(id).is_some_and(|node| node.parent.is_none()));
+        while let Some(id) = unlinked.pop() {
+            if let Some(style) = self.styles.get_mut(id)
+                && style.take().is_some()
+            {
+                unlinked.extend(self.tree.children(id));
             }
         }
     }
@@ -1903,6 +1914,9 @@ impl Core {
                 let mut style = self.gate_fonts(style);
                 if let Some(element) = self.tree.element(id) {
                     parts::reset_fallback(element, &mut style);
+                    if capability::is_capability(element) {
+                        capability::adjust(&mut style, &initial);
+                    }
                 }
                 style.skipped = match style.content_visibility {
                     container::HIDDEN => true,
@@ -2034,6 +2048,7 @@ impl Core {
                 {
                     style.vars = previous.vars.clone();
                 }
+                style.settle_flow();
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
@@ -3710,6 +3725,9 @@ impl Core {
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
         device::set_scale(self.env.scale);
+        if let Some((pseudo, name)) = name.split_once(' ') {
+            return self.boxless_pseudo_value(id, pseudo, name);
+        }
         self.computed_value(id, name).or_else(|| {
             let color = self.style(id)?.color;
             initial::value(name).map(|value| {
@@ -3729,12 +3747,14 @@ impl Core {
             return self.computed_value(id, target);
         }
         if let Some(physical) = style::logical(name) {
-            let physical = if self.style(id)?.rtl {
-                computed::flip(&physical)
-            } else {
-                physical
-            };
+            let style = self.style(id)?;
+            let physical = style::orient(&physical, layout::writing::Mode::of(style), style.rtl);
             return self.computed_value(id, &physical);
+        }
+        if matches!(name, "min-width" | "max-width")
+            && self.tree.element(id).is_some_and(capability::is_capability)
+        {
+            return capability::serialize_width(self.style(id)?, name == "min-width");
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();
