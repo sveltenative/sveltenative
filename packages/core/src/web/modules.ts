@@ -11,6 +11,7 @@ type Body = (
   bind: (name: string, read: () => unknown) => void,
   meta: object,
   dynamicImport: (specifier: unknown, options?: unknown) => Promise<object>,
+  start: Promise<void>,
 ) => unknown;
 
 export type ModuleRecord = {
@@ -25,6 +26,7 @@ export type ModuleRecord = {
   bindings: Map<string, () => unknown>;
   namespace: object | null;
   body: Body;
+  run: (() => unknown) | null;
   status: "new" | "evaluating" | "evaluated" | "errored";
   evaluation: Promise<void> | null;
   error: unknown;
@@ -190,6 +192,7 @@ function createRecord(
     bindings: new Map(),
     namespace: null,
     body: evaluator()(result.code, evaluatedAs) as Body,
+    run: null,
     status: "new",
     evaluation: null,
     error: null,
@@ -218,6 +221,7 @@ function valueRecord(url: string, value: unknown): ModuleRecord {
     bindings: new Map([["default", () => value]]),
     namespace: null,
     body: () => {},
+    run: () => {},
     status: "evaluated",
     evaluation: null,
     error: null,
@@ -304,7 +308,9 @@ export async function linkModule(root: ModuleRecord): Promise<void> {
     }
     wave = await Promise.all(next);
   }
-  for (const record of seen) if (record.status === "new") checkRequests(record);
+  const fresh = [...seen].filter((record) => record.status === "new");
+  for (const record of fresh) checkRequests(record);
+  for (const record of fresh) instantiate(record);
 }
 
 function exportedNames(
@@ -381,21 +387,41 @@ function fail(record: ModuleRecord, error: unknown): never {
   throw error;
 }
 
-function execute(record: ModuleRecord): Promise<void> | null {
+function instantiate(record: ModuleRecord): void {
+  if (record.run != null) return;
   const meta = {
     url: record.url,
     resolve: (specifier: unknown): string =>
       resolveModule(String(specifier), record.url, true),
   };
+  const gate: { open: () => void } = { open: () => {} };
+  const start = new Promise<void>((resolve) => {
+    gate.open = resolve;
+  });
+  const { body } = record;
+  const result = body(
+    (index) => namespaceOf(record.deps[index]!),
+    (name, value) => record.bindings.set(name, value),
+    meta,
+    async (specifier, options) =>
+      importModule(String(specifier), record.url, options),
+    start,
+  );
+  if (record.isAsync) {
+    record.run = () => {
+      gate.open();
+      return result;
+    };
+    return;
+  }
+  const generator = result as Generator;
+  generator.next();
+  record.run = () => generator.next();
+}
+
+function execute(record: ModuleRecord): Promise<void> | null {
   try {
-    const { body } = record;
-    const result = body(
-      (index) => namespaceOf(record.deps[index]!),
-      (name, value) => record.bindings.set(name, value),
-      meta,
-      async (specifier, options) =>
-        importModule(String(specifier), record.url, options),
-    );
+    const result = record.run?.();
     if (!record.isAsync) {
       record.status = "evaluated";
       return null;

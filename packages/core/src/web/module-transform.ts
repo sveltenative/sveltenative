@@ -388,7 +388,7 @@ export function transformModule(
     } else s.overwrite(id.start, id.end, binding);
   }
   const isAsync = isTopLevelAwait(program);
-  const header = `(${isAsync ? "async " : ""}function(__sn_import,__sn_export,$snmeta,${importName}){"use strict";${prologue.join("")}`;
+  const header = `(${isAsync ? "async function" : "function*"}(__sn_import,__sn_export,$snmeta,${importName},__sn_start){"use strict";${prologue.join("")}${isAsync ? "await __sn_start;" : "yield;"}`;
   s.prepend(header).append("\n})");
   return {
     code: s.toString(),
