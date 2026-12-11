@@ -69,7 +69,7 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
-import { createCrypto, Crypto, CryptoKey, SubtleCrypto } from "./web/crypto.ts";
+import { createCrypto, Crypto } from "./web/crypto.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { ProgressEvent, report } from "./web/events.ts";
 import { FileReader } from "./web/file-reader.ts";
@@ -82,6 +82,7 @@ import {
 } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
+import { part } from "./web/parts.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage } from "./web/storage.ts";
@@ -385,8 +386,8 @@ class Headless {
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
-      SubtleCrypto,
-      CryptoKey,
+      SubtleCrypto: part("subtle").SubtleCrypto,
+      CryptoKey: part("subtle").CryptoKey,
     };
     for (const [name, value] of Object.entries(webGlobals))
       Object.defineProperty(globalThis, name, {

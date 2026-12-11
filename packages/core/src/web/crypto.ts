@@ -1,12 +1,9 @@
 import type { SubtleBackend } from "#host";
-import type { SubtleCrypto } from "./subtle.ts";
+import type { SubtleCrypto } from "./parts/subtle.ts";
 import { DOMException } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { part } from "./parts.ts";
 import { QuotaExceededError } from "./storage.ts";
-import { isArrayBuffer, setBackend } from "./subtle-algorithms.ts";
-import { createSubtle } from "./subtle.ts";
-
-export { CryptoKey, SubtleCrypto } from "./subtle.ts";
 
 const MAX_BYTES = 65_536;
 const PREFIX = "Failed to execute 'getRandomValues' on 'Crypto': ";
@@ -17,9 +14,37 @@ const NOT_INTEGER: Record<string, string> = {
   "[object DataView]": "DataView",
 };
 
+const byteLength: unknown = Reflect.get(
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength") ?? {},
+  "get",
+);
+
+export function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof byteLength !== "function"
+  )
+    return false;
+  try {
+    Reflect.apply(byteLength, value, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const backends: { current: SubtleBackend | null } = { current: null };
+
+export function subtlePart(): ReturnType<typeof part<"subtle">> {
+  const loaded = part("subtle");
+  if (backends.current != null) loaded.setBackend(backends.current);
+  return loaded;
+}
+
 const cryptos = slotted<{
   randomBytes: (length: number) => ArrayBuffer;
-  subtle: SubtleCrypto;
+  subtle: SubtleCrypto | null;
 }>();
 
 export class Crypto {
@@ -56,7 +81,9 @@ export class Crypto {
   }
 
   get subtle(): SubtleCrypto {
-    return cryptos.slot(this).subtle;
+    const slot = cryptos.slot(this);
+    slot.subtle ??= subtlePart().createSubtle();
+    return slot.subtle;
   }
 
   randomUUID(): string {
@@ -81,8 +108,8 @@ export function createCrypto(
   randomBytes: (length: number) => ArrayBuffer,
   subtle?: SubtleBackend,
 ): Crypto {
-  if (subtle != null) setBackend(subtle);
+  if (subtle != null) backends.current = subtle;
   const crypto = Object.create(Crypto.prototype) as Crypto;
-  cryptos.slots.set(crypto, { randomBytes, subtle: createSubtle() });
+  cryptos.slots.set(crypto, { randomBytes, subtle: null });
   return crypto;
 }

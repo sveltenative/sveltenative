@@ -1,16 +1,10 @@
 import type { KeyHandle } from "#host";
+import { isArrayBuffer } from "#web/crypto";
+import { DOMException } from "#web/events";
+import { registerHostType } from "#web/host-types";
+import { idl, slotted } from "#web/idl";
+import type { Family, Format, KeyData, Pair, Params } from "./algorithms.ts";
 import type { Jwk } from "./jwk.ts";
-import type {
-  Family,
-  Format,
-  KeyData,
-  Pair,
-  Params,
-} from "./subtle-algorithms.ts";
-import { registerHostType } from "./clone.ts";
-import { DOMException } from "./events.ts";
-import { idl, slotted } from "./idl.ts";
-import { dataError, usageNames, USAGES } from "./jwk.ts";
 import {
   call,
   copy,
@@ -20,13 +14,13 @@ import {
   digest,
   ENCRYPT,
   FAMILIES,
-  isArrayBuffer,
   modeOf,
   SIGN,
   UNWRAP_KEY,
   VERIFY,
   WRAP_KEY,
-} from "./subtle-algorithms.ts";
+} from "./algorithms.ts";
+import { dataError, usageNames, USAGES } from "./jwk.ts";
 
 const parseJson = JSON.parse;
 const stringify = JSON.stringify;

@@ -193,6 +193,19 @@ inline std::vector<std::vector<uint8_t>> generic(const std::string &op, const Ar
     std::fill(out, out + 32, 0);
     return {std::move(shared)};
   }
+  if ((op == "aes-gcm-encrypt" || op == "aes-gcm-decrypt") && at(args, 1).size() != 12) {
+    bool encrypt = op == "aes-gcm-encrypt";
+    const std::vector<uint8_t> &key = at(args, 0);
+    const std::vector<uint8_t> &iv = at(args, 1);
+    const std::vector<uint8_t> &aad = at(args, 2);
+    const std::vector<uint8_t> &data = at(args, 3);
+    if (!encrypt && data.size() < 16) throw Failure{"OperationError"};
+    std::vector<uint8_t> result(encrypt ? data.size() + 16 : data.size() - 16);
+    if (sn_aes_gcm(key.data(), key.size(), iv.data(), iv.size(), aad.data(), aad.size(), data.data(), data.size(), encrypt,
+                   result.data(), result.size()) == SIZE_MAX)
+      throw Failure{"OperationError"};
+    return {std::move(result)};
+  }
   SubtleReply reply = platform(op, args.bytes);
   if (!reply.error.empty()) {
     for (auto &each : reply.results) wipe(each);

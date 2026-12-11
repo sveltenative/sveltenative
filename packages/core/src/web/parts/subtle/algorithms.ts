@@ -1,4 +1,6 @@
 import type { KeyHandle, SubtleArgument, SubtleBackend } from "#host";
+import { isArrayBuffer } from "#web/crypto";
+import { DOMException } from "#web/events";
 import type { Curve, Rsa } from "./der.ts";
 import type { Jwk } from "./jwk.ts";
 import {
@@ -29,7 +31,6 @@ import {
   rsaSpki,
   toBigInt,
 } from "./der.ts";
-import { DOMException } from "./events.ts";
 import {
   dataError,
   getBigInteger,
@@ -140,26 +141,6 @@ export type Family = {
   ) => Derived;
   keyLength?: (params: Params) => number | null;
 };
-
-const byteLength: unknown = Reflect.get(
-  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength") ?? {},
-  "get",
-);
-
-export function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    typeof byteLength !== "function"
-  )
-    return false;
-  try {
-    Reflect.apply(byteLength, value, []);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const state: { backend: SubtleBackend | null } = { backend: null };
 

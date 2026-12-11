@@ -40,6 +40,18 @@ bool sn_x25519_public(uint64_t handle, uint8_t *out);
 
 bool sn_x25519_derive(uint64_t handle, const uint8_t *peer, uint8_t *out);
 
+size_t sn_aes_gcm(const uint8_t *key,
+                  size_t key_length,
+                  const uint8_t *iv,
+                  size_t iv_length,
+                  const uint8_t *aad,
+                  size_t aad_length,
+                  const uint8_t *data,
+                  size_t data_length,
+                  bool encrypt,
+                  uint8_t *out,
+                  size_t capacity);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

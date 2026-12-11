@@ -1,9 +1,14 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
+use aes::cipher::BlockCipherEncrypt;
+use aes::{Aes128, Aes192, Aes256};
+
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ghash::GHash;
+use ghash::universal_hash::UniversalHash;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -189,6 +194,103 @@ pub fn x25519_derive(handle: u64, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>
     Some(Zeroizing::new(shared.to_bytes()))
 }
 
+enum Aes {
+    Aes128(Aes128),
+    Aes192(Aes192),
+    Aes256(Aes256),
+}
+
+impl Aes {
+    fn new(key: &[u8]) -> Option<Self> {
+        match key.len() {
+            16 => Aes128::new_from_slice(key).ok().map(Self::Aes128),
+            24 => Aes192::new_from_slice(key).ok().map(Self::Aes192),
+            32 => Aes256::new_from_slice(key).ok().map(Self::Aes256),
+            _ => None,
+        }
+    }
+
+    fn encrypt(&self, block: [u8; 16]) -> [u8; 16] {
+        let mut block = aes::Block::from(block);
+        match self {
+            Self::Aes128(cipher) => cipher.encrypt_block(&mut block),
+            Self::Aes192(cipher) => cipher.encrypt_block(&mut block),
+            Self::Aes256(cipher) => cipher.encrypt_block(&mut block),
+        }
+        block.into()
+    }
+}
+
+fn ghash(key: &[u8; 16], parts: &[&[u8]], lengths: [u64; 2]) -> [u8; 16] {
+    let mut hash = GHash::new(&(*key).into());
+    for part in parts {
+        hash.update_padded(part);
+    }
+    let mut block = [0; 16];
+    block[..8].copy_from_slice(&lengths[0].to_be_bytes());
+    block[8..].copy_from_slice(&lengths[1].to_be_bytes());
+    hash.update(&[block.into()]);
+    hash.finalize().into()
+}
+
+fn ctr32(cipher: &Aes, counter: &[u8; 16], data: &mut [u8]) {
+    let mut block = *counter;
+    let start = u32::from_be_bytes([counter[12], counter[13], counter[14], counter[15]]);
+    for (index, chunk) in data.chunks_mut(16).enumerate() {
+        block[12..].copy_from_slice(&start.wrapping_add(1 + index as u32).to_be_bytes());
+        let stream = Zeroizing::new(cipher.encrypt(block));
+        for (byte, key) in chunk.iter_mut().zip(stream.iter()) {
+            *byte ^= key;
+        }
+    }
+}
+
+pub fn aes_gcm(key: &[u8], iv: &[u8], aad: &[u8], data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
+    let cipher = Aes::new(key)?;
+    if iv.is_empty() || (!encrypt && data.len() < 16) {
+        return None;
+    }
+    let hash_key = Zeroizing::new(cipher.encrypt([0; 16]));
+    let counter = if iv.len() == 12 {
+        let mut block = [0; 16];
+        block[..12].copy_from_slice(iv);
+        block[15] = 1;
+        block
+    } else {
+        ghash(&hash_key, &[iv], [0, iv.len() as u64 * 8])
+    };
+    let mask = cipher.encrypt(counter);
+    let tag_of = |text: &[u8]| {
+        let mut tag = ghash(
+            &hash_key,
+            &[aad, text],
+            [aad.len() as u64 * 8, text.len() as u64 * 8],
+        );
+        for (byte, key) in tag.iter_mut().zip(mask) {
+            *byte ^= key;
+        }
+        tag
+    };
+    if encrypt {
+        let mut out = data.to_vec();
+        ctr32(&cipher, &counter, &mut out);
+        let tag = tag_of(&out);
+        out.extend_from_slice(&tag);
+        return Some(out);
+    }
+    let (text, tag) = data.split_at(data.len() - 16);
+    let difference = tag_of(text)
+        .iter()
+        .zip(tag)
+        .fold(0, |sum, (left, right)| sum | (left ^ right));
+    if difference != 0 {
+        return None;
+    }
+    let mut out = text.to_vec();
+    ctr32(&cipher, &counter, &mut out);
+    Some(out)
+}
+
 unsafe fn slice<'a>(pointer: *const u8, length: usize) -> &'a [u8] {
     if length == 0 || pointer.is_null() {
         &[]
@@ -326,6 +428,36 @@ pub unsafe extern "C" fn sn_x25519_derive(handle: u64, peer: *const u8, out: *mu
         .is_some_and(|shared| unsafe { write(out, 32, shared.as_ref()) } == 32)
 }
 
+/// # Safety
+/// Each pointer must point to its length in readable bytes, and `out` to `capacity` writable bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_aes_gcm(
+    key: *const u8,
+    key_length: usize,
+    iv: *const u8,
+    iv_length: usize,
+    aad: *const u8,
+    aad_length: usize,
+    data: *const u8,
+    data_length: usize,
+    encrypt: bool,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    let result = aes_gcm(
+        unsafe { slice(key, key_length) },
+        unsafe { slice(iv, iv_length) },
+        unsafe { slice(aad, aad_length) },
+        unsafe { slice(data, data_length) },
+        encrypt,
+    );
+    match result.map(Zeroizing::new) {
+        Some(bytes) if bytes.len() <= capacity => unsafe { write(out, capacity, &bytes) },
+        _ => usize::MAX,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +508,40 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         assert!(unseal(&tampered).is_none());
+    }
+
+    #[test]
+    fn aes_gcm_takes_any_iv_length() {
+        let sealed = aes_gcm(&[0; 16], &[0; 12], &[], &[0; 16], true).expect("sealed");
+        assert_eq!(
+            sealed,
+            hex("0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf")
+        );
+        let key = hex("feffe9928665731c6d6a8f9467308308");
+        let iv = hex("cafebabefacedbad");
+        let aad = hex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        let plain = hex(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+        );
+        let sealed = aes_gcm(&key, &iv, &aad, &plain, true).expect("sealed");
+        assert_eq!(
+            sealed,
+            hex(
+                "61353b4c2806934a777ff51fa22a4755699b2a714fcdc6f83766e5f97b6c742373806900e49f24b22b097544d4896b424989b5e1ebac0f07c23f45983612d2e79e3b0785561be14aaca2fccb"
+            )
+        );
+        assert_eq!(
+            aes_gcm(&key, &iv, &aad, &sealed, false).expect("opened"),
+            plain
+        );
+        let sealed = aes_gcm(&[7; 32], &[9], &[], b"hello world", true).expect("sealed");
+        assert_eq!(
+            sealed,
+            hex("25e36ef70da9a179b96f8a4f09588da610c355f49b8ee93e4df7b5")
+        );
+        let mut tampered = sealed;
+        tampered[0] ^= 1;
+        assert!(aes_gcm(&[7; 32], &[9], &[], &tampered, false).is_none());
     }
 
     fn hex(text: &str) -> Vec<u8> {

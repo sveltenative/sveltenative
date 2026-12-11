@@ -23,7 +23,7 @@ import {
 } from "node:crypto";
 import { binding } from "#binding";
 import type { KeyHandle, SubtleArgument, SubtleBackend } from "./host.ts";
-import { CURVES, ecPkcs8, ecSpki, toBigInt } from "./web/der.ts";
+import { CURVES, ecPkcs8, ecSpki, toBigInt } from "./web/parts/subtle/der.ts";
 
 const native = binding as {
   cryptoKeyNew: (bytes: Buffer, isExtractable: boolean) => number;

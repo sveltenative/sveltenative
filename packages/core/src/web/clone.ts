@@ -1,5 +1,6 @@
 import { DOMException, Event, EventTarget } from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
+import { hostHookNamed, hostHookOf } from "./host-types.ts";
 import { fromCodeUnits } from "./keys.ts";
 
 const Tag = {
@@ -43,26 +44,6 @@ const registry: { hooks: PortHooks | null } = { hooks: null };
 
 export function setPortHooks(next: PortHooks): void {
   registry.hooks = next;
-}
-
-export type HostHook = {
-  name: string;
-  matches: (value: object) => boolean;
-  clone?: (value: object) => Array<number>;
-  transfer?: (value: object) => Array<number>;
-  isDetached?: (value: object) => boolean;
-  create: (values: Array<number>) => object;
-};
-
-const hostHooks = new Map<string, HostHook>();
-
-export function registerHostType(hook: HostHook): void {
-  hostHooks.set(hook.name, hook);
-}
-
-function hostHookOf(value: object): HostHook | null {
-  for (const hook of hostHooks.values()) if (hook.matches(value)) return hook;
-  return null;
 }
 
 type ViewConstructor = new (
@@ -693,7 +674,7 @@ class Reader {
         return this.keep(new DOMException(this.string(), name));
       }
       case Tag.Host: {
-        const hook = hostHooks.get(this.string());
+        const hook = hostHookNamed(this.string());
         const count = this.u32();
         const values: Array<number> = [];
         for (let index = 0; index < count; index++) values.push(this.f64());

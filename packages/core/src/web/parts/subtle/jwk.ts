@@ -1,4 +1,4 @@
-import { DOMException } from "./events.ts";
+import { DOMException } from "#web/events";
 
 export type Jwk = Record<string, unknown>;
 

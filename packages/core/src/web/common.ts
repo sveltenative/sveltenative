@@ -10,10 +10,11 @@ import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
 import { installTransfer, markPlatform, structuredClone } from "./clone.ts";
-import { createCrypto, Crypto, CryptoKey, SubtleCrypto } from "./crypto.ts";
+import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
+import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { isPartLoaded, part, whenPartLoads } from "./parts.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
@@ -83,8 +84,8 @@ if (randomBytes != null) {
     createCrypto((length) => randomBytes(length), native?.subtle),
   );
   define("Crypto", Crypto);
-  define("SubtleCrypto", SubtleCrypto);
-  define("CryptoKey", CryptoKey);
+  defineFrom("subtle", ["SubtleCrypto", "CryptoKey"]);
+  registerLazyHostType("CryptoKey", subtlePart);
 }
 
 installObjectURLs(URL);
