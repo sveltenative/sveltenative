@@ -2,9 +2,11 @@ import type { ConfigPluginContext, Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
+import type { WorkerFiles } from "#vite-workers";
 import { templateOf } from "#kit/vite";
 import { lowerUnicodeSets, scoped } from "#plugins";
 import { sveltenative } from "#vite";
+import { emitWorkers, workerPlugins } from "#vite-workers";
 
 it.each([
   [
@@ -150,3 +152,41 @@ it("reads the document attributes and the mount target from the app template", (
     ),
   ).toEqual({ html: {}, body: {}, target: null });
 });
+
+async function shippedFiles(id: string, code: string): Promise<Array<string>> {
+  const context: WorkerFiles = {
+    assets: new Map(),
+    workers: new Set(),
+    isRuntimeNeeded: false,
+    serve: (file) => file,
+  };
+  const transform = workerPlugins(context)[1]?.transform;
+  if (typeof transform !== "function") throw new TypeError("no transform hook");
+  await Reflect.apply(transform, {}, [code, id]);
+  const files: Array<string> = [];
+  await emitWorkers(
+    {
+      emitFile: (file) => {
+        files.push(file.fileName);
+        return file.fileName;
+      },
+    },
+    context,
+  );
+  return files;
+}
+
+it("ships the worker runtime only when app code constructs a Worker", async () => {
+  const app = fileURLToPath(
+    new URL("../../../apps/counter/src/main.ts", import.meta.url),
+  );
+  const core = fileURLToPath(
+    new URL("../src/web/messaging.ts", import.meta.url),
+  );
+  const blob = "const url = URL.createObjectURL(blob);\nnew Worker(url);";
+  expect(await shippedFiles(app, blob)).toContain(
+    "__sveltenative/worker-runtime.js",
+  );
+  expect(await shippedFiles(app, "export const Worker = 1;")).toEqual([]);
+  expect(await shippedFiles(core, blob)).toEqual([]);
+}, 60_000);
