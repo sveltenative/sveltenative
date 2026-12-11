@@ -156,7 +156,24 @@ function fetch(names: Array<string>): void {
     gclient,
     `${text.trimEnd()}\ntarget_os = ${JSON.stringify(systems)}\n`,
   );
+  const swiftshader = path.join(ANGLE, "third_party", "SwiftShader");
+  if (existsSync(swiftshader))
+    run("git", ["checkout", "--", "src/Vulkan/BUILD.gn"], swiftshader);
   run("gclient", ["sync", "-D", "--jobs", "8"]);
+  filterLikeChromium(path.join(swiftshader, "src", "Vulkan", "BUILD.gn"));
+}
+
+function filterLikeChromium(file: string): void {
+  const text = readFileSync(file, "utf8");
+  const define = text.indexOf('"SWIFTSHADER_HIGH_PRECISION_FILTERING"');
+  const gate = "if (build_with_chromium) {";
+  const start = text.lastIndexOf(gate, define);
+  if (define === -1 || start === -1)
+    throw new Error("SwiftShader no longer gates high precision filtering");
+  writeFileSync(
+    file,
+    `${text.slice(0, start)}if (true) {${text.slice(start + gate.length)}`,
+  );
 }
 
 function build(name: string, target: Target): void {

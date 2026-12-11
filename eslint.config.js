@@ -129,6 +129,7 @@ export default antfu(
       "apps/*/test/**",
       "tools/oracle/test/**",
       "packages/core/test/date-locales.test.ts",
+      "packages/core/test/khronos.test.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
@@ -151,7 +152,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/url/**"],
+    files: [
+      "packages/core/src/web/url/**",
+      "packages/core/src/web/parts/urlpattern/**",
+    ],
     rules: {
       "sonarjs/cognitive-complexity": "off",
       "unicorn/prefer-code-point": "off",

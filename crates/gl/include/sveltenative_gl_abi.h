@@ -297,7 +297,7 @@ void sn_gl_wait_sync(uint32_t ctx, uint32_t sync, uint32_t flags, uint64_t timeo
 uint8_t sn_gl_init(const char *egl, const char *gles, uint32_t platform);
 uint32_t sn_gl_create(uint32_t version, uint32_t flags, int32_t width, int32_t height);
 void sn_gl_destroy(uint32_t ctx);
-uint32_t sn_gl_resize(uint32_t ctx, int32_t width, int32_t height);
+uint32_t sn_gl_resize(uint32_t ctx, int32_t width, int32_t height, uint32_t format);
 uint32_t sn_gl_resolve(uint32_t ctx);
 uint8_t sn_gl_present(uint32_t ctx);
 void sn_gl_clear_drawing_buffer(uint32_t ctx);

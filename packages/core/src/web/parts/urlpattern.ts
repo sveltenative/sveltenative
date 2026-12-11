@@ -1,1 +1,1 @@
-export { URLPattern } from "urlpattern-polyfill/urlpattern";
+export { URLPattern } from "./urlpattern/url-pattern.ts";
