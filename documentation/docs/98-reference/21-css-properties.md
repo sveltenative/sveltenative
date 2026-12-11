@@ -241,7 +241,7 @@ These properties are not supported:
 | `font-kerning`              | `auto`, `none`, `normal`                                                                                                                                                                               |               |
 | `font-language-override`    | `<string>`, `normal`                                                                                                                                                                                   |               |
 | `font-optical-sizing`       | `auto`, `none`                                                                                                                                                                                         |               |
-| `font-size`                 | `<length-percentage>`, `large`, `larger`, `medium`, `small`, `smaller`, `x-large`, `x-small`, `xx-large`, `xx-small`, `xxx-large`                                                                      | `math`        |
+| `font-size`                 | `<length-percentage>`, `large`, `larger`, `math`, `medium`, `small`, `smaller`, `x-large`, `x-small`, `xx-large`, `xx-small`, `xxx-large`                                                              |               |
 | `font-size-adjust`          | `<number>`, `cap-height`, `ch-width`, `ex-height`, `from-font`, `ic-height`, `ic-width`, `none`                                                                                                        |               |
 | `font-stretch`              | `normal`                                                                                                                                                                                               |               |
 | `font-style`                | `<angle>`, `italic`, `normal`, `oblique`                                                                                                                                                               |               |
@@ -677,11 +677,10 @@ These properties are not supported:
 
 | Property         | Values                                         | Not supported |
 | ---------------- | ---------------------------------------------- | ------------- |
+| `math-depth`     | `<integer>`, `add()`, `auto-add`               |               |
+| `math-shift`     | `compact`, `normal`                            |               |
+| `math-style`     | `compact`, `normal`                            |               |
 | `text-transform` | `capitalize`, `lowercase`, `none`, `uppercase` | `math-auto`   |
-
-These properties are not supported:
-
-`math-depth`, `math-shift`, `math-style`
 
 ## Motion Path
 
