@@ -1731,6 +1731,11 @@ export const interfaceProbes = {
       document.body instanceof HTMLElement,
       document.createElement("div").constructor === HTMLDivElement,
       Object.keys(DOMParser.prototype).includes("constructor"),
+      Function.prototype.toString.call(DOMParser),
+      Function.prototype.toString.call(HTMLElement),
+      Function.prototype.toString.call(Function.prototype.toString),
+      DOMParser.name,
+      Element.length,
     ]);
     class Custom extends HTMLElement {}
     customElements.define("probe-constructor-custom", Custom);
