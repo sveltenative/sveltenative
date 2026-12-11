@@ -736,6 +736,19 @@ class Headless {
     }
   }
 
+  setOnline(isOnline: boolean): void {
+    this.settle();
+    this.internal.web.isOnline = isOnline;
+    this.internal.web.emit("network", 0, { isOnline });
+    this.settle();
+  }
+
+  setLanguages(languages: Array<string>): void {
+    this.settle();
+    this.internal.web.emit("languages", 0, { languages });
+    this.settle();
+  }
+
   textMenu(action: string): void {
     this.settle();
     this.internal.web.emit("text.action", 0, { action });
