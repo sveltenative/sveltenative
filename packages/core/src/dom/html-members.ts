@@ -508,6 +508,8 @@ function showSelectPicker(select: SNElement): void {
     );
 }
 
+const SCRIPT_TYPES = new Set(["classic", "importmap", "module"]);
+
 function define(name: string, descriptors: PropertyDescriptorMap): void {
   Object.defineProperties(interfaces.named(name).prototype, descriptors);
 }
@@ -658,6 +660,13 @@ export function installHTMLMembers(): void {
   define("HTMLScriptElement", {
     blocking: tokens("blocking", BLOCKING_TOKENS),
   });
+  Object.defineProperty(
+    interfaces.named("HTMLScriptElement"),
+    "supports",
+    method("HTMLScriptElement", "supports", 1, (_: never, [type]) =>
+      SCRIPT_TYPES.has(String(type)),
+    ),
+  );
   define("HTMLStyleElement", { blocking: tokens("blocking", BLOCKING_TOKENS) });
   define("HTMLMarqueeElement", {
     start: method("HTMLMarqueeElement", "start", 0, () => {}),

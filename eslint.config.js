@@ -156,6 +156,7 @@ export default antfu(
     files: [
       "packages/core/src/dom/xml.ts",
       "packages/core/src/dom/xml-markup.ts",
+      "packages/core/src/web/module-transform.ts",
     ],
     rules: {
       "no-misleading-character-class": "off",

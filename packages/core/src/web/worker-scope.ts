@@ -22,6 +22,7 @@ import {
   setRuntimeURL,
   STORAGE,
 } from "./messaging.ts";
+import { evaluateModule, inlineModule, linkModule } from "./modules.ts";
 import { URL } from "./url/url.ts";
 import {
   NavigatorUAData,
@@ -76,10 +77,37 @@ function reportError(error: unknown): void {
   }
 }
 
+const held: { messages: Array<() => void> | null } = { messages: null };
+
+async function runModule(source: string, url: string): Promise<void> {
+  held.messages = [];
+  try {
+    const record = inlineModule(source, url);
+    await linkModule(record);
+    try {
+      await evaluateModule(record);
+    } catch (error) {
+      reportError(error);
+    }
+  } catch {
+    post(settings.port, FAILED, null, "");
+    native.close?.();
+  } finally {
+    const { messages } = held;
+    held.messages = null;
+    for (const message of messages) message();
+  }
+}
+
 function didRunScript(url: string): boolean {
-  const source = settings.type === "classic" ? native.read?.(url) : null;
+  const isModule = settings.type === "module";
+  const source =
+    !isModule || url.startsWith("blob:") || url.startsWith("data:")
+      ? native.read?.(url)
+      : null;
   if (source == null) return native.load?.(url) === true;
-  runClassicScript(source, url);
+  if (isModule) void runModule(source, url);
+  else runClassicScript(source, url);
   return true;
 }
 
@@ -256,6 +284,14 @@ listen(settings.port, (kind, data, ports) => {
     return;
   }
   if (kind !== MESSAGE) return;
+  if (held.messages != null) {
+    held.messages.push(() => receive(data, ports));
+    return;
+  }
+  receive(data, ports);
+});
+
+function receive(data: ArrayBuffer | null, ports: Array<number>): void {
   const event = deliver(scope, data, ports);
   const onmessage = handler(`on${event.type}`);
   try {
@@ -263,7 +299,7 @@ listen(settings.port, (kind, data, ports) => {
   } catch (error) {
     reportError(error);
   }
-});
+}
 
 exposeInterfaces();
 let isLoaded = true;

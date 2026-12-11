@@ -19,6 +19,10 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - a classic script's top-level `let`, `const`, or `class` shows up on `window` (`window.x`, `"x" in window`, and `Object.getOwnPropertyNames(window)`), though `Object.keys(window)` and `for...in` leave it out
 - when a classic script's first statement is on line one and the script throws, its top-level `let`, `const`, and `class` declarations don't reach later scripts
 - reading another script's `let` or `const` before its declaration runs gives `undefined` instead of a `ReferenceError`, because Hermes doesn't check the temporal dead zone
+- in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
+- in an import cycle, a module's exports read as `undefined` until that module runs, including its function declarations
+- `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
+- an error thrown by a call reports the column of the call's opening parenthesis in `colno` and `error.stack`, where Chromium reports the column of the function name or of `new`
 
 ## Text
 
