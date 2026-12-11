@@ -1,4 +1,5 @@
 pub mod name;
+mod reading;
 pub mod role;
 mod space;
 pub mod wire;
@@ -701,7 +702,8 @@ fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
                 if matches!(
                     style.position,
                     crate::style::Position::Absolute | crate::style::Position::Fixed
-                ) {
+                ) || style.float != crate::style::Float::None
+                {
                     found = true;
                     continue;
                 }
@@ -1462,6 +1464,7 @@ impl Accessibility {
                 children.push(footer);
             }
         }
+        reading::reordered(names.core, id, &mut children);
         let mut legend_seen = false;
         for child in children {
             let mut child_ctx = ctx;
@@ -1840,6 +1843,16 @@ impl Accessibility {
         {
             return name::normalize(text);
         }
+        let tree = names.tree;
+        if element.svg
+            && let Some(text) = tree
+                .element_children(id)
+                .filter(|&child| tree.element(child).is_some_and(|child| child.tag == "desc"))
+                .map(|child| name::normalize(&name::text_content(tree, child)))
+                .find(|text| !text.is_empty())
+        {
+            return text;
+        }
         let tag = element.tag.as_str();
         if tag == "input"
             && source != NameSource::Value
@@ -1851,16 +1864,16 @@ impl Accessibility {
         {
             return name::normalize(value);
         }
-        if tag == "table" && source != NameSource::Caption {
-            let tree = names.tree;
-            if let Some(caption) = tree.element_children(id).find(|&child| {
+        if tag == "table"
+            && source != NameSource::Caption
+            && let Some(caption) = tree.element_children(id).find(|&child| {
                 tree.element(child)
                     .is_some_and(|child| child.tag == "caption")
-            }) {
-                let text = names.content_text(caption);
-                if !text.is_empty() {
-                    return text;
-                }
+            })
+        {
+            let text = names.content_text(caption);
+            if !text.is_empty() {
+                return text;
             }
         }
         if tag == "summary" && source != NameSource::Contents {
@@ -2354,7 +2367,9 @@ impl Accessibility {
                 fieldset_disabled || tag == "fieldset" && element.attr("disabled").is_some();
             let mut legend_seen = false;
             let start = stack.len();
-            for child in tree.element_children(id) {
+            let mut children: Vec<NodeId> = tree.element_children(id).collect();
+            reading::reordered(core, id, &mut children);
+            for child in children {
                 let mut child_disabled = inner;
                 if tag == "fieldset"
                     && !legend_seen

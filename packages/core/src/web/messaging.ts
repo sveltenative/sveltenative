@@ -11,7 +11,9 @@ import {
   ErrorEvent,
   Event,
   EventTarget,
+  getHandler,
   MessageEvent,
+  setHandler,
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
@@ -162,8 +164,6 @@ export function deliver(
   return event;
 }
 
-const messageHandlers = new WeakMap<object, unknown>();
-
 export class MessagePort extends EventTarget {
   declare onmessageerror: ((event: MessageEvent) => void) | null;
 
@@ -186,17 +186,11 @@ export class MessagePort extends EventTarget {
   }
 
   get onmessage(): unknown {
-    return messageHandlers.get(this) ?? null;
+    return getHandler(this, "onmessage");
   }
 
   set onmessage(handler: unknown) {
-    messageHandlers.set(
-      this,
-      typeof handler === "function" ||
-        (typeof handler === "object" && handler != null)
-        ? handler
-        : null,
-    );
+    setHandler(this, "onmessage", handler);
     this.start();
   }
 

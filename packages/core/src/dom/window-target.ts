@@ -1,4 +1,4 @@
-import { EVENT_OWNER, EventTarget, withEventHandlers } from "#web/events";
+import { EVENT_OWNER, EventTarget, handlerTarget } from "#web/events";
 
 class WindowTarget extends EventTarget {
   override [EVENT_OWNER](): object {
@@ -6,6 +6,5 @@ class WindowTarget extends EventTarget {
   }
 }
 
-withEventHandlers(WindowTarget);
-
 export const windowTarget = new WindowTarget();
+handlerTarget(globalThis, windowTarget);

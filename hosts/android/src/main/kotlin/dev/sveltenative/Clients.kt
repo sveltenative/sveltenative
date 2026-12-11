@@ -7,6 +7,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
@@ -23,6 +24,7 @@ public object Clients {
         .cookieJar(cookies(context))
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(0, TimeUnit.MILLISECONDS)
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 6 })
         .build()
         .also { http = it }
     }

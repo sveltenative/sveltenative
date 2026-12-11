@@ -170,6 +170,14 @@ export const PROPERTIES = [
   "white-space",
   "white-space-collapse",
   "text-wrap-mode",
+  "text-wrap-style",
+  "line-break",
+  "-webkit-line-break",
+  "hyphens",
+  "hyphenate-character",
+  "hyphenate-limit-chars",
+  "text-align-last",
+  "text-justify",
   "letter-spacing",
   "text-transform",
   "overflow-wrap",
@@ -374,8 +382,6 @@ export const PAINT_FIXTURES = [
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],
-  MaskHtml: [2.625],
-  TextDecorationPaint: [3],
 };
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

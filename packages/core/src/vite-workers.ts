@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
 import { lazyPartsModule } from "./vite-parts.ts";
+import { PARSER_PATH } from "./web/classic-script.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
 type Bundle = {
@@ -32,6 +33,7 @@ type Emitter = {
 
 const WORKER_ENTRY = "sveltenative:worker-entry";
 const RUNTIME_FILE = RUNTIME_PATH.slice(1);
+const PARSER_FILE = PARSER_PATH.slice(1);
 const MANIFEST_FILE = "__sveltenative/workers.json";
 const WORKER_PATH = "/__sveltenative/worker";
 
@@ -39,10 +41,14 @@ const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
   fileURLToPath(new URL(`web/worker-runtime${EXT}`, import.meta.url)),
 );
+const PARSER = normalizePath(
+  fileURLToPath(new URL(`web/script-parser-install${EXT}`, import.meta.url)),
+);
 const WORKER_QUERY = /[?&]worker(?:&|$)/;
 const URL_QUERY = /[?&]url(?:&|$)/;
 
 async function buildRuntime(
+  input: string,
   isRelease: boolean,
 ): Promise<{ code: string; map: string | null }> {
   const output = await build({
@@ -58,22 +64,28 @@ async function buildRuntime(
       minify: isRelease,
       sourcemap: isRelease,
       rolldownOptions: {
-        input: RUNTIME,
+        input,
         output: { format: "iife", strict: true, codeSplitting: false },
       },
     },
   });
   const result = Array.isArray(output) ? output[0] : output;
   const chunk = result != null && "output" in result ? result.output[0] : null;
-  if (chunk == null) throw new Error("the worker runtime did not build");
+  if (chunk == null) throw new Error(`${input} did not build`);
   return { code: chunk.code, map: chunk.map?.toString() ?? null };
 }
 
 export const workerRuntime = cached(async () => {
-  const runtime = await buildRuntime(false);
+  const runtime = await buildRuntime(RUNTIME, false);
   return runtime.code;
 });
-const releaseRuntime = cached(async () => buildRuntime(true));
+const releaseRuntime = cached(async () => buildRuntime(RUNTIME, true));
+const scriptParser = cached(async () => {
+  const parser = await buildRuntime(PARSER, false);
+  return parser.code;
+});
+const releaseParser = cached(async () => buildRuntime(PARSER, true));
+const SHARED = new Set([MANIFEST_FILE, RUNTIME_FILE, PARSER_FILE]);
 
 export function workerEntryOf(config: UserConfig): string | null {
   const plugins: Array<unknown> = [];
@@ -137,16 +149,13 @@ async function bundleWorker(
   if (manifest != null && !isChunk(manifest))
     workers.push(
       ...(JSON.parse(String(manifest.source)) as Array<string>).filter(
-        (file) => file !== RUNTIME_FILE,
+        (file) => !SHARED.has(file),
       ),
     );
   return {
     code: chunk.code,
     map: chunk.map?.toString() ?? null,
-    assets: assets.filter(
-      (item) =>
-        item.fileName !== MANIFEST_FILE && item.fileName !== RUNTIME_FILE,
-    ),
+    assets: assets.filter((item) => !SHARED.has(item.fileName)),
     workers,
     files: chunk.moduleIds.filter((id) => path.isAbsolute(id)),
   };
@@ -312,17 +321,26 @@ export async function emitWorkers(
   emitter: Emitter,
   context: WorkerFiles,
 ): Promise<void> {
-  if (context.workers.size === 0 && !context.isRuntimeNeeded) return;
-  const runtime = await releaseRuntime();
   const assets = new Map(context.assets);
-  assets.set(
-    RUNTIME_FILE,
-    runtime.map == null
-      ? runtime.code
-      : `${runtime.code}\n//# sourceMappingURL=${path.basename(RUNTIME_FILE)}.map`,
-  );
-  if (runtime.map != null) assets.set(`${RUNTIME_FILE}.map`, runtime.map);
-  assets.set(MANIFEST_FILE, JSON.stringify([RUNTIME_FILE, ...context.workers]));
+  const scripts = [PARSER_FILE];
+  const add = (
+    fileName: string,
+    built: { code: string; map: string | null },
+  ): void => {
+    assets.set(
+      fileName,
+      built.map == null
+        ? built.code
+        : `${built.code}\n//# sourceMappingURL=${path.basename(fileName)}.map`,
+    );
+    if (built.map != null) assets.set(`${fileName}.map`, built.map);
+  };
+  add(PARSER_FILE, await releaseParser());
+  if (context.workers.size > 0 || context.isRuntimeNeeded) {
+    add(RUNTIME_FILE, await releaseRuntime());
+    scripts.push(RUNTIME_FILE);
+  }
+  assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
     emitter.emitFile({ type: "asset", fileName, source });
 }
@@ -374,6 +392,9 @@ export function serveWorkers(
   };
   server.middlewares.use(RUNTIME_PATH, (_, response, next) => {
     void send(response, next, workerRuntime);
+  });
+  server.middlewares.use(PARSER_PATH, (_, response, next) => {
+    void send(response, next, scriptParser);
   });
   server.middlewares.use(WORKER_PATH, (request, response, next) => {
     const entry = new URL(

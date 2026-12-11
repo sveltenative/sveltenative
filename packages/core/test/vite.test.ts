@@ -190,10 +190,14 @@ it("ships the worker runtime only when app code refers to Worker", async () => {
   expect(
     await shippedFiles(app, 'const W = globalThis["Worker"];\nnew W(url);'),
   ).toContain("__sveltenative/worker-runtime.js");
-  expect(await shippedFiles(app, "export const ServiceWorkers = 1;")).toEqual(
-    [],
+  expect(await shippedFiles(app, "export const ServiceWorkers = 1;")).toEqual([
+    "__sveltenative/script-parser.js",
+    "__sveltenative/script-parser.js.map",
+    "__sveltenative/workers.json",
+  ]);
+  expect(await shippedFiles(core, blob)).not.toContain(
+    "__sveltenative/worker-runtime.js",
   );
-  expect(await shippedFiles(core, blob)).toEqual([]);
 }, 60_000);
 
 it("keeps class fields and private members native for Hermes V1", async () => {

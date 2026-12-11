@@ -1934,6 +1934,13 @@ impl Core {
                         }
                     }
                 }
+                for url in self.layout.wanted_shape_images() {
+                    if let Some(picture) = self.image(&url) {
+                        for id in self.layout.shape_image(&url, Some(picture)) {
+                            self.layout.invalidate(&self.tree, id);
+                        }
+                    }
+                }
                 let structural = laid.main.is_some() || !laid.surfaces.is_empty();
                 if structural {
                     self.changes.layout = true;
@@ -2722,10 +2729,17 @@ impl Core {
     }
 
     pub fn set_image(&mut self, url: &str, image: Option<tiny_skia::Pixmap>) {
+        self.set_picture(url, image.map(mask::Picture::Raster));
+    }
+
+    pub fn set_picture(&mut self, url: &str, picture: Option<mask::Picture>) {
         let Some(slot) = self.images.get_mut(url) else {
             return;
         };
-        *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
+        *slot = picture.map(Rc::new);
+        for id in self.layout.shape_image(url, slot.clone()) {
+            self.layout.invalidate(&self.tree, id);
+        }
         self.images_changed = true;
         self.dirty = true;
         self.image_generation += 1;
@@ -2773,6 +2787,7 @@ impl Core {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
+        let mut device_frames = None;
         for index in 0..self.main_len {
             let node = &self.render[index];
             if node.id != node.style_of || node.paint != layout::Paint::Box {
@@ -2795,7 +2810,9 @@ impl Core {
             let current = style.color;
             let size = [node.frame.width, node.frame.height];
             let areas = [0, 1, 2].map(|reference| self.reference_box(node, style, reference));
-            let bounds = [0.0, 0.0, size[0], size[1]];
+            let frames = device_frames.get_or_insert_with(|| self.device_frames());
+            let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
+            let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
             let mut decoded = Vec::new();
             for image in &mask.images {
@@ -2843,7 +2860,8 @@ impl Core {
                 })
                 .collect();
             match mask::render(&mask, &areas, bounds, self.env.scale, sources, current) {
-                Some(image) => {
+                Some(mut image) => {
+                    image.rect = [0.0, 0.0, bounds[2], bounds[3]];
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
                     std::hash::Hash::hash(&signature, &mut hasher);
                     let key = std::hash::Hasher::finish(&hasher).max(1);
@@ -2874,6 +2892,20 @@ impl Core {
                 self.changes.styles.push(id);
             }
         }
+    }
+
+    fn device_frames(&self) -> rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])> {
+        let tree = self.paint_tree(0..self.render.len());
+        self.render
+            .iter()
+            .zip(ffi::placements(self, &tree))
+            .map(|(node, placed)| {
+                (
+                    node.id,
+                    (placed.subpixel, [placed.frame[2], placed.frame[3]]),
+                )
+            })
+            .collect()
     }
 
     fn svg_owner(&self, from: NodeId, tag: &str, id: &str) -> Option<NodeId> {

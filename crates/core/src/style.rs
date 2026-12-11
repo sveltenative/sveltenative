@@ -171,6 +171,166 @@ impl Display {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Float {
+    None,
+    Left,
+    Right,
+    InlineStart,
+    InlineEnd,
+    Both,
+}
+
+impl Float {
+    const NAMES: [&str; 6] = [
+        "none",
+        "left",
+        "right",
+        "inline-start",
+        "inline-end",
+        "both",
+    ];
+    const ALL: [Self; 6] = [
+        Self::None,
+        Self::Left,
+        Self::Right,
+        Self::InlineStart,
+        Self::InlineEnd,
+        Self::Both,
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    fn parse(value: &str, clear: bool) -> Option<Self> {
+        let index = Self::NAMES.iter().position(|name| *name == value)?;
+        (clear || index < 5).then_some(Self::ALL[index])
+    }
+
+    pub fn physical(self, rtl: bool) -> Self {
+        match (self, rtl) {
+            (Self::InlineStart, false) | (Self::InlineEnd, true) => Self::Left,
+            (Self::InlineStart, true) | (Self::InlineEnd, false) => Self::Right,
+            (other, _) => other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeOutside {
+    Shape(crate::shape::ClipShape, bool),
+    Image(paint::Image),
+}
+
+impl ShapeOutside {
+    fn parse(value: &str, units: &Units, dark: bool) -> Option<Option<Rc<Self>>> {
+        if value == "none" {
+            return Some(None);
+        }
+        if let Some(image) = paint::image(value, units, dark)
+            && image != paint::Image::None
+        {
+            return Some(Some(Rc::new(Self::Image(image))));
+        }
+        let shape = crate::shape::parse(value, units)?;
+        if shape.reference > 3 {
+            return None;
+        }
+        let boxed = value.split_whitespace().any(|word| {
+            crate::shape::BOXES
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(word))
+        });
+        Some(Some(Rc::new(Self::Shape(shape, boxed))))
+    }
+
+    fn css(&self, current: values::Rgba) -> String {
+        match self {
+            Self::Image(image) => paint::image_css(image, current),
+            Self::Shape(shape, boxed) => {
+                let mut out = shape
+                    .shape
+                    .as_ref()
+                    .map(crate::shape::Shape::css)
+                    .unwrap_or_default();
+                if *boxed && (out.is_empty() || shape.reference != 3) {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(crate::shape::BOXES[usize::from(shape.reference)]);
+                }
+                out
+            }
+        }
+    }
+
+    pub fn reference(&self) -> u8 {
+        match self {
+            Self::Shape(shape, true) => shape.reference,
+            Self::Shape(_, false) => 3,
+            Self::Image(_) => 2,
+        }
+    }
+}
+
+macro_rules! keywords {
+    ($name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+
+            fn parse(value: &str) -> Option<Self> {
+                match value {
+                    $($text => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+keywords!(ReadingFlow {
+    Normal = "normal",
+    FlexVisual = "flex-visual",
+    FlexFlow = "flex-flow",
+    GridRows = "grid-rows",
+    GridColumns = "grid-columns",
+    GridOrder = "grid-order",
+    SourceOrder = "source-order",
+});
+
+keywords!(Collapse {
+    Collapse = "collapse",
+    Preserve = "preserve",
+    PreserveBreaks = "preserve-breaks",
+    BreakSpaces = "break-spaces",
+});
+
+keywords!(WrapStyle {
+    Auto = "auto",
+    Balance = "balance",
+    Pretty = "pretty",
+    Stable = "stable",
+});
+
+keywords!(LineBreak {
+    Auto = "auto",
+    Loose = "loose",
+    Normal = "normal",
+    Strict = "strict",
+    Anywhere = "anywhere",
+    AfterWhiteSpace = "after-white-space",
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
     Static,
     Relative,
@@ -214,13 +374,40 @@ pub enum LineHeight {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WhiteSpace {
-    Normal,
-    Pre,
-    NoWrap,
-    PreWrap,
-    BreakSpaces,
-    PreLine,
+pub struct WhiteSpace {
+    pub collapse: Collapse,
+    pub wrap: bool,
+}
+
+impl WhiteSpace {
+    pub const NORMAL: Self = Self {
+        collapse: Collapse::Collapse,
+        wrap: true,
+    };
+    pub const PRE: Self = Self {
+        collapse: Collapse::Preserve,
+        wrap: false,
+    };
+
+    pub fn collapses(self) -> bool {
+        matches!(self.collapse, Collapse::Collapse | Collapse::PreserveBreaks)
+    }
+
+    pub fn keeps_newlines(self) -> bool {
+        self.collapse != Collapse::Collapse
+    }
+
+    pub fn css(self) -> String {
+        match (self.collapse, self.wrap) {
+            (Collapse::Collapse, true) => "normal".to_owned(),
+            (Collapse::Collapse, false) => "nowrap".to_owned(),
+            (Collapse::Preserve, true) => "pre-wrap".to_owned(),
+            (Collapse::Preserve, false) => "pre".to_owned(),
+            (Collapse::PreserveBreaks, true) => "pre-line".to_owned(),
+            (Collapse::BreakSpaces, true) => "break-spaces".to_owned(),
+            (collapse, false) => format!("{} nowrap", collapse.name()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +470,7 @@ pub enum WordBreak {
     BreakAll,
     KeepAll,
     BreakWord,
+    AutoPhrase,
 }
 
 pub mod numeric {
@@ -340,6 +528,9 @@ pub struct ComputedStyle {
     pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
     pub display: Display,
     pub position: Position,
+    pub float: Float,
+    pub clear: Float,
+    pub flow_root: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
     pub height: Option<Len>,
@@ -377,6 +568,12 @@ pub struct ComputedStyle {
     pub object_fit: ObjectFit,
     pub object_position: [Len; 2],
     pub z_index: Option<i32>,
+    pub order: i32,
+    pub reading_flow: ReadingFlow,
+    pub reading_order: i32,
+    pub shape_outside: Option<Rc<ShapeOutside>>,
+    pub shape_margin: Len,
+    pub shape_image_threshold: f32,
     pub opacity: f32,
     pub background_color: ColorValue,
     pub color: Rgba,
@@ -396,12 +593,16 @@ pub struct ComputedStyle {
     pub empty_cells_hide: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
+    pub text_wrap_style: WrapStyle,
+    pub line_break: LineBreak,
     pub letter_spacing: f32,
     pub text_transform: TextTransform,
     pub rtl: bool,
     pub unicode_bidi: UnicodeBidi,
     pub vertical_align: VerticalAlign,
     pub text_indent: Len,
+    pub text_indent_hanging: bool,
+    pub text_indent_each_line: bool,
     pub word_spacing: f32,
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
@@ -441,6 +642,7 @@ pub struct ComputedStyle {
     pub pointer_events: u8,
     pub touch_action: u8,
     pub user_select: u8,
+    pub user_modify: u8,
     pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
@@ -570,6 +772,9 @@ impl ComputedStyle {
         Self {
             display: Display::Inline,
             position: Position::Static,
+            float: Float::None,
+            clear: Float::None,
+            flow_root: false,
             inset: [None; 4],
             width: None,
             height: None,
@@ -613,6 +818,12 @@ impl ComputedStyle {
             placeholder: None,
             highlight: None,
             z_index: None,
+            order: 0,
+            reading_flow: ReadingFlow::Normal,
+            reading_order: 0,
+            shape_outside: None,
+            shape_margin: Len::ZERO,
+            shape_image_threshold: 0.0,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
@@ -631,13 +842,17 @@ impl ComputedStyle {
             caption_bottom: false,
             empty_cells_hide: false,
             visible: true,
-            white_space: WhiteSpace::Normal,
+            white_space: WhiteSpace::NORMAL,
+            text_wrap_style: WrapStyle::Auto,
+            line_break: LineBreak::Auto,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
             rtl: false,
             unicode_bidi: UnicodeBidi::Normal,
             vertical_align: VerticalAlign::Baseline,
             text_indent: Len::ZERO,
+            text_indent_hanging: false,
+            text_indent_each_line: false,
             word_spacing: 0.0,
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
@@ -678,6 +893,7 @@ impl ComputedStyle {
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
             user_select: 0,
+            user_modify: 0,
             snap: Rc::new(Snap::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
@@ -709,12 +925,17 @@ impl ComputedStyle {
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
             user_select: parent.user_select,
+            user_modify: parent.user_modify,
             highlight: parent.highlight.clone(),
             white_space: parent.white_space,
+            text_wrap_style: parent.text_wrap_style,
+            line_break: parent.line_break,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
             rtl: parent.rtl,
             text_indent: parent.text_indent,
+            text_indent_hanging: parent.text_indent_hanging,
+            text_indent_each_line: parent.text_indent_each_line,
             word_spacing: parent.word_spacing,
             overflow_wrap: parent.overflow_wrap,
             word_break: parent.word_break,
@@ -851,6 +1072,7 @@ fn touch_action_css(action: u8) -> String {
 }
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
 pub const POINTER_EVENTS: [&str; 11] = [
     "auto",
     "none",
@@ -868,6 +1090,8 @@ pub const POINTER_EVENTS: [&str; 11] = [
 const INHERITED: &[&str] = &[
     "color",
     "user-select",
+    "-webkit-user-modify",
+    "-webkit-line-break",
     "font-size",
     "font-weight",
     "font-style",
@@ -880,7 +1104,10 @@ const INHERITED: &[&str] = &[
     "empty-cells",
     "visibility",
     "pointer-events",
-    "white-space",
+    "white-space-collapse",
+    "text-wrap-mode",
+    "text-wrap-style",
+    "line-break",
     "letter-spacing",
     "text-transform",
     "direction",
@@ -1214,6 +1441,58 @@ pub fn alias(name: &str) -> Option<&'static str> {
         .map(|index| ALIASES[index].1)
 }
 
+fn white_space(name: &str, value: &str, keyword: bool) -> Vec<(String, String)> {
+    let second = if name == "white-space" {
+        "white-space-collapse"
+    } else {
+        "text-wrap-style"
+    };
+    let longhands = |mode: &str, other: &str| {
+        vec![
+            ("text-wrap-mode".to_owned(), mode.to_owned()),
+            (second.to_owned(), other.to_owned()),
+        ]
+    };
+    if keyword {
+        return longhands(value, value);
+    }
+    if name == "white-space" {
+        let legacy = match value {
+            "normal" => Some(("wrap", "collapse")),
+            "nowrap" => Some(("nowrap", "collapse")),
+            "pre" => Some(("nowrap", "preserve")),
+            "pre-wrap" => Some(("wrap", "preserve")),
+            "pre-line" => Some(("wrap", "preserve-breaks")),
+            _ => None,
+        };
+        if let Some((mode, collapse)) = legacy {
+            return longhands(mode, collapse);
+        }
+    }
+    let (mut mode, mut other) = (None, None);
+    for part in value.split_ascii_whitespace() {
+        let is_other = if name == "white-space" {
+            Collapse::parse(part).is_some()
+        } else {
+            WrapStyle::parse(part).is_some()
+        };
+        match part {
+            "wrap" | "nowrap" if mode.is_none() => mode = Some(part),
+            _ if is_other && other.is_none() => other = Some(part),
+            _ => return Vec::new(),
+        }
+    }
+    if mode.is_none() && other.is_none() {
+        return Vec::new();
+    }
+    let initial = if name == "white-space" {
+        "collapse"
+    } else {
+        "auto"
+    };
+    longhands(mode.unwrap_or("wrap"), other.unwrap_or(initial))
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(target) = alias(name) {
         return expand(target, value);
@@ -1297,6 +1576,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
+        "white-space" | "text-wrap" => white_space(name, value, keyword),
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -2014,11 +2294,14 @@ impl ComputedStyle {
         match name {
             "display" => {
                 self.display = from.display;
+                self.flow_root = from.flow_root;
                 if self.generated.list_item != from.generated.list_item {
                     Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
                 }
             }
             "position" => self.position = from.position,
+            "float" => self.float = from.float,
+            "clear" => self.clear = from.clear,
             "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
                 match name {
                     "width" => self.width = from.width,
@@ -2070,8 +2353,16 @@ impl ComputedStyle {
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
             "user-select" => self.user_select = from.user_select,
+            "-webkit-user-modify" => self.user_modify = from.user_modify,
+            "-webkit-line-break" => self.line_break = from.line_break,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
+            "order" => self.order = from.order,
+            "reading-flow" => self.reading_flow = from.reading_flow,
+            "reading-order" => self.reading_order = from.reading_order,
+            "shape-outside" => self.shape_outside.clone_from(&from.shape_outside),
+            "shape-margin" => self.shape_margin = from.shape_margin,
+            "shape-image-threshold" => self.shape_image_threshold = from.shape_image_threshold,
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
             "color" => self.color = from.color,
@@ -2094,13 +2385,20 @@ impl ComputedStyle {
                 self.collapse = from.collapse;
             }
             "pointer-events" => self.pointer_events = from.pointer_events,
-            "white-space" => self.white_space = from.white_space,
+            "white-space-collapse" => self.white_space.collapse = from.white_space.collapse,
+            "text-wrap-mode" => self.white_space.wrap = from.white_space.wrap,
+            "text-wrap-style" => self.text_wrap_style = from.text_wrap_style,
+            "line-break" => self.line_break = from.line_break,
             "letter-spacing" => self.letter_spacing = from.letter_spacing,
             "text-transform" => self.text_transform = from.text_transform,
             "direction" => self.rtl = from.rtl,
             "unicode-bidi" => self.unicode_bidi = from.unicode_bidi,
             "vertical-align" => self.vertical_align = from.vertical_align,
-            "text-indent" => self.text_indent = from.text_indent,
+            "text-indent" => {
+                self.text_indent = from.text_indent;
+                self.text_indent_hanging = from.text_indent_hanging;
+                self.text_indent_each_line = from.text_indent_each_line;
+            }
             "word-spacing" => self.word_spacing = from.word_spacing,
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
@@ -2280,6 +2578,7 @@ impl ComputedStyle {
                     ["-webkit-box"] => Display::WebkitBox,
                     _ => return false,
                 };
+                self.flow_root = matches!(parts.as_slice(), ["flow-root"] | ["block", "flow-root"]);
                 let list_item = matches!(parts.as_slice(), ["list-item"]);
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
@@ -2287,6 +2586,17 @@ impl ComputedStyle {
                 self.display = display;
                 true
             }
+            "float" | "clear" => match Float::parse(value, name == "clear") {
+                Some(side) => {
+                    if name == "float" {
+                        self.float = side;
+                    } else {
+                        self.clear = side;
+                    }
+                    true
+                }
+                None => false,
+            },
             "position" => {
                 self.position = match value {
                     "static" => Position::Static,
@@ -2472,6 +2782,25 @@ impl ComputedStyle {
                 );
                 ratio.map(|r| self.aspect_ratio = Some(r)).is_some()
             }
+            "order" => values::integer(value, units)
+                .map(|v| self.order = v)
+                .is_some(),
+            "reading-order" => values::integer(value, units)
+                .map(|v| self.reading_order = v)
+                .is_some(),
+            "reading-flow" => ReadingFlow::parse(value)
+                .map(|v| self.reading_flow = v)
+                .is_some(),
+            "shape-outside" => ShapeOutside::parse(value, units, self.dark)
+                .map(|v| self.shape_outside = v)
+                .is_some(),
+            "shape-margin" => values::length(value, units)
+                .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
+                .map(|v| self.shape_margin = v)
+                .is_some(),
+            "shape-image-threshold" => values::number(value, units)
+                .map(|v| self.shape_image_threshold = v.clamp(0.0, 1.0))
+                .is_some(),
             "z-index" => match value {
                 "auto" => {
                     self.z_index = None;
@@ -2685,6 +3014,16 @@ impl ComputedStyle {
                 self.pointer_events = index as u8;
                 true
             }
+            "-webkit-user-modify" => {
+                let Some(index) = USER_MODIFY
+                    .iter()
+                    .position(|known| known.eq_ignore_ascii_case(value))
+                else {
+                    return false;
+                };
+                self.user_modify = index as u8;
+                true
+            }
             "user-select" => {
                 let Some(index) = USER_SELECT
                     .iter()
@@ -2702,16 +3041,39 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
-            "white-space" => {
-                self.white_space = match value {
-                    "normal" => WhiteSpace::Normal,
-                    "pre" => WhiteSpace::Pre,
-                    "nowrap" => WhiteSpace::NoWrap,
-                    "pre-wrap" => WhiteSpace::PreWrap,
-                    "break-spaces" => WhiteSpace::BreakSpaces,
-                    "pre-line" => WhiteSpace::PreLine,
+            "white-space-collapse" => {
+                let Some(collapse) = Collapse::parse(value) else {
+                    return false;
+                };
+                self.white_space.collapse = collapse;
+                true
+            }
+            "text-wrap-mode" => {
+                self.white_space.wrap = match value {
+                    "wrap" => true,
+                    "nowrap" => false,
                     _ => return false,
                 };
+                true
+            }
+            "text-wrap-style" => {
+                let Some(style) = WrapStyle::parse(value) else {
+                    return false;
+                };
+                self.text_wrap_style = style;
+                true
+            }
+            "line-break" | "-webkit-line-break" => {
+                let excluded = if name == "line-break" {
+                    LineBreak::AfterWhiteSpace
+                } else {
+                    LineBreak::Anywhere
+                };
+                let Some(line_break) = LineBreak::parse(value).filter(|&parsed| parsed != excluded)
+                else {
+                    return false;
+                };
+                self.line_break = line_break;
                 true
             }
             "letter-spacing" => match value {
@@ -2751,7 +3113,42 @@ impl ComputedStyle {
                 })
                 .map(|align| self.vertical_align = align)
                 .is_some(),
-            "text-indent" => len(value).map(|l| self.text_indent = l).is_some(),
+            "text-indent" => {
+                let mut rest = value.trim();
+                let mut flags = [false; 2];
+                'strip: loop {
+                    for (index, keyword) in ["hanging", "each-line"].into_iter().enumerate() {
+                        if flags[index] {
+                            continue;
+                        }
+                        let tail = rest.len().checked_sub(keyword.len()).filter(|&at| {
+                            rest.is_char_boundary(at)
+                                && rest[at..].eq_ignore_ascii_case(keyword)
+                                && (at == 0 || rest[..at].ends_with(char::is_whitespace))
+                        });
+                        let head = rest.get(..keyword.len()).filter(|head| {
+                            head.eq_ignore_ascii_case(keyword)
+                                && rest[keyword.len()..].starts_with(char::is_whitespace)
+                        });
+                        if let Some(at) = tail {
+                            rest = rest[..at].trim_end();
+                        } else if head.is_some() {
+                            rest = rest[keyword.len()..].trim_start();
+                        } else {
+                            continue;
+                        }
+                        flags[index] = true;
+                        continue 'strip;
+                    }
+                    break;
+                }
+                let Some(length) = len(rest) else {
+                    return false;
+                };
+                self.text_indent = length;
+                [self.text_indent_hanging, self.text_indent_each_line] = flags;
+                true
+            }
             "word-spacing" => match value {
                 "normal" => {
                     self.word_spacing = 0.0;
@@ -2777,6 +3174,7 @@ impl ComputedStyle {
                     "break-all" => WordBreak::BreakAll,
                     "keep-all" => WordBreak::KeepAll,
                     "break-word" => WordBreak::BreakWord,
+                    "auto-phrase" => WordBreak::AutoPhrase,
                     _ => return false,
                 };
                 true
@@ -3071,6 +3469,7 @@ impl ComputedStyle {
             {
                 "flow-root".to_owned()
             }
+            "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
             }
@@ -3104,6 +3503,8 @@ impl ComputedStyle {
             }
             .to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
+            "float" => self.float.name().to_owned(),
+            "clear" => self.clear.name().to_owned(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
             "font-size" => px(self.font_size),
@@ -3136,6 +3537,8 @@ impl ComputedStyle {
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
+            "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
+            "-webkit-line-break" => self.line_break.name().to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()
                 .find(|(_, fit)| *fit == self.object_fit)
@@ -3199,7 +3602,16 @@ impl ComputedStyle {
                     .find(|(_, candidate)| *candidate == align)
                     .map(|(keyword, _)| (*keyword).to_owned())?,
             },
-            "text-indent" => len(self.text_indent),
+            "text-indent" => {
+                let mut value = len(self.text_indent);
+                if self.text_indent_hanging {
+                    value.push_str(" hanging");
+                }
+                if self.text_indent_each_line {
+                    value.push_str(" each-line");
+                }
+                value
+            }
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
             "contain" => container::serialize_contain(self.contain),
@@ -3221,6 +3633,15 @@ impl ComputedStyle {
             "z-index" => self
                 .z_index
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
+            "order" => self.order.to_string(),
+            "reading-order" => self.reading_order.to_string(),
+            "reading-flow" => self.reading_flow.name().to_owned(),
+            "shape-outside" => self
+                .shape_outside
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), |shape| shape.css(self.color)),
+            "shape-margin" => self.shape_margin.css(),
+            "shape-image-threshold" => trim_float(self.shape_image_threshold),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
@@ -4138,6 +4559,116 @@ fn table_hints(
     }
 }
 
+fn legacy_color(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
+    let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+    if value.eq_ignore_ascii_case("transparent") {
+        return None;
+    }
+    if matches!(value.len(), 4 | 7)
+        && value.starts_with('#')
+        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Some(value.to_ascii_lowercase());
+    }
+    if !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_alphabetic())
+        && !value.eq_ignore_ascii_case("currentcolor")
+        && values::color(value, Rgba::rgb8(0, 0, 0), false).is_some()
+    {
+        return Some(value.to_ascii_lowercase());
+    }
+    let mut digits: Vec<char> = value
+        .chars()
+        .flat_map(|c| {
+            if u32::from(c) > 0xFFFF {
+                vec!['0', '0']
+            } else {
+                vec![c]
+            }
+        })
+        .take(128)
+        .collect();
+    if digits.first() == Some(&'#') {
+        digits.remove(0);
+    }
+    for digit in &mut digits {
+        if !digit.is_ascii_hexdigit() {
+            *digit = '0';
+        }
+    }
+    while digits.is_empty() || !digits.len().is_multiple_of(3) {
+        digits.push('0');
+    }
+    let size = digits.len() / 3;
+    let parts: Vec<&[char]> = digits.chunks(size).collect();
+    let mut start = size.saturating_sub(8);
+    let mut length = size.min(8);
+    while length > 2 && parts.iter().all(|part| part[start] == '0') {
+        start += 1;
+        length -= 1;
+    }
+    let length = length.min(2);
+    let channel = |part: &[char]| {
+        let text: String = part[start..start + length].iter().collect();
+        u8::from_str_radix(&text, 16).unwrap_or(0)
+    };
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(parts[0]),
+        channel(parts[1]),
+        channel(parts[2])
+    ))
+}
+
+fn legacy_font_size(value: &str) -> Option<&'static str> {
+    let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (sign, rest) = match value.chars().next()? {
+        '+' => (1, &value[1..]),
+        '-' => (-1, &value[1..]),
+        _ => (0, value),
+    };
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let number = digits.parse::<i64>().unwrap_or(i64::MAX);
+    let size = match sign {
+        1 => 3_i64.saturating_add(number),
+        -1 => 3_i64.saturating_sub(number),
+        _ => number,
+    };
+    Some(match size.clamp(1, 7) {
+        1 => "x-small",
+        2 => "small",
+        3 => "medium",
+        4 => "large",
+        5 => "x-large",
+        6 => "xx-large",
+        _ => "xxx-large",
+    })
+}
+
+fn font_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "font" {
+        return;
+    }
+    if let Some(color) = element.attr("color").and_then(legacy_color) {
+        css.push_str(&format!("color: {color};"));
+    }
+    if let Some(face) = element
+        .attr("face")
+        .filter(|face| !face.trim().is_empty() && !face.contains([';', '{', '}']))
+    {
+        css.push_str(&format!("font-family: {face};"));
+    }
+    if let Some(size) = element.attr("size").and_then(legacy_font_size) {
+        css.push_str(&format!("font-size: {size};"));
+    }
+}
+
 fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let Some(element) = tree.element(id) else {
         return Vec::new();
@@ -4174,6 +4705,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     }
     if !element.svg {
         list_hints(element, &mut css);
+        font_hints(element, &mut css);
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
@@ -5198,6 +5730,7 @@ impl Styler {
             }
         }
         let mut declared: Vec<(String, String)> = Vec::new();
+        let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
         let mut all: Option<String> = None;
         for m in matched
@@ -5208,6 +5741,7 @@ impl Styler {
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
             if m.declaration.name == "all" {
                 declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                earlier.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 all = Some(value.trim().to_owned());
                 continue;
@@ -5224,6 +5758,12 @@ impl Styler {
                     important.push(longhand.clone());
                 }
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
+                    if m.declaration.value.contains("var(") {
+                        earlier.retain(|(name, _)| *name != longhand);
+                    } else {
+                        earlier.push((longhand.clone(), std::mem::replace(&mut slot.1, v)));
+                        continue;
+                    }
                     slot.1 = v;
                 } else {
                     declared.push((longhand, v));
@@ -5288,23 +5828,34 @@ impl Styler {
             },
             rlh: lookup.rlh,
         };
-        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
-        {
-            "inherit" => style.copy(name, parent),
-            "initial" => style.copy(name, initial),
-            "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name)
-                    || svg::INHERITED.contains(&name)
-                    || typography::INHERITED.contains(&name)
-                    || generated::INHERITED.contains(&name)
-                {
-                    style.copy(name, parent);
-                } else {
-                    style.copy(name, initial);
+        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| {
+            let fallbacks = earlier
+                .iter()
+                .rev()
+                .filter(|(earlier, _)| earlier == name)
+                .map(|(_, value)| value.as_str());
+            for value in std::iter::once(value).chain(fallbacks) {
+                match value {
+                    "inherit" => style.copy(name, parent),
+                    "initial" => style.copy(name, initial),
+                    "unset" | "revert" | "revert-layer" => {
+                        if INHERITED.contains(&name)
+                            || svg::INHERITED.contains(&name)
+                            || typography::INHERITED.contains(&name)
+                            || generated::INHERITED.contains(&name)
+                        {
+                            style.copy(name, parent);
+                        } else {
+                            style.copy(name, initial);
+                        }
+                    }
+                    _ => {
+                        if !style.set(name, value, parent, units) {
+                            continue;
+                        }
+                    }
                 }
-            }
-            _ => {
-                style.set(name, value, parent, units);
+                return;
             }
         };
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
@@ -5380,6 +5931,9 @@ impl Styler {
             }
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
+        if is_out_of_flow {
+            style.float = Float::None;
+        }
         let container = if is_pseudo {
             parent.display
         } else {
@@ -5390,7 +5944,8 @@ impl Styler {
                 container,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
             )
-            || is_out_of_flow;
+            || is_out_of_flow
+            || style.float != Float::None;
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,

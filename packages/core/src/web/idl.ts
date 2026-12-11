@@ -108,7 +108,7 @@ DecompressionStream:1 DelayNode:1 Document:0 DocumentFragment:0
 DocumentPictureInPictureEvent:2 DocumentTimeline:0 DragEvent:1
 DynamicsCompressorNode:1 EditContext:0 ElementGeometryUpdateEvent:1
 EncodedAudioChunk:1 EncodedVideoChunk:1 ErrorEvent:1 Event:1 EventSource:1
-EventTarget:0 File:2 FileReader:0 FocusEvent:1 FontFace:2
+EventTarget:0 File:2 FileReader:0 FileReaderSync:0 FocusEvent:1 FontFace:2
 FontFaceSetLoadEvent:1 FormData:0 FormDataEvent:2 GainNode:1 GamepadEvent:1
 HTMLAnchorElement:0 HTMLAreaElement:0 HTMLAudioElement:0 HTMLBRElement:0
 HTMLBaseElement:0 HTMLBodyElement:0 HTMLButtonElement:0 HTMLCanvasElement:0
@@ -350,7 +350,31 @@ function expose(
       ...descriptor,
       value: type,
     });
+  restoreTag(raw, name);
   return type;
+}
+
+function restoreTag(raw: Interface, name: string): void {
+  const { prototype } = raw;
+  if (
+    raw.name !== name &&
+    Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag)?.value ===
+      raw.name
+  )
+    Object.defineProperty(prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: name,
+    });
+}
+
+export function looksNative(value: object, name: string): void {
+  interfaceNames.set(value, name);
+}
+
+const sourceTexts = new WeakMap<object, string>();
+
+export function withSourceText(value: object, text: string): void {
+  sourceTexts.set(value, text);
 }
 
 function installToString(): void {
@@ -361,11 +385,11 @@ function installToString(): void {
   const native: unknown = descriptor?.value;
   if (typeof native !== "function" || interfaceNames.has(native)) return;
   const toString = function toString(this: unknown): string {
-    const name =
-      typeof this === "function" ? interfaceNames.get(this) : undefined;
-    return name == null
-      ? String(Reflect.apply(native, this, []))
-      : `function ${name}() { [native code] }`;
+    if (typeof this !== "function")
+      return String(Reflect.apply(native, this, []));
+    const name = interfaceNames.get(this);
+    if (name != null) return `function ${name}() { [native code] }`;
+    return sourceTexts.get(this) ?? String(Reflect.apply(native, this, []));
   };
   interfaceNames.set(toString, "toString");
   Reflect.defineProperty(Function.prototype, "toString", {

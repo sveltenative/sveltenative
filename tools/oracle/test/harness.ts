@@ -8,7 +8,7 @@ import {
 } from "@sveltenative/core/internal/renderer";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -34,6 +34,8 @@ function testFile(): string {
 }
 
 export const ORACLE_TIMEOUT = 20_000;
+
+export const IMAGE_DELAY = 1000;
 
 const owned = new Map<string, Array<string>>();
 const active: Array<number> = [];
@@ -146,6 +148,17 @@ export async function startOracle({
         name: "oracle",
         configureServer: ({ middlewares }) => {
           middlewares.use((request, response, next) => {
+            if (request.url?.startsWith("/delayed/") === true) {
+              const file = new URL(
+                `../fixtures/assets/${path.basename(request.url)}`,
+                import.meta.url,
+              );
+              void delay(IMAGE_DELAY).then(() => {
+                response.setHeader("Content-Type", "image/svg+xml");
+                response.end(readFileSync(file));
+              });
+              return;
+            }
             if (request.url === "/ahem.ttf") {
               response.setHeader("Content-Type", "font/ttf");
               response.end(font);

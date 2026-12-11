@@ -78,18 +78,26 @@ sveltenative drive drag <x1> <y1> <x2> <y2> [ms]
 
 ## type
 
-Types text into the matched input or textarea, where `\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.
+Types text into the matched input, textarea, or editable element, where `\n` starts a new line. Text for an editable element goes in through the platform keyboard's input path. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.
 
 ```sh
 sveltenative drive type <selector> <text...>
 ```
 
-## key
+## compose
 
-Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling.
+Composes text in the matched editable element through the platform's input method, the way a Japanese, Chinese, or Korean keyboard does. Each `marked` string replaces the marked text in turn, and then `text` commits the composition.
 
 ```sh
-sveltenative drive key <Enter | Space | Tab> [shift]
+sveltenative drive compose <selector> <text> [marked...]
+```
+
+## key
+
+Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling. In an editable element, `Backspace`, `Undo`, and `Redo` go through the platform keyboard's input path and its undo manager.
+
+```sh
+sveltenative drive key <Enter | Space | Tab | Backspace | Undo | Redo> [shift]
 ```
 
 ## scroll

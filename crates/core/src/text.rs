@@ -101,6 +101,10 @@ impl Fonts {
 
 pub struct Ahem;
 
+pub fn is_invisible(ch: char) -> bool {
+    matches!(ch, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+}
+
 impl Ahem {
     pub fn advance(size: f32, letter_spacing: f32) -> f64 {
         let scale = f64::from(crate::device::scale());
@@ -120,7 +124,7 @@ impl TextMeasurer for Ahem {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let size = style.font_size;
         let (ascent, descent) = Self::ascent_descent(size);
-        let count = text.chars().count() as f64;
+        let count = text.chars().filter(|&ch| !is_invisible(ch)).count() as f64;
         Measured {
             width: (count * Self::advance(size, style.letter_spacing)) as f32,
             ascent,

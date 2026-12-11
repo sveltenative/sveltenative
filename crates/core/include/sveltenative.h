@@ -322,6 +322,9 @@ typedef struct {
   SnColor mark_color;
   float mark_size;
   float mark_y;
+  const uint32_t *gaps;
+  size_t gap_count;
+  float gap;
 } SnTextPaint;
 
 typedef struct {
@@ -525,6 +528,8 @@ void sn_core_set_image(SnCore *core,
                        uint32_t width,
                        uint32_t height,
                        const uint8_t *pixels);
+
+void sn_core_set_image_data(SnCore *core, SnStr url, const uint8_t *data, size_t len);
 
 void sn_core_invalidate_fonts(SnCore *core);
 

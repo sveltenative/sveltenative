@@ -218,3 +218,20 @@ it("draws a Chart.js chart and a signature pad", async () => {
   expect(text(app, byClass(app, "graphics-strokes"))).toBe("1 strokes");
   expect(painted(pad)).toBeGreaterThan(50);
 });
+
+it("types and composes into the rich text box through the keyboard bridge", () => {
+  const app = open();
+  const note = byClass(app, "rich-note");
+  app.tap(note);
+  expect(app.editor()).toMatchObject({ text: "", start: 0, end: 0 });
+  app.ime("insert", { text: "Hi" });
+  app.ime("key", { key: "Enter" });
+  app.ime("mark", { text: "に", start: 1, end: 1 });
+  expect(text(app, byClass(app, "input-type"))).toBe(
+    "Last input: insertCompositionText",
+  );
+  app.ime("insert", { text: "日本" });
+  expect(note.getHTML()).toBe("Hi<div>日本</div>");
+  expect(app.editor()).toMatchObject({ text: "Hi\n日本", start: 5, end: 5 });
+  expect(app.textSelection()?.caret).toHaveLength(5);
+});

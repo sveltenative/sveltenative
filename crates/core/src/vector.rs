@@ -139,6 +139,29 @@ pub struct Markup {
     pub sources: Sources,
 }
 
+impl Markup {
+    fn run(&self, path: &usvg::Path) -> Option<(crate::svg_text::Run, NodeId)> {
+        if let Some(run) = self.runs.get(path.id()) {
+            return Some((run.clone(), run.owner));
+        }
+        let fill = path.fill().filter(|fill| fill.opacity().get() == 0.0)?;
+        let usvg::Paint::Color(color) = fill.paint() else {
+            return None;
+        };
+        let index = (usize::from(color.red) << 16)
+            | (usize::from(color.green) << 8)
+            | usize::from(color.blue);
+        let run = self.runs.get(&format!("{RUN_PREFIX}{index}"))?;
+        let bounds = path.data().bounds();
+        let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+        (close(bounds.x(), run.x)
+            && close(bounds.y(), run.y - run.ascent)
+            && close(bounds.width(), run.width.max(0.001))
+            && close(bounds.height(), (run.ascent + run.descent).max(0.001)))
+        .then(|| (run.clone(), u32::MAX))
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Sources {
     pub wanted: Vec<String>,
@@ -490,7 +513,11 @@ impl Writer<'_> {
                 "height",
                 &(run.ascent + run.descent).max(0.001).to_string(),
             );
-            attribute(out, "fill", "#000000");
+            attribute(
+                out,
+                "fill",
+                &format!("#{:06x}", self.markup.runs.len() & 0xff_ffff),
+            );
             attribute(out, "fill-opacity", "0");
             attribute(out, "stroke", "none");
             if let Some(local) = run.local {
@@ -1791,8 +1818,8 @@ impl Flattener<'_> {
             return;
         }
         if !path.is_visible() {
-            if let Some(run) = self.markup.runs.get(path.id()) {
-                self.text(run.clone(), transform, false);
+            if let Some((run, node)) = self.markup.run(path) {
+                self.text(run, node, transform, false);
             } else if node != u32::MAX {
                 let shape = self.shape(path.data(), affine(transform), 0);
                 let stroke = path.stroke().map(|stroke| self.stroke(stroke));
@@ -1805,8 +1832,8 @@ impl Flattener<'_> {
             }
             return;
         }
-        if let Some(run) = self.markup.runs.get(path.id()) {
-            self.text(run.clone(), transform, true);
+        if let Some((run, node)) = self.markup.run(path) {
+            self.text(run, node, transform, true);
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {
@@ -1888,7 +1915,13 @@ impl Flattener<'_> {
         }
     }
 
-    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform, painted: bool) {
+    fn text(
+        &mut self,
+        run: crate::svg_text::Run,
+        node: NodeId,
+        transform: usvg::Transform,
+        painted: bool,
+    ) {
         let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
             usvg::Transform::from_row(a, b, c, d, e, f)
                 .invert()
@@ -1910,7 +1943,7 @@ impl Flattener<'_> {
             .map_or(paint::IDENTITY_AFFINE, affine);
         let into = |paint: Paint| paint.transformed(&drawn);
         self.list.commands.push(Command::Text {
-            node: run.owner,
+            node,
             run: self.list.runs.len(),
             transform: affine(ctm.unwrap_or(transform)),
             fill: fill.map(into),
@@ -2032,8 +2065,8 @@ impl Flattener<'_> {
                 }
             }
             usvg::Node::Path(path) => {
-                if let Some(run) = self.markup.runs.get(path.id()) {
-                    self.text(run.clone(), transform, false);
+                if let Some((run, node)) = self.markup.run(path) {
+                    self.text(run, node, transform, false);
                     return;
                 }
                 let Some(&id) = self

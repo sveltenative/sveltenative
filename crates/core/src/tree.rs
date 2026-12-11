@@ -895,6 +895,17 @@ impl Tree {
         node.dom.parent.or(node.host)
     }
 
+    pub fn language(&self, id: NodeId) -> Option<&str> {
+        let mut current = Some(id);
+        while let Some(id) = current {
+            if let Some(language) = self.element(id).and_then(|element| element.attr("lang")) {
+                return Some(language);
+            }
+            current = self.composed_parent(id);
+        }
+        None
+    }
+
     pub fn namespace(&mut self, uri: &str) -> Namespace {
         match uri {
             HTML_NAMESPACE => Namespace::Html,

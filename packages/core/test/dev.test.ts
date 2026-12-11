@@ -200,6 +200,20 @@ it("scrolls the target of a tap or a type into view first", async () => {
     await drive("eval", ["document.documentElement.scrollTop > 2000"]),
   ).toBe(true);
   expect(await drive("type", ["#deep", "found"])).toEqual({ value: "found" });
+  await drive("eval", [
+    "document.body.insertAdjacentHTML('beforeend', '<div id=\"note\" contenteditable>ab</div>')",
+  ]);
+  expect(await drive("type", ["#note", String.raw`c\nd`])).toEqual({
+    html: "c<div>dab</div>",
+  });
+  expect(await drive("compose", ["#note", "日本", "に", "にほ"])).toEqual({
+    html: "c<div>d日本ab</div>",
+  });
+  expect(await drive("key", ["Backspace"])).toEqual({
+    html: "c<div>d日ab</div>",
+  });
+  expect(await drive("key", ["Undo"])).toEqual({ html: "c<div>d日本ab</div>" });
+  expect(await drive("key", ["Redo"])).toEqual({ html: "c<div>d日ab</div>" });
   expect(
     await drive("eval", ["document.getElementById('inner').scrollTop > 700"]),
   ).toBe(true);

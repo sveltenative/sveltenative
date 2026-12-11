@@ -1318,6 +1318,230 @@ export const interfaceProbes = {
     });
     return out;
   },
+  async documentStyleSheets() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const parsed = (): Document =>
+      new DOMParser().parseFromString(
+        "<head><style title=t>p { color: red }</style><link rel=stylesheet href='data:text/css,a{}'></head><body><style media=print>b {}</style></body>",
+        "text/html",
+      );
+    const H = (): Document => document.implementation.createHTMLDocument("x");
+    const styled = (d: Document, text: string): HTMLStyleElement => {
+      const style = d.createElement("style");
+      style.textContent = text;
+      d.head.append(style);
+      return style;
+    };
+    await t("parsed", () => {
+      const d = parsed();
+      const style = d.querySelector("style");
+      const sheet = style?.sheet;
+      return [
+        d.styleSheets.length,
+        d.styleSheets === document.styleSheets,
+        sheet?.cssRules.length,
+        sheet?.ownerNode === style,
+        d.styleSheets[0] === sheet,
+        sheet?.title,
+        d.styleSheets[1]?.media.mediaText,
+      ];
+    });
+    await t("linkInert", async () => {
+      const d = parsed();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return [d.querySelector("link")?.sheet, d.styleSheets.length];
+    });
+    await t("created", () => {
+      const d = H();
+      const style = styled(d, "body { color: rgb(1, 2, 3) }");
+      return [
+        d.styleSheets.length,
+        style.sheet?.cssRules[0]?.cssText,
+        getComputedStyle(document.body).color,
+        document.styleSheets.length,
+      ];
+    });
+    await t("move", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      const first = style.sheet;
+      document.head.append(style);
+      const second = style.sheet;
+      const isListed = [...document.styleSheets].includes(second!);
+      style.remove();
+      return [first != null, first === second, isListed, d.styleSheets.length];
+    });
+    await t("mutate", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      style.sheet?.insertRule("u {}", 0);
+      const count = style.sheet?.cssRules.length;
+      style.textContent = "q {} r {}";
+      return [count, style.sheet?.cssRules.length, d.styleSheets.length];
+    });
+    await t("xml", () => {
+      const d = new DOMParser().parseFromString(
+        "<r xmlns:h='http://www.w3.org/1999/xhtml'><h:style>p {}</h:style></r>",
+        "application/xml",
+      );
+      return d.styleSheets.length;
+    });
+    await t("shadow", () => {
+      const d = H();
+      const host = d.createElement("div");
+      d.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = "<style>i {}</style>";
+      return [
+        root.styleSheets.length,
+        d.styleSheets.length,
+        root.querySelector("style")?.sheet != null,
+      ];
+    });
+    await t("adopted", () => {
+      const d = H();
+      d.adoptedStyleSheets = [];
+      const root = d.body.attachShadow({ mode: "open" });
+      const results: Array<string> = [];
+      for (const target of [d, root])
+        try {
+          target.adoptedStyleSheets = [new CSSStyleSheet()];
+        } catch (error) {
+          results.push(`${(error as Error).name}: ${(error as Error).message}`);
+        }
+      return results;
+    });
+    await t("clone", () => {
+      const clone = parsed().cloneNode(true) as Document;
+      return [clone.styleSheets.length, clone.styleSheets[0]?.cssRules.length];
+    });
+    return out;
+  },
+  htmlParsing() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const serialize = (node: Node): string =>
+      new XMLSerializer().serializeToString(node);
+    const xhtml = (): Element =>
+      new DOMParser()
+        .parseFromString(
+          "<r xmlns='http://www.w3.org/1999/xhtml'><div id='d'/></r>",
+          "application/xml",
+        )
+        .querySelector("div") ?? document.createElement("missing");
+    const call = (
+      target: object,
+      name: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const parse = (name: string, ...args: Array<unknown>): Document =>
+      call(Document, name, ...args) as Document;
+    t("xhtmlElement", () => {
+      const element = xhtml();
+      element.setHTMLUnsafe("<p>a<b>b</p><br>x &amp; <i>");
+      return [serialize(element), element.firstElementChild?.namespaceURI];
+    });
+    t("plainElement", () => {
+      const element =
+        new DOMParser()
+          .parseFromString("<r><x/></r>", "application/xml")
+          .querySelector("x") ?? document.createElement("missing");
+      element.setHTMLUnsafe("<p>a</p><Q>b</Q>");
+      return [
+        serialize(element),
+        Array.from(element.children, (child) => child.namespaceURI),
+      ];
+    });
+    t("xmlShadow", () => {
+      const root = xhtml().attachShadow({ mode: "open" });
+      root.setHTMLUnsafe("<p>a<b>b</p>");
+      return [root.childNodes.length, root.getHTML()];
+    });
+    t("parseHTMLUnsafe", () => {
+      const d = parse(
+        "parseHTMLUnsafe",
+        "<p>a<template shadowrootmode=open><i>s</i></template></p><script>window.__parsedScript = 1</script>",
+      );
+      return [
+        d.contentType,
+        d.URL,
+        d.compatMode,
+        d.body.getHTML(),
+        d.querySelector("p")?.shadowRoot != null,
+        typeof Reflect.get(globalThis, "__parsedScript"),
+        d.defaultView,
+        d.readyState,
+      ];
+    });
+    t("parseHTML", () => {
+      const d = parse(
+        "parseHTML",
+        "<p onclick=x>a<script>1</script><template shadowrootmode=open><i>s</i></template></p>",
+      );
+      return [d.body.getHTML(), d.querySelector("p")?.shadowRoot != null];
+    });
+    t("parseSanitizer", () =>
+      parse("parseHTMLUnsafe", "<p onclick=x>a<b>b</b></p>", {
+        sanitizer: { removeElements: ["b"] },
+      }).body.getHTML(),
+    );
+    t("parseMembers", () => [
+      Object.keys(Document).join(","),
+      Reflect.get(Document, "parseHTMLUnsafe").length,
+      String(Reflect.get(Document, "parseHTML")),
+    ]);
+    t("parseArguments", () => parse("parseHTMLUnsafe"));
+    const presets: Array<unknown> = [];
+    const host = document.createElement("p");
+    const element = host.appendChild(document.createElement("div"));
+    for (const name of [
+      "setHTMLUnsafe",
+      "beforeHTML",
+      "appendHTMLUnsafe",
+      "streamHTMLUnsafe",
+      "streamAppendHTML",
+    ])
+      try {
+        if (name.startsWith("stream"))
+          call(element, name, { sanitizer: "nope" });
+        else call(element, name, "x", { sanitizer: "nope" });
+        presets.push("ok");
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    for (const name of ["parseHTML", "parseHTMLUnsafe"])
+      try {
+        parse(name, "x", { sanitizer: "nope" });
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    out.push(["presets", presets]);
+    return out;
+  },
   documentClones() {
     const out: Array<unknown> = [];
     const t = (label: string, run: () => unknown): void => {
@@ -1829,6 +2053,471 @@ export const interfaceProbes = {
     });
     return out;
   },
+  inlineHandlers() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const errors: Array<unknown> = [];
+    const onError = (event: ErrorEvent): void => {
+      errors.push([
+        event.message,
+        event.filename === document.URL ? "document" : event.filename,
+        event.lineno,
+        event.colno,
+        (event.error as Error | null)?.name,
+      ]);
+      event.preventDefault();
+    };
+    globalThis.addEventListener("error", onError);
+    const take = (): Array<unknown> => errors.splice(0);
+    const result = (): unknown => Reflect.get(globalThis, "__handled");
+    const div = (body: string, name = "onclick"): HTMLElement => {
+      const element = document.createElement("div");
+      element.setAttribute(name, body);
+      return element;
+    };
+    const host = (markup: string): HTMLElement => {
+      const element = document.createElement("div");
+      element.setHTMLUnsafe(markup);
+      element.addEventListener("submit", (event) => {
+        event.preventDefault();
+      });
+      document.body.append(element);
+      return element;
+    };
+    t("basic", () => {
+      const element = div(
+        "globalThis.__handled = [this === arguments[0].currentTarget, event.type, arguments.length]",
+      );
+      element.click();
+      return result();
+    });
+    t("getter", () => {
+      const element = div("a(1)\n  b()");
+      const handler = element.onclick;
+      return [
+        handler?.name,
+        handler?.length,
+        String(handler),
+        element.onclick === handler,
+      ];
+    });
+    t("returnFalse", () => {
+      const link = document.createElement("a");
+      link.href = "#x";
+      link.setAttribute("onclick", "return false");
+      const event = new MouseEvent("click", { cancelable: true });
+      link.dispatchEvent(event);
+      const plain = div("");
+      plain.onmouseover = () => false;
+      plain.onkeydown = () => 0;
+      const over = new MouseEvent("mouseover", { cancelable: true });
+      const key = new Event("keydown", { cancelable: true });
+      plain.dispatchEvent(over);
+      plain.dispatchEvent(key);
+      return [
+        event.defaultPrevented,
+        over.defaultPrevented,
+        key.defaultPrevented,
+      ];
+    });
+    t("scope", () => {
+      const element = host(
+        "<form title=ft action=/x><input name=foo value=v1><button id=b title=bt>x</button></form><form id=fo><input name=zz></form><button form=fo id=ob>o</button>",
+      );
+      const inner = element.querySelector<HTMLElement>("#b")!;
+      inner.setAttribute(
+        "onclick",
+        "globalThis.__handled = [typeof foo, foo.value, title, typeof elements, action.slice(-2), typeof cookie, typeof URL, id, getAttribute('id'), typeof nope, typeof prepend, typeof remove]",
+      );
+      inner.click();
+      const first = result();
+      const outer = element.querySelector<HTMLElement>("#ob")!;
+      outer.setAttribute(
+        "onclick",
+        "globalThis.__handled = [typeof zz, typeof elements, typeof body]",
+      );
+      outer.click();
+      element.remove();
+      return [first, result()];
+    });
+    t("bindings", () => {
+      const element = div(
+        "var x = 2; let y = 3; __created = x + y; var event = 5; globalThis.__handled = [x, y, event, (function () { return typeof x; })(), () => id]",
+      );
+      element.id = "a";
+      element.click();
+      element.id = "b";
+      const [x, y, event, inner, read] = result() as [
+        number,
+        number,
+        number,
+        string,
+        () => string,
+      ];
+      const created: unknown = Reflect.get(globalThis, "__created");
+      Reflect.deleteProperty(globalThis, "__created");
+      return [x, y, event, inner, read(), created];
+    });
+    t("strict", () => {
+      div(
+        "'use strict'; globalThis.__handled = [this === undefined, typeof id]",
+      ).click();
+      return result();
+    });
+    t("errors", () => {
+      take();
+      const lazy = div("{");
+      const before = take().length;
+      const value = lazy.onclick;
+      const getter = take();
+      const dispatched = div("a b");
+      dispatched.click();
+      dispatched.click();
+      div("\n nope()").click();
+      div("throw new Error('boom')").click();
+      const parsed = host("<p onclick='nope2()'>x</p>");
+      (parsed.firstElementChild as HTMLElement).click();
+      parsed.remove();
+      return [before, value, getter, take()];
+    });
+    t("contexts", () => {
+      take();
+      div("a b").dispatchEvent(new MouseEvent("click"));
+      const input = document.createElement("input");
+      input.setAttribute("onfocus", "a b");
+      document.body.append(input);
+      input.focus();
+      input.remove();
+      const form = document.createElement("form");
+      form.setAttribute("onsubmit", "a b");
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+      });
+      document.body.append(form);
+      form.requestSubmit();
+      form.remove();
+      return take().map((row) => (row as Array<unknown>)[0]);
+    });
+    t("attributes", () => {
+      const element = div("globalThis.__handled = 'attr'");
+      const handler = (): void => {
+        Reflect.set(globalThis, "__handled", "idl");
+      };
+      element.onclick = handler;
+      element.click();
+      const first = result();
+      element.onclick = null;
+      const kept = element.getAttribute("onclick");
+      element.setAttribute("onclick", "globalThis.__handled = 'attr2'");
+      element.click();
+      const second = result();
+      element.removeAttribute("onclick");
+      element.setAttribute("onfoo", "1");
+      element.setAttribute("ONKEYUP", "1");
+      return [
+        first,
+        kept,
+        second,
+        element.onclick,
+        typeof Reflect.get(element, "onfoo"),
+        typeof element.onkeyup,
+      ];
+    });
+    t("order", () => {
+      const element = div("");
+      const log: Array<string> = [];
+      Reflect.set(globalThis, "__log", log);
+      element.addEventListener("click", () => log.push("A"));
+      element.setAttribute("onclick", "__log.push('B')");
+      element.addEventListener("click", () => log.push("C"));
+      element.click();
+      element.setAttribute("onclick", "__log.push('B2')");
+      element.click();
+      element.removeAttribute("onclick");
+      element.setAttribute("onclick", "__log.push('B3')");
+      element.click();
+      element.onclick = null;
+      element.onclick = () => log.push("D");
+      element.click();
+      return log.join(",");
+    });
+    t("window", () => {
+      const { body } = document;
+      body.setAttribute("onresize", "1");
+      const resize = [
+        String(globalThis.onresize),
+        globalThis.onresize === body.onresize,
+      ];
+      body.removeAttribute("onresize");
+      body.setAttribute("onerror", "1");
+      const error = String(globalThis.onerror);
+      body.removeAttribute("onerror");
+      return [
+        resize,
+        globalThis.onresize,
+        error,
+        typeof div("1", "onload").onload,
+      ];
+    });
+    t("documents", () => {
+      const parsed = new DOMParser().parseFromString(
+        "<p onclick='1'>x</p>",
+        "text/html",
+      );
+      const other = document.implementation.createHTMLDocument("x");
+      const created = other.createElement("p");
+      created.setAttribute("onclick", "globalThis.__handled = 'adopted'");
+      const before = created.onclick;
+      document.body.append(created);
+      created.click();
+      created.remove();
+      return [parsed.querySelector("p")?.onclick, before, result()];
+    });
+    t("svg", () => {
+      const rect = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "rect",
+      );
+      rect.setAttribute(
+        "onclick",
+        "globalThis.__handled = [typeof evt, evt === event]",
+      );
+      rect.dispatchEvent(new MouseEvent("click"));
+      return [result(), String(rect.onclick)];
+    });
+    t("clone", () => {
+      const clone = div(
+        "globalThis.__handled = 'clone'",
+      ).cloneNode() as HTMLElement;
+      clone.click();
+      return result();
+    });
+    t("windowEvent", () => {
+      let seen: unknown = null;
+      const element = div("");
+      element.addEventListener("click", (event) => {
+        seen = Reflect.get(globalThis, "event") === event;
+      });
+      element.click();
+      return [seen, typeof Reflect.get(globalThis, "event")];
+    });
+    t("unscopables", () =>
+      [Element, Document, DocumentFragment, CharacterData, DocumentType].map(
+        (type) => {
+          const value: unknown = Reflect.get(
+            type.prototype,
+            Symbol.unscopables,
+          );
+          return value != null && typeof value === "object"
+            ? [Reflect.getPrototypeOf(value), Object.keys(value).join(",")]
+            : null;
+        },
+      ),
+    );
+    globalThis.removeEventListener("error", onError);
+    return out;
+  },
+  async fileReader() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const TYPES = [
+      "loadstart",
+      "progress",
+      "load",
+      "abort",
+      "error",
+      "loadend",
+    ];
+    const shown = (result: unknown): unknown =>
+      result instanceof ArrayBuffer ? [...new Uint8Array(result)] : result;
+    const read = async (
+      method:
+        | "readAsArrayBuffer"
+        | "readAsBinaryString"
+        | "readAsText"
+        | "readAsDataURL",
+      blob: Blob,
+      label?: string,
+    ): Promise<Array<unknown>> =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        const log: Array<unknown> = [];
+        for (const type of TYPES)
+          reader.addEventListener(type, (event) => {
+            const { loaded, total, lengthComputable } = event as ProgressEvent;
+            log.push([
+              type,
+              reader.readyState,
+              loaded,
+              total,
+              lengthComputable,
+              event instanceof ProgressEvent,
+              type !== "loadstart" && type.startsWith("load")
+                ? shown(reader.result)
+                : reader.result,
+            ]);
+          });
+        reader.onloadend = () => {
+          resolve(log);
+        };
+        Reflect.apply(
+          reader[method],
+          reader,
+          label == null ? [blob] : [blob, label],
+        );
+        log.unshift([reader.readyState, reader.result]);
+      });
+    const readText = (reader: FileReader, source: unknown): void => {
+      Reflect.apply(FileReader.prototype.readAsText, reader, [source]);
+    };
+    const blob = new Blob(["héllo"], { type: "Text/Plain;charset=utf-8" });
+    await t("shape", () => [
+      FileReader.length,
+      FileReader.EMPTY,
+      FileReader.LOADING,
+      FileReader.DONE,
+      FileReader.prototype.DONE,
+      Object.getOwnPropertyNames(FileReader.prototype).toSorted().join(","),
+      Object.getPrototypeOf(FileReader.prototype) === EventTarget.prototype,
+      String(new FileReader()),
+      new FileReader().result,
+      new FileReader().error,
+      typeof Reflect.get(globalThis, "FileReaderSync"),
+    ]);
+    await t("arrayBuffer", async () => read("readAsArrayBuffer", blob));
+    await t("text", async () => read("readAsText", blob));
+    await t("labels", async () => [
+      await read("readAsText", blob, "latin1"),
+      await read(
+        "readAsText",
+        new Blob([new Uint8Array([0xe9])], {
+          type: "text/plain;charset=windows-1252",
+        }),
+        "nope",
+      ),
+      await read(
+        "readAsText",
+        new Blob([new Uint8Array([0xfe, 0xff, 0, 0x41])]),
+      ),
+      await read("readAsText", new Blob([new Uint8Array([0xff, 0x41])])),
+    ]);
+    await t("binary", async () => read("readAsBinaryString", blob));
+    await t("dataURL", async () => [
+      await read("readAsDataURL", blob),
+      await read("readAsDataURL", new Blob([])),
+      await read("readAsDataURL", new Blob(["ab"])),
+      await read(
+        "readAsDataURL",
+        new File(["ab"], "f.txt", { type: "image/png" }),
+      ),
+    ]);
+    await t("empty", async () => read("readAsText", new Blob([])));
+    await t("arguments", () => {
+      const reader = new FileReader();
+      const messages: Array<string> = [];
+      for (const run of [
+        () => {
+          readText(reader, "x");
+        },
+        () => {
+          Reflect.apply(reader.readAsArrayBuffer, reader, []);
+        },
+        () => {
+          readText(reader, blob);
+          readText(reader, blob);
+        },
+        () => {
+          Reflect.apply(FileReader, undefined, []);
+        },
+      ])
+        try {
+          run();
+        } catch (error) {
+          messages.push(
+            `${(error as Error).name}: ${(error as Error).message}`,
+          );
+        }
+      return messages;
+    });
+    await t(
+      "abort",
+      async () =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          const log: Array<unknown> = [];
+          for (const type of TYPES)
+            reader.addEventListener(type, () =>
+              log.push([type, reader.readyState]),
+            );
+          readText(reader, blob);
+          reader.abort();
+          log.push(["after", reader.readyState, reader.result]);
+          const idle = new FileReader();
+          idle.abort();
+          log.push(["idle", idle.readyState]);
+          const early = new FileReader();
+          early.onloadstart = () => {
+            early.abort();
+            log.push(["early", early.readyState]);
+          };
+          readText(early, blob);
+          setTimeout(() => {
+            resolve(log);
+          }, 50);
+        }),
+    );
+    await t(
+      "reuse",
+      async () =>
+        new Promise((resolve) => {
+          const reader = new FileReader();
+          const log: Array<unknown> = [];
+          reader.onload = () => {
+            log.push(["load", reader.result]);
+            if (log.length === 1) readText(reader, new Blob(["second"]));
+          };
+          reader.onloadend = () => log.push(["loadend", reader.result]);
+          readText(reader, blob);
+          setTimeout(() => {
+            resolve(log);
+          }, 80);
+        }),
+    );
+    await t(
+      "order",
+      async () =>
+        new Promise((resolve) => {
+          const log: Array<string> = [];
+          const reader = new FileReader();
+          reader.onload = () => log.push("load");
+          readText(reader, blob);
+          queueMicrotask(() => log.push("microtask"));
+          setTimeout(() => log.push("timeout"), 0);
+          setTimeout(() => {
+            resolve(log);
+          }, 50);
+        }),
+    );
+    return out;
+  },
   async inlineScripts() {
     const out: Array<unknown> = [];
     const t = async (label: string, run: () => unknown): Promise<void> => {
@@ -2003,6 +2692,144 @@ export const interfaceProbes = {
         ),
       );
       return reset();
+    });
+    await t("lexicalScope", () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(event.message);
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      add(
+        make(
+          "\nlet probeLet = 1; const probeConst = 2; class ProbeClass {}\nfunction probeRead() { return probeLet; }\nfunction probeLater() { return probeTdz; }",
+        ),
+        make("let probeInline = 3"),
+        make(
+          "__probeLog.push(typeof probeLet, typeof probeConst, typeof ProbeClass, probeLet + probeConst + probeInline, (probeLet = 5, probeRead()), Object.keys(window).includes('probeLet'))",
+        ),
+        make("__probeLog.push('ran'); let probeLet = 2;"),
+        make("var probeConst;"),
+        make("probeConst = 3;"),
+        make("\nlet probeEarly = probeLater();\nlet probeTdz = 1;"),
+        make("var probeVar = 1;"),
+        make("let probeVar = 2;"),
+      );
+      globalThis.removeEventListener("error", listener);
+      return [reset(), ...messages].join("|");
+    });
+    await t("moduleScripts", async () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(`${event.message}@${event.lineno}:${event.colno}`);
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      const data = (code: string): string =>
+        `data:text/javascript,${encodeURIComponent(code)}`;
+      const settle = async (): Promise<void> =>
+        new Promise((resolve) => setTimeout(resolve, 100));
+      const lib = data(
+        "export let count = 0; export function inc() { count++ } export default 'd'; export * as self from 'probe-lib';",
+      );
+      add(
+        make(JSON.stringify({ imports: { "probe-lib": lib } }), {
+          type: "importmap",
+        }),
+        make(
+          "import d, { count, inc } from 'probe-lib'; import * as ns from 'probe-lib'; __probeLog.push(typeof this, document.currentScript, d, count); inc(); __probeLog.push(count, Object.keys(ns).join('+'), Object.prototype.toString.call(ns), import.meta.url === document.URL); var probeModuleVar = 1;",
+          { type: "module" },
+        ),
+      );
+      log.push("sync");
+      await settle();
+      const first = reset();
+      const src = URL.createObjectURL(
+        new Blob(["__probeLog.push('src', await Promise.resolve(1))"], {
+          type: "text/javascript",
+        }),
+      );
+      const loaded = make("", { type: "module", src });
+      loaded.addEventListener("load", () => log.push("load"));
+      const failed = make("", { type: "module", src: "data:text/plain,x" });
+      failed.addEventListener("error", () => log.push("error"));
+      add(
+        loaded,
+        failed,
+        make(
+          "import('probe-lib').then((m) => __probeLog.push('dynamic', m.count))",
+        ),
+        make("import { nope } from 'probe-lib';", { type: "module" }),
+        make("\nthrow new Error('probe module')", { type: "module" }),
+        make(`import ${JSON.stringify(data("import './x.js'"))}`, {
+          type: "module",
+        }),
+        make("import d, { inc } from 'probe-lib'; inc(d); d.missing.call()", {
+          type: "module",
+        }),
+      );
+      await settle();
+      globalThis.removeEventListener("error", listener);
+      return [
+        first,
+        typeof Reflect.get(globalThis, "probeModuleVar"),
+        reset().split(",").toSorted().join(","),
+        ...messages
+          .map((message) => message.replace(/'data:[^']*'/, "URL"))
+          .toSorted(),
+      ].join("|");
+    });
+    await t("moduleCycle", async () => {
+      const data = (code: string): string =>
+        `data:text/javascript,${encodeURIComponent(code)}`;
+      const first = data(
+        "import { fromSecond } from 'probe-cycle-b'; export function hoisted() { return 'hoisted' } export const viaSecond = fromSecond; __probeLog.push('a', fromSecond);",
+      );
+      const second = data(
+        "import { hoisted } from 'probe-cycle-a'; __probeLog.push('b', hoisted()); export const fromSecond = 'b';",
+      );
+      add(
+        make(
+          JSON.stringify({
+            imports: { "probe-cycle-a": first, "probe-cycle-b": second },
+          }),
+          { type: "importmap" },
+        ),
+        make(
+          "import { viaSecond, hoisted } from 'probe-cycle-a'; __probeLog.push('main', viaSecond, hoisted())",
+          { type: "module" },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return reset();
+    });
+    await t("syntaxErrors", async () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(
+          `${event.message}@${event.lineno}:${event.colno}:${event.filename === document.URL || !event.message.includes("Failed to")}:${event.error instanceof SyntaxError}`,
+        );
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      const fresh = (): HTMLScriptElement => {
+        const script = make("");
+        add(script);
+        return script;
+      };
+      const box = document.createElement("div");
+      add(box);
+      box.appendChild(make("let probeOk = 1;\n\n  a b"));
+      fresh().text = "foo(1, 2";
+      fresh().textContent = "const probeMissing;";
+      fresh().insertAdjacentText("afterbegin", "x = {a: 1,, b}");
+      box.replaceChildren(make("'use strict'; with (a) {}"));
+      add(make("throw new SyntaxError('probe runtime')"));
+      add(make("let = ;", { type: "module" }));
+      add(make("class A {\n  #x;\n  #x;\n}", { type: "module" }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      globalThis.removeEventListener("error", listener);
+      return [reset(), ...messages].join("|");
     });
     await t("customElements", () => {
       customElements.define(

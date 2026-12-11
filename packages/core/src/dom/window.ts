@@ -51,6 +51,7 @@ import {
 } from "#web/data-store";
 import {
   CompositionEvent,
+  currentEvent,
   CustomEvent,
   dispatch,
   DOMException,
@@ -113,6 +114,7 @@ import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
+import "./inline-handlers.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
@@ -1045,6 +1047,19 @@ export function installWindow(): void {
   for (const name of ["window", "self", "parent", "top"])
     define(name, globalThis);
   define("frameElement", null);
+  Object.defineProperty(globalThis, "event", {
+    get: () => currentEvent.value,
+    set: (value: unknown) => {
+      Object.defineProperty(globalThis, "event", {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    },
+    enumerable: true,
+    configurable: true,
+  });
   Object.defineProperties(globalThis, {
     ...handlerDescriptors(WINDOW_EVENTS),
     onunload: {

@@ -116,6 +116,18 @@ export interface Headless {
   ): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
+  editor(): {
+    text: string;
+    start: number;
+    end: number;
+    composition: [number, number] | null;
+    inputmode?: string | null;
+    enterkeyhint?: string | null;
+    autocapitalize?: string | null;
+    autocorrect?: string | null;
+    spellcheck?: string | null;
+  } | null;
+  ime(op: string, detail?: Record<string, unknown>): unknown;
   textMenu(action: string): void;
   textSelection(): {
     pieces: Array<{
@@ -134,6 +146,7 @@ export interface Headless {
     handles: [[number, number, number], [number, number, number]] | null;
     menu: Array<string> | null;
     text: string;
+    caret?: [number, number, number, number, string];
   } | null;
   selectionPaint(): Array<
     | {
@@ -416,7 +429,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `render`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `render`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -427,6 +440,7 @@ export type HeadlessOptions = {
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => [width: number, height: number] | null;
+  cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
 };

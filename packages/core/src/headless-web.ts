@@ -93,6 +93,7 @@ export class HeadlessWeb {
   readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
     [];
   textSelection: Detail | null = null;
+  editor: Detail | null = null;
   clipboard: Array<ClipboardEntry> | null = null;
   isPasteDenied = false;
   isOnline = true;
@@ -163,6 +164,31 @@ export class HeadlessWeb {
     return true;
   }
 
+  private drive(detail: Detail): void {
+    switch (detail.key) {
+      case "Backspace": {
+        this.emit("editor.key", 0, { key: "Backspace", shift: false });
+        return;
+      }
+      case "Undo": {
+        this.emit("editor.undo", 0, {});
+        return;
+      }
+      case "Redo": {
+        this.emit("editor.redo", 0, {});
+        return;
+      }
+    }
+    const marked = Array.isArray(detail.marked) ? detail.marked : [];
+    for (const step of marked) {
+      const length = String(step).length;
+      this.emit("editor.mark", 0, { text: step, start: length, end: length });
+    }
+    const text = String(detail.text);
+    const parts = marked.length > 0 ? [text] : [...text];
+    for (const part of parts) this.emit("editor.insert", 0, { text: part });
+  }
+
   private handle(
     op: string,
     id: number,
@@ -229,6 +255,22 @@ export class HeadlessWeb {
           end: Number(detail.end),
           direction: String(detail.direction),
         });
+        return undefined;
+      }
+      case "editor.focus": {
+        this.editor = detail;
+        return undefined;
+      }
+      case "editor.state": {
+        this.editor = { ...this.editor, ...detail };
+        return undefined;
+      }
+      case "editor.blur": {
+        this.editor = null;
+        return undefined;
+      }
+      case "editor.drive": {
+        this.drive(detail);
         return undefined;
       }
       case "text.selection": {

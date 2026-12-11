@@ -334,6 +334,8 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   encodeColor(out, paint.mark_color);
   out.insert(out.end(), {paint.mark_size, paint.mark_y, static_cast<float>(paint.mark.len)});
   for (size_t byte = 0; byte < paint.mark.len; ++byte) out.push_back(paint.mark.ptr[byte]);
+  out.insert(out.end(), {paint.gap, static_cast<float>(paint.gap_count)});
+  for (size_t i = 0; i < paint.gap_count; ++i) out.push_back(static_cast<float>(paint.gaps[i]));
   return out;
 }
 
@@ -2522,6 +2524,19 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* e
   bool valid = pixels != nullptr && bytes.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
   sn_core_set_image(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()},
                     static_cast<uint32_t>(width), static_cast<uint32_t>(height), valid ? bytes.data() : nullptr);
+  host->sync(true);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImageData(JNIEnv* env, jobject, jlong handle,
+                                                                          jstring url, jbyteArray data) {
+  Host* host = from(handle);
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string source(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(data)));
+  env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  sn_core_set_image_data(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, bytes.data(),
+                         bytes.size());
   host->sync(true);
 }
 

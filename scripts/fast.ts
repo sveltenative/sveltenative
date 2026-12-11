@@ -1,5 +1,8 @@
 import { spawn } from "cross-spawn";
 import { Buffer } from "node:buffer";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import process from "node:process";
 
 type Step = {
@@ -60,13 +63,38 @@ function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
+const generated = path.join(
+  mkdtempSync(path.join(os.tmpdir(), "sveltenative-header-")),
+  "sveltenative.h",
+);
 const started = performance.now();
 const results = await Promise.all([
-  didPass({
-    name: "header",
-    command: "pnpm",
-    args: ["run", "header", "--verify"],
-  }),
+  didPassInOrder([
+    {
+      name: "header",
+      command: "cbindgen",
+      args: [
+        "--config",
+        "crates/core/cbindgen.toml",
+        "--crate",
+        "sveltenative-core",
+        "--output",
+        generated,
+        "crates/core",
+      ],
+    },
+    {
+      name: "header matches",
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        "crates/core/include/sveltenative.h",
+        generated,
+      ],
+    },
+  ]),
   (async () => {
     const isReady = await didPassInOrder([
       { name: "build:node", command: "node", args: ["scripts/build-node.ts"] },

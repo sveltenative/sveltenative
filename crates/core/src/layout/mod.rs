@@ -1,7 +1,13 @@
+mod autospace;
+mod breaks;
+mod exclusion;
 mod fieldset;
+mod hyphenate;
 mod inline;
 mod limits;
+mod phrase;
 mod table;
+mod wrap;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
@@ -18,7 +24,7 @@ use taffy::{
     TraverseTree,
 };
 
-use crate::style::{ComputedStyle, ContentSize, Display, Position, WhiteSpace};
+use crate::style::{ComputedStyle, ContentSize, Display, Position};
 use crate::text::{Fonts, TextMeasurer};
 use crate::tree::{HTML, Kind, NodeId, NodeVec, Pseudo, Tree, is_pseudo};
 use crate::values::{Len, Rgba};
@@ -61,6 +67,9 @@ pub enum Paint {
         baseline: f32,
         rtl: bool,
         word_spacing: f32,
+        letter_spacing: f32,
+        gaps: Rc<[u32]>,
+        gap: f32,
         opacity: f32,
         line: [f32; 2],
     },
@@ -365,6 +374,7 @@ fn flow_style(style: &ComputedStyle) -> Style {
             | Display::InlineTable
             | Display::TableCell
             | Display::TableCaption => TaffyDisplay::FlowRoot,
+            Display::Block if style.flow_root => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
                 || style.overflow_y != taffy::Overflow::Visible
                 || style.container_type != crate::container::NORMAL
@@ -565,6 +575,8 @@ struct BoxNode {
     queued: u32,
     hidden: bool,
     claimed: Vec<usize>,
+    floats: bool,
+    measured: Size<f32>,
 }
 
 impl BoxNode {
@@ -604,6 +616,8 @@ impl BoxNode {
             queued: 0,
             hidden: false,
             claimed: Vec::new(),
+            floats: false,
+            measured: Size::ZERO,
         }
     }
 }
@@ -641,6 +655,8 @@ pub struct TablePaint {
     pub clips: Vec<[f32; 4]>,
 }
 
+type ShapePicture = (Option<Rc<crate::mask::Picture>>, Vec<NodeId>);
+
 #[derive(Default)]
 pub struct LayoutState {
     pub stats: Stats,
@@ -669,6 +685,8 @@ pub struct LayoutState {
     chain: Vec<usize>,
     epoch: u32,
     restructured: bool,
+    shape_pictures: HashMap<Rc<str>, ShapePicture>,
+    shape_rows: HashMap<String, Rc<Vec<Option<[i32; 2]>>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -707,6 +725,27 @@ impl LayoutState {
         stats.reused += std::mem::take(&mut self.fonts.hits);
         stats.measured += std::mem::take(&mut self.fonts.misses);
         stats
+    }
+
+    pub fn shape_image(
+        &mut self,
+        url: &str,
+        picture: Option<Rc<crate::mask::Picture>>,
+    ) -> Vec<NodeId> {
+        let Some(entry) = self.shape_pictures.get_mut(url) else {
+            return Vec::new();
+        };
+        entry.0 = picture;
+        self.shape_rows.clear();
+        entry.1.clone()
+    }
+
+    pub fn wanted_shape_images(&self) -> Vec<Rc<str>> {
+        self.shape_pictures
+            .iter()
+            .filter(|(_, (picture, _))| picture.is_none())
+            .map(|(url, _)| url.clone())
+            .collect()
     }
 
     pub fn needs_layout(&self) -> bool {
@@ -849,6 +888,9 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.line_height != b.line_height
         || a.letter_spacing != b.letter_spacing
         || a.white_space != b.white_space
+        || a.text_wrap_style != b.text_wrap_style
+        || a.line_break != b.line_break
+        || a.text.affects_layout(&b.text)
         || a.text_transform != b.text_transform
         || a.text_align != b.text_align
         || a.appearance != b.appearance
@@ -860,6 +902,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.unicode_bidi != b.unicode_bidi
         || a.vertical_align != b.vertical_align
         || a.text_indent != b.text_indent
+        || a.text_indent_hanging != b.text_indent_hanging
+        || a.text_indent_each_line != b.text_indent_each_line
         || a.word_spacing != b.word_spacing
         || a.overflow_wrap != b.overflow_wrap
         || a.word_break != b.word_break
@@ -1054,6 +1098,25 @@ impl<'a> Layout<'a> {
         };
         let element = self.tree.element(id);
         let mut node_style = taffy_style(style);
+        if style.float != crate::style::Float::None || style.clear != crate::style::Float::None {
+            let rtl = self
+                .tree
+                .node(id)
+                .parent
+                .and_then(|parent| self.style(parent))
+                .is_some_and(|parent| parent.rtl);
+            node_style.float = match style.float.physical(rtl) {
+                crate::style::Float::Left => taffy::Float::Left,
+                crate::style::Float::Right => taffy::Float::Right,
+                _ => taffy::Float::None,
+            };
+            node_style.clear = match style.clear.physical(rtl) {
+                crate::style::Float::Left => taffy::Clear::Left,
+                crate::style::Float::Right => taffy::Clear::Right,
+                crate::style::Float::Both => taffy::Clear::Both,
+                _ => taffy::Clear::None,
+            };
+        }
         if let Some(input) = element.and_then(crate::tree::Element::labeled_input) {
             self.size_labeled(id, input, style, &mut node_style);
         }
@@ -1197,6 +1260,16 @@ impl<'a> Layout<'a> {
         node.marker = marker;
         node.cache.clear();
         node.hoisted.clear();
+        let floats = self.state.boxes[b]
+            .inline
+            .as_ref()
+            .is_some_and(|inline| !inline.floats.is_empty())
+            || self.state.boxes[b].children.iter().any(|&child| {
+                let child = &self.state.boxes[child];
+                child.style.float != taffy::Float::None
+                    || child.floats && child.style.display == TaffyDisplay::Block
+            });
+        self.state.boxes[b].floats = floats;
         Some(b)
     }
 
@@ -1519,12 +1592,7 @@ impl<'a> Layout<'a> {
                         .node(node)
                         .parent
                         .and_then(|parent| self.style(parent))
-                        .is_some_and(|style| {
-                            matches!(
-                                style.white_space,
-                                WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-                            )
-                        })
+                        .is_some_and(|style| style.white_space.collapses())
             }
             _ => false,
         })
@@ -1552,6 +1620,16 @@ impl<'a> Layout<'a> {
             run.clear();
             return;
         }
+        if !flex_item && !self.has_inline(run) {
+            for node in std::mem::take(run) {
+                if self.is_floating(node)
+                    && let Some(child) = self.visit(node)
+                {
+                    children.push(child);
+                }
+            }
+            return;
+        }
         let mut owned = Vec::new();
         let inline = self.build_inline(style_of, run, &mut owned);
         run.clear();
@@ -1569,6 +1647,7 @@ impl<'a> Layout<'a> {
         };
         node.children = owned;
         node.content = Content::Inline;
+        node.floats = !inline.floats.is_empty();
         node.inline = Some(inline);
         children.push(b);
     }
@@ -1586,7 +1665,14 @@ impl<'a> Layout<'a> {
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
         );
         if flex {
+            let start = children.len();
             self.blocks(id, entries, children, true);
+            children[start..].sort_by_key(|&child| {
+                self.state.boxes[child]
+                    .element
+                    .and_then(|element| self.style(element))
+                    .map_or(0, |style| style.order)
+            });
             return None;
         }
         if entries.is_empty() {
@@ -1603,8 +1689,23 @@ impl<'a> Layout<'a> {
     fn is_mixed(&self, entries: &[NodeId]) -> bool {
         entries.iter().any(|&node| {
             !self.is_inline_level(node)
-                && self.style(node).is_some_and(|style| !is_out_of_flow(style))
-        })
+                && self.style(node).is_some_and(|style| {
+                    !is_out_of_flow(style) && style.float == crate::style::Float::None
+                })
+        }) || (entries.iter().any(|&node| self.is_floating(node)) && !self.has_inline(entries))
+    }
+
+    fn is_floating(&self, node: NodeId) -> bool {
+        matches!(self.tree.node(node).kind, Kind::Element(_))
+            && self.style(node).is_some_and(|style| {
+                style.display != Display::None
+                    && (is_out_of_flow(style) || style.float != crate::style::Float::None)
+            })
+    }
+
+    fn has_inline(&self, run: &[NodeId]) -> bool {
+        run.iter()
+            .any(|&node| self.is_inline_level(node) && !self.collapsible_blank(&[node]))
     }
 
     fn is_part(&self, node: NodeId) -> bool {
@@ -1632,7 +1733,7 @@ impl<'a> Layout<'a> {
             let joins = if flex {
                 matches!(self.tree.node(node).kind, Kind::Text(_))
             } else {
-                self.is_inline_level(node)
+                self.is_inline_level(node) || self.is_floating(node)
             };
             if joins {
                 run.push(node);
@@ -2335,7 +2436,7 @@ impl<'a> Layout<'a> {
         let display = self.state.boxes[b].style.display;
         let inputs = self.contain(b, inputs);
         match self.state.boxes[b].content {
-            Content::Inline => self.compute_inline(b, inputs),
+            Content::Inline => self.compute_inline(b, inputs, block),
             Content::Table => self.compute_table(b, inputs),
             Content::Image(_) | Content::Vector(_) | Content::Control(_) => {
                 self.compute_replaced(b, inputs)
@@ -2373,6 +2474,12 @@ impl<'a> Layout<'a> {
         let node = taffy::NodeId::from(b);
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, node);
+        }
+        if block
+            .as_ref()
+            .is_some_and(|block| block.has_floats() || self.state.boxes[b].floats)
+        {
+            self.state.boxes[b].cache.clear();
         }
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
@@ -2435,6 +2542,9 @@ impl<'a> Layout<'a> {
             tree.state.performed.push(b);
             output
         });
+        if self.state.boxes[b].style.float != taffy::Float::None {
+            self.state.boxes[b].measured = output.size;
+        }
         if inputs.run_mode == RunMode::PerformLayout {
             let node = &mut self.state.boxes[b];
             node.baseline = match node.style.display {

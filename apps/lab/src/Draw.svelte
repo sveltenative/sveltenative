@@ -1,6 +1,21 @@
 <script lang="ts">
-  const page =
-    new URLSearchParams(location.search).get("draw") ?? "backgrounds";
+  const params = new URLSearchParams(location.search);
+  const page = params.get("draw") ?? "backgrounds";
+  const effects = [
+    "blur",
+    "sepia",
+    "drop",
+    "backdrop",
+    "blend",
+    "mask",
+    "clip",
+    "turn",
+    "fade",
+    "shadow",
+    "outline",
+    "glow",
+  ];
+  let stage = $state(Number(params.get("stage") ?? 0));
   const rows = Array.from({ length: 60 }, (_, index) => index);
 </script>
 
@@ -404,6 +419,21 @@
       <div class="card3d">front</div>
       <div class="card3d flipped3d">flipped</div>
     </div>
+  {:else if page === "reuse"}
+    <button class="reuse-next" onclick={() => (stage += 1)}>Next</button>
+    {#if stage === 0}
+      <div class="grid">
+        {#each effects as effect (effect)}
+          <div class="reused fx-{effect}"><span>{effect}</span></div>
+        {/each}
+      </div>
+    {:else if stage === 2}
+      <div class="grid">
+        {#each effects as effect (effect)}
+          <div class="reused"><span>{effect}</span></div>
+        {/each}
+      </div>
+    {/if}
   {/if}
 </main>
 
@@ -456,6 +486,68 @@
 
   .deco-plain {
     font-family: initial;
+  }
+
+  .reuse-next {
+    margin-bottom: 12px;
+    padding: 8px 16px;
+  }
+
+  .reused {
+    height: 72px;
+    padding: 8px;
+    background: #22d3ee;
+    color: #111827;
+    font-weight: 700;
+  }
+
+  .fx-blur {
+    filter: blur(4px);
+  }
+
+  .fx-sepia {
+    filter: sepia(1) saturate(3);
+  }
+
+  .fx-drop {
+    filter: drop-shadow(4px 4px 2px #7c3aed);
+  }
+
+  .fx-backdrop {
+    backdrop-filter: blur(6px) invert(1);
+    background: rgb(34 211 238 / 0.4);
+  }
+
+  .fx-blend {
+    mix-blend-mode: difference;
+  }
+
+  .fx-mask {
+    mask-image: linear-gradient(transparent, black);
+  }
+
+  .fx-clip {
+    clip-path: circle(30%);
+  }
+
+  .fx-turn {
+    transform: rotate(20deg) scale(0.8);
+  }
+
+  .fx-fade {
+    opacity: 0.3;
+  }
+
+  .fx-shadow {
+    box-shadow: 0 6px 12px #7c3aed;
+  }
+
+  .fx-outline {
+    outline: 4px solid #dc2626;
+  }
+
+  .fx-glow span {
+    text-shadow: 2px 2px 3px #dc2626;
   }
 
   .draw {

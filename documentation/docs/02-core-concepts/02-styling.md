@@ -98,6 +98,16 @@ When the user lifts their finger, the platform's scroll view asks the core where
 
 `text-decoration` and its longhands, `text-underline-offset`, `text-underline-position`, `text-decoration-skip-ink`, `text-shadow`, and `text-emphasis` work the same way they do in Chrome. The core places every line, shadow, and emphasis mark using Chromium's rules, including how it rounds thicknesses and positions to device pixels. Each platform draws them with its own text engine. Underlines break around the descenders of `g` and `p`, and wavy or dotted lines keep the same rhythm they have in Chrome.
 
+## Floats, shapes, and order
+
+`float` and `clear` work the same way they do in Chrome: text and inline content wrap around a floated element. `display: flow-root` contains floats. `shape-outside`, `shape-margin`, and `shape-image-threshold` let text follow a basic shape, a `path()`, a gradient, or the transparent parts of an image, and the core breaks lines around them the way Chromium does. `order` rearranges flex and grid items. `reading-flow` and `reading-order` change the order in which screen readers and the Tab key visit them.
+
+## Line breaking
+
+The core finds line break opportunities the way Chrome does, including its rules for ASCII punctuation, so text wraps at the same places on every platform. `white-space` and its longhands (`white-space-collapse` and `text-wrap-mode`) accept every combination, and `line-break` supports `anywhere`. Because `text-wrap: balance` and `text-wrap: pretty` pick line breaks with Chromium's scoring, a balanced heading or a paragraph that avoids a one-word last line breaks the same way it does in Chrome.
+
+Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenate-character` changes the hyphen. `hyphens: auto` hyphenates words with the platform's hyphenation dictionaries and honors `hyphenate-limit-chars`. `text-align-last` aligns the last line and any line that ends at a `<br>`. `text-justify` accepts `none`, `inter-word`, and `inter-character`. `text-indent` accepts `hanging` and `each-line`. With `text-autospace: normal`, the core adds an eighth of the font size between Chinese, Japanese, or Korean characters and adjacent Latin letters or digits, and drops that space at the end of a line, as Chrome does. `word-break: auto-phrase` keeps Japanese phrases together on lines of text in an element with `lang="ja"`. It uses the same phrase model as Chrome. If a phrase does not fit on a line, that line falls back to normal line breaking.
+
 ## Unsupported CSS
 
 The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
