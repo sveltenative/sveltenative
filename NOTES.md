@@ -40,6 +40,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - On the first run, CSS had 1,190 items supported and 452 gaps, HTML had 767 supported and 45 gaps, and Web APIs had 4,613 supported and 1,156 gaps (486 whole interfaces in the window and 173 in workers).
 - The member checks in `dom.test.ts` moved onto the API snapshot. The test keeps the other direction: no prototype has a member that Chromium's lacks.
 
+### 2026-12-10: heavy.ts protocol versions and device leases
+
+- Each admitted job writes a `<pid>.protocol` file next to its budget file, holding the protocol version of the heavy.ts that admitted it (now 3). A budget file without one comes from protocol 2 (budgets without a version), and a numbered folder holding a `pid` file comes from protocol 1 (fixed slots). heavy.ts refuses to run while a live job holds memory under another protocol, because the two can't see each other's budgets. It prints the pid and folder of each such job, so that its worktree can merge main. Because the budget file still holds only the number, a protocol 2 heavy.ts still counts the budgets of protocol 3 jobs.
+- `--device=<name>` takes the lease on a simulator or Android Virtual Device before the job starts. The lease is the file `~/.cache/sveltenative/devices/<name>`, written in the format that agents already write by hand: a role, a pid, and a time. heavy.ts writes the worktree's folder name as the role and its own pid. It waits while a live process holds the lease. Because heavy.ts deletes the lease when the command exits, the command should boot the device, use it, and shut it down.
+- The command finds the simulator's UDID in `SN_SIMULATOR_UDID`, or the emulator's serial in `ANDROID_SERIAL` and its console port in `SN_EMULATOR_PORT`. adb reads `ANDROID_SERIAL`, so it reaches only the leased emulator. If the emulator isn't running yet, heavy.ts picks a free port. The command then boots it with `-port $SN_EMULATOR_PORT`. Two simulators with the same name make heavy.ts refuse, since it can't tell which one is leased.
+- Unless `--mem` says otherwise, a device job reserves 2500 MB for a simulator and 4000 MB for an emulator.
+
 ### 2026-12-10: memory budgets in heavy.ts
 
 - `scripts/heavy.ts` admits jobs by memory budget instead of three fixed slots. A job declares its budget in megabytes with `--mem=<MB>` (3000 when it declares none). Each admitted job writes its budget to a file named after its pid in `~/.cache/sveltenative/heavy`, and heavy.ts deletes the file of any holder whose process has died.
