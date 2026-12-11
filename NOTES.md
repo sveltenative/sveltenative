@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: multi-column layout
+
+- `column-count`, `column-width`, `columns`, `column-fill`, `column-height`, `column-wrap`, `column-span`, `column-rule` and its longhands, `break-before`, `break-after`, `break-inside`, `orphans`, `widows`, and the `-webkit-column-break-*` aliases follow Chromium 159. A multicol container is a flow root. The core lays its content out once at the column width with `taffy::compute_block_layout`, then cuts the flow into columns in `layout/columns.rs`. Spanners split the flow into column sets, each of which balances on its own.
+- Breaks can fall between block siblings, between line boxes, and anywhere in the empty block space after a box's last child, as Blink slices a fixed-height block. Only `column` forces a break, while `avoid` and `avoid-column` avoid one. `orphans`, `widows`, and avoided breaks are soft: the balancer honors them while it can and drops them when nothing else fits. Replaced elements, scroll containers, flex and grid containers, tables, floats, nested multicol containers, and `contain: size` boxes are monolithic, although Blink fragments flex, grid, and tables.
+- Balancing works like Blink's `ColumnBalancer`. It starts at the total height divided by the column count, rounded up to a layout unit, or at the tallest monolithic piece. It then grows by the smallest shortfall, or by the height that spills past the last column, until the content fits. The first block after a forced break or a spanner keeps its top margin. A margin at a break is truncated.
+- `emit` turns a box that crosses a break into one render node for each column it touches, with synthetic ids, and it places each node by its offset in the flow. Children pick the fragment of their parent that sits in the same column. A cut fragment drops its border, padding, and radii on the cut side through the core's cut map, which `ffi.rs` and hit testing read. Each fragment carries its own line boxes for hit testing. The computed `height` of a fragmented box is the sum of its fragments, as in Chromium.
+- Column rules are `TablePaint` edges on the container, positioned and snapped in device pixels, so the hosts draw them with their table edge code. The reference painter now draws table edges (column rules, collapsed table borders, and fieldset gaps) and snaps box backgrounds and borders to device pixels.
+- Two fixes came along: a block image no longer starts its own paint layer, since Chromium gives replaced elements no layer for their `overflow: clip`, and the double and groove splits of table edges now round in device pixels.
+- The `Multicol`, `MulticolBlocks`, `MulticolHits`, and `MulticolPaint` fixtures compare geometry, computed values, hits, paint order, and pixels against Chromium.
+
 ### 2026-12-11: media features
 
 - The core evaluates every media feature that Chromium ships. Each feature has one current value (a length, a ratio, a number, a resolution, or a keyword), which the core uses for the boolean form, the `name: value` form, the `min-` and `max-` prefixes, and range syntax. Features without a range type (such as `grid` or `orientation`) reject the prefixes, as Chromium does.
@@ -11,7 +21,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `device-width`, `device-height`, and `device-aspect-ratio` report the viewport, because an app fills the screen.
 - `-webkit-transform-3d` matches. The fixed values follow the oracle's Chromium: `color` is 8, `color-index`, `monochrome`, and `grid` are 0, `update` is `fast`, `overflow-block` and `overflow-inline` are `scroll`, `color-gamut` is `srgb`, `dynamic-range` is `standard`, with each viewport segment count at 1.
 - `display-mode` is `standalone`, because an app shows no browser UI. Only this value differs from Chromium in a tab, which reports `browser`.
-- `prefers-contrast` and `prefers-reduced-transparency` are always `no-preference`, because the hosts don't pass the system settings yet. `scan` never matches, because Chromium applies it only to TV media.
+- `prefers-contrast` and `prefers-reduced-transparency` follow the system settings that Chrome reads. On Android, both turn on with high contrast text, and on Android 14 and later also with the high contrast level, as Chrome on Android does. On iOS, `prefers-contrast: more` follows Increase Contrast, and `prefers-reduced-transparency: reduce` follows Reduce Transparency, which Chrome reads on macOS. `scan` never matches, because Chromium applies it only to TV media.
 
 ### 2026-12-11: WebGL and WebGPU run on ANGLE and Dawn
 

@@ -1817,6 +1817,29 @@ fn resolution_media_queries_follow_the_screen_scale() {
 }
 
 #[test]
+fn contrast_and_transparency_follow_the_system_settings() {
+    use sveltenative_core::style::media_matches;
+    let env = Env {
+        more_contrast: true,
+        reduced_transparency: true,
+        ..Env::default()
+    };
+    let cases = [
+        ("(prefers-contrast)", true),
+        ("(prefers-contrast: more)", true),
+        ("(prefers-contrast: less)", false),
+        ("(prefers-contrast: custom)", false),
+        ("(prefers-contrast: no-preference)", false),
+        ("(prefers-reduced-transparency)", true),
+        ("(prefers-reduced-transparency: reduce)", true),
+        ("(prefers-reduced-transparency: no-preference)", false),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(media_matches(query, &env), expected, "{query}");
+    }
+}
+
+#[test]
 fn media_features_match_chromium_on_a_phone() {
     use sveltenative_core::style::media_matches;
     let env = Env {

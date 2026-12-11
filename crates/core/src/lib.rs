@@ -22,6 +22,7 @@ pub mod layout;
 mod markup;
 pub mod mask;
 pub mod motion;
+pub mod multicol;
 pub mod paint;
 pub mod palette;
 pub mod parts;
@@ -3600,6 +3601,7 @@ impl Core {
                 Some("img" | "button" | "select" | "svg" | "iframe")
             ))
             && let Some(node) = self.render_node(id)
+            && let Some(frame) = self.unfragmented(id)
         {
             let [start, end] = if vertical { [0, 2] } else { [3, 1] };
             let collapsed = self.used_border(id).map(|(widths, _)| *widths);
@@ -3615,11 +3617,7 @@ impl Core {
                     style.border_width[i]
                 }
             };
-            let outer = if vertical {
-                node.frame.height
-            } else {
-                node.frame.width
-            };
+            let outer = if vertical { frame.height } else { frame.width };
             let used = match style.box_sizing {
                 taffy::BoxSizing::BorderBox => outer,
                 taffy::BoxSizing::ContentBox => {
@@ -3631,7 +3629,7 @@ impl Core {
         if matches!(
             name,
             "transform" | "transform-origin" | "perspective-origin"
-        ) && let Some(node) = self.render_node(id)
+        ) && let Some(frame) = self.unfragmented(id)
         {
             let atomic = style.display != style::Display::Inline
                 || self.control(id).is_some()
@@ -3639,7 +3637,6 @@ impl Core {
                     self.tag(id),
                     Some("img" | "button" | "select" | "svg" | "iframe")
                 );
-            let frame = node.frame;
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
@@ -4706,6 +4703,23 @@ impl Core {
         self.layout.used_border(id)
     }
 
+    fn unfragmented(&self, id: NodeId) -> Option<Frame> {
+        let fragments = self.fragments(id);
+        let mut frame = fragments.first()?.frame;
+        if fragments[0].paint == layout::Paint::Box {
+            frame.height = fragments
+                .iter()
+                .filter(|fragment| fragment.paint == layout::Paint::Box)
+                .map(|fragment| fragment.frame.height)
+                .sum();
+        }
+        Some(frame)
+    }
+
+    pub fn box_cut(&self, id: NodeId) -> u8 {
+        self.layout.cut(id)
+    }
+
     pub fn table_paint(&self, id: NodeId) -> Option<&layout::TablePaint> {
         self.layout.table_paint(id)
     }
@@ -4981,10 +4995,14 @@ impl Core {
         } else {
             [0.0, 0.0, width, height]
         };
+        let cut = match node.paint {
+            layout::Paint::Box => self.layout.cut(node.id),
+            _ => 0,
+        };
         let inside = Self::overlaps(probe, bounds)
             && style.is_none_or(|style| {
-                node.id != node.style_of
-                    || Self::within_rounded(style, probe, [width, height], false)
+                node.id != node.style_of && cut == 0
+                    || Self::within_rounded(style, probe, [width, height], false, cut)
             });
         let member = self.members.get(&node.id);
         let clipped = node.id == node.style_of
@@ -5006,7 +5024,7 @@ impl Core {
             }));
         let inside = inside
             || !clipped
-                && node.id == node.style_of
+                && (node.id == node.style_of || cut != 0)
                 && self
                     .layout
                     .line_boxes(node.id)
@@ -5251,9 +5269,21 @@ impl Core {
         left < right && top < bottom && x0 < right && x1 > left && y0 < bottom && y1 > top
     }
 
-    fn within_rounded(style: &ComputedStyle, probe: [f32; 4], size: [f32; 2], inset: bool) -> bool {
+    fn within_rounded(
+        style: &ComputedStyle,
+        probe: [f32; 4],
+        size: [f32; 2],
+        inset: bool,
+        cut: u8,
+    ) -> bool {
         let edges = if inset {
-            [0, 1, 2, 3].map(|side| style.border(side))
+            [0, 1, 2, 3].map(|side| {
+                if layout::side_cut(cut, side) {
+                    0.0
+                } else {
+                    style.border(side)
+                }
+            })
         } else {
             [0.0; 4]
         };
@@ -5262,7 +5292,9 @@ impl Core {
         if !Self::overlaps(probe, [left, top, right, bottom]) {
             return false;
         }
-        let radii = ffi::corner_radii(style, size[0], size[1], |_| false);
+        let radii = ffi::corner_radii(style, size[0], size[1], |corner| {
+            layout::corner_cut(cut, corner)
+        });
         let corners = [
             (
                 left,
@@ -5319,7 +5351,7 @@ impl Core {
             return false;
         }
         let inset = scrolls;
-        !Self::within_rounded(style, probe, [width, height], inset)
+        !Self::within_rounded(style, probe, [width, height], inset, 0)
     }
 
     fn clips_point(

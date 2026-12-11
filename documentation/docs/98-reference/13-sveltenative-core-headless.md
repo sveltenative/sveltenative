@@ -664,7 +664,7 @@ export type HeadlessViewContext = {
 
 ### HeadlessViewport
 
-The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
+The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, increased contrast (`moreContrast`), reduced transparency, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
 
 <!-- generated: headless-HeadlessViewport -->
 
@@ -676,6 +676,8 @@ export type HeadlessViewport = {
   dark?: boolean;
   safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
+  moreContrast?: boolean;
+  reducedTransparency?: boolean;
   scale?: number;
 };
 ```

@@ -263,9 +263,17 @@ These properties are not supported:
 
 ## CSS Fragmentation
 
+| Property       | Values                                                                                             | Not supported |
+| -------------- | -------------------------------------------------------------------------------------------------- | ------------- |
+| `break-after`  | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
+| `break-before` | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
+| `break-inside` | `auto`, `avoid`, `avoid-column`, `avoid-page`                                                      |               |
+| `orphans`      | `<integer>`                                                                                        |               |
+| `widows`       | `<integer>`                                                                                        |               |
+
 These properties are not supported:
 
-`box-decoration-break`, `break-after`, `break-before`, `break-inside`, `orphans`, `widows`
+`box-decoration-break`
 
 ## CSS Generated Content
 
@@ -417,13 +425,24 @@ These properties are not supported:
 
 ## CSS Multi-column Layout
 
-| Property     | Values                                          | Not supported |
-| ------------ | ----------------------------------------------- | ------------- |
-| `column-gap` | `<length-percentage>`, `<line-width>`, `normal` |               |
+| Property            | Values                                                                      | Not supported           |
+| ------------------- | --------------------------------------------------------------------------- | ----------------------- |
+| `column-count`      | `<integer>`, `auto`                                                         |                         |
+| `column-fill`       | `auto`, `balance`                                                           |                         |
+| `column-gap`        | `<length-percentage>`, `<line-width>`, `normal`                             |                         |
+| `column-height`     | `<length>`, `auto`                                                          |                         |
+| `column-rule`       | Shorthand for `column-rule-width`, `column-rule-style`, `column-rule-color` |                         |
+| `column-rule-color` | `<color>`                                                                   | `<integer>`, `repeat()` |
+| `column-rule-style` | `<line-style>`                                                              | `<integer>`, `repeat()` |
+| `column-rule-width` | `<line-width>`                                                              | `<integer>`, `repeat()` |
+| `column-span`       | `all`, `none`                                                               |                         |
+| `column-width`      | `auto`                                                                      |                         |
+| `column-wrap`       | `auto`, `nowrap`, `wrap`                                                    |                         |
+| `columns`           | Shorthand for `column-width`, `column-count`, `column-height`               |                         |
 
 These properties are not supported:
 
-`column-count`, `column-fill`, `column-height`, `column-rule`, `column-rule-break`, `column-rule-color`, `column-rule-inset`, `column-rule-inset-cap`, `column-rule-inset-cap-end`, `column-rule-inset-cap-start`, `column-rule-inset-end`, `column-rule-inset-junction`, `column-rule-inset-junction-end`, `column-rule-inset-junction-start`, `column-rule-inset-start`, `column-rule-style`, `column-rule-visibility-items`, `column-rule-width`, `column-span`, `column-width`, `column-wrap`, `columns`, `row-rule`, `row-rule-break`, `row-rule-color`, `row-rule-inset`, `row-rule-inset-cap`, `row-rule-inset-cap-end`, `row-rule-inset-cap-start`, `row-rule-inset-end`, `row-rule-inset-junction`, `row-rule-inset-junction-end`, `row-rule-inset-junction-start`, `row-rule-inset-start`, `row-rule-style`, `row-rule-visibility-items`, `row-rule-width`, `rule`, `rule-break`, `rule-color`, `rule-inset`, `rule-inset-cap`, `rule-inset-end`, `rule-inset-junction`, `rule-inset-start`, `rule-overlap`, `rule-style`, `rule-visibility-items`, `rule-width`
+`column-rule-break`, `column-rule-inset`, `column-rule-inset-cap`, `column-rule-inset-cap-end`, `column-rule-inset-cap-start`, `column-rule-inset-end`, `column-rule-inset-junction`, `column-rule-inset-junction-end`, `column-rule-inset-junction-start`, `column-rule-inset-start`, `column-rule-visibility-items`, `row-rule`, `row-rule-break`, `row-rule-color`, `row-rule-inset`, `row-rule-inset-cap`, `row-rule-inset-cap-end`, `row-rule-inset-cap-start`, `row-rule-inset-end`, `row-rule-inset-junction`, `row-rule-inset-junction-end`, `row-rule-inset-junction-start`, `row-rule-inset-start`, `row-rule-style`, `row-rule-visibility-items`, `row-rule-width`, `rule`, `rule-break`, `rule-color`, `rule-inset`, `rule-inset-cap`, `rule-inset-end`, `rule-inset-junction`, `rule-inset-start`, `rule-overlap`, `rule-style`, `rule-visibility-items`, `rule-width`
 
 ## CSS Overflow
 
