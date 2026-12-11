@@ -296,8 +296,15 @@ pub fn pixels(bounds: [f32; 4], scale: f32) -> (u32, u32, Transform) {
     let scale = scale
         .min(MAX_SIDE / bounds[2].max(1.0))
         .min(MAX_SIDE / bounds[3].max(1.0));
-    let width = (bounds[2] * scale).ceil().max(1.0);
-    let height = (bounds[3] * scale).ceil().max(1.0);
+    let whole = |length: f32| {
+        let pixels = length * scale;
+        if (pixels - pixels.round()).abs() < 0.01 {
+            pixels.round().max(1.0)
+        } else {
+            pixels.ceil().max(1.0)
+        }
+    };
+    let (width, height) = (whole(bounds[2]), whole(bounds[3]));
     let placement = Transform::from_scale(
         width / bounds[2].max(f32::EPSILON),
         height / bounds[3].max(f32::EPSILON),
@@ -315,6 +322,13 @@ pub fn render(
     current: Rgba,
 ) -> Option<MaskImage> {
     let (width, height, placement) = pixels(bounds, scale);
+    let grid = Grid {
+        bounds,
+        scale: [
+            width as f32 / bounds[2].max(f32::EPSILON),
+            height as f32 / bounds[3].max(f32::EPSILON),
+        ],
+    };
     let cycle = |count: usize, at: usize| at % count.max(1);
     let area_of = |reference: u8| &areas[[0, 1, 2, 2, 0, 0, 0][usize::from(reference)]];
     let mut result: Option<Vec<u8>> = None;
@@ -331,7 +345,7 @@ pub fn render(
             }
             (Source::Image(picture), _) => {
                 let natural = picture.natural();
-                for rect in tiles(mask, at, areas, bounds, Some(natural)) {
+                for (rect, target) in tiles(mask, at, areas, &grid, Some(natural)).rects {
                     let fit = Transform::from_row(
                         rect[2] / natural[0],
                         0.0,
@@ -341,11 +355,34 @@ pub fn render(
                         rect[1],
                     );
                     match picture {
-                        Picture::Vector(tree) => {
+                        Picture::Vector(tree) if target == rect => {
                             resvg::render(tree, placement.pre_concat(fit), &mut layer.as_mut());
                         }
+                        Picture::Vector(tree) => {
+                            let Some(mut tile) = Pixmap::new(width, height) else {
+                                continue;
+                            };
+                            resvg::render(tree, placement.pre_concat(fit), &mut tile.as_mut());
+                            let Some(target) =
+                                Rect::from_xywh(target[0], target[1], target[2], target[3])
+                            else {
+                                continue;
+                            };
+                            let paint = Paint {
+                                shader: Pattern::new(
+                                    tile.as_ref(),
+                                    SpreadMode::Pad,
+                                    FilterQuality::Nearest,
+                                    1.0,
+                                    placement.invert().unwrap_or_default(),
+                                ),
+                                ..Paint::default()
+                            };
+                            layer.fill_rect(target, &paint, placement, None);
+                        }
                         Picture::Raster(pixmap) => {
-                            let Some(target) = Rect::from_xywh(rect[0], rect[1], rect[2], rect[3])
+                            let Some(target) =
+                                Rect::from_xywh(target[0], target[1], target[2], target[3])
                             else {
                                 continue;
                             };
@@ -365,15 +402,17 @@ pub fn render(
                 }
             }
             (Source::None, Image::Gradient(gradient)) => {
-                for rect in tiles(mask, at, areas, bounds, None) {
-                    let Some(target) = Rect::from_xywh(rect[0], rect[1], rect[2], rect[3]) else {
-                        continue;
-                    };
-                    let placed = paint::place_gradient(gradient, [rect[2], rect[3]], current);
-                    let Some(shader) = shader(&placed, Transform::from_translate(rect[0], rect[1]))
-                    else {
-                        continue;
-                    };
+                let tiling = tiles(mask, at, areas, &grid, None);
+                if tiling.rects.len() > 1 {
+                    repeat(&mut layer, gradient, &tiling, &grid, placement, current);
+                } else if let Some(&(rect, target)) = tiling.rects.first()
+                    && let Some(target) =
+                        Rect::from_xywh(target[0], target[1], target[2], target[3])
+                    && let Some(shader) = shader(
+                        &paint::place_gradient(gradient, [rect[2], rect[3]], current),
+                        Transform::from_translate(rect[0], rect[1]),
+                    )
+                {
                     let paint = Paint {
                         shader,
                         ..Paint::default()
@@ -387,7 +426,7 @@ pub fn render(
             let (rect, radii) = area_of(clip);
             let mut coverage = Coverage::new(width, height)?;
             if let Some(path) =
-                crate::reference::rounded(*rect, radii.as_flattened().try_into().ok()?)
+                crate::reference::rounded(grid.snap(*rect), radii.as_flattened().try_into().ok()?)
             {
                 coverage.fill_path(&path, FillRule::Winding, true, placement);
             }
@@ -430,35 +469,159 @@ pub fn render(
     })
 }
 
+struct Grid {
+    bounds: [f32; 4],
+    scale: [f32; 2],
+}
+
+impl Grid {
+    fn edge(&self, axis: usize, value: f32) -> f32 {
+        let origin = self.bounds[axis];
+        let scale = self.scale[axis];
+        ((((value - origin) * scale * 64.0).round() / 64.0 + 0.5).floor()) / scale + origin
+    }
+
+    fn snap(&self, rect: [f32; 4]) -> [f32; 4] {
+        let [left, top] = [self.edge(0, rect[0]), self.edge(1, rect[1])];
+        [
+            left,
+            top,
+            self.edge(0, rect[0] + rect[2]) - left,
+            self.edge(1, rect[1] + rect[3]) - top,
+        ]
+    }
+
+    fn length(&self, axis: usize, value: f32) -> f32 {
+        (value * self.scale[axis]).round() / self.scale[axis]
+    }
+}
+
+struct Tiling {
+    rects: Vec<([f32; 4], [f32; 4])>,
+    first: [f32; 4],
+    step: [f32; 2],
+    target: [f32; 4],
+}
+
+fn repeat(
+    layer: &mut Pixmap,
+    gradient: &paint::Gradient,
+    tiling: &Tiling,
+    grid: &Grid,
+    placement: Transform,
+    current: Rgba,
+) -> Option<()> {
+    let [x, y, width, height] = tiling.first;
+    let step = [0, 1].map(|axis| {
+        if tiling.step[axis] > 0.0 {
+            tiling.step[axis]
+        } else {
+            tiling.first[axis + 2]
+        }
+    });
+    let size = [0, 1].map(|axis| (step[axis] * grid.scale[axis] - 1e-3).ceil().max(1.0));
+    let mut tile = Pixmap::new(size[0] as u32, size[1] as u32)?;
+    let placed = paint::place_gradient(gradient, [width, height], current);
+    let paint = Paint {
+        shader: shader(&placed, Transform::identity())?,
+        ..Paint::default()
+    };
+    tile.fill_rect(
+        Rect::from_xywh(0.0, 0.0, width, height)?,
+        &paint,
+        Transform::from_scale(size[0] / step[0], size[1] / step[1]),
+        None,
+    );
+    let paint = Paint {
+        shader: Pattern::new(
+            tile.as_ref(),
+            SpreadMode::Repeat,
+            FilterQuality::Bilinear,
+            1.0,
+            Transform::from_row(step[0] / size[0], 0.0, 0.0, step[1] / size[1], x, y),
+        ),
+        ..Paint::default()
+    };
+    let [left, top, right, bottom] = tiling.target;
+    layer.fill_rect(
+        Rect::from_ltrb(left, top, right, bottom)?,
+        &paint,
+        placement,
+        None,
+    );
+    Some(())
+}
+
 fn tiles(
     mask: &Mask,
     at: usize,
     areas: &[Area; 3],
-    bounds: [f32; 4],
+    grid: &Grid,
     natural: Option<[f32; 2]>,
-) -> Vec<[f32; 4]> {
+) -> Tiling {
     let cycle = |count: usize| at % count.max(1);
-    let origin = areas[[0, 1, 2, 2, 0, 0][usize::from(mask.origins[cycle(mask.origins.len())])]].0;
+    let exact = areas[[0, 1, 2, 2, 0, 0][usize::from(mask.origins[cycle(mask.origins.len())])]].0;
+    let snapped = grid.snap(exact);
+    let origin = if natural.is_some() { exact } else { snapped };
     let (fit, explicit) = match mask.sizes[cycle(mask.sizes.len())] {
         Size::Cover => (Some(true), [None, None]),
         Size::Contain => (Some(false), [None, None]),
         Size::Explicit(w, h) => (None, [w, h]),
     };
     let explicit = [0, 1].map(|axis| explicit[axis].map(|len| len.resolve(origin[2 + axis])));
+    let position = mask.positions[cycle(mask.positions.len())];
+    let repeat = mask.repeats[cycle(mask.repeats.len())];
     let (mut tile, step) = paint::tile(
-        origin,
-        mask.positions[cycle(mask.positions.len())],
+        if fit.is_some() { snapped } else { origin },
+        position,
         explicit,
         fit,
-        mask.repeats[cycle(mask.repeats.len())],
+        repeat,
         natural.map(|[width, height]| crate::svg_image::Intrinsic::sized(width, height)),
     );
+    let bounds = grid.bounds;
+    let mut tiling = Tiling {
+        rects: Vec::new(),
+        first: tile,
+        step,
+        target: [
+            bounds[0],
+            bounds[1],
+            bounds[0] + bounds[2],
+            bounds[1] + bounds[3],
+        ],
+    };
     if tile[2] <= 0.0 || tile[3] <= 0.0 {
-        return Vec::new();
+        return tiling;
     }
-    if natural.is_some() {
-        tile[0] = tile[0].round();
-        tile[1] = tile[1].round();
+    if fit == Some(false) {
+        for axis in 0..2 {
+            if tile[axis + 2] != snapped[axis + 2] {
+                tile[axis + 2] = grid
+                    .length(axis, tile[axis + 2])
+                    .max(1.0 / grid.scale[axis]);
+            }
+        }
+    }
+    let mut clip = [
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+    ];
+    for axis in 0..2 {
+        if repeat[axis] != 0 && repeat[axis] != 3 {
+            continue;
+        }
+        let offset = position[axis].resolve(exact[axis + 2] - tile[axis + 2]);
+        tile[axis] = snapped[axis] + offset;
+        if repeat[axis] == 3 {
+            tile[axis] = grid.edge(axis, exact[axis] + offset);
+            clip[axis] = tile[axis];
+            clip[axis + 2] = grid.length(axis, tile[axis + 2]);
+            tiling.target[axis] = clip[axis];
+            tiling.target[axis + 2] = clip[axis] + clip[axis + 2];
+        }
     }
     let starts = |axis: usize| -> Vec<f32> {
         let (origin, step) = (tile[axis], step[axis]);
@@ -473,16 +636,32 @@ fn tiles(
             .collect()
     };
     let xs = starts(0);
-    let mut out = Vec::new();
-    for y in starts(1) {
+    let ys = starts(1);
+    if let (Some(&x), Some(&y)) = (xs.first(), ys.first()) {
+        tiling.first[0] = x;
+        tiling.first[1] = y;
+    }
+    let out = &mut tiling.rects;
+    for y in ys {
         for &x in &xs {
-            out.push([x, y, tile[2], tile[3]]);
+            let rect = [x, y, tile[2], tile[3]];
+            let target = [0, 1].map(|axis| {
+                if clip[axis].is_finite() {
+                    [clip[axis], clip[axis + 2]]
+                } else {
+                    [rect[axis], rect[axis + 2]]
+                }
+            });
+            out.push((
+                rect,
+                [target[0][0], target[1][0], target[0][1], target[1][1]],
+            ));
             if out.len() >= MAX_TILES {
-                return out;
+                return tiling;
             }
         }
     }
-    out
+    tiling
 }
 
 pub(crate) fn shader(

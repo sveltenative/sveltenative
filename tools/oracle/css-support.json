@@ -865,7 +865,7 @@
     "property:-webkit-text-orientation": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"vertical-right","group":"Other"},
     "property:-webkit-text-security": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"none","group":"Other"},
     "property:-webkit-user-drag": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"auto","group":"Other"},
-    "property:-webkit-user-modify": {"chromium":true,"bcd":null,"core":false,"status":"gap","example":"read-only","group":"WebKit Extensions"},
+    "property:-webkit-user-modify": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"read-only","group":"WebKit Extensions"},
     "property:-webkit-writing-mode": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"horizontal-tb","group":"Other"},
     "value:-webkit-user-select auto": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"auto","parent":"property:-webkit-user-select"},
     "value:-webkit-user-select text": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"text","parent":"property:-webkit-user-select"},

@@ -806,6 +806,7 @@ These properties are not supported:
 | `-webkit-transition-duration`        | `1s`                                                                                                                                                                                                                          |               |
 | `-webkit-transition-property`        | `all`                                                                                                                                                                                                                         |               |
 | `-webkit-transition-timing-function` | `linear`                                                                                                                                                                                                                      |               |
+| `-webkit-user-modify`                | `read-only`                                                                                                                                                                                                                   |               |
 | `-webkit-user-select`                | `all`, `auto`, `none`, `text`                                                                                                                                                                                                 |               |
 
 ## Left out on purpose

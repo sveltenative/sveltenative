@@ -1,8 +1,8 @@
 use rustc_hash::FxHashMap as HashMap;
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask,
-    MaskType, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Rect,
-    Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    Color, FillRule, FilterQuality, GradientStop, IntRect, IntSize, LineCap, LineJoin,
+    LinearGradient, Mask, MaskType, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point,
+    RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 use crate::Core;
@@ -623,12 +623,37 @@ impl Painter<'_> {
             width * scale,
             height * scale,
         ];
-        let clip = command
-            .slice
-            .then(|| self.mask(&rect(command.rect, matrix)))
-            .flatten();
+        if !command.slice {
+            self.bitmap(&bitmap, target, matrix);
+            return;
+        }
+        let source = [
+            ((x - target[0]) / scale).max(0.0),
+            ((y - target[1]) / scale).max(0.0),
+            ((x + w - target[0]) / scale).min(width),
+            ((y + h - target[1]) / scale).min(height),
+        ];
+        let [left, top, right, bottom] = [
+            source[0].floor(),
+            source[1].floor(),
+            source[2].ceil(),
+            source[3].ceil(),
+        ];
+        let Some(visible) =
+            IntRect::from_ltrb(left as i32, top as i32, right as i32, bottom as i32)
+                .and_then(|crop| bitmap.clone_rect(crop))
+        else {
+            return;
+        };
+        let placed = [
+            target[0] + left * scale,
+            target[1] + top * scale,
+            (right - left) * scale,
+            (bottom - top) * scale,
+        ];
+        let clip = self.mask(&rect(command.rect, matrix));
         self.push(1.0, clip);
-        self.bitmap(&bitmap, target, matrix);
+        self.bitmap(&visible, placed, matrix);
         self.pop();
     }
 
@@ -637,13 +662,19 @@ impl Painter<'_> {
         let Some(rect) = Rect::from_xywh(x, y, w, h) else {
             return;
         };
+        let mut placement =
+            Transform::from_row(w / width as f32, 0.0, 0.0, h / height as f32, x, y);
+        let total = matrix.pre_concat(placement);
+        if total.is_translate() && (total.tx.fract() != 0.0 || total.ty.fract() != 0.0) {
+            placement = placement.pre_scale(1.0 + f32::EPSILON, 1.0);
+        }
         let paint = Paint {
             shader: Pattern::new(
                 bitmap.as_ref(),
                 SpreadMode::Pad,
                 FilterQuality::Bilinear,
                 1.0,
-                Transform::from_row(w / width as f32, 0.0, 0.0, h / height as f32, x, y),
+                placement,
             ),
             anti_alias: true,
             ..Paint::default()
@@ -912,12 +943,18 @@ impl Painter<'_> {
         let bounds = path.bounds();
         let left = bounds.left().floor();
         let columns = ((bounds.right() - left) * scale).ceil().max(1.0) as u32;
-        let rows = ((band[1] - band[0]) * scale).ceil().max(1.0) as u32;
-        let Some(mut ink) = Mask::new(columns, rows) else {
+        let height = band[1] - band[0];
+        if height <= 0.0 {
+            return Vec::new();
+        }
+        let rows = (height * scale).ceil().max(1.0);
+        let Some(mut ink) = Mask::new(columns, rows as u32) else {
             return Vec::new();
         };
         let _ = matrix;
-        let place = Transform::from_scale(scale, scale).pre_translate(-left, -(band[0] - baseline));
+        let place =
+            Transform::from_scale(scale, rows / height).pre_translate(-left, -(band[0] - baseline));
+        let rows = rows as u32;
         ink.fill_path(&path, FillRule::Winding, true, place);
         let mut out: Vec<[f32; 2]> = Vec::new();
         let mut open: Option<u32> = None;
