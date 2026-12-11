@@ -22,8 +22,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.flac.FlacExtractor
@@ -59,11 +59,14 @@ internal class SnMediaView(
   context: Context,
   private val events: SnMediaEvents,
 ) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
+  private val failedDecoders = HashSet<String>()
+  private var hasRenderedFrame = false
+
   @Suppress("DEPRECATION")
   private val player =
     ExoPlayer.Builder(
       context,
-      DefaultRenderersFactory(context).setEnableDecoderFallback(true),
+      ChromiumRenderers(context, failedDecoders),
       DefaultMediaSourceFactory(
         DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(context).createDataSource()) },
         ExtractorsFactory {
@@ -204,6 +207,8 @@ internal class SnMediaView(
     if (src == source) return
     source = src
     hasMetadata = false
+    hasRenderedFrame = false
+    failedDecoders.clear()
     level = 0
     if (src.isEmpty()) {
       player.clearMediaItems()
@@ -264,7 +269,16 @@ internal class SnMediaView(
     events.buffered(MediaBuffered(listOf(listOf(0.0, end)), listOf(listOf(0.0, duration)), duration > 0 && end >= duration - 0.05))
   }
 
+  override fun onRenderedFirstFrame() {
+    hasRenderedFrame = true
+  }
+
   override fun onPlayerError(error: PlaybackException) {
+    val decoder = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<MediaCodecDecoderException>().firstOrNull()?.codecInfo?.name
+    if (decoder != null && !hasRenderedFrame && failedDecoders.add(decoder)) {
+      player.prepare()
+      return
+    }
     val code = when {
       !hasMetadata -> 4
       error.errorCode in 2000..2999 -> 2

@@ -120,6 +120,23 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
 }, 60_000);
 
+it("links the Android video decoders only for an app that uses media elements", async () => {
+  const app = await build("media");
+  expect(app.linked.families).toEqual(["media"]);
+  expect(app.linked.units).toEqual({
+    ios: [],
+    android: ["decoders"],
+    modules: [],
+  });
+  expect(androidProject(app).gradle.dependencies).toContain(
+    "dev.sveltenative:decoders",
+  );
+  const unused = await build("unused");
+  expect(androidProject(unused).gradle.dependencies).not.toContain(
+    "dev.sveltenative:decoders",
+  );
+}, 60_000);
+
 it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contact Picker", async () => {
   const app = await build("contacts");
   expect(app.linked.families).toEqual(["contacts"]);
