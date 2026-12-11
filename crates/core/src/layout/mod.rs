@@ -898,6 +898,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.unicode_bidi != b.unicode_bidi
         || a.vertical_align != b.vertical_align
         || a.text_indent != b.text_indent
+        || a.text_indent_hanging != b.text_indent_hanging
+        || a.text_indent_each_line != b.text_indent_each_line
         || a.word_spacing != b.word_spacing
         || a.overflow_wrap != b.overflow_wrap
         || a.word_break != b.word_break

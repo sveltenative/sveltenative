@@ -600,6 +600,8 @@ pub struct ComputedStyle {
     pub unicode_bidi: UnicodeBidi,
     pub vertical_align: VerticalAlign,
     pub text_indent: Len,
+    pub text_indent_hanging: bool,
+    pub text_indent_each_line: bool,
     pub word_spacing: f32,
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
@@ -848,6 +850,8 @@ impl ComputedStyle {
             unicode_bidi: UnicodeBidi::Normal,
             vertical_align: VerticalAlign::Baseline,
             text_indent: Len::ZERO,
+            text_indent_hanging: false,
+            text_indent_each_line: false,
             word_spacing: 0.0,
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
@@ -929,6 +933,8 @@ impl ComputedStyle {
             text_transform: parent.text_transform,
             rtl: parent.rtl,
             text_indent: parent.text_indent,
+            text_indent_hanging: parent.text_indent_hanging,
+            text_indent_each_line: parent.text_indent_each_line,
             word_spacing: parent.word_spacing,
             overflow_wrap: parent.overflow_wrap,
             word_break: parent.word_break,
@@ -2387,7 +2393,11 @@ impl ComputedStyle {
             "direction" => self.rtl = from.rtl,
             "unicode-bidi" => self.unicode_bidi = from.unicode_bidi,
             "vertical-align" => self.vertical_align = from.vertical_align,
-            "text-indent" => self.text_indent = from.text_indent,
+            "text-indent" => {
+                self.text_indent = from.text_indent;
+                self.text_indent_hanging = from.text_indent_hanging;
+                self.text_indent_each_line = from.text_indent_each_line;
+            }
             "word-spacing" => self.word_spacing = from.word_spacing,
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
@@ -3102,7 +3112,42 @@ impl ComputedStyle {
                 })
                 .map(|align| self.vertical_align = align)
                 .is_some(),
-            "text-indent" => len(value).map(|l| self.text_indent = l).is_some(),
+            "text-indent" => {
+                let mut rest = value.trim();
+                let mut flags = [false; 2];
+                'strip: loop {
+                    for (index, keyword) in ["hanging", "each-line"].into_iter().enumerate() {
+                        if flags[index] {
+                            continue;
+                        }
+                        let tail = rest.len().checked_sub(keyword.len()).filter(|&at| {
+                            rest.is_char_boundary(at)
+                                && rest[at..].eq_ignore_ascii_case(keyword)
+                                && (at == 0 || rest[..at].ends_with(char::is_whitespace))
+                        });
+                        let head = rest.get(..keyword.len()).filter(|head| {
+                            head.eq_ignore_ascii_case(keyword)
+                                && rest[keyword.len()..].starts_with(char::is_whitespace)
+                        });
+                        if let Some(at) = tail {
+                            rest = rest[..at].trim_end();
+                        } else if head.is_some() {
+                            rest = rest[keyword.len()..].trim_start();
+                        } else {
+                            continue;
+                        }
+                        flags[index] = true;
+                        continue 'strip;
+                    }
+                    break;
+                }
+                let Some(length) = len(rest) else {
+                    return false;
+                };
+                self.text_indent = length;
+                [self.text_indent_hanging, self.text_indent_each_line] = flags;
+                true
+            }
             "word-spacing" => match value {
                 "normal" => {
                     self.word_spacing = 0.0;
@@ -3555,7 +3600,16 @@ impl ComputedStyle {
                     .find(|(_, candidate)| *candidate == align)
                     .map(|(keyword, _)| (*keyword).to_owned())?,
             },
-            "text-indent" => len(self.text_indent),
+            "text-indent" => {
+                let mut value = len(self.text_indent);
+                if self.text_indent_hanging {
+                    value.push_str(" hanging");
+                }
+                if self.text_indent_each_line {
+                    value.push_str(" each-line");
+                }
+                value
+            }
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
             "contain" => container::serialize_contain(self.contain),

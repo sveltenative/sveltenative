@@ -1094,6 +1094,37 @@ fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Indent {
+    px: f32,
+    hanging: bool,
+    each_line: bool,
+}
+
+impl Indent {
+    const NONE: Self = Self {
+        px: 0.0,
+        hanging: false,
+        each_line: false,
+    };
+
+    fn of(style: &ComputedStyle, px: f32) -> Self {
+        Self {
+            px,
+            hanging: style.text_indent_hanging,
+            each_line: style.text_indent_each_line,
+        }
+    }
+
+    fn at(self, first: bool, after_hard: bool) -> f32 {
+        if (first || (self.each_line && after_hard)) != self.hanging {
+            self.px
+        } else {
+            0.0
+        }
+    }
+}
+
 fn line_align(style: &ComputedStyle, last: bool) -> TextAlign {
     let align =
         if style.text.keyword("text-justify") == "none" && style.text_align == TextAlign::Justify {
@@ -1444,7 +1475,7 @@ impl Layout<'_> {
         inline: &mut Inline,
         atomics: &[Atomic],
         available: f32,
-        indent: f32,
+        indent: Indent,
         intrinsic: bool,
         basis: f32,
     ) -> (Vec<LineSpan>, Fit) {
@@ -1456,7 +1487,13 @@ impl Layout<'_> {
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
         while (cut.piece as usize) < count {
-            let indent = if lines.is_empty() { indent } else { 0.0 };
+            let first = lines.is_empty();
+            let after_hard = lines.last().is_some_and(|line: &LineSpan| line.hard);
+            let indent = if intrinsic && !first && !after_hard {
+                0.0
+            } else {
+                indent.at(first, after_hard)
+            };
             let (line, _) = self.break_line(
                 inline,
                 atomics,
@@ -1481,7 +1518,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut Vec<LineSpan>,
         width: f32,
-        indent: f32,
+        indent: Indent,
         style: &ComputedStyle,
     ) {
         let balanced = match style.text_wrap_style {
@@ -1539,7 +1576,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut [LineSpan],
         range: std::ops::Range<usize>,
-        indent: f32,
+        indent: Indent,
         params: &super::wrap::Params,
     ) -> bool {
         let start = lines[range.start].start;
@@ -1563,7 +1600,11 @@ impl Layout<'_> {
         }
         candidates.push(end);
         hyphenated.push(false);
-        let lead = if range.start == 0 { indent } else { 0.0 };
+        let lead = indent.at(
+            range.start == 0,
+            range.start > 0 && lines[range.start - 1].hard,
+        );
+        let rest = indent.at(false, false);
         let mut measure = |this: &mut Self, from: usize, to: usize| {
             let piece = candidates[from];
             let cut = Cut {
@@ -1578,7 +1619,7 @@ impl Layout<'_> {
                 atomics,
                 cut,
                 f32::INFINITY,
-                if from == 0 { lead } else { 0.0 },
+                if from == 0 { lead } else { rest },
                 false,
                 params.available,
                 &mut Fit::new(),
@@ -1610,7 +1651,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut Vec<LineSpan>,
         width: f32,
-        indent: f32,
+        indent: Indent,
     ) {
         let count = lines.len();
         if count > super::wrap::MAX_BALANCED_LINES {
@@ -2062,9 +2103,9 @@ impl Layout<'_> {
             return (min, max);
         }
         let root = inline.boxes[0].element;
-        let indent = self
-            .style(root)
-            .map_or(0.0, |style| snap(style.text_indent.px));
+        let indent = self.style(root).map_or(Indent::NONE, |style| {
+            Indent::of(style, snap(style.text_indent.px))
+        });
         let minimum = self.atomics(inline, AvailableSpace::MinContent, None, false);
         let min = self
             .break_lines(inline, &minimum, 0.0, indent, true, 0.0)
@@ -2145,7 +2186,7 @@ impl Layout<'_> {
             };
         }
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
-        let indent = snap(style.text_indent.resolve(width));
+        let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
         let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
         self.rewrap(inline, &atomics, &mut lines, width, indent, style);
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
@@ -2211,11 +2252,10 @@ impl Layout<'_> {
             let placed = self.place_line(
                 inline,
                 line,
-                index,
                 index + 1 == count,
                 width,
                 [0.0, width],
-                indent,
+                indent.at(index == 0, index > 0 && lines[index - 1].hard),
                 &atomics,
                 top,
                 emit,
@@ -2268,7 +2308,8 @@ impl Layout<'_> {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
-        let indent = snap(style.text_indent.resolve(width));
+        let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
+        let mut after_hard = false;
         if emit {
             inline.fragments.clear();
             inline.changed = true;
@@ -2305,7 +2346,7 @@ impl Layout<'_> {
             if cut.piece as usize >= count {
                 break;
             }
-            let lead = if index == 0 { indent } else { 0.0 };
+            let lead = indent.at(index == 0, after_hard);
             let mut min_y = top;
             let mut after = None;
             let mut need = guess;
@@ -2391,11 +2432,10 @@ impl Layout<'_> {
                 let placed = self.place_line(
                     inline,
                     &line,
-                    index,
                     last,
                     width,
                     [x, room],
-                    indent,
+                    lead,
                     &atomics,
                     y,
                     false,
@@ -2415,11 +2455,10 @@ impl Layout<'_> {
             let placed = self.place_line(
                 inline,
                 &line,
-                index,
                 last,
                 width,
                 [slot[0], slot[2]],
-                indent,
+                lead,
                 &atomics,
                 slot[1],
                 emit,
@@ -2440,6 +2479,7 @@ impl Layout<'_> {
             top = slot[1] + placed.height;
             arranged.height = top;
             cut = line.end;
+            after_hard = line.hard;
             index += 1;
         }
         arranged
@@ -2634,7 +2674,6 @@ impl Layout<'_> {
         &mut self,
         inline: &mut Inline,
         line: &LineSpan,
-        index: usize,
         last: bool,
         width: f32,
         slot: [f32; 2],
@@ -2648,7 +2687,6 @@ impl Layout<'_> {
         annotation: Option<f32>,
         oof: &mut OofCandidates,
     ) -> Placed {
-        let first = index == 0;
         let count = inline.pieces.len();
         let start = line.start.piece as usize;
         let end_piece = line.end.piece as usize;
@@ -2664,7 +2702,7 @@ impl Layout<'_> {
         let mut units: Vec<Unit> = Vec::new();
         let mut leading = true;
         let mut run = Run::new();
-        if first && indent != 0.0 {
+        if indent != 0.0 {
             run.fixed(indent);
         }
         let mut after_tab = false;
@@ -2794,9 +2832,7 @@ impl Layout<'_> {
             .map(|unit| unit.width)
             .sum();
         let mut total: f32 = units.iter().map(|unit| unit.width).sum::<f32>() - hanging;
-        if first {
-            total += indent;
-        }
+        total += indent;
         for b in 1..boxes {
             let inline_box = &inline.boxes[b];
             if open_on[b] {
@@ -2884,7 +2920,7 @@ impl Layout<'_> {
         let mut right_cut = vec![true; boxes];
         let mut present = vec![false; boxes];
         present[0] = true;
-        let mut x = if first && !rtl { indent } else { 0.0 };
+        let mut x = if rtl { 0.0 } else { indent };
         let mut stack: Vec<u16> = Vec::new();
         let mut path: Vec<u16> = Vec::new();
         let close =
@@ -2950,7 +2986,7 @@ impl Layout<'_> {
             .filter(|unit| unit.hang)
             .map(|unit| unit.width)
             .sum();
-        let visual = x - hanging + if first && rtl { indent } else { 0.0 };
+        let visual = x - hanging + if rtl { indent } else { 0.0 };
         let free = slot[1] - visual;
         let align_right = match align {
             TextAlign::Left | TextAlign::WebkitLeft => Some(false),
