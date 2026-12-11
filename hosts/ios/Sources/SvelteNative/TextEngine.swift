@@ -485,6 +485,8 @@ final class TextEngine {
     return stub
   }
 
+  static let installedFamilies = Dictionary(
+    UIFont.familyNames.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
   private static let hanFamilies = ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "PingFang TC", "PingFang HK"]
 
   private static func hanFamily(_ language: String) -> String? {
@@ -521,8 +523,7 @@ final class TextEngine {
     case "ui-rounded":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
     default:
-      let installed = UIFont.familyNames.first { $0.lowercased() == family }
-      guard let installed else { return nil }
+      guard let installed = Self.installedFamilies[family] else { return nil }
       return UIFontDescriptor(fontAttributes: [
         .family: installed,
         .traits: [UIFontDescriptor.TraitKey.weight: weight],
