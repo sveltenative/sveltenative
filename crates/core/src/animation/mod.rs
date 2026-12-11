@@ -596,6 +596,14 @@ impl Engine {
         }
     }
 
+    pub fn catch_up(&mut self, raw: f64) {
+        const FRAME: f64 = 1000.0 / 60.0;
+        let gap = raw + self.offset - self.now;
+        if self.frozen.is_none() && gap >= FRAME {
+            self.now += (gap / FRAME).floor() * FRAME;
+        }
+    }
+
     pub fn observe(&mut self, now: f64) {
         if self.frozen.is_none() && now + self.offset > self.now {
             self.now = now + self.offset;

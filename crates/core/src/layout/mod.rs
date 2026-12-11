@@ -1183,6 +1183,7 @@ impl<'a> Layout<'a> {
                 && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
                 || element.natural.is_some()
                     && crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+                || !element.svg && style.generated.image().is_some()
         }) {
             let intrinsic = element.intrinsic().or_else(|| {
                 replaced_natural(element)

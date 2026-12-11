@@ -12,12 +12,12 @@ pub enum Item {
     CloseQuote,
     NoOpenQuote,
     NoCloseQuote,
-    Image,
+    Image(Option<Rc<str>>),
 }
 
 impl Item {
     pub fn is_ordered(&self) -> bool {
-        !matches!(self, Self::Text(_) | Self::Attr(_) | Self::Image)
+        !matches!(self, Self::Text(_) | Self::Attr(_) | Self::Image(_))
     }
 }
 
@@ -80,6 +80,16 @@ impl Default for Generated {
 }
 
 impl Generated {
+    pub fn image(&self) -> Option<&Rc<str>> {
+        match &self.content {
+            Content::Items(items, _) => match items.as_slice() {
+                [Item::Image(Some(url))] => Some(url),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn inherit(parent: &Rc<Self>) -> Rc<Self> {
         let is_shared = parent.content == Content::Normal
             && !parent.has_counters()
@@ -187,7 +197,7 @@ fn item(input: &mut Parser) -> Result<Item, Fail> {
     let token = input.next()?.clone();
     match token {
         Token::QuotedString(text) => Ok(Item::Text(Rc::from(text.as_ref()))),
-        Token::UnquotedUrl(_) => Ok(Item::Image),
+        Token::UnquotedUrl(url) => Ok(Item::Image(Some(Rc::from(url.as_ref())))),
         Token::Ident(name) => match name.to_ascii_lowercase().as_str() {
             "open-quote" => Ok(Item::OpenQuote),
             "close-quote" => Ok(Item::CloseQuote),
@@ -217,9 +227,14 @@ fn item(input: &mut Parser) -> Result<Item, Fail> {
                     inner.expect_exhausted()?;
                     Ok(Item::Counters(name, separator, style))
                 }
-                "url" | "image-set" | "linear-gradient" | "radial-gradient" => {
+                "url" => {
+                    let url = inner.expect_string()?.clone();
                     while inner.next().is_ok() {}
-                    Ok(Item::Image)
+                    Ok(Item::Image(Some(Rc::from(url.as_ref()))))
+                }
+                "image-set" | "linear-gradient" | "radial-gradient" => {
+                    while inner.next().is_ok() {}
+                    Ok(Item::Image(None))
                 }
                 _ => Err(inner.new_error_for_next_token()),
             })
@@ -406,7 +421,8 @@ fn item_css(item: &Item) -> String {
         Item::CloseQuote => "close-quote".to_owned(),
         Item::NoOpenQuote => "no-open-quote".to_owned(),
         Item::NoCloseQuote => "no-close-quote".to_owned(),
-        Item::Image => "url()".to_owned(),
+        Item::Image(Some(url)) => format!("url({})", quoted(url)),
+        Item::Image(None) => "url()".to_owned(),
     }
 }
 

@@ -391,6 +391,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) = host.svgFilter(id, index, area, image)
 
+  internal fun backgroundPainted(id: Int, url: String, width: Float, height: Float) =
+    host.backgroundPainted(id, url, width, height)
+
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 

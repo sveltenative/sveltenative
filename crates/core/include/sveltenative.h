@@ -7,6 +7,8 @@
 
 typedef struct FontBox FontBox;
 
+typedef struct Rect Rect;
+
 typedef struct SnCore SnCore;
 
 typedef struct SnImageSink SnImageSink;
@@ -263,6 +265,7 @@ typedef struct {
   float angle;
   const SnStop *stops;
   size_t stop_count;
+  float resolution;
 } SnLayer;
 
 typedef struct {
@@ -481,6 +484,17 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 uint32_t sn_core_tick(SnCore *core, double now);
 
 SnTracks sn_core_tracks(SnCore *core);
+
+void sn_core_task(SnCore *core, double start, double end, bool rendering);
+
+void sn_core_background(SnCore *core,
+                        uint32_t id,
+                        SnStr url,
+                        float width,
+                        float height,
+                        double time);
+
+void sn_core_frame(SnCore *core, double start, double end);
 
 bool sn_core_animating(SnCore *core);
 

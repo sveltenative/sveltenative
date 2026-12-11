@@ -42,6 +42,7 @@ pub mod svg_text;
 pub mod text;
 pub mod theme;
 pub mod timeline;
+pub mod timing;
 pub mod tree;
 pub mod typography;
 pub mod values;
@@ -437,6 +438,7 @@ pub struct Core {
     drawing_generation: u64,
     font_swaps: u64,
     images_changed: bool,
+    timing: timing::Timing,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
     split: bool,
@@ -509,6 +511,7 @@ impl Core {
             drawing_generation: 0,
             font_swaps: 0,
             images_changed: false,
+            timing: timing::Timing::default(),
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
             split: false,
@@ -556,6 +559,9 @@ impl Core {
         self.update();
         let mut moved = std::mem::take(&mut self.timelines_moved);
         self.animation.observe(now);
+        self.timing.stamp(self.animation.time());
+        self.observe_timing();
+        self.timing.stamp_paint(self.animation.time());
         moved |= self.spin();
         if self
             .font_due
@@ -564,24 +570,30 @@ impl Core {
         {
             moved = true;
         }
+        let timed = if self.timing.pending() {
+            ffi::SN_TICK_EVENTS
+        } else {
+            0
+        };
         if !self.animation.has_any() {
             if moved {
                 self.update();
             }
-            let active = if self.font_due.is_some() || !self.spinners.is_empty() {
-                ffi::SN_TICK_ACTIVE
-            } else {
-                0
-            };
-            return active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
+            let active =
+                if self.font_due.is_some() || !self.spinners.is_empty() || self.timing.waiting() {
+                    ffi::SN_TICK_ACTIVE
+                } else {
+                    0
+                };
+            return timed | active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
         let changed = moved || !outcome.changed.is_empty();
         for id in outcome.changed {
             self.animation_changed(id);
         }
-        let mut flags = 0;
-        if outcome.active || !self.spinners.is_empty() {
+        let mut flags = timed;
+        if outcome.active || !self.spinners.is_empty() || self.timing.waiting() {
             flags |= ffi::SN_TICK_ACTIVE;
         }
         if outcome.events {
@@ -594,7 +606,9 @@ impl Core {
     }
 
     pub fn animating(&self) -> bool {
-        self.font_due.is_some()
+        self.timing.pending()
+            || self.timing.is_stale()
+            || self.font_due.is_some()
             || !self.spinners.is_empty()
             || self.animation.animating()
             || self.animation.has_events()
@@ -636,6 +650,10 @@ impl Core {
                 ));
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("performance") {
+                results.push(self.timing_request(op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("timeline") {
                 results.push(self.timeline_state(op));
                 continue;
@@ -652,7 +670,14 @@ impl Core {
                     .and_then(serde_json::Value::as_f64)
                     .unwrap_or(self.animation.now);
                 self.animation.freeze(Some(time), 0.0);
-                results.push(serde_json::json!({"flags": self.tick(time)}));
+                let mut flags = self.tick(time);
+                self.update();
+                self.observe_timing();
+                self.timing.stamp_paint(self.animation.time());
+                if self.timing.pending() {
+                    flags |= ffi::SN_TICK_EVENTS;
+                }
+                results.push(serde_json::json!({"flags": flags}));
                 continue;
             }
             results.push(self.animation.request(op, &self.tree));
@@ -3196,8 +3221,34 @@ impl Core {
         !changed.is_empty()
     }
 
+    fn observe_timing(&mut self) {
+        if !self.timing.enabled
+            || !(self.changes.layout
+                || !self.changes.moved.is_empty()
+                || !self.changes.inserted.is_empty()
+                || self.timing.is_stale())
+        {
+            return;
+        }
+        let placed = self.timing_places();
+        let tree = &self.tree;
+        let is_timed = |id: NodeId| {
+            tree.element(id)
+                .is_some_and(|element| element.attr("elementtiming").is_some())
+        };
+        let viewport = [self.env.width.round(), self.env.height.round()];
+        self.timing.observe(&placed, viewport, &is_timed);
+        self.timing.stamp_shifts(self.animation.time());
+    }
+
     pub fn take_changes(&mut self) -> Changes {
         self.update();
+        if self.changes.layout
+            || !self.changes.moved.is_empty()
+            || !self.changes.inserted.is_empty()
+        {
+            self.timing.invalidate();
+        }
         let mut changes = std::mem::take(&mut self.changes);
         let tree = &self.tree;
         changes.styles.retain(|&id| tree.get(id).is_some());
@@ -3735,6 +3786,7 @@ impl Core {
         let changed = self.scroll_offset(id) != (x, y);
         if changed {
             self.hits.get_mut().clear();
+            self.timing.invalidate();
         }
         let moves = changed && (self.animation.has_timelines() || !self.pins.is_empty());
         if moves {
@@ -4385,6 +4437,13 @@ impl Core {
                 let mut described = face.describe();
                 described["key"] = face.key().into();
                 described["status"] = STATUS[usize::from(self.font_status(face))].into();
+                if let Some(source) = face.sources.iter().find(|source| !source.local) {
+                    described["url"] = source.url.as_str().into();
+                }
+                if let Some((start, end)) = self.font_times.get(&face.key()) {
+                    described["start"] = (*start).into();
+                    described["end"] = end.unwrap_or(*start).into();
+                }
                 described
             })
             .collect();
@@ -5168,6 +5227,235 @@ impl Core {
             std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
                 .any(|current| current == id)
         })
+    }
+
+    fn timing_request(&mut self, op: &serde_json::Value) -> serde_json::Value {
+        let number = |key: &str| op.get(key).and_then(serde_json::Value::as_f64);
+        if let Some(enabled) = op.get("enable").and_then(serde_json::Value::as_bool) {
+            self.timing.enabled = enabled;
+            self.timing.lcp = enabled;
+        }
+        if let Some(node) = number("image") {
+            let url = op
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let natural = [
+                number("width").unwrap_or(0.0) as f32,
+                number("height").unwrap_or(0.0) as f32,
+            ];
+            self.timing.watch_image(node as NodeId, url, natural);
+            self.dirty = true;
+        }
+        if let Some(lcp) = op.get("lcp").and_then(serde_json::Value::as_bool) {
+            self.timing.lcp = lcp;
+        }
+        if let Some(since) = op.get("since") {
+            self.timing.since = since.as_f64().map(|since| since as NodeId);
+        }
+        serde_json::Value::Array(self.timing.take())
+    }
+
+    pub fn task_timed(&mut self, start: f64, end: f64, rendering: bool) {
+        let offset = self.animation.clock_offset();
+        let has_render = rendering || self.dirty || self.animation.animating();
+        self.timing.task(start + offset, end + offset, has_render);
+    }
+
+    pub fn background_painted(&mut self, id: NodeId, url: String, natural: [f32; 2], time: f64) {
+        let offset = self.animation.clock_offset();
+        self.timing
+            .watch_background(id, url, natural, time + offset);
+    }
+
+    pub fn frame_timed(&mut self, start: f64, end: f64) {
+        let offset = self.animation.clock_offset();
+        self.timing.task(start + offset, end + offset, true);
+        self.timing.frame(start + offset, end + offset);
+    }
+
+    fn timing_places(&self) -> Vec<timing::Placed> {
+        let mut layout: Vec<[f32; 2]> = Vec::with_capacity(self.render.len());
+        let mut maps: Vec<paint::Projective> = Vec::with_capacity(self.render.len());
+        let mut blocks: Vec<Option<(NodeId, usize)>> = Vec::with_capacity(self.render.len());
+        let mut clear: Vec<bool> = Vec::with_capacity(self.render.len());
+        let mut clips: Vec<timing::Rect> = Vec::with_capacity(self.render.len());
+        let mut parents: Vec<Option<usize>> = Vec::with_capacity(self.render.len());
+        let mut spaces: Vec<Option<NodeId>> = Vec::with_capacity(self.render.len());
+        let mut contents: Vec<Option<(timing::Rect, [bool; 2])>> =
+            Vec::with_capacity(self.render.len());
+        let mut out: Vec<timing::Placed> = Vec::with_capacity(self.render.len());
+        for (index, node) in self.render.iter().enumerate() {
+            let parent = self.parent_index(index);
+            let (base, outer, block, faded, clip) = parent.map_or(
+                (
+                    [0.0; 2],
+                    paint::IDENTITY_PROJECTIVE,
+                    None,
+                    false,
+                    timing::UNCLIPPED,
+                ),
+                |parent| {
+                    (
+                        layout[parent],
+                        maps[parent],
+                        blocks[parent],
+                        clear[parent],
+                        clips[parent],
+                    )
+                },
+            );
+            let is_text = matches!(node.paint, layout::Paint::Text { .. });
+            let is_inline = matches!(node.paint, layout::Paint::Inline { .. });
+            let faded = faded
+                || (!is_text
+                    && self
+                        .style(node.node)
+                        .is_some_and(|style| style.opacity <= 0.0));
+            let (sx, sy) = self.shift_of(node.parent, node.id, true);
+            let clip = [clip[0] + sx, clip[1] + sy, clip[2], clip[3]];
+            let here = [base[0] + node.frame.x, base[1] + node.frame.y];
+            let map = paint::project(&outer, &self.step(index, true));
+            clear.push(faded);
+            layout.push(here);
+            maps.push(map);
+            blocks.push(if is_text || is_inline {
+                block
+            } else {
+                Some((node.node, index))
+            });
+            let content = self
+                .style(node.node)
+                .filter(|_| !is_text && !is_inline)
+                .map(|style| {
+                    let propagated = node.node == HTML
+                        || node.node == tree::BODY
+                            && (style.overflow_x, style.overflow_y) == self.viewport_overflow();
+                    let clips = |overflow: taffy::Overflow| {
+                        overflow != taffy::Overflow::Visible && !propagated
+                    };
+                    let paint =
+                        container::used_contain(style, false) & container::CONTAIN_PAINT != 0;
+                    let [top, right, bottom, left] = self
+                        .used_border(node.node)
+                        .map_or([0.0; 4], |(width, _)| *width);
+                    (
+                        [
+                            here[0] + left,
+                            here[1] + top,
+                            node.frame.width - left - right,
+                            node.frame.height - top - bottom,
+                        ],
+                        [
+                            paint || clips(style.overflow_x),
+                            paint || clips(style.overflow_y),
+                        ],
+                    )
+                });
+            clips.push(content.map_or(clip, |(inner, axes)| timing::clip_axes(clip, inner, axes)));
+            contents.push(content);
+            parents.push(parent);
+            let space = if self
+                .style(node.node)
+                .is_some_and(|style| style.position == style::Position::Fixed)
+            {
+                Some(node.node)
+            } else {
+                parent.and_then(|parent| spaces[parent])
+            };
+            spaces.push(space);
+            let style = self.style(node.style_of);
+            out.push(timing::Placed {
+                node: node.node,
+                kind: if is_text {
+                    timing::Kind::Text
+                } else {
+                    timing::Kind::Box
+                },
+                layout: [here[0], here[1], node.frame.width, node.frame.height],
+                overflow: [here[0], here[1], node.frame.width, node.frame.height],
+                map,
+                clip,
+                rtl: style.is_some_and(|style| style.rtl),
+                owner: self.tree.originating(node.node),
+                space,
+                tracked: !node.hidden && !is_inline && style.is_none_or(|style| style.visible),
+                transparent: faded,
+                aggregator: if is_text {
+                    block.map(|(block, _)| block)
+                } else {
+                    None
+                },
+            });
+        }
+        let mut has_children = vec![false; out.len()];
+        for parent in parents.iter().flatten() {
+            has_children[*parent] = true;
+        }
+        for (index, item) in out.iter_mut().enumerate() {
+            if item.kind == timing::Kind::Text || has_children[index] {
+                continue;
+            }
+            let replaced = self.tree.element(item.node).is_some_and(|element| {
+                matches!(
+                    element.tag.as_ref(),
+                    "img"
+                        | "video"
+                        | "canvas"
+                        | "iframe"
+                        | "svg"
+                        | "input"
+                        | "textarea"
+                        | "select"
+                        | "button"
+                        | "object"
+                        | "embed"
+                )
+            });
+            let painted = self.style(item.node).is_some_and(|style| {
+                style.generated.image().is_some()
+                    || style.background_color.resolve(style.color).a > 0.0
+                    || style
+                        .paint
+                        .images
+                        .iter()
+                        .any(|image| !matches!(image, paint::Image::None))
+            }) || self
+                .used_border(item.node)
+                .is_some_and(|(width, _)| width.iter().any(|side| *side > 0.0));
+            item.tracked &= replaced || painted;
+        }
+        for index in (0..out.len()).rev() {
+            let Some(parent) = parents[index] else {
+                continue;
+            };
+            if self.render[index].hidden {
+                continue;
+            }
+            let overflow = match contents[parent] {
+                Some((_, [true, true])) => continue,
+                Some((inner, axes)) => timing::clip_axes(timing::UNCLIPPED, inner, axes),
+                None => timing::UNCLIPPED,
+            };
+            let child = timing::intersect(out[index].overflow, overflow);
+            if !timing::is_empty(child) {
+                out[parent].overflow = timing::bounds(out[parent].overflow, child);
+            }
+        }
+        for (index, block) in blocks.iter().enumerate() {
+            let (Some((_, block)), timing::Kind::Text) = (block, out[index].kind) else {
+                continue;
+            };
+            let [left, _, width, _] = out[*block].overflow;
+            let [x, y, w, h] = out[index].layout;
+            out[index].overflow = if out[index].rtl {
+                [left, y, x + w - left, h]
+            } else {
+                [x, y, left + width - x, h]
+            };
+        }
+        out
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {

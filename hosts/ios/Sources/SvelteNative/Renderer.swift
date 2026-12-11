@@ -550,8 +550,10 @@ final class Renderer {
     switch images.background(url) {
     case .bitmap(let image):
       background.place(image)
+      owner.backgroundPainted(id, background.url, CGSize(width: image.width, height: image.height))
     case .vector(let vector):
       background.place(vector)
+      owner.backgroundPainted(id, background.url, vector.natural)
       let (image, isReady) = images.raster(vector, url: url, size: background.tile.size, scale: scale)
       background.image = image
       if !isReady { waiting[url, default: []].insert(id) }

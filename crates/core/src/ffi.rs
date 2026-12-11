@@ -280,6 +280,7 @@ pub struct SnLayer {
     pub angle: f32,
     pub stops: *const SnStop,
     pub stop_count: usize,
+    pub resolution: f32,
 }
 
 pub const MENU_LIST: u8 = 5;
@@ -873,12 +874,17 @@ fn node_of(
                 .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
         })
     });
-    let image = element
-        .filter(|element| {
-            element.tag == "img"
-                || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
-        })
-        .and_then(|element| element.attr("src"));
+    let image = element.and_then(|element| {
+        if element.tag == "img"
+            || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+        {
+            element.attr("src")
+        } else if element.svg {
+            None
+        } else {
+            style.generated.image().map(|url| &**url)
+        }
+    });
     let (mut effects, mut effects_key) = if is_text {
         text_effects(core, position, style)
     } else {
@@ -1869,6 +1875,38 @@ pub unsafe extern "C" fn sn_core_tracks(core: *mut SnCore) -> SnTracks {
 }
 
 /// # Safety
+/// `core` must be live. Times are in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_task(core: *mut SnCore, start: f64, end: f64, rendering: bool) {
+    let core = unsafe { &mut *core };
+    core.core.task_timed(start, end, rendering);
+}
+
+/// # Safety
+/// `core` must be live and `url` valid. The time is in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_background(
+    core: *mut SnCore,
+    id: u32,
+    url: SnStr,
+    width: f32,
+    height: f32,
+    time: f64,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    core.core.background_painted(id, url, [width, height], time);
+}
+
+/// # Safety
+/// `core` must be live. Times are in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) {
+    let core = unsafe { &mut *core };
+    core.core.frame_timed(start, end);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
@@ -2558,12 +2596,18 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
             angle: 0.0,
             stops: std::ptr::null(),
             stop_count: 0,
+            resolution: 1.0,
         };
         match image {
             paint::Image::None => {}
             paint::Image::Url(url) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(url);
+            }
+            paint::Image::Set(set) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(&set.url);
+                layer.resolution = set.resolution;
             }
             paint::Image::Gradient(gradient) => {
                 let placed = paint::place_gradient(gradient, [tile[2], tile[3]], current);
@@ -2643,8 +2687,8 @@ pub unsafe extern "C" fn sn_layer_tile(
         fit,
         layer.repeat,
         Some(crate::svg_image::Intrinsic {
-            width: (width >= 0.0).then_some(width),
-            height: (height >= 0.0).then_some(height),
+            width: (width >= 0.0).then_some(width / layer.resolution),
+            height: (height >= 0.0).then_some(height / layer.resolution),
             ratio: (ratio > 0.0).then_some(ratio),
         }),
     );

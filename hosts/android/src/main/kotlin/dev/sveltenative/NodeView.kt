@@ -423,7 +423,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       backgroundJobs =
         next.layers.mapNotNull { layer ->
           layer.url?.let { url ->
-            root.images.layer(url, layer, ::invalidate)
+            root.images.layer(url, layer) { width, height ->
+              root.backgroundPainted(nodeId, url, width, height)
+              invalidate()
+            }
           }
         }
     }
