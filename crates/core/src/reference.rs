@@ -368,12 +368,28 @@ impl Painter<'_> {
             self.root,
         );
         let radii = node.border_radius;
+        let w = node.border_width;
+        let obscured = radii.iter().any(|&radius| radius > 0.0)
+            && (0..4).all(|side| {
+                w[side] > 0.0
+                    && node.border_color[side].a >= 1.0
+                    && !matches!(node.border_style[side], 1 | 2)
+            });
+        let (fill, fill_radii) = if obscured {
+            let fraction = if node.border_style.contains(&3) {
+                1.0 / 6.0
+            } else {
+                0.5
+            };
+            inset(outer, radii, w.map(|edge| edge * fraction))
+        } else {
+            (outer, radii)
+        };
         if node.background.a > 0.0
-            && let Some(path) = rounded(outer, radii)
+            && let Some(path) = rounded(fill, fill_radii)
         {
             self.fill(&path, &solid(node.background), FillRule::Winding, matrix);
         }
-        let w = node.border_width;
         let sides: Vec<usize> = (0..4).filter(|&side| w[side] > 0.0).collect();
         let Some(&first) = sides.first() else {
             return;
