@@ -67,6 +67,7 @@ android {
 kotlin {
   explicitApi()
   compilerOptions {
+    allWarningsAsErrors = true
     optIn.add("dev.sveltenative.DevApi")
   }
 }

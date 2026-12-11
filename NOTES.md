@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: media features
+
+- The core evaluates every media feature that Chromium ships. Each feature has one current value (a length, a ratio, a number, a resolution, or a keyword), which the core uses for the boolean form, the `name: value` form, the `min-` and `max-` prefixes, and range syntax. Features without a range type (such as `grid` or `orientation`) reject the prefixes, as Chromium does.
+- Unknown features and invalid values evaluate to unknown, not false. `not`, `and`, and `or` follow the three-valued logic in Media Queries 4, so `not (foo)` doesn't match and `(foo) or (width > 1px)` does.
+- `device-width`, `device-height`, and `device-aspect-ratio` report the viewport, because an app fills the screen.
+- `-webkit-transform-3d` matches. The fixed values follow the oracle's Chromium: `color` is 8, `color-index`, `monochrome`, and `grid` are 0, `update` is `fast`, `overflow-block` and `overflow-inline` are `scroll`, `color-gamut` is `srgb`, `dynamic-range` is `standard`, with each viewport segment count at 1.
+- `display-mode` is `standalone`, because an app shows no browser UI. Only this value differs from Chromium in a tab, which reports `browser`.
+- `prefers-contrast` and `prefers-reduced-transparency` are always `no-preference`, because the hosts don't pass the system settings yet. `scan` never matches, because Chromium applies it only to TV media.
+
 ### 2026-12-11: WebGL and WebGPU run on ANGLE and Dawn
 
 - What the browsers run. Chrome on Android sends WebGL through the passthrough command decoder, which is on by default (`kDefaultPassthroughCommandDecoder` in `ui/gl/gl_features.cc`), into an ANGLE context created with `EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE`. ANGLE then does the WebGL validation and the shader translation (`GL_ANGLE_webgl_compatibility`). Chrome picks ANGLE's GLES or Vulkan backend per device (the device step reads which one the emulator's Chrome uses from `WEBGL_debug_renderer_info`). Chrome runs WebGPU on Dawn, with the Vulkan backend on Android, on by default since Chrome 121 on Android 12 and later with Qualcomm and ARM GPUs. Chrome 127 added an experimental OpenGL ES backend for devices without Vulkan 1.1. Safari on iOS 26 runs WebGL on ANGLE's Metal backend (since Safari 15) and WebGPU on WebKit's own implementation over Metal (since Safari 26.0).

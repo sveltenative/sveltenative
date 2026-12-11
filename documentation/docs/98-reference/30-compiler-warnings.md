@@ -22,10 +22,6 @@ These at-rules warn:
 
 `@counter-style`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
 
-These media features warn:
-
-`(-webkit-transform-3d)`, `(aspect-ratio)`, `(color-gamut)`, `(color-index)`, `(device-aspect-ratio)`, `(device-height)`, `(device-width)`, `(display-mode)`, `(dynamic-range)`, `(grid)`, `(horizontal-viewport-segments)`, `(monochrome)`, `(overflow-block)`, `(overflow-inline)`, `(prefers-contrast)`, `(prefers-reduced-transparency)`, `(scan)`, `(update)`, `(vertical-viewport-segments)`
-
 These container features warn:
 
 `(scrollable)`, `(scrolled)`, `(snapped)`, `(stuck)`

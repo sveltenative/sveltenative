@@ -326,7 +326,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   }
 
   fun openURL(url: String) {
-    runCatching {
+    val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }

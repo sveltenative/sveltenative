@@ -309,11 +309,11 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
 
   open fun observe(member: SnEditorObservable, active: Boolean) {}
 
-  fun emitSync(): EditorState?? {
+  fun emitSync(): EditorState? {
     return nativeAnswer(nativeEmit(5, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitInsert(detail: String): EditorState?? {
+  fun emitInsert(detail: String): EditorState? {
     val w = nativeWriter()
     try {
       w.string(detail)
@@ -324,7 +324,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(6, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitMark(detail: Marked): EditorState?? {
+  fun emitMark(detail: Marked): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -335,7 +335,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(7, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitUnmark(): EditorState?? {
+  fun emitUnmark(): EditorState? {
     return nativeAnswer(nativeEmit(8, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
@@ -343,19 +343,19 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(9, null)) { r -> EditHistory.read(r) }
   }
 
-  fun emitUndo(): EditorState?? {
+  fun emitUndo(): EditorState? {
     return nativeAnswer(nativeEmit(10, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitCopy(): EditorState?? {
+  fun emitCopy(): EditorState? {
     return nativeAnswer(nativeEmit(11, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitCut(): EditorState?? {
+  fun emitCut(): EditorState? {
     return nativeAnswer(nativeEmit(12, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitPaste(detail: String): EditorState?? {
+  fun emitPaste(detail: String): EditorState? {
     val w = nativeWriter()
     try {
       w.string(detail)
@@ -366,11 +366,11 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(13, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitRedo(): EditorState?? {
+  fun emitRedo(): EditorState? {
     return nativeAnswer(nativeEmit(14, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitRegion(detail: TextRange): EditorState?? {
+  fun emitRegion(detail: TextRange): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -381,7 +381,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(15, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitKey(detail: KeyPress): EditorState?? {
+  fun emitKey(detail: KeyPress): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -392,7 +392,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(16, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitSurrounding(detail: Surrounding): EditorState?? {
+  fun emitSurrounding(detail: Surrounding): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -403,7 +403,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(17, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitSelect(detail: TextRange): EditorState?? {
+  fun emitSelect(detail: TextRange): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -414,7 +414,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(18, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitReplace(detail: Replacement): EditorState?? {
+  fun emitReplace(detail: Replacement): EditorState? {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -436,7 +436,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(20, w)) { r -> r.array { this.array { this.f64() } } }
   }
 
-  fun emitCaret(detail: Double): List<Double>?? {
+  fun emitCaret(detail: Double): List<Double>? {
     val w = nativeWriter()
     try {
       w.f64(detail)
@@ -447,7 +447,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa7
     return nativeAnswer(nativeEmit(21, w)) { r -> r.optional { this.array { this.f64() } } }
   }
 
-  fun emitClosest(detail: EditPoint): Double?? {
+  fun emitClosest(detail: EditPoint): Double? {
     val w = nativeWriter()
     try {
       detail.write(w)
