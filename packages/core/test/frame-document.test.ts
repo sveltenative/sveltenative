@@ -292,3 +292,86 @@ it("sizes viewport units and media queries by the frame's viewport", async () =>
     return { small, large, narrow: read(), changes };
   });
 });
+
+it("renders an about:blank frame in quirks mode", async () => {
+  await compare(async () => {
+    const GIF =
+      "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
+    const cases = [
+      "<p id=a>one</p><p id=b>two</p>",
+      "<div id=d><p id=a>one</p></div>",
+      '<p id=a style="margin-top: 20px">one</p>',
+      "<blockquote id=a>h</blockquote><ul id=b><li>x</li></ul>",
+      '<div id=a style="height: 100%"></div>',
+      '<div id=o><div id=a style="height: 50%"></div></div>',
+      '<div id=o style="height: 50px"><div id=a style="height: 50%"></div></div>',
+      `<div id=a><img width=20 height=20 src="${GIF}"></div>`,
+      `<div id=a><span><img width=20 height=20 src="${GIF}"></span></div>`,
+      '<div id=a><span style="padding: 1px"></span></div>',
+      '<table id=t><tr><td id=td><p id=a style="height: 20px"></p></td></tr></table>',
+      '<div class=Foo id=a></div><div id=Bar></div><div class=hex id=b></div><div style="height: 5px"></div><form id=f></form><div style="height: 5px"></div><input id=i style="width: 100px; height: 20px; padding: 5px">',
+    ];
+    const results: Array<unknown> = [];
+    for (const isStandard of [false, true]) {
+      for (const markup of cases) {
+        if (isStandard && markup.includes("<img")) continue;
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width: 300px; height: 200px; border: 0";
+        document.body.append(frame);
+        const content = frame.contentDocument;
+        const view = frame.contentWindow;
+        if (content == null || view == null) return null;
+        if (isStandard) {
+          content.open();
+          Reflect.get(content, "write").call(content, "<!doctype html>");
+          content.close();
+        }
+        const style = content.createElement("style");
+        style.textContent =
+          "body { font: 10px/18px monospace; color: rgb(255, 0, 0) } div { color: rgb(0, 0, 255) } .foo { background-color: rgb(1, 1, 1) } #bar { background-color: rgb(2, 2, 2) } .hex { background-color: ff0000; width: 100 } table { font-size: 30px }";
+        content.head.append(style);
+        content.body.innerHTML = markup;
+        const read = (id: string): Array<unknown> => {
+          const element = content.querySelector(`[id="${CSS.escape(id)}"]`);
+          if (element == null) return [];
+          const box = element.getBoundingClientRect();
+          const computed = view.getComputedStyle(element);
+          return [
+            box.y,
+            box.height,
+            computed.marginTop,
+            computed.color,
+            computed.backgroundColor,
+            computed.fontSize,
+            computed.boxSizing,
+            computed.marginBottom,
+            computed.lineHeight,
+          ];
+        };
+        const scrolling = content.scrollingElement;
+        results.push({
+          markup,
+          mode: content.compatMode,
+          ids: ["a", "b", "d", "o", "t", "td", "Bar", "f"].map((id) =>
+            read(id),
+          ),
+          wide: content.querySelector(".hex")?.getBoundingClientRect().width,
+          input: content.querySelector("#i")?.getBoundingClientRect().width,
+          matched: content.querySelectorAll(".foo, #bar").length,
+          body: [
+            content.body.getBoundingClientRect().y,
+            content.body.getBoundingClientRect().height,
+            content.body.clientHeight,
+          ],
+          html: [
+            content.documentElement.getBoundingClientRect().height,
+            content.documentElement.clientHeight,
+          ],
+          scrolling: scrolling?.localName,
+        });
+        frame.remove();
+      }
+    }
+    return results;
+  });
+});
