@@ -268,6 +268,21 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
   }
 
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: true, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+  }
+
   @objc private func changed() {
     owner?.textControlDidChange(self)
   }
@@ -334,6 +349,21 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 
   override func paste(_ sender: Any?) {
     if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+  }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: true, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
   override func layoutSubviews() {

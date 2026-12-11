@@ -1,15 +1,17 @@
+import type { Keyboard as PageKeyboard } from "playwright-core";
 import { execFileSync, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { platformProbes } from "#oracle/platform-probes";
 
 type Capture = {
   browser: string;
   os: string;
   model?: string;
+  keysBrowser?: string;
   userAgent: string;
   probes: Record<string, unknown>;
 };
@@ -509,6 +511,59 @@ async function captureIos({
   });
 }
 
+async function pressOnPage(
+  keyboard: PageKeyboard,
+  strokes: Array<Array<string>>,
+  hold: number,
+): Promise<void> {
+  for (const stroke of strokes) {
+    const held = stroke.slice(0, -1);
+    const main = stroke.at(-1) ?? "";
+    for (const code of held) await keyboard.down(code);
+    await keyboard.down(main);
+    for (let at = 50; at < hold; at += 50) {
+      await pause(50);
+      await keyboard.down(main);
+    }
+    await keyboard.up(main);
+    for (const code of held.toReversed()) await keyboard.up(code);
+  }
+}
+
+async function captureWebKitKeys(): Promise<void> {
+  const file = path.join(root, "tools/oracle/platform/ios.json");
+  const browser = await webkit.launch();
+  try {
+    const context = await browser.newContext({
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 402, height: 874 },
+      deviceScaleFactor: 3,
+    });
+    const tab = await context.newPage();
+    await tab.setContent(`<!doctype html>${META}<body></body>`);
+    await tab.exposeFunction(
+      "snKeys",
+      async (strokes: Array<Array<string>>, hold: number) => {
+        await pressOnPage(tab.keyboard, strokes, hold);
+        await tab.waitForFunction(SETTLED);
+      },
+    );
+    const probe = platformProbes.hardwareKeys?.toString() ?? "";
+    const result = await tab.evaluate<unknown>(
+      `({ ${probe} }).hardwareKeys({ strike: (strokes, hold) => window.snKeys(strokes, hold ?? 0) })`,
+    );
+    const capture = JSON.parse(readFileSync(file, "utf8")) as Capture;
+    write("ios", {
+      ...capture,
+      keysBrowser: `WebKit ${browser.version()} (Playwright, isMobile)`,
+      probes: { ...capture.probes, hardwareKeys: result },
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
 const isLeased =
   process.env.ANDROID_SERIAL != null || process.env.SN_SIMULATOR_UDID != null;
 try {
@@ -524,6 +579,7 @@ try {
   if (sim == null)
     process.stdout.write("no simulator is booted, so Safari was skipped\n");
   else await captureIos(sim);
+  await captureWebKitKeys();
 } finally {
   server.close();
 }

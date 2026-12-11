@@ -974,7 +974,7 @@ function didEditorShortcut(key: string, isShift: boolean): boolean {
   const format = SHORTCUT_FORMATS[lower];
   if (format != null) {
     run(() => {
-      if (didFireInput("beforeinput", format[1], null))
+      if (profile() === "ios" || didFireInput("beforeinput", format[1], null))
         textHooks.command(format[0], "");
     });
     return true;

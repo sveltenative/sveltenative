@@ -9085,6 +9085,7 @@ export function codeOfKey(key: string): string {
 function keyCodeOf(code: string): number {
   const isAndroid = profile() === "android";
   if (isAndroid && code === "Quote") return 192;
+  if (!isAndroid && code === "NumLock") return 12;
   if (/^Key[A-Z]$/.test(code) || /^Digit\d$/.test(code))
     return code.codePointAt(code.length - 1) ?? 0;
   if (/^Numpad\d$/.test(code))
@@ -9094,7 +9095,7 @@ function keyCodeOf(code: string): number {
 }
 
 function locationOf(code: string): number {
-  if (code.startsWith("Numpad")) return 3;
+  if (code.startsWith("Numpad")) return profile() === "ios" ? 0 : 3;
   if (!MODIFIER_BITS.has(code) || code.endsWith("Lock")) return 0;
   return code.endsWith("Left") ? 1 : 2;
 }
@@ -9106,8 +9107,9 @@ function charCodeOf(key: string): number {
 
 function stateOf(code: string, isDown: boolean, modifiers: number): number {
   const bit = MODIFIER_BITS.get(code) ?? 0;
-  if (bit === 0 || bit >= 16) return modifiers;
-  return isDown ? modifiers | bit : modifiers & ~bit;
+  const state = profile() === "ios" ? modifiers & ~96 : modifiers;
+  if (bit === 0 || bit >= 16) return state;
+  return isDown ? state | bit : state & ~bit;
 }
 
 accelerator.modifier = () => (profile() === "android" ? "Control" : "");
@@ -9445,12 +9447,20 @@ function keyRole(element: SNElement): string | null {
   }
 }
 
+const IOS_UNTABBABLE = new Set(["button", "link", "checkbox", "radio"]);
+
+function isTabStop(element: SNElement): boolean {
+  if (profile() !== "ios" || slots(element).attributes.has("tabindex"))
+    return true;
+  return !IOS_UNTABBABLE.has(keyRole(element) ?? "") && !isRange(element);
+}
+
 function didMoveTabFocus(isBackward: boolean): boolean {
   const order: Array<SNElement> = [];
   const ids = nativeHost()?.focusOrder?.() ?? [];
   for (const id of ids) {
     const element = bridge.element(id);
-    if (element != null) order.push(element);
+    if (element != null && isTabStop(element)) order.push(element);
   }
   if (order.length === 0) return false;
   const index = focus.element == null ? -1 : order.indexOf(focus.element);
@@ -9750,6 +9760,28 @@ function didControlShortcut(element: SNElement, key: string): boolean {
   }
 }
 
+function didIosControlKey(element: SNElement, init: KeyInit): boolean | null {
+  const { key, state } = init;
+  const { start, end } = controlSelection(element);
+  if ((state & SHORTCUT_BITS) === 2 && (key === "a" || key === "e")) {
+    const at = key === "a" ? 0 : element.value.length;
+    selectControl(element, at, at, "none", { isSelectFired: false });
+    return true;
+  }
+  if (key === "Home" || key === "End") return true;
+  if (key === "Enter" && slots(element).tag !== "textarea") {
+    if (TEXT_ENTRY.has(element.type)) {
+      commitChange(element);
+      implicitSubmit(element);
+    }
+    return true;
+  }
+  if (start !== end) return null;
+  if (key === "Delete") return start >= element.value.length || null;
+  if (key === "Backspace") return start === 0 || null;
+  return null;
+}
+
 function didEnterInControl(
   element: SNElement,
   [start, end]: [number, number],
@@ -9784,6 +9816,10 @@ function deletionByKey(
 
 function didControlKey(element: SNElement, init: KeyInit): boolean {
   const { key, state } = init;
+  if (profile() === "ios") {
+    const isDone = didIosControlKey(element, init);
+    if (isDone != null) return isDone;
+  }
   if ((state & SHORTCUT_BITS) !== 0)
     return (state & shortcutBit()) === 0 || didControlShortcut(element, key);
   const { start, end } = controlSelection(element);
@@ -9813,7 +9849,11 @@ function shortcutBit(): number {
 function didEditingHostKey({ key, state }: KeyInit): boolean {
   const isCommand = (state & SHORTCUT_BITS) === shortcutBit();
   if (!isCommand && (state & SHORTCUT_BITS) !== 0) return true;
-  return textHooks.key(key, (state & 1) !== 0, isCommand);
+  return textHooks.key(
+    key,
+    profile() !== "ios" && (state & 1) !== 0,
+    isCommand,
+  );
 }
 
 function didKeyDefault(target: SNElement, init: KeyInit): boolean {
@@ -9830,13 +9870,43 @@ function didKeyDefault(target: SNElement, init: KeyInit): boolean {
   if (isTextControl(target)) return didControlKey(target, init);
   if (isContentEditable(target)) return didEditingHostKey(init);
   if ((state & SHORTCUT_BITS) !== 0) return false;
-  if (slots(target).tag === "select") return didSelectStep(target, key);
+  const isIos = profile() === "ios";
+  if (slots(target).tag === "select")
+    return isIos || didSelectStep(target, key);
   if (isRange(target) && RANGE_KEYS.has(key)) {
     stepRangeByKey(target, key);
     return true;
   }
   const isActivated = didActivateByKey(target, init);
-  if (!isActivated) didScrollByKey(target, key, isShift);
+  if (!isIos && !isActivated) didScrollByKey(target, key, isShift);
+  return true;
+}
+
+const IOS_SCROLL_KEYS: Record<string, number> = {
+  ArrowUp: 4 | 8,
+  ArrowDown: 4 | 8,
+  ArrowLeft: 4,
+  ArrowRight: 4,
+  PageUp: 0,
+  PageDown: 0,
+  " ": 1,
+};
+
+function didIosScroll(target: SNElement, { key, state }: KeyInit): boolean {
+  const allowed = IOS_SCROLL_KEYS[key];
+  if (
+    allowed == null ||
+    (state & 15 & ~allowed) !== 0 ||
+    isTextControl(target) ||
+    isContentEditable(target) ||
+    slots(target).tag === "select"
+  )
+    return false;
+  const isUp = key === "ArrowUp";
+  const page = isUp ? "PageUp" : "PageDown";
+  const extent = isUp ? "Home" : "End";
+  const step = (state & 8) !== 0 ? extent : (state & 4) !== 0 ? page : key;
+  didScrollByKey(target, step, (state & 1) !== 0);
   return true;
 }
 
@@ -9849,6 +9919,7 @@ export function didHostKey(
   modifiers = 0,
   isRepeat = false,
 ): boolean {
+  const isIos = profile() === "ios";
   const init = keyInitOf(code, key, stateOf(code, isDown, modifiers), isRepeat);
   const target = focus.element ?? body;
   if (!isDown) {
@@ -9858,6 +9929,7 @@ export function didHostKey(
   passed.delete(code);
   if (fire(target, "keydown", init).defaultPrevented) return true;
   if (key === " " && isActivator(keyRole(target))) keyboard.spaced = target;
+  if (isIos && didIosScroll(target, init)) return true;
   const charCode = charCodeOf(key);
   const isLinkEnter = key === "Enter" && keyRole(target) === "link";
   if (
