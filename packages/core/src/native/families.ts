@@ -84,6 +84,14 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "media",
+    globals: ["Audio"],
+    elements: ["video", "audio"],
+    purposes: [],
+    native: {},
+    units: { android: "decoders" },
+  },
+  {
     name: "gl",
     globals: ["WebGLRenderingContext", "WebGL2RenderingContext"],
     elements: [],

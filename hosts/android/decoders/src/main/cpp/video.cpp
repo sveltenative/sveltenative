@@ -22,8 +22,8 @@ uint8_t clamp(int value) { return static_cast<uint8_t>(std::clamp(value >> 8, 0,
 
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_sveltenative_VideoDecodersKt_drawFrame(
-    JNIEnv* env, jclass, jobject surface, jobject yPlane, jobject uPlane, jobject vPlane, jint yStride,
+extern "C" JNIEXPORT void JNICALL Java_dev_sveltenative_decoders_Decoders_drawFrame(
+    JNIEnv* env, jobject, jobject surface, jobject yPlane, jobject uPlane, jobject vPlane, jint yStride,
     jint uvStride, jint width, jint height, jint colorspace) {
   auto* y = static_cast<const uint8_t*>(env->GetDirectBufferAddress(yPlane));
   auto* u = static_cast<const uint8_t*>(env->GetDirectBufferAddress(uPlane));

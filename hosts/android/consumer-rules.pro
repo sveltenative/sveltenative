@@ -15,15 +15,3 @@
   *** __sn*(...);
   public void nativeObserve(int, boolean);
 }
--keep,includedescriptorclasses class androidx.media3.decoder.vp9.** {
-  native <methods>;
-}
--keep,includedescriptorclasses class androidx.media3.decoder.av1.** {
-  native <methods>;
-}
--keep class androidx.media3.decoder.VideoDecoderOutputBuffer { *; }
--keep class androidx.media3.decoder.DecoderInputBuffer { *; }
--keep class androidx.media3.decoder.av1.Dav1dDecoder { *; }
--keepclasseswithmembernames class dev.sveltenative.VideoDecodersKt {
-  native <methods>;
-}
