@@ -3271,6 +3271,16 @@ fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
             "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
             "\u{6587}\u{6587}\u{6587}\u{300D}",
         ),
+        (
+            "80px",
+            "\u{6587}\u{6587}\u{6587}\u{201D}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}\u{201D}",
+        ),
+        (
+            "60px",
+            "\u{6587}\u{6587}\u{6587}\u{201C}\u{6587}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}",
+        ),
     ];
     let mut b = Builder::new();
     b.sheet("body { margin: 0 }");
