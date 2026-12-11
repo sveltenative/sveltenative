@@ -13,6 +13,7 @@ import type {
 } from "./types.ts";
 import { LISTEN, NativeObject } from "./object.ts";
 import {
+  emitToObject,
   instances,
   Observers,
   own,
@@ -841,7 +842,11 @@ export class ModuleState {
         wrapper,
         name,
         0,
-        headless.construct(this.descriptor.name, name, args),
+        headless.construct(this.descriptor.name, name, args, (type, detail) => {
+          const result = emitToObject(wrapper, type, detail);
+          settle();
+          return result;
+        }),
       );
       return;
     }

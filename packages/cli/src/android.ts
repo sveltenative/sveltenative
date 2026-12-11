@@ -48,22 +48,12 @@ function settings(shell: Shell, android: Host): string {
 const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
 const KOTLIN = "2.5.0";
 
-function registration(
-  shell: Shell,
-  specs: Array<{ type: string; module: string }>,
-): string {
-  const { modules } = shell.linked.android;
-  const lines: Array<string> = [];
-  if (modules.length > 0)
-    lines.push(
-      `    registerModules(${modules.map((name) => `{ ${name}() }`).join(", ")})`,
-    );
-  if (specs.length > 0)
-    lines.push(
-      `    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`,
-    );
-  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}`;
-  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+function registration(specs: Array<{ type: string; module: string }>): string {
+  const body =
+    specs.length === 0
+      ? ""
+      : `\n    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`;
+  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
 function attributes(
@@ -292,7 +282,7 @@ function generate(shell: Shell, android: Host, project: string): void {
     "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version ${JSON.stringify(KOTLIN)} apply false${model.gradle.plugins.map((plugin) => `\n  id(${JSON.stringify(plugin.id)})${plugin.version == null ? "" : ` version ${JSON.stringify(plugin.version)}`} apply false`).join("")}\n}\n`,
     "app/src/generated/AndroidManifest.xml": manifestOverlay(shell, model),
     "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
-      registration(shell, specs),
+      registration(specs),
     ...Object.fromEntries(
       specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
     ),

@@ -102,7 +102,7 @@ async function ensureDevApp(
   if (installed === shell.stamp) return;
   const { checkout } = host(platform);
   if (checkout != null) {
-    const app = hasNativeCode(shell.linked, platform)
+    const app = hasNativeCode(shell.linked)
       ? path.relative(checkout, shell.root)
       : undefined;
     throw new Error(

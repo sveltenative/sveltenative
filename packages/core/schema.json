@@ -20,12 +20,6 @@
         "sources": {
           "type": "string"
         },
-        "modules": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "info": {
           "type": "object",
           "additionalProperties": {
@@ -231,12 +225,6 @@
       "properties": {
         "sources": {
           "type": "string"
-        },
-        "modules": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         },
         "manifest": {
           "$ref": "#/definitions/AndroidManifest"

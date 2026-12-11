@@ -1,0 +1,727 @@
+// Generated from media.native.ts by Svelte Native. Edits are overwritten.
+
+import Foundation
+import SwiftUI
+import UIKit
+
+struct MediaMetadata: Sendable, Equatable {
+  var duration: Double
+  var live: Bool
+  var width: Double
+  var height: Double
+
+  init(duration: Double, live: Bool, width: Double, height: Double) {
+    self.duration = duration
+    self.live = live
+    self.width = width
+    self.height = height
+  }
+}
+
+extension MediaMetadata: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    duration = try r.f64()
+    live = try r.bool()
+    width = try r.f64()
+    height = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(duration)
+    w.bool(live)
+    w.f64(width)
+    w.f64(height)
+  }
+}
+
+struct MediaLevel: Sendable, Equatable {
+  var level: Int
+
+  init(level: Int) {
+    self.level = level
+  }
+}
+
+extension MediaLevel: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    level = try r.int()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.int(level)
+  }
+}
+
+struct MediaBuffered: Sendable, Equatable {
+  var buffered: [[Double]]
+  var seekable: [[Double]]
+  var done: Bool
+
+  init(buffered: [[Double]], seekable: [[Double]], done: Bool) {
+    self.buffered = buffered
+    self.seekable = seekable
+    self.done = done
+  }
+}
+
+extension MediaBuffered: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    buffered = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
+    seekable = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
+    done = try r.bool()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.array(buffered) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
+    try w.array(seekable) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
+    w.bool(done)
+  }
+}
+
+struct MediaTime: Sendable, Equatable {
+  var time: Double
+
+  init(time: Double) {
+    self.time = time
+  }
+}
+
+extension MediaTime: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    time = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(time)
+  }
+}
+
+struct MediaFailure: Sendable, Equatable {
+  var code: Int
+  var message: String
+
+  init(code: Int, message: String) {
+    self.code = code
+    self.message = message
+  }
+}
+
+extension MediaFailure: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    code = try r.int()
+    message = try r.string()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.int(code)
+    w.string(message)
+  }
+}
+
+struct MediaAction: Sendable, Equatable {
+  var action: String
+
+  init(action: String) {
+    self.action = action
+  }
+}
+
+extension MediaAction: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    action = try r.string()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.string(action)
+  }
+}
+
+struct MediaVolume: Sendable, Equatable {
+  var volume: Double
+  var muted: Bool
+
+  init(volume: Double, muted: Bool) {
+    self.volume = volume
+    self.muted = muted
+  }
+}
+
+extension MediaVolume: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    volume = try r.f64()
+    muted = try r.bool()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(volume)
+    w.bool(muted)
+  }
+}
+
+struct MediaFullscreen: Sendable, Equatable {
+  var active: Bool
+
+  init(active: Bool) {
+    self.active = active
+  }
+}
+
+extension MediaFullscreen: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    active = try r.bool()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.bool(active)
+  }
+}
+
+struct MediaFrame: Sendable, Equatable {
+  var id: Int
+  var width: Int
+  var height: Int
+
+  init(id: Int, width: Int, height: Int) {
+    self.id = id
+    self.width = width
+    self.height = height
+  }
+}
+
+extension MediaFrame: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    id = try r.int()
+    width = try r.int()
+    height = try r.int()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.int(id)
+    try w.int(width)
+    try w.int(height)
+  }
+}
+
+struct SnMediaProps: Sendable, Equatable {
+  var kind: String
+  var src: String
+  var controls: Bool
+  var poster: String
+  var showPoster: Bool
+  var playing: Bool
+  var muted: Bool
+  var volume: Double
+  var rate: Double
+  var preload: String
+  var fit: String
+  var position: [Double]
+  var rendering: String
+
+  init(kind: String, src: String, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String) {
+    self.kind = kind
+    self.src = src
+    self.controls = controls
+    self.poster = poster
+    self.showPoster = showPoster
+    self.playing = playing
+    self.muted = muted
+    self.volume = volume
+    self.rate = rate
+    self.preload = preload
+    self.fit = fit
+    self.position = position
+    self.rendering = rendering
+  }
+}
+
+extension SnMediaProps: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    kind = try r.string()
+    src = try r.string()
+    controls = try r.bool()
+    poster = try r.string()
+    showPoster = try r.bool()
+    playing = try r.bool()
+    muted = try r.bool()
+    volume = try r.f64()
+    rate = try r.f64()
+    preload = try r.string()
+    fit = try r.string()
+    position = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    rendering = try r.string()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.string(kind)
+    w.string(src)
+    w.bool(controls)
+    w.string(poster)
+    w.bool(showPoster)
+    w.bool(playing)
+    w.bool(muted)
+    w.f64(volume)
+    w.f64(rate)
+    w.string(preload)
+    w.string(fit)
+    try w.array(position) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.string(rendering)
+  }
+}
+
+struct SnMediaSize: Sendable, Equatable {
+  var width: Double
+  var height: Double
+
+  init(width: Double, height: Double) {
+    self.width = width
+    self.height = height
+  }
+}
+
+extension SnMediaSize: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    width = try r.f64()
+    height = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(width)
+    w.f64(height)
+  }
+}
+
+@MainActor
+protocol SnMediaSpec: NativeModule {
+
+}
+
+extension SnMediaSpec {
+  static var nativeName: String { "sn.media" }
+
+  static var nativeHash: String { "ab3b42b9bc8126b5" }
+
+  func nativeSlots() -> [NativeSlot] {
+    [
+    .sync { a in
+      var r = a.reader
+      let p0 = try a.int(0)
+      let p1 = try SnMediaProps(reading: &r)
+      let type: any SnMediaInstanceSpec.Type = SnMediaInstance.self
+      return .number(try self.nativeSend(try type.init(node: p0, props: p1)))
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      var r = a.reader
+      let p0 = try a.int(1)
+      let p1 = try SnMediaProps(reading: &r)
+      let value = try o.update(changed: p0, props: p1)
+      var w = self.nativeWriter()
+      try value.write(to: &w)
+      return .bytes(w.bytes)
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      try o.close()
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.number(1)
+      try o.seek(time: p0)
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.bool(1)
+      try o.fullscreen(isActive: p0)
+      return .void
+    },
+    .sync { a in
+      let o: any SnMediaInstanceSpec = try a.object(0, SnMediaInstance.self)
+      let p0 = try a.int(1)
+      let value = try o.frame(previous: p0)
+      var w = self.nativeWriter()
+      try w.optional(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+      return .bytes(w.bytes)
+    },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.metadata, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.ready, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.buffered, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.time, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.seeked, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.ended, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.error, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.user, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.volume, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.seek, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.fullscreen, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.resize, active: active) },
+    ]
+  }
+}
+
+enum SnMediaInstanceObservable: Sendable {
+  case metadata
+  case ready
+  case buffered
+  case time
+  case seeked
+  case ended
+  case error
+  case user
+  case volume
+  case seek
+  case fullscreen
+  case resize
+}
+
+@MainActor
+protocol SnMediaInstanceSpec: NativeObject, NativeClass {
+  init(node: Int, props: SnMediaProps) throws
+  func update(changed: Int, props: SnMediaProps) throws -> SnMediaSize
+  func close() throws
+  func seek(time: Double) throws
+  func fullscreen(isActive: Bool) throws
+  func frame(previous: Int) throws -> MediaFrame?
+  func observe(_ member: SnMediaInstanceObservable, active: Bool)
+}
+
+extension SnMediaInstanceSpec {
+  nonisolated static var nativeModuleName: String { "sn.media" }
+
+  func observe(_ member: SnMediaInstanceObservable, active: Bool) {}
+
+  func emitMetadata(_ detail: MediaMetadata) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(6, w)
+  }
+
+  func emitReady(_ detail: MediaLevel) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(7, w)
+  }
+
+  func emitBuffered(_ detail: MediaBuffered) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(8, w)
+  }
+
+  func emitTime(_ detail: MediaTime) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(9, w)
+  }
+
+  func emitSeeked(_ detail: MediaTime) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(10, w)
+  }
+
+  func emitEnded() {
+    nativeEmit(11, nil)
+  }
+
+  func emitError(_ detail: MediaFailure) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(12, w)
+  }
+
+  func emitUser(_ detail: MediaAction) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(13, w)
+  }
+
+  func emitVolume(_ detail: MediaVolume) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(14, w)
+  }
+
+  func emitSeek(_ detail: MediaTime) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(15, w)
+  }
+
+  func emitFullscreen(_ detail: MediaFullscreen) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(16, w)
+  }
+
+  func emitResize(_ detail: SnMediaSize) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(17, w)
+  }
+}
+
+extension SnMediaProps {
+  struct Changed: OptionSet, Sendable {
+    let rawValue: Int
+
+    static let kind = Changed(rawValue: 1)
+    static let src = Changed(rawValue: 2)
+    static let controls = Changed(rawValue: 4)
+    static let poster = Changed(rawValue: 8)
+    static let showPoster = Changed(rawValue: 16)
+    static let playing = Changed(rawValue: 32)
+    static let muted = Changed(rawValue: 64)
+    static let volume = Changed(rawValue: 128)
+    static let rate = Changed(rawValue: 256)
+    static let preload = Changed(rawValue: 512)
+    static let fit = Changed(rawValue: 1024)
+    static let position = Changed(rawValue: 2048)
+    static let rendering = Changed(rawValue: 4096)
+    static let all = Changed(rawValue: 8191)
+  }
+}
+
+@MainActor
+@Observable
+final class SnMediaObservableProps {
+  var kind: String
+  var src: String
+  var controls: Bool
+  var poster: String
+  var showPoster: Bool
+  var playing: Bool
+  var muted: Bool
+  var volume: Double
+  var rate: Double
+  var preload: String
+  var fit: String
+  var position: [Double]
+  var rendering: String
+
+  init(_ props: SnMediaProps) {
+    kind = props.kind
+    src = props.src
+    controls = props.controls
+    poster = props.poster
+    showPoster = props.showPoster
+    playing = props.playing
+    muted = props.muted
+    volume = props.volume
+    rate = props.rate
+    preload = props.preload
+    fit = props.fit
+    position = props.position
+    rendering = props.rendering
+  }
+
+  func update(_ props: SnMediaProps, changed: SnMediaProps.Changed) {
+    if changed.contains(.kind) { kind = props.kind }
+    if changed.contains(.src) { src = props.src }
+    if changed.contains(.controls) { controls = props.controls }
+    if changed.contains(.poster) { poster = props.poster }
+    if changed.contains(.showPoster) { showPoster = props.showPoster }
+    if changed.contains(.playing) { playing = props.playing }
+    if changed.contains(.muted) { muted = props.muted }
+    if changed.contains(.volume) { volume = props.volume }
+    if changed.contains(.rate) { rate = props.rate }
+    if changed.contains(.preload) { preload = props.preload }
+    if changed.contains(.fit) { fit = props.fit }
+    if changed.contains(.position) { position = props.position }
+    if changed.contains(.rendering) { rendering = props.rendering }
+  }
+}
+
+@MainActor
+final class SnMediaEvents {
+  weak var instance: SnMediaInstance?
+
+  init(_ instance: SnMediaInstance) {
+    self.instance = instance
+  }
+
+  func metadata(_ detail: MediaMetadata) {
+    instance?.emitMetadata(detail)
+  }
+
+  func ready(_ detail: MediaLevel) {
+    instance?.emitReady(detail)
+  }
+
+  func buffered(_ detail: MediaBuffered) {
+    instance?.emitBuffered(detail)
+  }
+
+  func time(_ detail: MediaTime) {
+    instance?.emitTime(detail)
+  }
+
+  func seeked(_ detail: MediaTime) {
+    instance?.emitSeeked(detail)
+  }
+
+  func ended() {
+    instance?.emitEnded()
+  }
+
+  func error(_ detail: MediaFailure) {
+    instance?.emitError(detail)
+  }
+
+  func user(_ detail: MediaAction) {
+    instance?.emitUser(detail)
+  }
+
+  func volume(_ detail: MediaVolume) {
+    instance?.emitVolume(detail)
+  }
+
+  func seek(_ detail: MediaTime) {
+    instance?.emitSeek(detail)
+  }
+
+  func fullscreen(_ detail: MediaFullscreen) {
+    instance?.emitFullscreen(detail)
+  }
+
+  func invalidateSize() {
+    instance?.invalidateSize()
+  }
+}
+
+@MainActor
+protocol SnMediaViewSpec: UIView {
+  init(events: SnMediaEvents)
+  func update(_ props: SnMediaProps, changed: SnMediaProps.Changed)
+  func close()
+  func seek(time: Double) throws
+  func fullscreen(isActive: Bool) throws
+  func frame(previous: Int) throws -> MediaFrame?
+}
+
+extension SnMediaViewSpec {
+  func close() {}
+}
+
+@MainActor
+protocol SnMediaContentSpec: View {
+  init(props: SnMediaObservableProps, events: SnMediaEvents)
+  static func seek(props: SnMediaObservableProps, events: SnMediaEvents, time: Double) throws
+  static func fullscreen(props: SnMediaObservableProps, events: SnMediaEvents, isActive: Bool) throws
+  static func frame(props: SnMediaObservableProps, events: SnMediaEvents, previous: Int) throws -> MediaFrame?
+}
+
+final class SnMediaViewModule: SnMediaSpec {
+  init() {}
+}
+
+final class SnMediaInstance: NativeObject, SnMediaInstanceSpec {
+  private let node: Int
+  private var view: SnMediaView?
+  private lazy var events = SnMediaEvents(self)
+
+  init(node: Int, props: SnMediaProps) throws {
+    self.node = node
+  }
+
+  func update(changed: Int, props: SnMediaProps) throws -> SnMediaSize {
+    if let view {
+      view.update(props, changed: SnMediaProps.Changed(rawValue: changed))
+    } else {
+      let created = SnMediaView(events: events)
+      created.update(props, changed: .all)
+      view = created
+      nativeEmbed(created, node: node)
+    }
+    return measured()
+  }
+
+  func close() throws {
+    nativeEmbed(nil, node: node)
+    view?.close()
+    view = nil
+  }
+
+  func invalidateSize() {
+    emitResize(measured())
+  }
+
+  private func measured() -> SnMediaSize {
+    guard let view else { return SnMediaSize(width: 0, height: 0) }
+    let size = nativeMeasure(view)
+    return SnMediaSize(width: size.width, height: size.height)
+  }
+
+  private func mounted() throws -> SnMediaView {
+    guard let view else { throw DOMError.invalidState("the sn.media view isn't mounted") }
+    return view
+  }
+
+  func seek(time: Double) throws {
+    try mounted().seek(time: time)
+  }
+
+  func fullscreen(isActive: Bool) throws {
+    try mounted().fullscreen(isActive: isActive)
+  }
+
+  func frame(previous: Int) throws -> MediaFrame? {
+    try mounted().frame(previous: previous)
+  }
+}

@@ -40,9 +40,15 @@ for (const file of files) {
   );
   writeFileSync(
     path.join(kotlin, `${type}.kt`),
-    generateKotlin(spec, name).replaceAll(
-      /^(?=(?:abstract |enum |data |sealed )?(?:class|interface|object) )/gm,
-      "internal ",
-    ),
+    generateKotlin(spec, name)
+      .replaceAll(
+        /^(?=(?:abstract |enum |data |sealed |value )?(?:class|interface|object) )/gm,
+        "internal ",
+      )
+      .replace("package dev.sveltenative.specs\n", (line) =>
+        spec.view == null
+          ? line
+          : `${line}\nimport dev.sveltenative.${type.replace(/Spec$/, "View")}`,
+      ),
   );
 }

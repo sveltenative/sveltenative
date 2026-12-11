@@ -37,7 +37,6 @@ private let measure: SnMeasure = { context, text, font in
   let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
-  private(set) lazy var natives = Natives(owner: self)
   private let modules = NativeModules()
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
@@ -149,7 +148,6 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
-    natives.reset()
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -189,7 +187,6 @@ private let measure: SnMeasure = { context, text, font in
     sweep?.stop()
     sweep = nil
     overlays.reset()
-    natives.reset()
     modules.reset()
     engine = nil
     sn_core_free(core)
@@ -987,9 +984,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
-    Overlays.names.contains(name)
-      ? overlays.call(handle, name: name, method: method, props: props)
-      : natives.call(handle, name: name, method: method, props: props)
+    overlays.call(handle, name: name, method: method, props: props)
   }
 
   func embed(_ node: UInt32) {
@@ -997,7 +992,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func embedded(_ node: UInt32) -> UIView? {
-    modules.view(for: node) ?? natives.view(for: node)
+    modules.view(for: node)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
@@ -1131,7 +1126,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineType(_ target: UInt32, text: String) {
-    if let frame = renderer.view(target)?.embedded as? FrameView {
+    if let frame = renderer.view(target)?.embedded as? SnFrameView {
       frame.insert(text)
       return
     }

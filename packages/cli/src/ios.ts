@@ -98,18 +98,11 @@ function catalog(shell: Shell, project: string): void {
   );
 }
 
-function registration(shell: Shell, specs: Array<{ type: string }>): string {
-  const { modules } = shell.linked.ios;
-  const lines: Array<string> = [];
-  if (modules.length > 0)
-    lines.push(
-      `  registerModules(${modules.map((name) => `${name}.self`).join(", ")})`,
-    );
-  if (specs.length > 0)
-    lines.push(
-      `  registerNativeModules(${specs.map((spec) => `${spec.type}.self`).join(", ")})`,
-    );
-  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}\n`;
+function registration(specs: Array<{ type: string }>): string {
+  const body =
+    specs.length === 0
+      ? ""
+      : `\n  registerNativeModules(${specs.map((spec) => `${spec.type}.self`).join(", ")})\n`;
   return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
 }
 
@@ -451,7 +444,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   rmSync(specDirectory, { recursive: true, force: true });
   for (const spec of specs)
     write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(shell, specs));
+  write(modules, registration(specs));
   write(
     path.join(generated, "PrivacyInfo.xcprivacy"),
     plist(privacyManifest(linked.ios.privacy)),

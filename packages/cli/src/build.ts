@@ -172,7 +172,7 @@ export async function devShell(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string };
   const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  const hasNative = hasNativeCode(linked, platform) && own !== "";
+  const hasNative = hasNativeCode(linked) && own !== "";
   return {
     root,
     name: "Svelte Native",

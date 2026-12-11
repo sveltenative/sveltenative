@@ -6,6 +6,9 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import androidx.annotation.Keep
+import dev.sveltenative.specs.SnCanvasViewModule
+import dev.sveltenative.specs.SnFrameViewModule
+import dev.sveltenative.specs.SnMediaViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
@@ -331,6 +334,9 @@ public abstract class NativeObject {
   internal var nativeBase = 0
   internal var nativeOwner: NativeModules? = null
 
+  internal val nativeView: SvelteNativeView?
+    get() = nativeOwner?.view
+
   public abstract val nativeModuleName: String
 
   public open val nativeSize: Long
@@ -386,7 +392,7 @@ public abstract class NativeModule(public val nativeName: String, public val nat
     get() = modules?.view?.context ?: error("$nativeName is not attached to an app")
 
   public val activity: Activity?
-    get() = modules?.view?.natives?.activity
+    get() = modules?.view?.activity
 
   internal val nativeView: SvelteNativeView?
     get() = modules?.view
@@ -457,6 +463,9 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
         "sn.share" to ::ShareHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
+        "sn.frame" to ::SnFrameViewModule,
+        "sn.canvas" to ::SnCanvasViewModule,
+        "sn.media" to ::SnMediaViewModule,
       )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }

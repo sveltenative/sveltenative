@@ -709,7 +709,7 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     : `${implementer.type}(nativeContext(), events).also { it.update(props, ${type}Changes.All) }`;
   const out = [
     `@JvmInline\nvalue class ${type}Changes(val bits: Int) {\n${flags.join("\n")}\n\n  companion object {\n    val All = ${type}Changes(${2 ** view.props.length - 1})\n  }\n}`,
-    `class ${type}Events internal constructor(private val instance: ${instance}) {\n${[...events, "  fun invalidateSize() = instance.invalidateSize()"].join("\n\n")}\n}`,
+    `class ${type}Events internal constructor(internal val instance: ${instance}) {\n${[...events, "  fun invalidateSize() = instance.invalidateSize()"].join("\n\n")}\n}`,
   ];
   if (isCompose)
     out.push(
@@ -718,11 +718,11 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     );
   else
     out.push(
-      `${comment(spec.doc)}interface ${type}ViewSpec {\n${[`  fun update(props: ${props}, changed: ${type}Changes)`, ...view.methods.map((method) => `${comment(method.doc, "  ")}  ${methodSignature(method, [])}`)].join("\n\n")}\n}`,
+      `${comment(spec.doc)}interface ${type}ViewSpec {\n${[`  fun update(props: ${props}, changed: ${type}Changes)`, "  fun close() {}", ...view.methods.map((method) => `${comment(method.doc, "  ")}  ${methodSignature(method, [])}`)].join("\n\n")}\n}`,
     );
   out.push(
     `class ${type}ViewModule : ${type}Spec()`,
-    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec() {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}): ${size} {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n    return measured()\n  }\n\n  override fun close() {\n    nativeEmbed(null, node) {}\n    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}\n}`,
+    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec() {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}): ${size} {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n    return measured()\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}\n}`,
   );
   return out;
 }

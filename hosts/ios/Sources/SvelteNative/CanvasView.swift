@@ -2,23 +2,7 @@ import CoreText
 import SvelteNativeCore
 import UIKit
 
-final class Canvases: Module {
-  func definition() -> ModuleDefinition {
-    Name("#canvases")
-
-    View("#canvas", CanvasView.init) {
-      Prop("canvas") { (view: CanvasView, id: Double) in view.show(UInt32(id)) }
-      Prop("live") { (view: CanvasView, isLive: Bool) in view.isLive = isLive }
-      Prop("fit") { (view: CanvasView, fit: String) in view.fit = fit }
-      Prop("position") { (view: CanvasView, position: Array<Double>) in view.position = position }
-      Prop("rendering") { (view: CanvasView, rendering: String) in view.rendering = rendering }
-      Function("draw") { (view: CanvasView) in view.draw() }
-      OnDestroy { (view: CanvasView) in view.stop() }
-    }
-  }
-}
-
-final class CanvasView: UIView {
+final class SnCanvasView: UIView, SnCanvasViewSpec {
   private let content = CALayer()
   private var canvas = UInt32(0)
   private var version = UInt64(0)
@@ -46,13 +30,25 @@ final class CanvasView: UIView {
     }
   }
 
-  init(context: ViewContext) {
+  init(events: SnCanvasEvents) {
     super.init(frame: .zero)
     isUserInteractionEnabled = false
     clipsToBounds = true
     content.contentsGravity = .resize
     content.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer.addSublayer(content)
+  }
+
+  func update(_ props: SnCanvasProps, changed: SnCanvasProps.Changed) {
+    if changed.contains(.live) { isLive = props.live }
+    if changed.contains(.fit) { fit = props.fit }
+    if changed.contains(.position) { position = props.position }
+    if changed.contains(.rendering) { rendering = props.rendering }
+    if changed.contains(.canvas) { show(UInt32(props.canvas)) }
+  }
+
+  func close() {
+    stop()
   }
 
   @available(*, unavailable)

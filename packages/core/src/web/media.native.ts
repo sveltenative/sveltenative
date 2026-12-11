@@ -1,0 +1,89 @@
+import type { Event, Int } from "#native/types";
+import { defineView } from "#native/view.svelte";
+
+export interface MediaMetadata {
+  duration: number;
+  live: boolean;
+  width: number;
+  height: number;
+}
+
+export interface MediaLevel {
+  level: Int;
+}
+
+export interface MediaBuffered {
+  buffered: Array<Array<number>>;
+  seekable: Array<Array<number>>;
+  done: boolean;
+}
+
+export interface MediaTime {
+  time: number;
+}
+
+export interface MediaFailure {
+  code: Int;
+  message: string;
+}
+
+export interface MediaAction {
+  action: string;
+}
+
+export interface MediaVolume {
+  volume: number;
+  muted: boolean;
+}
+
+export interface MediaFullscreen {
+  active: boolean;
+}
+
+export interface MediaFrame {
+  id: Int;
+  width: Int;
+  height: Int;
+}
+
+export interface Media {
+  props: {
+    kind: string;
+    src: string;
+    controls: boolean;
+    poster: string;
+    showPoster: boolean;
+    playing: boolean;
+    muted: boolean;
+    volume: number;
+    rate: number;
+    preload: string;
+    fit: string;
+    position: Array<number>;
+    rendering: string;
+  };
+  events: {
+    metadata: Event<MediaMetadata>;
+    ready: Event<MediaLevel>;
+    buffered: Event<MediaBuffered>;
+    time: Event<MediaTime>;
+    seeked: Event<MediaTime>;
+    ended: Event<void>;
+    error: Event<MediaFailure>;
+    user: Event<MediaAction>;
+    volume: Event<MediaVolume>;
+    seek: Event<MediaTime>;
+    fullscreen: Event<MediaFullscreen>;
+  };
+  methods: {
+    seek(time: number): void;
+    fullscreen(isActive: boolean): void;
+    frame(previous: Int): MediaFrame | null;
+  };
+}
+
+export default defineView<Media>("sn.media", {
+  web: async () => {
+    throw new Error("sn.media exists only in native hosts");
+  },
+});

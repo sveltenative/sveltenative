@@ -13,7 +13,7 @@ export type HeadlessFrame = {
   open: (url: string) => void;
 };
 
-type Send = (type: string, detail: Record<string, unknown>) => void;
+type Send = (type: string, detail: Record<string, unknown> | null) => void;
 
 function configOf(html: string): {
   attributes: Array<[string, string]>;
@@ -29,8 +29,7 @@ function configOf(html: string): {
 export class FrameStub implements HeadlessFrame {
   private readonly key: string;
   private readonly send: Send;
-  private isOpen = true;
-  readonly handle: number;
+  isOpen = true;
   readonly node: number;
   readonly url: string;
   readonly isLocal: boolean;
@@ -39,12 +38,9 @@ export class FrameStub implements HeadlessFrame {
   readonly navigations: Array<string> = [];
   loads = 0;
 
-  constructor(handle: number, node: number, page: unknown, send: Send) {
-    const [url = "", html = "", local = ""] = Array.isArray(page)
-      ? (page as Array<string>)
-      : [];
+  constructor(node: number, { page }: { page: Array<string> }, send: Send) {
+    const [url = "", html = "", local = ""] = page;
     const config = configOf(html);
-    this.handle = handle;
     this.node = node;
     this.url = url;
     this.isLocal = local === "local";
@@ -78,6 +74,14 @@ export class FrameStub implements HeadlessFrame {
     } catch {
       return "null";
     }
+  }
+
+  update(): { width: number; height: number } {
+    return { width: 0, height: 0 };
+  }
+
+  async evaluate(): Promise<string> {
+    return "";
   }
 
   run(script: string): void {

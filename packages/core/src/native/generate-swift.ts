@@ -608,12 +608,13 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
     : `    if let view {\n      view.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let created = ${implementer.type}(events: events)\n      created.update(props, changed: .all)\n      view = created\n      nativeEmbed(created, node: node)\n    }`;
   const released = isSwiftUI
     ? "    model = nil\n    view = nil"
-    : "    view = nil";
+    : "    view?.close()\n    view = nil";
   return [
     `extension ${props} {\n  struct Changed: OptionSet, Sendable {\n    let rawValue: Int\n\n${changed.join("\n")}\n    static let all = Changed(rawValue: ${2 ** view.props.length - 1})\n  }\n}`,
     `@MainActor\n@Observable\nfinal class ${type}ObservableProps {\n${observable.join("\n")}\n\n  init(_ props: ${props}) {\n${view.props.map((prop) => `    ${name(prop.name)} = props.${name(prop.name)}`).join("\n")}\n  }\n\n  func update(_ props: ${props}, changed: ${props}.Changed) {\n${view.props.map((prop) => `    if changed.contains(.${name(prop.name)}) { ${name(prop.name)} = props.${name(prop.name)} }`).join("\n")}\n  }\n}`,
-    `@MainActor\nfinal class ${type}Events {\n  private weak var instance: ${instance}?\n\n  init(_ instance: ${instance}) {\n    self.instance = instance\n  }\n\n${[...events, "  func invalidateSize() {\n    instance?.invalidateSize()\n  }"].join("\n\n")}\n}`,
-    `${comment(spec.doc)}@MainActor\nprotocol ${type}ViewSpec: UIView {\n${[`  init(events: ${type}Events)`, `  func update(_ props: ${props}, changed: ${props}.Changed)`, ...view.methods.map((method) => requirement(method, true))].join("\n")}\n}`,
+    `@MainActor\nfinal class ${type}Events {\n  weak var instance: ${instance}?\n\n  init(_ instance: ${instance}) {\n    self.instance = instance\n  }\n\n${[...events, "  func invalidateSize() {\n    instance?.invalidateSize()\n  }"].join("\n\n")}\n}`,
+    `${comment(spec.doc)}@MainActor\nprotocol ${type}ViewSpec: UIView {\n${[`  init(events: ${type}Events)`, `  func update(_ props: ${props}, changed: ${props}.Changed)`, "  func close()", ...view.methods.map((method) => requirement(method, true))].join("\n")}\n}`,
+    `extension ${type}ViewSpec {\n  func close() {}\n}`,
     `${comment(spec.doc)}@MainActor\nprotocol ${type}ContentSpec: View {\n${[`  init(${context})`, ...contentMethods].join("\n")}\n}`,
     `final class ${type}ViewModule: ${type}Spec {\n  init() {}\n}`,
     `final class ${instance}: NativeObject, ${instance}Spec {\n  private let node: Int\n${stored}\n  private lazy var events = ${type}Events(self)\n\n  init(node: Int, props: ${props}) throws {\n    self.node = node\n  }\n\n  func update(changed: Int, props: ${props}) throws -> ${size} {\n${apply}\n    return measured()\n  }\n\n  func close() throws {\n    nativeEmbed(nil, node: node)\n${released}\n  }\n\n  func invalidateSize() {\n    emitResize(measured())\n  }\n\n  private func measured() -> ${size} {\n    guard let view else { return ${size}(width: 0, height: 0) }\n    let size = nativeMeasure(view)\n    return ${size}(width: size.width, height: size.height)\n  }\n\n${[mounted, ...forwarded].join("\n\n")}\n}`,

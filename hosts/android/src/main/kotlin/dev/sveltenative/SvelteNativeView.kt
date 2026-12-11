@@ -3,6 +3,7 @@ package dev.sveltenative
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Bitmap
@@ -85,7 +86,15 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal val overlays = Overlays(this)
-  internal val natives = Natives(this)
+  internal val activity: Activity?
+    get() {
+      var current: Context? = context
+      while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+      }
+      return null
+    }
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
   private var refreshPosted = false
   internal val network = Network(http) { host }
@@ -215,7 +224,6 @@ public class SvelteNativeView @JvmOverloads public constructor(
     network.cancelAll()
     images.cancelAll()
     overlays.destroy()
-    natives.destroy()
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
@@ -417,7 +425,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     views[id]?.embed(embedded(id))
   }
 
-  internal fun embedded(id: Int): View? = nativeViews[id] ?: natives.view(id)
+  internal fun embedded(id: Int): View? = nativeViews[id]
 
   internal fun embedNative(id: Int, view: View?) {
     if (view == null) nativeViews.remove(id) else nativeViews[id] = view
@@ -831,7 +839,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal fun type(id: Int, text: String) {
-    (natives.view(id) as? FrameView)?.let {
+    (nativeViews[id] as? SnFrameView)?.let {
       it.insert(text)
       return
     }
