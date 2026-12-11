@@ -980,13 +980,131 @@ fn alignment_groups(parts: &[&str]) -> Vec<String> {
     groups
 }
 
-const ALIASES: &[(&str, &str)] = &[("-webkit-background-clip", "background-clip")];
+const ALIASES: &[(&str, &str)] = &[
+    ("-webkit-align-content", "align-content"),
+    ("-webkit-align-items", "align-items"),
+    ("-webkit-align-self", "align-self"),
+    ("-webkit-animation", "animation"),
+    ("-webkit-animation-delay", "animation-delay"),
+    ("-webkit-animation-direction", "animation-direction"),
+    ("-webkit-animation-duration", "animation-duration"),
+    ("-webkit-animation-fill-mode", "animation-fill-mode"),
+    (
+        "-webkit-animation-iteration-count",
+        "animation-iteration-count",
+    ),
+    ("-webkit-animation-name", "animation-name"),
+    ("-webkit-animation-play-state", "animation-play-state"),
+    (
+        "-webkit-animation-timing-function",
+        "animation-timing-function",
+    ),
+    ("-webkit-appearance", "appearance"),
+    ("-webkit-backface-visibility", "backface-visibility"),
+    ("-webkit-background-clip", "background-clip"),
+    ("-webkit-background-origin", "background-origin"),
+    ("-webkit-background-size", "background-size"),
+    ("-webkit-border-after", "border-block-end"),
+    ("-webkit-border-after-color", "border-block-end-color"),
+    ("-webkit-border-after-style", "border-block-end-style"),
+    ("-webkit-border-after-width", "border-block-end-width"),
+    ("-webkit-border-before", "border-block-start"),
+    ("-webkit-border-before-color", "border-block-start-color"),
+    ("-webkit-border-before-style", "border-block-start-style"),
+    ("-webkit-border-before-width", "border-block-start-width"),
+    (
+        "-webkit-border-bottom-left-radius",
+        "border-bottom-left-radius",
+    ),
+    (
+        "-webkit-border-bottom-right-radius",
+        "border-bottom-right-radius",
+    ),
+    ("-webkit-border-end", "border-inline-end"),
+    ("-webkit-border-end-color", "border-inline-end-color"),
+    ("-webkit-border-end-style", "border-inline-end-style"),
+    ("-webkit-border-end-width", "border-inline-end-width"),
+    ("-webkit-border-radius", "border-radius"),
+    ("-webkit-border-start", "border-inline-start"),
+    ("-webkit-border-start-color", "border-inline-start-color"),
+    ("-webkit-border-start-style", "border-inline-start-style"),
+    ("-webkit-border-start-width", "border-inline-start-width"),
+    ("-webkit-border-top-left-radius", "border-top-left-radius"),
+    ("-webkit-border-top-right-radius", "border-top-right-radius"),
+    ("-webkit-box-shadow", "box-shadow"),
+    ("-webkit-box-sizing", "box-sizing"),
+    ("-webkit-clip-path", "clip-path"),
+    ("-webkit-column-count", "column-count"),
+    ("-webkit-column-gap", "column-gap"),
+    ("-webkit-column-rule", "column-rule"),
+    ("-webkit-column-rule-color", "column-rule-color"),
+    ("-webkit-column-rule-style", "column-rule-style"),
+    ("-webkit-column-rule-width", "column-rule-width"),
+    ("-webkit-column-span", "column-span"),
+    ("-webkit-column-width", "column-width"),
+    ("-webkit-columns", "columns"),
+    ("-webkit-filter", "filter"),
+    ("-webkit-flex", "flex"),
+    ("-webkit-flex-basis", "flex-basis"),
+    ("-webkit-flex-direction", "flex-direction"),
+    ("-webkit-flex-flow", "flex-flow"),
+    ("-webkit-flex-grow", "flex-grow"),
+    ("-webkit-flex-shrink", "flex-shrink"),
+    ("-webkit-flex-wrap", "flex-wrap"),
+    ("-webkit-font-feature-settings", "font-feature-settings"),
+    ("-webkit-hyphenate-character", "hyphenate-character"),
+    ("-webkit-justify-content", "justify-content"),
+    ("-webkit-logical-height", "block-size"),
+    ("-webkit-logical-width", "inline-size"),
+    ("-webkit-margin-after", "margin-block-end"),
+    ("-webkit-margin-before", "margin-block-start"),
+    ("-webkit-margin-end", "margin-inline-end"),
+    ("-webkit-margin-start", "margin-inline-start"),
+    ("-webkit-mask", "mask"),
+    ("-webkit-mask-clip", "mask-clip"),
+    ("-webkit-mask-image", "mask-image"),
+    ("-webkit-mask-origin", "mask-origin"),
+    ("-webkit-mask-position", "mask-position"),
+    ("-webkit-mask-repeat", "mask-repeat"),
+    ("-webkit-mask-size", "mask-size"),
+    ("-webkit-max-logical-height", "max-block-size"),
+    ("-webkit-max-logical-width", "max-inline-size"),
+    ("-webkit-min-logical-height", "min-block-size"),
+    ("-webkit-min-logical-width", "min-inline-size"),
+    ("-webkit-opacity", "opacity"),
+    ("-webkit-order", "order"),
+    ("-webkit-padding-after", "padding-block-end"),
+    ("-webkit-padding-before", "padding-block-start"),
+    ("-webkit-padding-end", "padding-inline-end"),
+    ("-webkit-padding-start", "padding-inline-start"),
+    ("-webkit-perspective", "perspective"),
+    ("-webkit-perspective-origin", "perspective-origin"),
+    ("-webkit-shape-image-threshold", "shape-image-threshold"),
+    ("-webkit-shape-margin", "shape-margin"),
+    ("-webkit-shape-outside", "shape-outside"),
+    ("-webkit-text-emphasis", "text-emphasis"),
+    ("-webkit-text-emphasis-color", "text-emphasis-color"),
+    ("-webkit-text-emphasis-position", "text-emphasis-position"),
+    ("-webkit-text-emphasis-style", "text-emphasis-style"),
+    ("-webkit-transform", "transform"),
+    ("-webkit-transform-origin", "transform-origin"),
+    ("-webkit-transform-style", "transform-style"),
+    ("-webkit-transition", "transition"),
+    ("-webkit-transition-delay", "transition-delay"),
+    ("-webkit-transition-duration", "transition-duration"),
+    ("-webkit-transition-property", "transition-property"),
+    (
+        "-webkit-transition-timing-function",
+        "transition-timing-function",
+    ),
+    ("-webkit-user-select", "user-select"),
+];
 
 pub fn alias(name: &str) -> Option<&'static str> {
     ALIASES
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map(|(_, target)| *target)
+        .binary_search_by(|(known, _)| (*known).cmp(name))
+        .ok()
+        .map(|index| ALIASES[index].1)
 }
 
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
@@ -1072,8 +1190,6 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
-        "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
-        "-webkit-user-select" => vec![("user-select".to_owned(), value.to_owned())],
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -2732,9 +2848,6 @@ impl ComputedStyle {
     }
 
     pub fn css_value(&self, name: &str) -> Option<String> {
-        if let Some(target) = alias(name) {
-            return self.css_value(target);
-        }
         if let Some(value) = grid::css_value(&self.grid, name) {
             return Some(value);
         }
@@ -3079,7 +3192,11 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     };
     !longhands.is_empty()
         && longhands.iter().all(|(longhand, v)| {
-            is_keyword(v) || (in_range(longhand, v) && scratch.set(longhand, v, &initial, &units))
+            if is_keyword(v) {
+                longhand == "all" || initial.css_value(longhand).is_some()
+            } else {
+                in_range(longhand, v) && scratch.set(longhand, v, &initial, &units)
+            }
         })
 }
 
@@ -4840,8 +4957,9 @@ impl Styler {
                 all = Some(value.trim().to_owned());
                 continue;
             }
-            let flips = rtl && is_inline_relative(&m.declaration.name);
-            for (longhand, v) in expand(&m.declaration.name, value.trim()) {
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
+            let flips = rtl && is_inline_relative(name);
+            for (longhand, v) in expand(name, value.trim()) {
                 let longhand = if flips {
                     computed::flip(&longhand)
                 } else {
@@ -4872,7 +4990,7 @@ impl Styler {
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
-            let name = m.declaration.name.as_str();
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             m.origin == Origin::Author
                 && (name.starts_with("background")
                     && !matches!(name, "background-repeat" | "background-blend-mode")

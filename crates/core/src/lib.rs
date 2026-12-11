@@ -3247,6 +3247,9 @@ impl Core {
     }
 
     fn computed_value(&mut self, id: NodeId, name: &str) -> Option<String> {
+        if let Some(target) = style::alias(name) {
+            return self.computed_value(id, target);
+        }
         if let Some(physical) = style::logical(name) {
             let physical = if self.style(id)?.rtl {
                 computed::flip(&physical)
