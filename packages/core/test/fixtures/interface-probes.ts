@@ -2004,6 +2004,36 @@ export const interfaceProbes = {
       );
       return reset();
     });
+    await t("lexicalScope", () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(event.message);
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      add(
+        make(
+          "\nlet probeLet = 1; const probeConst = 2; class ProbeClass {}\nfunction probeRead() { return probeLet; }\nfunction probeLater() { return probeTdz; }",
+        ),
+        make("let probeInline = 3"),
+        make(
+          "__probeLog.push(typeof probeLet, typeof probeConst, typeof ProbeClass, probeLet + probeConst + probeInline, (probeLet = 5, probeRead()), Object.keys(window).includes('probeLet'))",
+        ),
+        make("__probeLog.push('ran'); let probeLet = 2;"),
+        make("var probeConst;"),
+        make("probeConst = 3;"),
+        make("\nlet probeEarly = probeLater();\nlet probeTdz = 1;"),
+        make("var probeVar = 1;"),
+        make("let probeVar = 2;"),
+      );
+      globalThis.removeEventListener("error", listener);
+      return [
+        reset(),
+        ...messages.map((message) =>
+          message.replace(/Failed to execute '\w+' on '\w+': /, ""),
+        ),
+      ].join("|");
+    });
     await t("customElements", () => {
       customElements.define(
         "probe-script-element",

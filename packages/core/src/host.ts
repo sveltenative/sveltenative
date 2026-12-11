@@ -1,4 +1,5 @@
 import type { Backend } from "./renderer.ts";
+import type { ScriptAnalysis } from "./web/script-parser.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -198,6 +199,12 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  read?: (url: string) => string | null;
+  evaluate?: (source: string, url: string) => unknown;
+  analyze?: (source: string) => ScriptAnalysis | null;
+  lexical?: (
+    access: (...args: [string] | [string, unknown]) => unknown,
+  ) => void;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };

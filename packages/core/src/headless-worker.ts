@@ -95,6 +95,9 @@ Object.assign(host, workers.host(), {
     vm.runInContext(code, context, { filename: url });
     return true;
   },
+  read: text,
+  evaluate: (source: string, url: string): unknown =>
+    vm.runInContext(source, context, { filename: url }),
   close: () => {
     state.isClosed = true;
     setImmediate(() => {

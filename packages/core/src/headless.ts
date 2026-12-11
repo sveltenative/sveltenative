@@ -1,6 +1,7 @@
 import "./dom/html-element.ts";
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
+import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
@@ -64,6 +65,7 @@ import renderer, {
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
+import { scriptHost } from "./web/classic-script.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
 import { exposeInterfaces } from "./web/idl.ts";
@@ -341,6 +343,8 @@ class Headless {
     this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
     Object.assign(host, workers.host());
+    scriptHost.evaluate = (source, url) =>
+      vm.runInThisContext(source, { filename: url });
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);
