@@ -3706,6 +3706,9 @@ impl Core {
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
         device::set_scale(self.env.scale);
+        if let Some((pseudo, name)) = name.split_once(' ') {
+            return self.boxless_pseudo_value(id, pseudo, name);
+        }
         self.computed_value(id, name).or_else(|| {
             let color = self.style(id)?.color;
             initial::value(name).map(|value| {
