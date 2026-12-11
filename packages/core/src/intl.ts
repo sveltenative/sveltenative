@@ -318,6 +318,12 @@ function zoneRows(call: Call, zone: string): Array<ZoneRow> {
   ]);
 }
 
+const NUMERIC = new Set([
+  "DateTimeFormat",
+  "RelativeTimeFormat",
+  "DurationFormat",
+]);
+
 function isSafari(): boolean {
   return host()?.platform === "ios";
 }
@@ -593,6 +599,8 @@ export function installIntl(
     for (const tag of candidates) {
       if (name !== "PluralRules" && name !== "DisplayNames")
         isPrepared("PluralRules", tag);
+      if (NUMERIC.has(name)) isPrepared("NumberFormat", tag);
+      if (name === "DurationFormat") isPrepared("ListFormat", tag);
       const isReady = isPrepared(name, tag);
       if (isReady && !isEvery) return locales;
     }
@@ -800,7 +808,8 @@ export function installIntl(
     for (const run of rest) run();
     if (typeof add === "function") installed.__addLocaleData = add;
     adjust(name, installed, new Set(bundled.get(name)?.keys()));
-    if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
+    const isComposed = name === "DurationFormat";
+    if (!isComposed && (!SYNTHESIZED.has(name) || !bundled.has(name))) return;
     if (name === "DateTimeFormat") unmarkDates();
     wrap(name);
     for (const [target, key] of polyfill.triggers)
