@@ -1840,6 +1840,16 @@ impl Accessibility {
         {
             return name::normalize(text);
         }
+        let tree = names.tree;
+        if element.svg
+            && let Some(text) = tree
+                .element_children(id)
+                .filter(|&child| tree.element(child).is_some_and(|child| child.tag == "desc"))
+                .map(|child| name::normalize(&name::text_content(tree, child)))
+                .find(|text| !text.is_empty())
+        {
+            return text;
+        }
         let tag = element.tag.as_str();
         if tag == "input"
             && source != NameSource::Value
@@ -1851,16 +1861,16 @@ impl Accessibility {
         {
             return name::normalize(value);
         }
-        if tag == "table" && source != NameSource::Caption {
-            let tree = names.tree;
-            if let Some(caption) = tree.element_children(id).find(|&child| {
+        if tag == "table"
+            && source != NameSource::Caption
+            && let Some(caption) = tree.element_children(id).find(|&child| {
                 tree.element(child)
                     .is_some_and(|child| child.tag == "caption")
-            }) {
-                let text = names.content_text(caption);
-                if !text.is_empty() {
-                    return text;
-                }
+            })
+        {
+            let text = names.content_text(caption);
+            if !text.is_empty() {
+                return text;
             }
         }
         if tag == "summary" && source != NameSource::Contents {
