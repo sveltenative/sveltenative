@@ -1,13 +1,14 @@
 import type { HeadlessFrame } from "./headless-frames.ts";
+import type { HeadlessStub } from "./headless-web-natives.ts";
 import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
 import type {
   Descriptor,
   HeadlessNatives as SpecNatives,
 } from "./native/types.ts";
-import { FRAME_VIEW } from "./dom/frame-wire.ts";
 import { FrameStub } from "./headless-frames.ts";
-import { HeadlessMedia, MEDIA_VIEW } from "./headless-media.ts";
+import { HeadlessMedia } from "./headless-media.ts";
+import { webStub } from "./headless-web-natives.ts";
 import {
   emitToObject,
   isObjectObserved,
@@ -38,13 +39,6 @@ export type HeadlessViewContext = {
   emit: (type: string, detail?: unknown) => unknown;
 };
 
-type CustomView = {
-  readonly handle: number;
-  readonly name: string;
-  readonly element: HTMLElement;
-  props: Record<string, unknown>;
-};
-
 type SpecView = HeadlessView & {
   props: Record<string, unknown>;
   size: { width: number; height: number };
@@ -56,10 +50,7 @@ export type HeadlessCall = {
   args: Array<unknown>;
 };
 
-export type HeadlessStub = Record<
-  string,
-  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
->;
+export type { HeadlessStub } from "./headless-web-natives.ts";
 
 export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
@@ -74,23 +65,10 @@ export type HeadlessNativeTools = {
   frame: (target: Element) => HeadlessFrame;
 };
 
-type Reply = { value?: unknown; error?: string; pending?: boolean };
-
 type WebObserve = (
   type: string,
   emit: (detail: unknown) => unknown,
 ) => () => void;
-
-function webStub(web: unknown): HeadlessStub | null {
-  if (typeof web !== "object" || web == null) return null;
-  const implementation: unknown = Reflect.get(web, "default");
-  if (typeof implementation !== "object" || implementation == null) return null;
-  return new Proxy(implementation, {
-    get: (target, key): unknown =>
-      Reflect.get(Reflect.has(target, key) ? target : web, key),
-    has: (target, key) => Reflect.has(target, key) || Reflect.has(web, key),
-  }) as HeadlessStub;
-}
 
 function hasWebView(web: unknown): boolean {
   return (
@@ -110,22 +88,7 @@ type SurfaceCore = {
 
 type Screen = { width: number; height: number; safeArea?: Array<number> };
 
-const KINDS = new Set(["sheet", "dialog", "alert", "popover", "menu"]);
 const MARGIN = 16;
-const SETTLE = "#settle";
-const SIZE = "#size";
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    typeof value === "object" &&
-    value != null &&
-    typeof Reflect.get(value, "then") === "function"
-  );
-}
 
 function idOf(
   items: Array<MenuEntry> | null | undefined,
@@ -157,14 +120,12 @@ export class HeadlessNatives implements HeadlessNativeTools {
   private readonly observed = new Map<string, Set<string>>();
   private readonly descriptors = new Map<string, Descriptor>();
   private readonly specViews = new Set<SpecView>();
+  private readonly frames = new Set<FrameStub>();
   private readonly emitters = new Map<
     string,
     (event: string, detail: unknown) => unknown
   >();
   readonly views = new Map<number, Surface>();
-  readonly custom = new Map<number, CustomView>();
-  readonly frames = new Map<number, FrameStub>();
-  readonly media = new Map<number, HeadlessMedia>();
   readonly log: Array<HeadlessCall> = [];
   readonly specs: SpecNatives = {
     bind: (name, descriptor, emit, web) => {
@@ -180,7 +141,8 @@ export class HeadlessNatives implements HeadlessNativeTools {
       return true;
     },
     call: (name, member, args) => {
-      this.log.push({ name, method: member, args });
+      if (!name.startsWith("sn."))
+        this.log.push({ name, method: member, args });
       const stub = this.stubs.get(name);
       const body: unknown =
         stub == null ? undefined : Reflect.get(stub, member);
@@ -203,10 +165,9 @@ export class HeadlessNatives implements HeadlessNativeTools {
       const stub = this.stubs.get(name);
       if (stub != null) Reflect.set(stub, member, value);
     },
-    construct: (name, owner, args) => {
+    construct: (name, owner, args, emit) => {
       const view = this.descriptors.get(name)?.view;
-      if (view?.instance === owner)
-        return this.specView(name, view.methods, args);
+      if (view?.instance === owner) return this.builtIn(name, args, emit);
       this.log.push({ name, method: `new ${owner}`, args });
       const Stub: unknown = this.stubs.get(name)?.[owner];
       if (typeof Stub !== "function")
@@ -217,11 +178,12 @@ export class HeadlessNatives implements HeadlessNativeTools {
       return Reflect.construct(Stub, args) as object;
     },
     observe: (name, member, isActive) => {
-      this.log.push({
-        name,
-        method: isActive ? "observe" : "unobserve",
-        args: [member],
-      });
+      if (!name.startsWith("sn."))
+        this.log.push({
+          name,
+          method: isActive ? "observe" : "unobserve",
+          args: [member],
+        });
       const set = this.observed.get(name) ?? new Set<string>();
       if (isActive) set.add(member);
       else set.delete(member);
@@ -263,6 +225,22 @@ export class HeadlessNatives implements HeadlessNativeTools {
         this.emitters.get(name)?.(member, detail),
       ),
     );
+  }
+
+  private builtIn(
+    name: string,
+    args: Array<unknown>,
+    emit: (type: string, detail: unknown) => unknown,
+  ): object {
+    const [node, props] = args as [number, Props];
+    if (name === "sn.frame") {
+      const frame = new FrameStub(node, props as { page: Array<string> }, emit);
+      this.frames.add(frame);
+      return frame;
+    }
+    if (name === "sn.media") return new HeadlessMedia(node, props, emit);
+    const view = this.descriptors.get(name)?.view;
+    return this.specView(name, view?.methods ?? [], args);
   }
 
   private specView(
@@ -311,160 +289,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
     Object.assign(created, members);
     specViews.add(created);
     return created;
-  }
-
-  private invoke(
-    handle: number,
-    name: string,
-    stub: HeadlessStub | undefined,
-    props: Props,
-  ): string {
-    const fn = String(props.fn);
-    const args = Array.isArray(props.args)
-      ? (props.args as Array<unknown>)
-      : [];
-    this.log.push({ name, method: fn, args });
-    return JSON.stringify(
-      this.reply(handle, stub?.[fn], args, Number(props.id)),
-    );
-  }
-
-  private reply(
-    handle: number,
-    body: HeadlessStub[string] | undefined,
-    args: Array<unknown>,
-    id: number,
-  ): Reply {
-    if (body == null) return { value: null };
-    try {
-      const value = (body as (...each: Array<unknown>) => unknown)(...args);
-      if (!isThenable(value)) return { value: value ?? null };
-      void this.settle(handle, id, value);
-      return { pending: true };
-    } catch (error) {
-      return { error: message(error) };
-    }
-  }
-
-  private async settle(
-    handle: number,
-    id: number,
-    value: PromiseLike<unknown>,
-  ): Promise<void> {
-    try {
-      this.send(handle, SETTLE, { id, value: (await value) ?? null });
-    } catch (error) {
-      this.send(handle, SETTLE, { id, error: message(error) });
-    }
-  }
-
-  private customCall(
-    handle: number,
-    name: string,
-    method: string,
-    props: Props,
-  ): string {
-    switch (method) {
-      case "create": {
-        const node = Number(props.node);
-        const { elements } = this;
-        const created: CustomView = {
-          handle,
-          name,
-          get element() {
-            const element = elements?.byId(node);
-            if (element == null)
-              throw new Error(`the ${name} view's element is gone`);
-            return element;
-          },
-          props: (props.props ?? {}) as Props,
-        };
-        this.custom.set(handle, created);
-        this.log.push({ name, method, args: [created.props] });
-        break;
-      }
-      case "update": {
-        const view = this.custom.get(handle);
-        if (view != null) view.props = { ...view.props, ...props };
-        this.log.push({ name, method, args: [props] });
-        break;
-      }
-      case "destroy": {
-        this.custom.delete(handle);
-        this.log.push({ name, method, args: [] });
-        break;
-      }
-      case "call": {
-        return this.invoke(handle, name, this.viewStubs.get(name), props);
-      }
-      default:
-    }
-    return "";
-  }
-
-  private frameCall(handle: number, method: string, props: Props): string {
-    switch (method) {
-      case "create": {
-        const page = (props.props as Props | undefined)?.page;
-        this.frames.set(
-          handle,
-          new FrameStub(handle, Number(props.node), page, (type, detail) =>
-            this.send(handle, type, detail),
-          ),
-        );
-        break;
-      }
-      case "call": {
-        const args: Array<unknown> = Array.isArray(props.args)
-          ? props.args
-          : [];
-        const [script] = args;
-        this.frames.get(handle)?.run(String(script));
-        return JSON.stringify({ value: null });
-      }
-      case "destroy": {
-        this.frames.get(handle)?.close();
-        this.frames.delete(handle);
-        break;
-      }
-      default:
-    }
-    return "";
-  }
-
-  private mediaCall(handle: number, method: string, props: Props): string {
-    switch (method) {
-      case "create": {
-        this.media.set(
-          handle,
-          new HeadlessMedia(
-            handle,
-            Number(props.node),
-            (props.props ?? {}) as Props,
-            (type, detail) => this.send(handle, type, detail),
-          ),
-        );
-        break;
-      }
-      case "update": {
-        this.media.get(handle)?.update(props);
-        break;
-      }
-      case "call": {
-        const args: Array<unknown> = Array.isArray(props.args)
-          ? props.args
-          : [];
-        this.media.get(handle)?.call(String(props.fn), args);
-        return JSON.stringify({ value: null });
-      }
-      case "destroy": {
-        this.media.get(handle)?.close();
-        this.media.delete(handle);
-        break;
-      }
-      default:
-    }
-    return "";
   }
 
   private create(handle: number, name: string, props: Props): void {
@@ -559,9 +383,8 @@ export class HeadlessNatives implements HeadlessNativeTools {
     return this.host?.nativeEvent?.(handle, type, JSON.stringify(detail)) ?? "";
   }
 
-  private handleOfView(view: HeadlessView): number {
-    for (const [handle, each] of this.custom) if (each === view) return handle;
-    throw new Error(`the ${view.name} view isn't mounted`);
+  isBound(name: string): boolean {
+    return this.emitters.has(name);
   }
 
   module(name: string, stub: HeadlessStub): void {
@@ -570,17 +393,12 @@ export class HeadlessNatives implements HeadlessNativeTools {
 
   view(name: string): HeadlessView {
     for (const view of this.specViews) if (view.name === name) return view;
-    for (const view of this.custom.values())
-      if (view.name === name) return view;
     throw new Error(`no native view named ${name} is mounted`);
   }
 
   resize(view: HeadlessView, width: number, height: number): void {
     const object = nativeObjectOf(view);
-    if (object == null) {
-      this.send(this.handleOfView(view), SIZE, { width, height });
-      return;
-    }
+    if (object == null) throw new TypeError("expected a native view");
     (view as SpecView).size = { width, height };
     emitToObject(object, "resize", { width, height });
   }
@@ -606,26 +424,21 @@ export class HeadlessNatives implements HeadlessNativeTools {
         throw new Error(`nothing uses the native module ${target}`);
       return emit(type, detail) ?? null;
     }
-    const handle = this.handleOfView(target as HeadlessView);
-    const result = this.send(handle, type, detail as Props);
-    return result === "" ? null : (JSON.parse(result) as unknown);
+    throw new TypeError("expected a native view or module");
   }
 
   frame(target: Element): HeadlessFrame {
     if (this.elements == null) throw new Error("this host has no elements");
     const id = this.elements.idOf(target);
-    for (const frame of this.frames.values())
-      if (frame.node === id) return frame;
+    for (const frame of this.frames)
+      if (!frame.isOpen) this.frames.delete(frame);
+      else if (frame.node === id) return frame;
     throw new Error("the element has no loaded frame");
   }
 
   call(handle: number, name: string, method: string, json: string): string {
     if (method === "has") return "true";
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
-    if (name === FRAME_VIEW) return this.frameCall(handle, method, props);
-    if (name === MEDIA_VIEW) return this.mediaCall(handle, method, props);
-    if (this.custom.has(handle) || (method === "create" && !KINDS.has(name)))
-      return this.customCall(handle, name, method, props);
     if (method === "create") {
       this.create(handle, name, props);
       return "";

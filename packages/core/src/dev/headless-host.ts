@@ -7,6 +7,7 @@ import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { canvasRun } from "#headless-canvas";
+import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
@@ -14,7 +15,7 @@ import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
-import { HeadlessWeb, transfer } from "#headless-web";
+import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#vite-workers";
@@ -117,7 +118,7 @@ export class HeadlessHost {
   }
 
   private async connect(): Promise<{ source: string; socket: WebSocket }> {
-    const response = await fetch(new URL(CLIENT_PATH, this.url));
+    const response = await nodeFetch(new URL(CLIENT_PATH, this.url));
     if (!response.ok)
       throw new Error(`the dev client failed: ${response.status}`);
     const source = await response.text();
@@ -176,7 +177,7 @@ export class HeadlessHost {
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
       try {
-        const response = await fetch(new URL(src, this.url));
+        const response = await nodeFetch(new URL(src, this.url));
         return response.ok
           ? imageSize(new Uint8Array(await response.arrayBuffer()))
           : null;
@@ -198,8 +199,24 @@ export class HeadlessHost {
         })();
       }
     };
-    const natives = new HeadlessNatives(core, () => this.env);
+    const loadCssImages = (): void => {
+      for (const url of core.wantedImages()) {
+        void (async () => {
+          let data: Uint8Array | null = null;
+          try {
+            const response = await fetch(new URL(url, this.page ?? this.url));
+            if (response.ok)
+              data = new Uint8Array(await response.arrayBuffer());
+          } catch {}
+          if (!isCurrent()) return;
+          core.setImageData(url, data);
+        })();
+      }
+    };
     const web = new HeadlessWeb(this.session, this.data);
+    const natives = new HeadlessNatives(core, () => this.env, {
+      modules: web.stubs(),
+    });
     web.scale = this.env.scale ?? 3;
     this.web = web;
     let isStepping = false;
@@ -211,7 +228,6 @@ export class HeadlessHost {
         if (natives.step()) step();
       }, 0);
     };
-    const shares: Array<number> = [];
     const host: Host = {
       platform: "headless",
       canvas: canvasRun,
@@ -222,6 +238,7 @@ export class HeadlessHost {
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
+        loadCssImages();
         this.wake(core, host);
         step();
       },
@@ -234,6 +251,7 @@ export class HeadlessHost {
       permissions: new HeadlessPermissions(),
       animations: (request) => {
         const result = core.animations(request);
+        loadCssImages();
         this.wake(core, host);
         return result;
       },
@@ -268,7 +286,6 @@ export class HeadlessHost {
           ignoreError: true,
         });
       },
-      web: (op, id, json, data) => web.call(op, id, json, data),
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -332,6 +349,8 @@ export class HeadlessHost {
       cache: this.cache,
       randomBytes: randomBuffer,
       subtle,
+      codec,
+      codecPush,
       scrollTo: (id, x, y) => {
         const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
           core.scroll(id) ?? []
@@ -349,13 +368,6 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket?.send(text),
-      share: (id) => {
-        shares.push(id);
-      },
-      dismissShare: () => {
-        const id = shares.pop();
-        if (id != null) host.shared?.(id, false);
-      },
       load: (url) => {
         const { context } = this;
         if (context == null || this.script == null) return false;
@@ -387,7 +399,9 @@ export class HeadlessHost {
     this.workers = workers;
     Object.assign(host, workers.host());
     natives.connect(host);
-    web.connect(host);
+    web.connect(host, (name, event, detail) =>
+      natives.isBound(name) ? natives.emit(name, event, detail) : null,
+    );
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => {
         if (isCurrent()) host.receive?.(event.data);

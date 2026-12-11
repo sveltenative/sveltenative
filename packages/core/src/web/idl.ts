@@ -326,8 +326,9 @@ function expose(
     const descriptor = Object.getOwnPropertyDescriptor(raw, key);
     if (descriptor != null) Object.defineProperty(type, key, descriptor);
   }
-  Object.defineProperty(type, "length", {
-    value: CONSTRUCTIBLE.get(name) ?? 0,
+  Object.defineProperties(type, {
+    length: { value: CONSTRUCTIBLE.get(name) ?? 0 },
+    name: { value: name },
   });
   const parent = Reflect.getPrototypeOf(raw);
   if (parent != null) {

@@ -9,6 +9,7 @@
 #import <os/log.h>
 
 #include <SvelteNativeCore/sveltenative.h>
+#include <SvelteNativeCore/sveltenative_units.hpp>
 #include <SvelteNativeCore/sveltenative_workers.hpp>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
@@ -24,17 +25,11 @@
 
 using namespace facebook;
 
+static std::unique_ptr<sveltenative::WorkerNative> swiftWorkerNative(std::shared_ptr<sveltenative::WorkerPort> port);
+
 namespace {
 
-class Scratch final : public jsi::MutableBuffer {
- public:
-  explicit Scratch(size_t size) : bytes_(size) {}
-  size_t size() const override { return bytes_.size(); }
-  uint8_t *data() override { return bytes_.data(); }
-
- private:
-  std::vector<uint8_t> bytes_;
-};
+using Scratch = sveltenative::detail::Scratch;
 
 class DataBuffer final : public jsi::Buffer {
  public:
@@ -48,6 +43,7 @@ class DataBuffer final : public jsi::Buffer {
 
 struct Timer {
   std::shared_ptr<jsi::Function> callback;
+  std::shared_ptr<std::vector<jsi::Value>> args;
   double interval;
   bool repeats;
 };
@@ -249,6 +245,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
     return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
   };
   platform->subtle = subtleThroughSwift;
+  platform->native = swiftWorkerNative;
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -313,6 +310,7 @@ static void wakePorts(void *context) {
   double _frameLag;
   bool _following;
   int _depth;
+  int _taskDepth;
   bool _batching;
   bool _appliedInBatch;
   double _viewport[2];
@@ -358,12 +356,18 @@ template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
   bool ok = true;
+  bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
+  double start = isTask ? CACurrentMediaTime() * 1000 : 0;
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
   engine->_depth--;
   if (engine->_depth > 0) return ok;
   bool isDrained = false;
   while (!isDrained && attempt(rt, [&] { isDrained = rt.drainMicrotasks(); }, ok)) {
+  }
+  if (isTask && engine->_core != nullptr) {
+    sn_core_task(engine->_core, start, CACurrentMediaTime() * 1000, !engine->_frames.empty());
+    if (sn_core_animating(engine->_core)) [engine wake];
   }
   return ok;
 }
@@ -466,7 +470,7 @@ static NSData *_Nullable bodyData(jsi::Runtime &rt, const jsi::Value &value) {
   return [NSData dataWithBytes:buffer.data(rt) length:buffer.size(rt)];
 }
 
-static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+static jsi::Value nativeResult(jsi::Runtime &rt, const SNValue &value, uint8_t *scratch, size_t scratchSize) {
   switch (value.tag) {
     case SNValueNumber:
       return jsi::Value(value.number);
@@ -475,9 +479,8 @@ static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue
     case SNValueString:
       return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
     case SNValueBytes: {
-      Scratch *scratch = engine->_scratch.get();
-      if (scratch != nullptr && value.length <= scratch->size()) {
-        if (value.length > 0) memcpy(scratch->data(), value.pointer, value.length);
+      if (scratch != nullptr && value.length <= scratchSize) {
+        if (value.length > 0) memcpy(scratch, value.pointer, value.length);
         return jsi::Value(static_cast<double>(value.length));
       }
       return arrayBuffer(rt, value.pointer, value.length);
@@ -494,10 +497,10 @@ static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue
   }
 }
 
-static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
+                              const jsi::Value *args, size_t count) {
   constexpr size_t limit = 16;
   if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
-  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   SNValue values[limit];
   std::vector<std::string> strings;
   size_t size = count - 1;
@@ -536,11 +539,15 @@ static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Valu
       }
     }
   }
+  SNValue result = call(context, static_cast<uint32_t>(args[0].asNumber()), values, size, scratch, scratchSize);
+  return nativeResult(rt, result, scratch, scratchSize);
+}
+
+static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   Scratch *scratch = engine->_scratch.get();
-  SNValue result = engine->_nativeCall(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), values, size,
-                                       scratch == nullptr ? nullptr : scratch->data(),
-                                       scratch == nullptr ? 0 : scratch->size());
-  return nativeResult(engine, rt, result);
+  return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
+                     scratch == nullptr ? 0 : scratch->size(), args, count);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -821,13 +828,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *name = string(rt, args[0]);
     double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
-    if (base >= 0) return jsi::Value(base);
-    std::string text = name.UTF8String;
-    std::string message = base == -2 ? "the app was built from an older spec of the native module " + text + "; rebuild the app"
-                                     : "this app links no native module named " + text;
-    jsi::Value error = callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotSupportedError"),
-                                jsi::String::createFromUtf8(rt, message));
-    throw jsi::JSError(rt, std::move(error));
+    if (base < 0) sveltenative::detail::moduleError(rt, name.UTF8String, base);
+    return jsi::Value(base);
   });
   method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeObserve != nullptr)
@@ -880,17 +882,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
   });
-  method(host, "share", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineShare:args[0].asNumber()
-                             title:string(rt, args[1])
-                              text:string(rt, args[2])
-                               url:string(rt, args[3])];
-    return jsi::Value::undefined();
-  });
-  method(host, "dismissShare", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineDismissShare];
-    return jsi::Value::undefined();
-  });
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return wordBreaks(rt, string(rt, args[0]));
   });
@@ -920,13 +911,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1]) marked:marked];
     return jsi::Value::undefined();
   });
-  method(host, "web", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
-    NSString *result = [engine->_delegate engineWeb:string(rt, args[0])
-                                                 id:args[1].asNumber()
-                                               json:string(rt, args[2])
-                                               data:count >= 4 ? bodyData(rt, args[3]) : nil];
-    return jsi::Value(jsString(rt, result));
-  });
   method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return randomBytes(rt, args[0]);
   });
@@ -949,6 +933,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
+  sveltenative::installUnit(rt, host, "gl", "@rpath/SvelteNativeGL.framework/SvelteNativeGL");
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
@@ -962,7 +947,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return [repeats](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
       uint32_t id = ++engine->_nextTimer;
       double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
-      engine->_timers.emplace(id, Timer{std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt)), delay, repeats});
+      auto rest = std::make_shared<std::vector<jsi::Value>>();
+      for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+      engine->_timers.emplace(id, Timer{std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt)), rest, delay, repeats});
       [engine schedule:id after:delay];
       return jsi::Value(static_cast<double>(id));
     };
@@ -1025,7 +1012,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if (found == _timers.end()) return;
   Timer timer = found->second;
   if (!timer.repeats) _timers.erase(found);
-  enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt); });
+  enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt, static_cast<const jsi::Value *>(timer.args->data()), timer.args->size()); });
   if (timer.repeats && _timers.contains(id)) [self schedule:id after:std::max(timer.interval, 4.0)];
 }
 
@@ -1040,6 +1027,17 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)tick:(CADisplayLink *)link {
+  double started = CACurrentMediaTime() * 1000;
+  _taskDepth++;
+  [self frame:link];
+  _taskDepth--;
+  if (sn_core_frame(_core, started, CACurrentMediaTime() * 1000) & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (sn_core_animating(_core)) _link.paused = NO;
+}
+
+- (void)frame:(CADisplayLink *)link {
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
   auto ends = std::move(_pendingScrollEnd);
@@ -1094,9 +1092,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _nativeContext = context;
 }
 
-static jsi::Value deliveredValue(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+static jsi::Value deliveredValue(jsi::Runtime &rt, const SNValue &value) {
   return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
-                                   : nativeResult(engine, rt, value);
+                                   : nativeResult(rt, value, nullptr, 0);
 }
 
 static jsi::Value errorName(jsi::Runtime &rt, const SNValue &value) {
@@ -1112,7 +1110,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
     if (value.tag == SNValueError)
       callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
     else
-      callHost(rt, "nativeSettle", call, true, deliveredValue(self, rt, value));
+      callHost(rt, "nativeSettle", call, true, deliveredValue(rt, value));
   });
 }
 
@@ -1121,7 +1119,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
     if (value.tag == SNValueError)
       callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
     else
-      callHost(rt, "nativeStream", stream, state, deliveredValue(self, rt, value));
+      callHost(rt, "nativeStream", stream, state, deliveredValue(rt, value));
   });
 }
 
@@ -1159,17 +1157,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   NSString *out = @"";
   enter(self, [&](jsi::Runtime &rt) {
     jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
-    if (result.isString()) out = string(rt, result);
-  });
-  return out;
-}
-
-- (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data {
-  NSString *out = @"";
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value buffer =
-        data == nil ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, data.bytes, data.length));
-    jsi::Value result = callHost(rt, "webEvent", jsString(rt, op), target, jsString(rt, json), std::move(buffer));
     if (result.isString()) out = string(rt, result);
   });
   return out;
@@ -1239,10 +1226,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)keyboard:(double)inset {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
-}
-
-- (void)shared:(double)identifier done:(BOOL)done {
-  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "shared", identifier, static_cast<bool>(done)); });
 }
 
 - (void)visibility:(BOOL)hidden {
@@ -1336,3 +1319,106 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 @end
+
+static SNWorkerNatives workerNatives{};
+
+extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
+
+static sveltenative::NativeOutcome outcomeOf(const SNValue &value) {
+  using Kind = sveltenative::NativeOutcome::Kind;
+  sveltenative::NativeOutcome out;
+  out.number = value.number;
+  const auto *bytes = static_cast<const uint8_t *>(value.pointer);
+  switch (value.tag) {
+    case SNValueNumber:
+      out.kind = Kind::Number;
+      break;
+    case SNValueBool:
+      out.kind = Kind::Bool;
+      break;
+    case SNValueString:
+      out.kind = Kind::String;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      break;
+    case SNValueBytes:
+      out.kind = Kind::Bytes;
+      if (value.length > 0) out.bytes.assign(bytes, bytes + value.length);
+      break;
+    case SNValueError:
+      out.kind = Kind::Error;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      out.message.assign(static_cast<const char *>(value.message), value.messageLength);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+@implementation SNWorkerLink {
+  std::shared_ptr<sveltenative::WorkerPort> _port;
+}
+
+- (instancetype)initWithPort:(std::shared_ptr<sveltenative::WorkerPort>)port {
+  if ((self = [super init])) _port = std::move(port);
+  return self;
+}
+
+- (void)settle:(double)call value:(SNValue)value {
+  _port->settle(call, outcomeOf(value));
+}
+
+- (void)stream:(double)stream state:(int)state value:(SNValue)value {
+  _port->stream(stream, state, outcomeOf(value));
+}
+
+- (nullable NSData *)emit:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+  auto out = _port->emit(slot, 0, static_cast<const uint8_t *>(bytes), length);
+  return out ? [NSData dataWithBytes:out->data() length:out->size()] : nil;
+}
+
+@end
+
+class SwiftWorkerNative final : public sveltenative::WorkerNative {
+ public:
+  SwiftWorkerNative(SNWorkerNatives natives, void *context) : natives_(natives), context_(context) {}
+  ~SwiftWorkerNative() override { natives_.close(context_); }
+
+  jsi::Value bind(jsi::Runtime &rt, const jsi::Value *args) override {
+    std::string name = args[0].asString(rt).utf8(rt);
+    double base = natives_.bind(context_, name.c_str(), args[1].asString(rt).utf8(rt).c_str());
+    if (base < 0) sveltenative::detail::moduleError(rt, name, base);
+    return jsi::Value(base);
+  }
+
+  jsi::Value call(jsi::Runtime &rt, const jsi::Value *args, size_t count) override {
+    return callThrough(rt, natives_.call, context_, scratch_, scratchSize_, args, count);
+  }
+
+  void observe(jsi::Runtime &, uint32_t slot, bool active, double object) override {
+    natives_.observe(context_, slot, active, object);
+  }
+
+  double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
+
+  void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
+    scratch_ = data;
+    scratchSize_ = size;
+  }
+
+ private:
+  SNWorkerNatives natives_;
+  void *context_;
+  uint8_t *scratch_ = nullptr;
+  size_t scratchSize_ = 0;
+};
+
+static std::unique_ptr<sveltenative::WorkerNative> swiftWorkerNative(std::shared_ptr<sveltenative::WorkerPort> port) {
+  if (workerNatives.open == nullptr) return nullptr;
+  @autoreleasepool {
+    SNWorkerLink *link = [[SNWorkerLink alloc] initWithPort:std::move(port)];
+    void *context = workerNatives.open(link);
+    if (context == nullptr) return nullptr;
+    return std::make_unique<SwiftWorkerNative>(workerNatives, context);
+  }
+}

@@ -3,6 +3,25 @@ import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
+type LayoutShift = PerformanceEntry & {
+  value: number;
+  hadRecentInput: boolean;
+  sources: ReadonlyArray<{ node: Node | null }>;
+};
+type LargestContentfulPaint = PerformanceEntry & { size: number };
+type PerformanceElementTiming = PerformanceEntry & {
+  identifier: string;
+  id: string;
+  element: Element | null;
+  intersectionRect: DOMRectReadOnly;
+};
+type InteractionContentfulPaint = PerformanceEntry & { interactionId: number };
+type PerformanceSoftNavigation = PerformanceEntry & {
+  navigationType: string;
+  interactionId: number;
+  getLargestInteractionContentfulPaint: () => InteractionContentfulPaint;
+};
+
 installWindow();
 
 async function nextFrame(): Promise<void> {
@@ -69,13 +88,20 @@ it("times marks and measures against the time origin, with Chromium's errors", a
 it("delivers entries to observers, buffered or not, with the dropped count on the first callback", async () => {
   const app = render(Counter);
   expect(PerformanceObserver.supportedEntryTypes).toEqual([
+    "element",
     "event",
     "first-input",
+    "interaction-contentful-paint",
+    "largest-contentful-paint",
+    "layout-shift",
+    "long-animation-frame",
+    "longtask",
     "mark",
     "measure",
     "navigation",
     "paint",
     "resource",
+    "soft-navigation",
     "visibility-state",
   ]);
   performance.mark("before");
@@ -101,6 +127,48 @@ it("delivers entries to observers, buffered or not, with the dropped count on th
   );
   observer.disconnect();
   performance.clearMarks();
+  await app.destroy();
+});
+
+it("reports layout shifts, the largest contentful paint, and element timing from the core's frames", async () => {
+  const app = render(Counter);
+  const shifts: Array<LayoutShift> = [];
+  const contentful: Array<LargestContentfulPaint> = [];
+  const elements: Array<PerformanceElementTiming> = [];
+  new PerformanceObserver((list) => {
+    shifts.push(...(list.getEntries() as Array<LayoutShift>));
+  }).observe({ type: "layout-shift", buffered: true });
+  new PerformanceObserver((list) => {
+    contentful.push(...(list.getEntries() as Array<LargestContentfulPaint>));
+  }).observe({ type: "largest-contentful-paint", buffered: true });
+  new PerformanceObserver((list) => {
+    elements.push(...(list.getEntries() as Array<PerformanceElementTiming>));
+  }).observe({ type: "element", buffered: true });
+  const main = app.find((element) => element.tagName === "MAIN");
+  const paragraph = document.createElement("p");
+  paragraph.textContent = "A paragraph with enough words to be the largest";
+  paragraph.setAttribute("elementtiming", "para");
+  paragraph.id = "para";
+  main.append(paragraph);
+  app.advance(32);
+  await nextFrame();
+  const spacer = document.createElement("div");
+  spacer.style.height = "100px";
+  main.prepend(spacer);
+  app.advance(32);
+  await nextFrame();
+  expect(
+    elements.map((entry) => [entry.name, entry.identifier, entry.id]),
+  ).toEqual([["text-paint", "para", "para"]]);
+  expect(elements[0]?.element).toBe(paragraph);
+  expect(elements[0]?.intersectionRect).toBeInstanceOf(DOMRectReadOnly);
+  expect(contentful.at(-1)?.size).toBeGreaterThan(0);
+  expect(contentful.at(-1)?.toJSON()).not.toHaveProperty("element");
+  expect(shifts).toHaveLength(1);
+  expect(shifts[0]?.value).toBeGreaterThan(0);
+  expect(shifts[0]?.hadRecentInput).toBe(false);
+  expect(shifts[0]?.sources[0]?.node).toBeInstanceOf(HTMLElement);
+  expect(performance.getEntriesByType("layout-shift")).toEqual([]);
   await app.destroy();
 });
 
@@ -133,5 +201,56 @@ it("times trusted input as event entries, counts it, and reports the first input
   expect(
     performance.getEntriesByType("paint").map((entry) => entry.name),
   ).toEqual(["first-paint", "first-contentful-paint"]);
+  await app.destroy();
+});
+
+it("reports an interaction's contentful paint and a soft navigation when it changes the URL", async () => {
+  const app = render(Counter);
+  await nextFrame();
+  const main = app.find((element) => element.tagName === "MAIN");
+  const button = app.find((element) => element.tagName === "BUTTON");
+  const before = performance.getEntriesByType("soft-navigation").length;
+  button.addEventListener("click", () => {
+    history.pushState({}, "", "#next");
+    const heading = document.createElement("h2");
+    heading.textContent = "The next page";
+    main.append(heading);
+  });
+  const interactions: Array<InteractionContentfulPaint> = [];
+  new PerformanceObserver((list) => {
+    interactions.push(
+      ...(list.getEntries() as Array<InteractionContentfulPaint>),
+    );
+  }).observe({ type: "interaction-contentful-paint" });
+  app.tap(button);
+  app.advance(32);
+  await nextFrame();
+  const navigations = performance.getEntriesByType(
+    "soft-navigation",
+  ) as Array<PerformanceSoftNavigation>;
+  expect(navigations).toHaveLength(before + 1);
+  const navigation = navigations.at(-1);
+  expect(navigation?.name).toMatch(/#next$/);
+  expect(navigation?.navigationType).toBe("push");
+  expect(navigation?.interactionId).toBeGreaterThan(0);
+  expect(interactions.at(-1)?.interactionId).toBe(navigation?.interactionId);
+  expect(navigation?.getLargestInteractionContentfulPaint()).toBe(
+    interactions.at(-1),
+  );
+  expect(
+    Object.keys(
+      (navigation?.toJSON() as Record<string, unknown> | undefined) ?? {},
+    ),
+  ).toEqual([
+    "name",
+    "entryType",
+    "startTime",
+    "duration",
+    "navigationId",
+    "paintTime",
+    "presentationTime",
+    "navigationType",
+    "interactionId",
+  ]);
   await app.destroy();
 });

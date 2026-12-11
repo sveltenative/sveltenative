@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use crate::Core;
-use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
+use crate::layout::{Control, Paint};
 use crate::paint;
 use crate::stack::{PaintTree, Slot};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -103,6 +103,8 @@ pub struct SnEnv {
     pub hover: bool,
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
+    pub more_contrast: bool,
+    pub reduced_transparency: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
 }
@@ -283,6 +285,7 @@ pub struct SnLayer {
     pub angle: f32,
     pub stops: *const SnStop,
     pub stop_count: usize,
+    pub resolution: f32,
 }
 
 pub const MENU_LIST: u8 = 5;
@@ -780,13 +783,10 @@ fn node_of(
     let is_text = matches!(node.paint, Paint::Text { .. });
     let cut = match node.paint {
         Paint::Inline { cut } => cut,
-        _ => 0,
+        Paint::Box => core.box_cut(node.id),
+        Paint::Text { .. } => 0,
     };
-    let is_cut = |side: usize| match side {
-        1 => cut & CUT_RIGHT != 0,
-        3 => cut & CUT_LEFT != 0,
-        _ => false,
-    };
+    let is_cut = |side: usize| crate::layout::side_cut(cut, side);
     let used = if node.paint == Paint::Box {
         core.used_border(node.node)
     } else {
@@ -880,12 +880,17 @@ fn node_of(
                 .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
         })
     });
-    let image = element
-        .filter(|element| {
-            element.tag == "img"
-                || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
-        })
-        .and_then(|element| element.attr("src"));
+    let image = element.and_then(|element| {
+        if element.tag == "img"
+            || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+        {
+            element.attr("src")
+        } else if element.svg {
+            None
+        } else {
+            style.generated.image().map(|url| &**url)
+        }
+    });
     let (mut effects, mut effects_key) = if is_text {
         text_effects(core, position, style)
     } else {
@@ -1005,7 +1010,7 @@ fn node_of(
             [theme.radius; 8]
         } else {
             corner_radii(style, frame.width, frame.height, |corner| {
-                is_cut(if corner == 0 || corner == 3 { 3 } else { 1 })
+                crate::layout::corner_cut(cut, corner)
             })
         },
         padding: if is_text {
@@ -1341,6 +1346,8 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         hover: env.hover,
         coarse_pointer: env.coarse_pointer,
         reduced_motion: env.reduced_motion,
+        more_contrast: env.more_contrast,
+        reduced_transparency: env.reduced_transparency,
         safe_area: env.safe_area,
         scale: env.scale,
         ..core.core.env()
@@ -1873,6 +1880,42 @@ pub unsafe extern "C" fn sn_core_tracks(core: *mut SnCore) -> SnTracks {
     SnTracks {
         tracks: sn_tracks.as_ptr(),
         count: sn_tracks.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. Times are in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_task(core: *mut SnCore, start: f64, end: f64, rendering: bool) {
+    let core = unsafe { &mut *core };
+    core.core.task_timed(start, end, rendering);
+}
+
+/// # Safety
+/// `core` must be live and `url` valid. The time is in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_background(
+    core: *mut SnCore,
+    id: u32,
+    url: SnStr,
+    width: f32,
+    height: f32,
+    time: f64,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    core.core.background_painted(id, url, [width, height], time);
+}
+
+/// # Safety
+/// `core` must be live. Times are in the host's clock, in milliseconds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    if core.core.frame_timed(start, end) {
+        SN_TICK_EVENTS
+    } else {
+        0
     }
 }
 
@@ -2570,12 +2613,18 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
             angle: 0.0,
             stops: std::ptr::null(),
             stop_count: 0,
+            resolution: 1.0,
         };
         match image {
             paint::Image::None => {}
             paint::Image::Url(url) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(url);
+            }
+            paint::Image::Set(set) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(&set.url);
+                layer.resolution = set.resolution;
             }
             paint::Image::Gradient(gradient) => {
                 let placed = paint::place_gradient(gradient, [tile[2], tile[3]], current);
@@ -2655,8 +2704,8 @@ pub unsafe extern "C" fn sn_layer_tile(
         fit,
         layer.repeat,
         Some(crate::svg_image::Intrinsic {
-            width: (width >= 0.0).then_some(width),
-            height: (height >= 0.0).then_some(height),
+            width: (width >= 0.0).then_some(width / layer.resolution),
+            height: (height >= 0.0).then_some(height / layer.resolution),
             ratio: (ratio > 0.0).then_some(ratio),
         }),
     );
@@ -3638,4 +3687,62 @@ pub unsafe extern "C" fn sn_path_close(sink: *mut SnPathSink) {
     if let Some(sink) = unsafe { sink.as_mut() } {
         sink.builder.close();
     }
+}
+
+pub struct SnCodec(crate::codec::Codec, &'static str);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_codec_new(format: u32, decompress: bool) -> *mut SnCodec {
+    let format = match format {
+        0 => crate::codec::Format::Gzip,
+        1 => crate::codec::Format::Deflate,
+        _ => crate::codec::Format::DeflateRaw,
+    };
+    let codec = crate::codec::Codec::new(format, decompress);
+    Box::into_raw(Box::new(SnCodec(codec, "")))
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`, and `input` points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_push(
+    codec: *mut SnCodec,
+    input: *const u8,
+    length: usize,
+    finish: bool,
+) -> usize {
+    let codec = unsafe { &mut *codec };
+    let input = if length == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(input, length) }
+    };
+    match codec.0.push(input, finish) {
+        Ok(()) => codec.0.output.len(),
+        Err(error) => {
+            codec.1 = error.0;
+            usize::MAX
+        }
+    }
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`; the bytes stay valid until the next push.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_output(codec: *const SnCodec) -> *const u8 {
+    unsafe { &*codec }.0.output.as_ptr()
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_error(codec: *const SnCodec) -> SnStr {
+    SnStr::of(unsafe { &*codec }.1)
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new` and isn't used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_free(codec: *mut SnCodec) {
+    drop(unsafe { Box::from_raw(codec) });
 }

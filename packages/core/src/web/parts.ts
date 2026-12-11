@@ -1,10 +1,12 @@
-import "./event-globals.ts";
+import "./early-globals.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
+import * as urlpattern from "./parts/urlpattern.ts";
+import * as webgl from "./parts/webgl.ts";
 
-const PARTS = { eventsource, streams, subtle, timing };
+const PARTS = { eventsource, streams, subtle, timing, urlpattern, webgl };
 
 export type Parts = typeof PARTS;
 

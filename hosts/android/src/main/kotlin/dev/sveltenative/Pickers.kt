@@ -115,6 +115,7 @@ internal class ValuePicker(
     return dialog
   }
 
+  @Suppress("DEPRECATION")
   private fun dateTimeDialog(): Dialog {
     val start = day(initial) ?: today()
     val date =

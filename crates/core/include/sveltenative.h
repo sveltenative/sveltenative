@@ -7,6 +7,10 @@
 
 typedef struct FontBox FontBox;
 
+typedef struct Rect Rect;
+
+typedef struct SnCodec SnCodec;
+
 typedef struct SnCore SnCore;
 
 typedef struct SnImageSink SnImageSink;
@@ -82,6 +86,8 @@ typedef struct {
   bool hover;
   bool coarse_pointer;
   bool reduced_motion;
+  bool more_contrast;
+  bool reduced_transparency;
   float safe_area[4];
   float scale;
 } SnEnv;
@@ -264,6 +270,7 @@ typedef struct {
   float angle;
   const SnStop *stops;
   size_t stop_count;
+  float resolution;
 } SnLayer;
 
 typedef struct {
@@ -485,6 +492,17 @@ uint32_t sn_core_tick(SnCore *core, double now);
 
 SnTracks sn_core_tracks(SnCore *core);
 
+void sn_core_task(SnCore *core, double start, double end, bool rendering);
+
+void sn_core_background(SnCore *core,
+                        uint32_t id,
+                        SnStr url,
+                        float width,
+                        float height,
+                        double time);
+
+uint32_t sn_core_frame(SnCore *core, double start, double end);
+
 bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
@@ -653,6 +671,16 @@ void sn_path_quad(SnPathSink *sink, float cx, float cy, float x, float y);
 void sn_path_cubic(SnPathSink *sink, float c1x, float c1y, float c2x, float c2y, float x, float y);
 
 void sn_path_close(SnPathSink *sink);
+
+SnCodec *sn_codec_new(uint32_t format, bool decompress);
+
+size_t sn_codec_push(SnCodec *codec, const uint8_t *input, size_t length, bool finish);
+
+const uint8_t *sn_codec_output(const SnCodec *codec);
+
+SnStr sn_codec_error(const SnCodec *codec);
+
+void sn_codec_free(SnCodec *codec);
 
 #ifdef __cplusplus
 }  // extern "C"

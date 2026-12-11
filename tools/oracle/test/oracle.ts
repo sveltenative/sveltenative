@@ -268,6 +268,8 @@ async function headlessMeasure(
 ): Promise<Measurement> {
   const component = await isolatedFixture(name);
   const app = render(component, { url: page.url(), viewport: oracle.viewport });
+  nativeDocument.documentElement.setAttribute("lang", "en");
+  app.settle();
   await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];

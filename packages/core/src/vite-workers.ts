@@ -11,10 +11,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import { parseSpec } from "./native/codegen.ts";
 import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
 import { lazyPartsModule } from "./vite-parts.ts";
 import { PARSER_PATH } from "./web/classic-script.ts";
-import { RUNTIME_PATH } from "./web/messaging.ts";
+import { RUNTIME_PATH } from "./web/runtime-path.ts";
 
 type Bundle = {
   code: string;
@@ -41,6 +42,9 @@ const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
   fileURLToPath(new URL(`web/worker-runtime${EXT}`, import.meta.url)),
 );
+const RELAY = normalizePath(
+  fileURLToPath(new URL(`web/relay${EXT}`, import.meta.url)),
+);
 const PARSER = normalizePath(
   fileURLToPath(new URL(`web/script-parser-install${EXT}`, import.meta.url)),
 );
@@ -55,6 +59,21 @@ async function buildRuntime(
     configFile: false,
     logLevel: "silent",
     plugins: [
+      {
+        name: "sveltenative:worker-specs",
+        enforce: "pre",
+        transform(code, id) {
+          const file = id.split("?", 1)[0] ?? id;
+          if (!file.endsWith(".native.ts")) return null;
+          const spec = parseSpec(file, code);
+          return spec == null
+            ? null
+            : {
+                code: `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+                map: null,
+              };
+        },
+      },
       lowerAsyncGenerators(),
       ...(isRelease ? [lazyPartsModule(TARGET, [lowerAsyncGenerators()])] : []),
     ],
@@ -65,7 +84,12 @@ async function buildRuntime(
       sourcemap: isRelease,
       rolldownOptions: {
         input,
-        output: { format: "iife", strict: true, codeSplitting: false },
+        output: {
+          format: "iife",
+          strict: true,
+          codeSplitting: false,
+          keepNames: true,
+        },
       },
     },
   });
@@ -172,12 +196,8 @@ function nameOf(file: string): string {
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;
   workers: Set<string>;
-  isRuntimeNeeded: boolean;
   serve: (file: string) => string;
 };
-
-const CORE = normalizePath(path.dirname(fileURLToPath(import.meta.url)));
-const WORKER = /\bWorker\b/;
 
 async function workerURL(
   config: ResolvedConfig,
@@ -281,10 +301,8 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
       name: "sveltenative:worker-url",
       ...vitestHooks,
       async transform(code, id) {
-        if (!code.includes("Worker")) return null;
-        if (!normalizePath(id).startsWith(CORE) && WORKER.test(code))
-          context.isRuntimeNeeded = true;
-        if (!code.includes("import.meta")) return null;
+        if (!code.includes("Worker") || !code.includes("import.meta"))
+          return null;
         const file = id.split("?", 1)[0] ?? id;
         const found: Array<{ start: number; end: number; spec: string }> = [];
         new Visitor({
@@ -322,7 +340,7 @@ export async function emitWorkers(
   context: WorkerFiles,
 ): Promise<void> {
   const assets = new Map(context.assets);
-  const scripts = [PARSER_FILE];
+  const scripts = [PARSER_FILE, RUNTIME_FILE];
   const add = (
     fileName: string,
     built: { code: string; map: string | null },
@@ -336,10 +354,7 @@ export async function emitWorkers(
     if (built.map != null) assets.set(`${fileName}.map`, built.map);
   };
   add(PARSER_FILE, await releaseParser());
-  if (context.workers.size > 0 || context.isRuntimeNeeded) {
-    add(RUNTIME_FILE, await releaseRuntime());
-    scripts.push(RUNTIME_FILE);
-  }
+  add(RUNTIME_FILE, await releaseRuntime());
   assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
     emitter.emitFile({ type: "asset", fileName, source });

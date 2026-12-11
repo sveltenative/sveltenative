@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <cctype>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -35,6 +36,7 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
   return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
+                                                 .withEnableTDZ(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
 }
@@ -57,6 +59,27 @@ struct SyncReply {
 
 using SyncTransport = std::function<SyncReply(const SyncRequest &request)>;
 
+struct NativeOutcome {
+  enum class Kind : uint8_t { Void, Number, Bool, String, Bytes, Error };
+  Kind kind = Kind::Void;
+  double number = 0;
+  std::string text;
+  std::string message;
+  std::vector<uint8_t> bytes;
+};
+
+class WorkerNative {
+ public:
+  virtual ~WorkerNative() = default;
+  virtual facebook::jsi::Value bind(facebook::jsi::Runtime &rt, const facebook::jsi::Value *args) = 0;
+  virtual facebook::jsi::Value call(facebook::jsi::Runtime &rt, const facebook::jsi::Value *args, size_t count) = 0;
+  virtual void observe(facebook::jsi::Runtime &rt, uint32_t slot, bool active, double object) = 0;
+  virtual double control(facebook::jsi::Runtime &rt, double target, int op) = 0;
+  virtual void scratch(facebook::jsi::Runtime &rt, uint8_t *data, size_t size) = 0;
+};
+
+class WorkerPort;
+
 struct WorkerPlatform {
   std::string name;
   std::function<std::optional<std::vector<uint8_t>>(const std::string &url)> fetch;
@@ -67,6 +90,7 @@ struct WorkerPlatform {
   std::function<std::u16string(const std::string &kind, const std::string &tag, const std::string &request)> intlData;
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
+  std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
 };
 
 namespace detail {
@@ -119,6 +143,39 @@ jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
   jsi::Value found = host.getObject(rt).getProperty(rt, name);
   if (!found.isObject() || !found.getObject(rt).isFunction(rt)) return jsi::Value::undefined();
   return found.getObject(rt).getFunction(rt).call(rt, std::forward<Args>(args)...);
+}
+
+class Scratch final : public jsi::MutableBuffer {
+ public:
+  explicit Scratch(size_t size) : bytes_(size) {}
+  size_t size() const override { return bytes_.size(); }
+  uint8_t *data() override { return bytes_.data(); }
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
+inline jsi::Value outcomeValue(jsi::Runtime &rt, const NativeOutcome &outcome) {
+  switch (outcome.kind) {
+    case NativeOutcome::Kind::Number:
+      return jsi::Value(outcome.number);
+    case NativeOutcome::Kind::Bool:
+      return jsi::Value(outcome.number != 0);
+    case NativeOutcome::Kind::String:
+    case NativeOutcome::Kind::Error:
+      return jsi::String::createFromUtf8(rt, outcome.text);
+    case NativeOutcome::Kind::Bytes:
+      return arrayBuffer(rt, outcome.bytes.data(), outcome.bytes.size());
+    default:
+      return jsi::Value::undefined();
+  }
+}
+
+[[noreturn]] inline void moduleError(jsi::Runtime &rt, const std::string &name, double code) {
+  std::string message = code == -2 ? "the app was built from an older spec of the native module " + name + "; rebuild the app"
+                                   : "this app links no native module named " + name;
+  throw jsi::JSError(rt, callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotSupportedError"),
+                                  jsi::String::createFromUtf8(rt, message)));
 }
 
 inline uint32_t id(const jsi::Value &value) {
@@ -213,6 +270,81 @@ inline facebook::jsi::Function requestSync(facebook::jsi::Runtime &rt, SyncTrans
   });
 }
 
+class WorkerPort {
+ public:
+  using Task = std::function<void(facebook::jsi::Runtime &)>;
+
+  void settle(double call, NativeOutcome outcome) {
+    post([call, outcome = std::move(outcome)](facebook::jsi::Runtime &rt) {
+      namespace jsi = facebook::jsi;
+      if (outcome.kind == NativeOutcome::Kind::Error)
+        detail::callHost(rt, "nativeSettle", call, false, jsi::String::createFromUtf8(rt, outcome.text),
+                         jsi::String::createFromUtf8(rt, outcome.message));
+      else
+        detail::callHost(rt, "nativeSettle", call, true, detail::outcomeValue(rt, outcome));
+    });
+  }
+
+  void stream(double id, int state, NativeOutcome outcome) {
+    post([id, state, outcome = std::move(outcome)](facebook::jsi::Runtime &rt) {
+      namespace jsi = facebook::jsi;
+      if (outcome.kind == NativeOutcome::Kind::Error)
+        detail::callHost(rt, "nativeStream", id, 2, jsi::String::createFromUtf8(rt, outcome.text),
+                         jsi::String::createFromUtf8(rt, outcome.message));
+      else
+        detail::callHost(rt, "nativeStream", id, state, detail::outcomeValue(rt, outcome));
+    });
+  }
+
+  std::optional<std::vector<uint8_t>> emit(uint32_t slot, double object, const uint8_t *bytes, size_t length) {
+    if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) return emitHere(*runtime_, slot, object, bytes, length);
+    std::optional<std::vector<uint8_t>> data;
+    if (bytes != nullptr) data.emplace(bytes, bytes + length);
+    post([this, slot, object, data = std::move(data)](facebook::jsi::Runtime &rt) {
+      emitHere(rt, slot, object, data ? data->data() : nullptr, data ? data->size() : 0);
+    });
+    return std::nullopt;
+  }
+
+ private:
+  friend class Worker;
+
+  void post(Task task) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (post_) post_(std::move(task));
+  }
+
+  std::optional<std::vector<uint8_t>> emitHere(facebook::jsi::Runtime &rt, uint32_t slot, double object,
+                                               const uint8_t *bytes, size_t length) {
+    namespace jsi = facebook::jsi;
+    try {
+      jsi::Value data = bytes == nullptr ? jsi::Value::null() : detail::arrayBuffer(rt, bytes, length);
+      jsi::Value result = detail::callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
+      if (!result.isNumber() || scratch_ == nullptr) return std::nullopt;
+      size_t size = std::min(static_cast<size_t>(result.getNumber()), scratch_->size());
+      return std::vector<uint8_t>(scratch_->data(), scratch_->data() + size);
+    } catch (const jsi::JSError &error) {
+      try {
+        detail::callHost(rt, "uncaught", jsi::Value(rt, error.value()));
+      } catch (const jsi::JSIException &) {
+      }
+    } catch (const jsi::JSIException &) {
+    }
+    return std::nullopt;
+  }
+
+  void detach() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    post_ = nullptr;
+  }
+
+  std::mutex mutex_;
+  std::function<void(Task)> post_;
+  std::thread::id thread_;
+  facebook::jsi::Runtime *runtime_ = nullptr;
+  std::shared_ptr<detail::Scratch> scratch_;
+};
+
 class Worker;
 
 class Workers {
@@ -272,6 +404,7 @@ class Worker {
 
   struct Timer {
     std::shared_ptr<facebook::jsi::Function> callback;
+    std::shared_ptr<std::vector<facebook::jsi::Value>> args;
     double interval;
     bool repeats;
     Clock::time_point due;
@@ -317,6 +450,10 @@ class Worker {
         if (active_ != nullptr) loop(*runtime, children);
         children.terminateAll();
         timers_.clear();
+        native_.reset();
+        if (port_ != nullptr) port_->detach();
+        std::lock_guard<std::mutex> lock(mutex_);
+        tasks_.clear();
       }
       std::lock_guard<std::mutex> lock(mutex_);
       active_ = nullptr;
@@ -412,6 +549,7 @@ class Worker {
         throw jsi::JSError(rt, "randomBytes failed");
       return detail::arrayBuffer(rt, bytes.data(), bytes.size());
     }));
+    installNative(rt, host);
     global.setProperty(rt, "__sveltenative", host);
 
     auto timer = [this](bool repeats) {
@@ -419,7 +557,9 @@ class Worker {
         if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt)) return jsi::Value::undefined();
         double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
         uint32_t timerId = ++nextTimer_;
-        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), delay,
+        auto rest = std::make_shared<std::vector<jsi::Value>>();
+        for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), rest, delay,
                                        repeats, Clock::now() + std::chrono::microseconds(static_cast<int64_t>(delay * 1000))});
         return jsi::Value(static_cast<double>(timerId));
       };
@@ -428,8 +568,8 @@ class Worker {
       if (count >= 1) timers_.erase(detail::id(args[0]));
       return jsi::Value::undefined();
     };
-    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 2, timer(false)));
-    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 2, timer(true)));
+    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 1, timer(false)));
+    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 1, timer(true)));
     global.setProperty(rt, "clearTimeout", detail::function(rt, "clearTimeout", 1, clear));
     global.setProperty(rt, "clearInterval", detail::function(rt, "clearInterval", 1, clear));
 
@@ -467,6 +607,57 @@ class Worker {
     global.setProperty(rt, "console", console);
   }
 
+  void post(WorkerPort::Task task) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopping_) return;
+      tasks_.push_back(std::move(task));
+      woken_ = true;
+    }
+    wakeup_.notify_all();
+  }
+
+  void runTasks(facebook::jsi::Runtime &rt) {
+    std::deque<WorkerPort::Task> ready;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      ready.swap(tasks_);
+    }
+    for (auto &task : ready) {
+      if (isStopping()) return;
+      call(rt, [&] { task(rt); });
+    }
+  }
+
+  void installNative(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
+    namespace jsi = facebook::jsi;
+    port_ = std::make_shared<WorkerPort>();
+    port_->thread_ = std::this_thread::get_id();
+    port_->runtime_ = &rt;
+    port_->post_ = [this](WorkerPort::Task task) { post(std::move(task)); };
+    if (platform_->native) native_ = platform_->native(port_);
+    if (native_ == nullptr) return;
+    host.setProperty(rt, "nativeModule", detail::hostFunction(rt, "nativeModule", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+      return native_->bind(rt, args);
+    }));
+    host.setProperty(rt, "nativeCall", detail::function(rt, "nativeCall", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count == 0) throw jsi::JSError(rt, "nativeCall takes a slot");
+      return native_->call(rt, args, count);
+    }));
+    host.setProperty(rt, "nativeScratch", detail::hostFunction(rt, "nativeScratch", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+      port_->scratch_ = std::make_shared<detail::Scratch>(static_cast<size_t>(args[0].asNumber()));
+      native_->scratch(rt, port_->scratch_->data(), port_->scratch_->size());
+      return jsi::Value(rt, jsi::ArrayBuffer(rt, port_->scratch_));
+    }));
+    host.setProperty(rt, "nativeObserve", detail::hostFunction(rt, "nativeObserve", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+      native_->observe(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
+      return jsi::Value::undefined();
+    }));
+    host.setProperty(rt, "nativeControl", detail::hostFunction(rt, "nativeControl", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+      return jsi::Value(native_->control(rt, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+    }));
+  }
+
   std::optional<Clock::time_point> nextDue() const {
     std::optional<Clock::time_point> due;
     for (const auto &[timerId, timer] : timers_)
@@ -485,12 +676,13 @@ class Worker {
       auto found = timers_.find(timerId);
       if (found == timers_.end()) continue;
       std::shared_ptr<facebook::jsi::Function> callback = found->second.callback;
+      std::shared_ptr<std::vector<facebook::jsi::Value>> args = found->second.args;
       if (found->second.repeats)
         found->second.due = Clock::now() + std::chrono::microseconds(
                                                static_cast<int64_t>(std::max(found->second.interval, 4.0) * 1000));
       else
         timers_.erase(found);
-      call(rt, [&] { callback->call(rt); });
+      call(rt, [&] { callback->call(rt, static_cast<const facebook::jsi::Value *>(args->data()), args->size()); });
     }
   }
 
@@ -526,6 +718,7 @@ class Worker {
         call(rt, [&] { more = children.deliver(rt); });
         if (!more) break;
       }
+      if (woken) runTasks(rt);
       fireTimers(rt);
     }
   }
@@ -541,10 +734,54 @@ class Worker {
   facebook::hermes::HermesRuntime *active_ = nullptr;
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;
+  std::deque<WorkerPort::Task> tasks_;
+  std::shared_ptr<WorkerPort> port_;
+  std::unique_ptr<WorkerNative> native_;
 };
+
+namespace detail {
+
+class Codec final : public facebook::jsi::HostObject {
+ public:
+  Codec(uint32_t format, bool decompress) : handle(sn_codec_new(format, decompress)) {}
+  ~Codec() override { sn_codec_free(handle); }
+  SnCodec *const handle;
+};
+
+inline void installCodec(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
+  namespace jsi = facebook::jsi;
+  host.setProperty(rt, "codec", hostFunction(rt, "codec", 2, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    uint32_t format = count >= 1 && args[0].isNumber() ? static_cast<uint32_t>(args[0].getNumber()) : 0;
+    bool decompress = count >= 2 && args[1].isBool() && args[1].getBool();
+    return jsi::Value(rt, jsi::Object::createFromHostObject(rt, std::make_shared<Codec>(format, decompress)));
+  }));
+  host.setProperty(rt, "codecPush", hostFunction(rt, "codecPush", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3) throw jsi::JSError(rt, "TypeError");
+    std::shared_ptr<Codec> codec = args[0].asObject(rt).getHostObject<Codec>(rt);
+    jsi::Object view = args[1].asObject(rt);
+    jsi::ArrayBuffer buffer = view.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+    size_t offset = static_cast<size_t>(view.getProperty(rt, "byteOffset").asNumber());
+    size_t length = static_cast<size_t>(view.getProperty(rt, "byteLength").asNumber());
+    size_t produced = sn_codec_push(codec->handle, buffer.data(rt) + offset, length, args[2].getBool());
+    if (produced == SIZE_MAX) {
+      SnStr error = sn_codec_error(codec->handle);
+      throw jsi::JSError(rt, std::string(reinterpret_cast<const char *>(error.ptr), error.len));
+    }
+    jsi::ArrayBuffer out = rt.global()
+                               .getPropertyAsFunction(rt, "ArrayBuffer")
+                               .callAsConstructor(rt, static_cast<double>(produced))
+                               .asObject(rt)
+                               .getArrayBuffer(rt);
+    if (produced > 0) std::copy(sn_codec_output(codec->handle), sn_codec_output(codec->handle) + produced, out.data(rt));
+    return jsi::Value(rt, out);
+  }));
+}
+
+}
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  detail::installCodec(rt, host);
   if (platform_->subtle) installSubtle(rt, host, platform_->subtle);
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);

@@ -8,9 +8,14 @@ pluginManagement {
 
 dependencyResolutionManagement {
   repositories {
+    exclusiveContent {
+      forRepository { maven { url = uri(settingsDir.resolve("hermes")) } }
+      filter { includeGroup("com.facebook.hermes") }
+    }
     google()
     mavenCentral()
   }
 }
 
 rootProject.name = "sveltenative"
+include(":gl")

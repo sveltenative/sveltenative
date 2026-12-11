@@ -4,36 +4,6 @@ import Accelerate
 import SvelteNativeCore
 import UIKit
 
-final class Media: Module {
-  func definition() -> ModuleDefinition {
-    Name("#media-views")
-
-    View("#media", MediaView.init) {
-      Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen")
-      Prop("kind") { (view: MediaView, kind: String) in view.kind = kind }
-      Prop("src") { (view: MediaView, src: String) in view.load(src) }
-      Prop("controls") { (view: MediaView, isShown: Bool) in view.showsControls = isShown }
-      Prop("poster") { (view: MediaView, poster: String) in view.poster = poster }
-      Prop("showPoster") { (view: MediaView, isShown: Bool) in view.showsPoster = isShown }
-      Prop("playing") { (view: MediaView, isPlaying: Bool) in view.wantsPlaying = isPlaying }
-      Prop("muted") { (view: MediaView, isMuted: Bool) in view.player.isMuted = isMuted }
-      Prop("volume") { (view: MediaView, volume: Double) in view.player.volume = Float(volume) }
-      Prop("rate") { (view: MediaView, rate: Double) in view.rate = Float(rate) }
-      Prop("fit") { (view: MediaView, fit: String) in view.fit = fit }
-      Function("seek") { (view: MediaView, time: Double) in view.seek(time) }
-      Function("fullscreen") { (view: MediaView, isActive: Bool) in view.fullscreen(isActive) }
-      Function("frame") { (view: MediaView, id: Double) -> MediaFrame? in view.frame(UInt32(id)) }
-      OnDestroy { (view: MediaView) in view.close() }
-    }
-  }
-}
-
-struct MediaFrame: Encodable {
-  let id: UInt32
-  let width: Int
-  let height: Int
-}
-
 private final class FullscreenPlayer: AVPlayerViewController {
   var onClose: () -> Void = {}
 
@@ -43,9 +13,9 @@ private final class FullscreenPlayer: AVPlayerViewController {
   }
 }
 
-final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
+final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMediaViewSpec {
   let player = AVPlayer()
-  private let context: ViewContext
+  private let events: SnMediaEvents
   private let screen = AVPlayerViewController()
   private let posterView = UIImageView()
   private let bar = UIStackView()
@@ -111,8 +81,8 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     }
   }
 
-  init(context: ViewContext) {
-    self.context = context
+  init(events: SnMediaEvents) {
+    self.events = events
     super.init(frame: .zero)
     clipsToBounds = true
     backgroundColor = .clear
@@ -142,7 +112,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    guard window != nil, screen.parent == nil, let parent = context.natives?.presenter() else { return }
+    guard window != nil, screen.parent == nil, let parent = events.instance?.nativeView?.presenter() else { return }
     parent.addChild(screen)
     screen.didMove(toParent: parent)
   }
@@ -224,10 +194,23 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
   }
 
   private func failedToEnd() {
-    context.emit("error", ["code": 2, "message": "MEDIA_ERR_NETWORK"])
+    events.error(MediaFailure(code: 2, message: "MEDIA_ERR_NETWORK"))
   }
 
-  func load(_ src: String) {
+  func update(_ props: SnMediaProps, changed: SnMediaProps.Changed) {
+    if changed.contains(.kind) { kind = props.kind }
+    if changed.contains(.controls) { showsControls = props.controls }
+    if changed.contains(.poster) { poster = props.poster }
+    if changed.contains(.showPoster) { showsPoster = props.showPoster }
+    if changed.contains(.muted) { player.isMuted = props.muted }
+    if changed.contains(.volume) { player.volume = Float(props.volume) }
+    if changed.contains(.rate) { rate = Float(props.rate) }
+    if changed.contains(.fit) { fit = props.fit }
+    if changed.contains(.src) { load(props.src) }
+    if changed.contains(.playing) { wantsPlaying = props.playing }
+  }
+
+  private func load(_ src: String) {
     guard src != source else { return }
     source = src
     hasMetadata = false
@@ -248,7 +231,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       item = AVPlayerItem(asset: asset)
     } else {
       blobLoader = nil
-      item = AVPlayerItem(url: url)
+      item = AVPlayerItem(url: resolved(url))
     }
     let video = AVPlayerItemVideoOutput(pixelBufferAttributes: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -267,19 +250,17 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       hasMetadata = true
       let duration = item.duration
       let size = item.presentationSize
-      context.emit("metadata", [
-        "duration": duration.isIndefinite ? 0 : duration.seconds,
-        "live": duration.isIndefinite,
-        "width": size.width,
-        "height": size.height,
-      ])
+      events.metadata(
+        MediaMetadata(
+          duration: duration.isIndefinite ? 0 : duration.seconds, live: duration.isIndefinite,
+          width: Double(size.width), height: Double(size.height)))
       rangesChanged()
       bufferChanged()
       apply()
     case .failed:
       let error = item.error as NSError?
       let code = hasMetadata ? (error?.domain == NSURLErrorDomain ? 2 : 3) : 4
-      context.emit("error", ["code": code, "message": error?.localizedDescription ?? "MEDIA_ELEMENT_ERROR: Format error"])
+      events.error(MediaFailure(code: code, message: error?.localizedDescription ?? "MEDIA_ELEMENT_ERROR: Format error"))
     default:
       break
     }
@@ -297,7 +278,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     let loaded = ranges(item.loadedTimeRanges)
     let duration = item.duration.seconds
     let isDone = loaded.contains { $0[0] <= 0.05 && $0[1] >= duration - 0.05 }
-    context.emit("buffered", ["buffered": loaded, "seekable": ranges(item.seekableTimeRanges), "done": isDone])
+    events.buffered(MediaBuffered(buffered: loaded, seekable: ranges(item.seekableTimeRanges), done: isDone))
   }
 
   private func bufferChanged() {
@@ -305,7 +286,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     let next = item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull ? 4 : item.isPlaybackBufferEmpty ? 2 : 3
     guard next != level else { return }
     level = next
-    context.emit("ready", ["level": next])
+    events.ready(MediaLevel(level: next))
   }
 
   private func apply() {
@@ -330,26 +311,26 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     guard hasMetadata, !isSeeking else { return }
     if player.rate == 0, wantsPlaying, !isAtEnd, player.timeControlStatus == .paused {
       wantsPlaying = false
-      context.emit("user", ["action": "pause"])
+      events.user(MediaAction(action: "pause"))
     } else if player.rate > 0, !wantsPlaying {
       wantsPlaying = true
-      context.emit("user", ["action": "play"])
+      events.user(MediaAction(action: "play"))
     }
   }
 
   private func volumeChanged() {
-    context.emit("volume", ["volume": Double(player.volume), "muted": player.isMuted])
+    events.volume(MediaVolume(volume: Double(player.volume), muted: player.isMuted))
   }
 
   private func tick(_ time: CMTime) {
     guard hasMetadata, !isSeeking else { return }
     reported = (time.seconds, CACurrentMediaTime(), Double(player.rate))
-    context.emit("time", ["time": time.seconds])
+    events.time(MediaTime(time: time.seconds))
     updateBar()
   }
 
   private func reachedEnd() {
-    context.emit("ended")
+    events.ended()
   }
 
   private func jumped() {
@@ -358,11 +339,11 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     let expected = reported.time + (CACurrentMediaTime() - reported.stamp) * reported.rate
     reported = (time, CACurrentMediaTime(), Double(player.rate))
     guard abs(time - expected) > 0.5 else { return }
-    context.emit("seek", ["time": time])
-    context.emit("seeked", ["time": time])
+    events.seek(MediaTime(time: time))
+    events.seeked(MediaTime(time: time))
   }
 
-  func seek(_ time: Double) {
+  func seek(time: Double) {
     isSeeking = true
     let target = CMTime(seconds: time, preferredTimescale: 600)
     player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] isFinished in
@@ -370,7 +351,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
         guard let self, isFinished else { return }
         self.isSeeking = false
         self.reported = (self.player.currentTime().seconds, CACurrentMediaTime(), Double(self.player.rate))
-        self.context.emit("seeked", ["time": self.player.currentTime().seconds])
+        self.events.seeked(MediaTime(time: self.player.currentTime().seconds))
         self.level = 0
         self.bufferChanged()
         self.apply()
@@ -378,26 +359,27 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     }
   }
 
-  func fullscreen(_ isActive: Bool) {
+  func fullscreen(isActive: Bool) {
     if !isActive {
       presented?.dismiss(animated: true)
       return
     }
-    guard presented == nil, kind == "video", let parent = context.natives?.presenter() else { return }
+    guard presented == nil, kind == "video", let parent = events.instance?.nativeView?.presenter() else { return }
     let full = FullscreenPlayer()
     full.player = player
     full.modalPresentationStyle = .fullScreen
     full.onClose = { [weak self] in
       self?.screen.player = self?.player
-      self?.context.emit("fullscreen", ["active": false])
+      self?.events.fullscreen(MediaFullscreen(active: false))
     }
     presented = full
     parent.present(full, animated: true) { [weak self] in
-      self?.context.emit("fullscreen", ["active": true])
+      self?.events.fullscreen(MediaFullscreen(active: true))
     }
   }
 
-  func frame(_ id: UInt32) -> MediaFrame? {
+  func frame(previous: Int) -> MediaFrame? {
+    let id = UInt32(previous)
     guard let output, let item = player.currentItem else { return nil }
     let time = item.currentTime()
     if output.hasNewPixelBuffer(forItemTime: time), let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
@@ -419,7 +401,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       vImagePermuteChannels_ARGB8888(&source, &destination, order, vImage_Flags(kvImageNoFlags))
       return sn_canvas_put_image(id, UInt32(width), UInt32(height), target.baseAddress, width * 4)
     }
-    return stored == 0 ? nil : MediaFrame(id: stored, width: width, height: height)
+    return stored == 0 ? nil : MediaFrame(id: Int(stored), width: width, height: height)
   }
 
   private func loadPoster() {
@@ -427,21 +409,39 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     posterView.image = nil
     posterView.isHidden = true
     guard !poster.isEmpty, let url = URL(string: poster) else { return }
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      guard let data, let image = UIImage(data: data) else { return }
+    let scale = traitCollection.displayScale
+    let task = URLSession.shared.dataTask(with: resolved(url)) { [weak self] data, _, _ in
+      guard let data, let picture = Self.picture(data, scale: scale) else { return }
       Task { @MainActor in
         guard let self, self.poster == url.absoluteString else { return }
-        self.posterView.image = image
+        self.posterView.image = picture.image
         self.posterView.isHidden = !self.showsPoster
+        self.events.poster(MediaPoster(width: picture.natural.width, height: picture.natural.height))
       }
     }
     posterTask = task
     task.resume()
   }
 
+  private func resolved(_ url: URL) -> URL {
+    events.instance?.nativeView?.bundled(url) ?? url
+  }
+
+  private nonisolated static func picture(_ data: Data, scale: CGFloat) -> (image: UIImage, natural: CGSize)? {
+    if let image = UIImage(data: data) {
+      return (image, CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
+    }
+    guard let vector = Vector(data),
+      let image = vector.render(
+        vector.natural, pixels: CGSize(width: vector.natural.width * scale, height: vector.natural.height * scale))
+    else { return nil }
+    return (UIImage(cgImage: image, scale: scale, orientation: .up), vector.natural)
+  }
+
+
   private func togglePressed() {
     wantsPlaying.toggle()
-    context.emit("user", ["action": wantsPlaying ? "play" : "pause"])
+    events.user(MediaAction(action: wantsPlaying ? "play" : "pause"))
   }
 
   private func sliderMoved() {
@@ -455,8 +455,8 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     guard let item = player.currentItem, item.duration.isNumeric else { return }
     isScrubbing = false
     let time = Double(slider.value) * item.duration.seconds
-    context.emit("seek", ["time": time])
-    seek(time)
+    events.seek(MediaTime(time: time))
+    seek(time: time)
   }
 
   private func updateBar() {
@@ -477,7 +477,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     _ playerViewController: AVPlayerViewController,
     willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
   ) {
-    context.emit("fullscreen", ["active": true])
+    events.fullscreen(MediaFullscreen(active: true))
   }
 
   func playerViewController(
@@ -486,7 +486,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
   ) {
     coordinator.animate(alongsideTransition: nil) { [weak self] context in
       guard !context.isCancelled else { return }
-      self?.context.emit("fullscreen", ["active": false])
+      self?.events.fullscreen(MediaFullscreen(active: false))
     }
   }
 

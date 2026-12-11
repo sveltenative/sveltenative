@@ -592,7 +592,7 @@ function nativeSpecs(): Plugin {
     enforce: "pre",
     config(_, env) {
       isTest = env.mode === "test";
-      isDev = env.command === "serve" || isTest;
+      isDev = env.command === "serve" || isTest || env.mode === "development";
     },
     async resolveId(id, importer, options) {
       if (!id.endsWith(`.native.ts${VIEW_SUFFIX}`)) return null;
@@ -991,6 +991,7 @@ function native(
                   strict: true,
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",
                   codeSplitting: false,
+                  keepNames: true,
                 },
               },
             },
@@ -1054,7 +1055,6 @@ export function nativePlugins({
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
-    isRuntimeNeeded: false,
     serve: (file) => file,
   };
   const nativeSvelte = svelte({

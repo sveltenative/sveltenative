@@ -1,4 +1,5 @@
 import { flushSync } from "svelte";
+import { connection } from "#connection";
 import { host } from "#host";
 import {
   activate,
@@ -15,12 +16,12 @@ import {
   hostScrollEnded,
   shouldInsertKey,
 } from "#renderer";
-import { settleAfterHostEvents } from "#web/channel";
 import { exposeInterfaces } from "#web/idl";
 import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "#web/intersection";
+import { trackRejection } from "./rejections.ts";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
@@ -30,7 +31,7 @@ export function settle(): void {
 
 const native = host();
 connect(native);
-settleAfterHostEvents(settle);
+connection.settle = settle;
 native.dispatch = (id, type, x, y) => {
   const target = elementById(id);
   if (target == null) return false;
@@ -95,22 +96,15 @@ native.failed = (id) => {
 };
 installWindow();
 
-type RejectionTracker = {
-  allRejections: boolean;
-  onUnhandled: (id: number, error: unknown) => void;
-  onHandled: (id: number) => void;
-};
 const hermes = Reflect.get(globalThis, "HermesInternal") as
-  | { enablePromiseRejectionTracker?: (tracker: RejectionTracker) => void }
+  | {
+      enablePromiseRejectionTracker?: (options: {
+        hostPromiseRejectionTracker: typeof trackRejection;
+      }) => void;
+    }
   | undefined;
 hermes?.enablePromiseRejectionTracker?.({
-  allRejections: true,
-  onUnhandled: (_, error) => {
-    setTimeout(() => {
-      throw error;
-    }, 0);
-  },
-  onHandled: () => {},
+  hostPromiseRejectionTracker: trackRejection,
 });
 Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });
 exposeInterfaces();

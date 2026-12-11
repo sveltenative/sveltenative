@@ -43,6 +43,8 @@ pub struct Viewport {
     pub dark: Option<bool>,
     pub safe_area: Option<Vec<f64>>,
     pub reduced_motion: Option<bool>,
+    pub more_contrast: Option<bool>,
+    pub reduced_transparency: Option<bool>,
     pub scale: Option<f64>,
     pub profile: Option<String>,
 }
@@ -230,6 +232,8 @@ impl Core {
             font_scale: viewport.font_scale.unwrap_or(1.0) as f32,
             dark: viewport.dark.unwrap_or(false),
             reduced_motion: viewport.reduced_motion.unwrap_or(false),
+            more_contrast: viewport.more_contrast.unwrap_or(false),
+            reduced_transparency: viewport.reduced_transparency.unwrap_or(false),
             scale: viewport.scale.unwrap_or(3.0) as f32,
             profile: if viewport.profile.as_deref() == Some("ios") {
                 Profile::Ios
@@ -834,5 +838,29 @@ pub mod crypto {
     pub fn x25519_derive(value: f64, peer: Buffer) -> Option<Buffer> {
         let peer = <[u8; 32]>::try_from(&*peer).ok()?;
         crypto::x25519_derive(handle(value), &peer).map(|shared| buffer(shared.as_ref()))
+    }
+}
+
+#[napi(js_name = "Codec")]
+pub struct NodeCodec(sveltenative_core::codec::Codec);
+
+#[napi]
+impl NodeCodec {
+    #[napi(constructor)]
+    pub fn new(format: u32, decompress: bool) -> Self {
+        let format = match format {
+            0 => sveltenative_core::codec::Format::Gzip,
+            1 => sveltenative_core::codec::Format::Deflate,
+            _ => sveltenative_core::codec::Format::DeflateRaw,
+        };
+        Self(sveltenative_core::codec::Codec::new(format, decompress))
+    }
+
+    #[napi]
+    pub fn push(&mut self, input: &[u8], finish: bool) -> Result<Buffer> {
+        self.0
+            .push(input, finish)
+            .map(|()| Buffer::from(self.0.output.clone()))
+            .map_err(|error| napi::Error::from_reason(error.0))
     }
 }

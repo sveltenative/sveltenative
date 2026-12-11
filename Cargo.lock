@@ -1186,6 +1186,7 @@ dependencies = [
  "cssparser",
  "cssparser-color",
  "filtra",
+ "flate2",
  "gif",
  "idna_adapter",
  "image-webp",
@@ -1223,6 +1224,23 @@ dependencies = [
  "ghash",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "sveltenative-gl"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
+name = "sveltenative-gpu-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "sveltenative-gl",
 ]
 
 [[package]]

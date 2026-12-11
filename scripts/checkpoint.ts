@@ -15,6 +15,7 @@ const steps: Array<{
   { name: "knip", command: ["pnpm", "exec", "knip"] },
   { name: "size", command: ["pnpm", "run", "size"] },
   { name: "build:node", command: ["pnpm", "run", "build:node"] },
+  { name: "khronos", command: ["pnpm", "run", "gpu:khronos"] },
   {
     name: `oracle at ${ORACLE_SCALE}x`,
     command: [

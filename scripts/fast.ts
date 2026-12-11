@@ -133,10 +133,16 @@ const results = await Promise.all([
       ],
     },
   ]),
+  didPass({
+    name: "gl glue",
+    command: "node",
+    args: ["scripts/gpu/generate-gl.ts", "--check"],
+  }),
   didPassInOrder([
     { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
     ...[
       "hosts/ios/Sources/SvelteNative/Specs",
+      "hosts/ios/Sources/SvelteNativeGeolocation/Specs",
       "hosts/android/src/main/kotlin/dev/sveltenative/specs",
     ].map((folder) => ({
       name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,

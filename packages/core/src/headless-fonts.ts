@@ -1,3 +1,5 @@
+import { nodeFetch } from "./headless-web.ts";
+
 type FontCore = {
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
@@ -17,7 +19,7 @@ export async function loadFontFace(
   for (const source of face.sources) {
     if (source.local) continue;
     try {
-      const response = await fetch(new URL(source.url, base));
+      const response = await nodeFetch(new URL(source.url, base));
       const tag = String.fromCodePoint(
         ...new Uint8Array(await response.arrayBuffer()).subarray(0, 4),
       );

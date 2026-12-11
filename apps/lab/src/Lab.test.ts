@@ -219,6 +219,15 @@ it("draws a Chart.js chart and a signature pad", async () => {
   expect(painted(pad)).toBeGreaterThan(50);
 });
 
+it("draws a WebGL 2 triangle, or reports that WebGL is missing", async () => {
+  const app = open();
+  const status = byClass(app, "graphics-webgl-status");
+  await vi.waitFor(() => {
+    app.settle();
+    expect(text(app, status)).toMatch(/^(?:linked 102,75,77,255|no WebGL 2)$/);
+  });
+});
+
 it("types and composes into the rich text box through the keyboard bridge", () => {
   const app = open();
   const note = byClass(app, "rich-note");

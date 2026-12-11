@@ -2,6 +2,7 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
+import type { GLHost } from "./web/parts/webgl/context.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -54,15 +55,6 @@ export type Host = Backend & {
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
-  share?: (id: number, title: string, text: string, url: string) => void;
-  shared?: (id: number, isDone: boolean) => void;
-  dismissShare?: () => void;
-  pendingShares?: () => Array<{
-    id: number;
-    title: string;
-    text: string;
-    url: string;
-  }>;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
@@ -71,6 +63,13 @@ export type Host = Backend & {
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   subtle?: SubtleBackend;
+  codec?: (format: number, isDecoder: boolean) => object;
+  codecPush?: (
+    codec: object,
+    bytes: Uint8Array,
+    isFinal: boolean,
+  ) => ArrayBuffer;
+  gl?: () => GLHost | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -138,18 +137,6 @@ export type Host = Backend & {
     timeout: number,
     hasCredentials: boolean,
   ) => [string, ArrayBuffer];
-  web?: (
-    op: string,
-    id: number,
-    json: string,
-    data: ArrayBuffer | null,
-  ) => string;
-  webEvent?: (
-    op: string,
-    id: number,
-    json: string,
-    data: ArrayBuffer | null,
-  ) => string;
   responded?: (
     id: number,
     status: number,

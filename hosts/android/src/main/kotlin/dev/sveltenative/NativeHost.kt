@@ -14,14 +14,13 @@ import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.nio.ByteBuffer
 
-internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
+internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) : NativeSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(11)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)
-  private val shareSheet = ShareSheet(view.context) { id, done -> if (handle != 0L) nativeShared(handle, id, done) }
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
 
@@ -39,10 +38,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
 
-  fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
+  override fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
     deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
 
-  fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
+  override fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
     deliverSpec(stream, state, result, name, message, true)
 
   private fun deliverSpec(target: Double, state: Int, result: NativeResult?, name: String, message: String, isStream: Boolean) {
@@ -56,12 +55,12 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
-  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
+  override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
     if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
 
-  fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
+  override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
-  fun releaseSpec(id: Double) {
+  override fun releaseSpec(id: Double) {
     if (handle != 0L) nativeReleaseSpec(handle, id)
   }
 
@@ -71,13 +70,16 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     fontScale: Float,
     dark: Boolean,
     reducedMotion: Boolean,
+    highContrast: Boolean,
     safeArea: FloatArray,
     scale: Float,
-  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
+  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
   fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
+
+  fun workerNatives(link: Long): WorkerNatives = WorkerNatives(view, link)
 
   fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
 
@@ -150,11 +152,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
   fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
-
-  fun web(op: String, id: Double, json: String, data: ByteArray?): String = view.web.handle(op, id, json, data)
-
-  fun webEvent(op: String, id: Double, json: String, data: ByteArray? = null): String =
-    if (handle == 0L) "" else nativeWebEvent(handle, op, id, json, data)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
@@ -289,7 +286,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     view.drag(x, y, toX, toY, duration, surface)
 
   fun overlay(id: Int, name: String, method: String, props: String): String =
-    if (name in Overlays.KINDS) view.overlays.call(id, name, method, props) else view.natives.call(id, name, method, props)
+    view.overlays.call(id, name, method, props)
 
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
@@ -331,20 +328,15 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
+  fun backgroundPainted(id: Int, url: String, width: Float, height: Float) {
+    if (handle != 0L) nativeBackground(handle, id, url, width, height)
+  }
+
   fun openURL(url: String) {
-    runCatching {
+    val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }
-
-  fun share(id: Int, title: String, text: String, url: String) {
-    val body = listOf(text, url).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { title }
-    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
-    if (title.isNotEmpty()) intent.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title)
-    shareSheet.share(id, intent, title.ifEmpty { null })
-  }
-
-  fun dismissShare() = shareSheet.dismiss()
 
   fun wordBreaks(text: String): IntArray {
     if (text.isEmpty()) return IntArray(0)
@@ -385,6 +377,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     fontScale: Float,
     dark: Boolean,
     reducedMotion: Boolean,
+    highContrast: Boolean,
     top: Float,
     right: Float,
     bottom: Float,
@@ -396,6 +389,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
+  private external fun nativeBackground(handle: Long, id: Int, url: String, width: Float, height: Float)
 
   private external fun nativeSetImageData(handle: Long, url: String, data: ByteArray)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
@@ -456,7 +450,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
-  private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
@@ -471,8 +464,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
-
-  private external fun nativeShared(handle: Long, id: Int, done: Boolean)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)

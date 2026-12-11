@@ -32,7 +32,7 @@ data class GaugeChange(
   val level: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(level)
+    w.f64(this.level)
   }
 
   companion object {
@@ -46,9 +46,9 @@ data class GaugeProps(
   val caption: String? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(level)
-    w.u8(tone.ordinal)
-    w.optional(caption) { x1 -> this.string(x1) }
+    w.f64(this.level)
+    w.u8(this.tone.ordinal)
+    w.optional(this.caption) { x1 -> this.string(x1) }
   }
 
   companion object {
@@ -61,8 +61,8 @@ data class GaugeSize(
   val height: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(width)
-    w.f64(height)
+    w.f64(this.width)
+    w.f64(this.height)
   }
 
   companion object {
@@ -193,7 +193,7 @@ value class GaugeChanges(val bits: Int) {
   }
 }
 
-class GaugeEvents internal constructor(private val instance: GaugeInstance) {
+class GaugeEvents internal constructor(internal val instance: GaugeInstance) {
   fun settle(detail: GaugeChange) = instance.emitSettle(detail)
 
   /** Asks the app whether a level is allowed. */

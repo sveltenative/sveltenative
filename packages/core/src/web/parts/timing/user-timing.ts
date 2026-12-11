@@ -22,6 +22,8 @@ const TIMELINE = [
   "visibility-state",
   "mark",
   "measure",
+  "long-animation-frame",
+  "soft-navigation",
 ];
 
 export function mark(args: Array<unknown>): PerformanceEntry {

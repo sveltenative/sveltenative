@@ -842,9 +842,10 @@ function viewOf(
   for (const member of [...events, ...methods])
     if (RESERVED.has(member.name))
       parser.fail(declaration, `${name} can't name a member ${member.name}`);
+  const type = pascal(name);
   const records: Array<RecordSpec> = [
     {
-      name: `${name}Props`,
+      name: `${type}Props`,
       fields: props.map((prop) => ({
         name: prop.name,
         type: prop.type,
@@ -853,7 +854,7 @@ function viewOf(
       doc: "",
     },
     {
-      name: `${name}Size`,
+      name: `${type}Size`,
       fields: [
         { name: "width", type: { kind: "number" }, doc: "" },
         { name: "height", type: { kind: "number" }, doc: "" },
@@ -862,10 +863,10 @@ function viewOf(
     },
   ];
   const owner: ClassSpec = {
-    name: `${name}Instance`,
+    name: `${type}Instance`,
     constructor: [
       { name: "node", type: { kind: "int" }, optional: false },
-      { name: "props", type: recordType(`${name}Props`), optional: false },
+      { name: "props", type: recordType(`${type}Props`), optional: false },
     ],
     members: [
       {
@@ -873,9 +874,9 @@ function viewOf(
         name: "update",
         params: [
           { name: "changed", type: { kind: "int" }, optional: false },
-          { name: "props", type: recordType(`${name}Props`), optional: false },
+          { name: "props", type: recordType(`${type}Props`), optional: false },
         ],
-        returns: recordType(`${name}Size`),
+        returns: recordType(`${type}Size`),
         isAsync: false,
         requires: [],
         doc: "",
@@ -894,7 +895,7 @@ function viewOf(
       {
         kind: "event",
         name: "resize",
-        detail: recordType(`${name}Size`),
+        detail: recordType(`${type}Size`),
         result: { kind: "void" },
         doc: "",
       },
@@ -1174,7 +1175,8 @@ export function parseSpec(
     workers,
     hash: "",
   };
-  const problem = placementProblem(spec) ?? permissionProblem(spec);
+  const problem =
+    placementProblem(spec) ?? permissionProblem(spec) ?? workerProblem(spec);
   if (problem != null) parser.fail(declaration, problem);
   addPermissionMembers(spec);
   spec.hash = hashOf(spec);
@@ -1378,6 +1380,82 @@ function placementProblem(spec: Spec): string | null {
     if (problem != null) return problem;
   }
   return membersProblem(spec.interface, spec.members);
+}
+
+function* typesOf(type: SpecType): Generator<SpecType> {
+  yield type;
+  switch (type.kind) {
+    case "array":
+    case "stream": {
+      yield* typesOf(type.item);
+      break;
+    }
+    case "map": {
+      yield* typesOf(type.value);
+      break;
+    }
+    case "optional": {
+      yield* typesOf(type.inner);
+      break;
+    }
+    case "callback": {
+      for (const param of type.params) yield* typesOf(param.type);
+      yield* typesOf(type.returns);
+      break;
+    }
+    default:
+  }
+}
+
+function memberTypes(member: Member): Array<SpecType> {
+  switch (member.kind) {
+    case "function": {
+      return [...member.params.map((param) => param.type), member.returns];
+    }
+    case "property": {
+      return [member.type];
+    }
+    case "event": {
+      return [member.detail, member.result];
+    }
+  }
+}
+
+const WORKER_LIMITS: Partial<Record<SpecType["kind"], string>> = {
+  object: "a native object",
+  callback: "a function",
+  stream: "a ReadableStream",
+};
+
+function workerProblem(spec: Spec): string | null {
+  if (!spec.workers) return null;
+  if (spec.view != null)
+    return `${spec.name} is a view, and views don't run in workers`;
+  const limit = "a spec with workers: true can't";
+  const [owner] = spec.classes;
+  if (owner != null)
+    return `${spec.name} declares the class ${owner.name}, and ${limit} declare classes`;
+  if (spec.permissions.length > 0)
+    return `${spec.name} declares permissions, and ${limit} declare permissions`;
+  const typed = [
+    ...spec.members.map((member) => ({
+      at: `${spec.interface}.${member.name}`,
+      types: memberTypes(member),
+    })),
+    ...spec.records.flatMap((record) =>
+      record.fields.map((field) => ({
+        at: `${record.name}.${field.name}`,
+        types: [field.type],
+      })),
+    ),
+  ];
+  for (const { at, types } of typed)
+    for (const type of types)
+      for (const each of typesOf(type)) {
+        const found = WORKER_LIMITS[each.kind];
+        if (found != null) return `${at} uses ${found}, which ${limit} use`;
+      }
+  return null;
 }
 
 function hashOf(spec: Spec): string {

@@ -13,6 +13,7 @@ import {
   DEV_APP,
   escapeXml,
   host,
+  installHermes,
   lockHost,
   run,
   stage,
@@ -42,36 +43,26 @@ function kotlinPath(file: string): string {
 }
 
 function settings(shell: Shell, android: Host): string {
-  const local =
-    android.checkout == null
-      ? `\n    maven { url = uri(${JSON.stringify(pathToFileURL(path.join(android.directory, "maven")).href)}) }`
-      : "";
+  const maven = (folder: string): string =>
+    `maven { url = uri(${JSON.stringify(pathToFileURL(path.join(android.directory, folder)).href)}) }`;
+  const local = android.checkout == null ? `\n    ${maven("maven")}` : "";
   const included =
     android.checkout == null
       ? ""
       : `includeBuild(${kotlinPath(android.directory)})\n`;
-  return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
+  const hermes = `exclusiveContent {\n      forRepository { ${maven(android.checkout == null ? "maven" : "hermes")} }\n      filter { includeGroup("com.facebook.hermes") }\n    }`;
+  return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    ${hermes}\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
 }
 
 const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
 const KOTLIN = "2.5.0";
 
-function registration(
-  shell: Shell,
-  specs: Array<{ type: string; module: string }>,
-): string {
-  const { modules } = shell.linked.android;
-  const lines: Array<string> = [];
-  if (modules.length > 0)
-    lines.push(
-      `    registerModules(${modules.map((name) => `{ ${name}() }`).join(", ")})`,
-    );
-  if (specs.length > 0)
-    lines.push(
-      `    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`,
-    );
-  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}`;
-  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+function registration(specs: Array<{ type: string; module: string }>): string {
+  const body =
+    specs.length === 0
+      ? ""
+      : `\n    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`;
+  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
 function attributes(
@@ -164,13 +155,23 @@ export function manifestOverlay(
   { manifest }: AndroidProject,
 ): string {
   const blocked = new Set(shell.linked.android.blockedPermissions);
+  const requested = new Map<string, number | undefined>();
+  const declared = manifest.permissions ?? [];
+  for (const permission of declared) {
+    const { name, maxSdkVersion } =
+      typeof permission === "string" ? { name: permission } : permission;
+    if (blocked.has(name)) continue;
+    const known = requested.get(name);
+    if (!requested.has(name)) requested.set(name, maxSdkVersion);
+    else if (known != null && maxSdkVersion != null)
+      requested.set(name, Math.max(known, maxSdkVersion));
+    else requested.set(name, undefined);
+  }
   const permissions = [
-    ...(manifest.permissions ?? [])
-      .filter((name) => !blocked.has(name))
-      .map(
-        (name) =>
-          `  <uses-permission${attributes({ "android:name": name })} />\n`,
-      ),
+    ...[...requested].map(
+      ([name, maxSdkVersion]) =>
+        `  <uses-permission${attributes({ "android:name": name, "android:maxSdkVersion": maxSdkVersion?.toString() })} />\n`,
+    ),
     ...[...blocked].map(
       (name) =>
         `  <uses-permission${attributes({ "android:name": name, "tools:node": "remove" })} />\n`,
@@ -234,7 +235,15 @@ function appBuild(
     linked.android.compose === true
       ? "\n  buildFeatures {\n    compose = true\n  }\n"
       : "";
+  const units = new Set(
+    linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+  );
   const dependencies = project.gradle.dependencies
+    .map((item) =>
+      units.has(item) && android.checkout == null
+        ? `${item}:${android.version}`
+        : item,
+    )
     .map((item) => `\n  implementation(${JSON.stringify(item)})`)
     .join("");
   const proguard = project.gradle.proguard
@@ -242,7 +251,7 @@ function appBuild(
     .join("");
   const release = isDev
     ? ""
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/*.hbc"); exclude("**/worker-runtime.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");
@@ -281,6 +290,7 @@ function resources(shell: Shell): Record<string, string> {
 }
 
 function generate(shell: Shell, android: Host, project: string): void {
+  if (android.checkout != null) installHermes(android.checkout);
   const properties = readFileSync(
     path.join(android.directory, "gradle.properties"),
     "utf8",
@@ -300,7 +310,7 @@ function generate(shell: Shell, android: Host, project: string): void {
     "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version ${JSON.stringify(KOTLIN)} apply false${model.gradle.plugins.map((plugin) => `\n  id(${JSON.stringify(plugin.id)})${plugin.version == null ? "" : ` version ${JSON.stringify(plugin.version)}`} apply false`).join("")}\n}\n`,
     "app/src/generated/AndroidManifest.xml": manifestOverlay(shell, model),
     "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
-      registration(shell, specs),
+      registration(specs),
     ...Object.fromEntries(
       specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
     ),

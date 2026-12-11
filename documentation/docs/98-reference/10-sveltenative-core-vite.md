@@ -48,7 +48,7 @@ The Android project that `hooks.android` receives before the build writes it: th
 ```ts
 export type AndroidProject = {
   manifest: {
-    permissions?: Array<string>;
+    permissions?: Array<string | { name: string; maxSdkVersion: number }>;
     features?: Array<{ name: string; required?: boolean }>;
     queries?: Array<
       | { package: string }
@@ -157,7 +157,6 @@ export type AppConfig = {
   native?: {
     ios?: {
       sources?: string;
-      modules?: Array<string>;
       info?: Record<string, PlistValue>;
       purposes?: Record<string, string>;
       entitlements?: Record<string, PlistValue>;
@@ -193,9 +192,8 @@ export type AppConfig = {
     };
     android?: {
       sources?: string;
-      modules?: Array<string>;
       manifest?: {
-        permissions?: Array<string>;
+        permissions?: Array<string | { name: string; maxSdkVersion: number }>;
         features?: Array<{ name: string; required?: boolean }>;
         queries?: Array<
           | { package: string }

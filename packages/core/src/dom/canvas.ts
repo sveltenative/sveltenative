@@ -1,5 +1,7 @@
-import { CustomView } from "#native-bridge";
+import type { Canvas } from "#web/canvas.native";
+import { mountView } from "#native/view.svelte";
 import {
+  afterFrame,
   document,
   flush,
   hostFailed,
@@ -20,11 +22,11 @@ import {
   decodeImage,
   OffscreenCanvas,
   Surface,
+  webglContext,
 } from "#web/canvas";
 import { commands, OP } from "#web/canvas-commands";
+import CanvasView from "#web/canvas.native";
 import { DOMException } from "#web/events";
-
-const CANVAS_VIEW = "#canvas";
 
 type Decoded = {
   src: string;
@@ -37,10 +39,9 @@ type Decoded = {
 const byId = new Map<number, CanvasElement>();
 
 class CanvasElement {
-  private sent = "";
   readonly element: SNElement;
   readonly surface: Surface;
-  view: CustomView | null = null;
+  view: ReturnType<typeof mountView<Canvas>> = null;
   isTransferred = false;
 
   constructor(element: SNElement) {
@@ -62,31 +63,27 @@ class CanvasElement {
   sync(): void {
     const { element } = this;
     const id = this.surface.id;
-    if (id === 0 || !element.isConnected || nativeHost()?.native == null) {
-      this.view?.destroy();
+    if (id === 0 || !element.isConnected || !CanvasView.attach.supported) {
+      this.view?.close();
       this.view = null;
       byId.delete(id);
       return;
     }
-    const look = presentation(element);
-    const key = JSON.stringify(look);
+    const props = {
+      canvas: id,
+      live: this.isTransferred,
+      ...presentation(element),
+    };
     if (this.view != null) {
-      if (key !== this.sent) this.view.update(look);
-      this.sent = key;
+      this.view.update(props);
       return;
     }
     byId.set(id, this);
-    this.sent = key;
-    this.view = new CustomView(
-      CANVAS_VIEW,
-      slots(element).nodeId,
-      { canvas: id, live: this.isTransferred, ...look },
-      () => null,
-    );
+    this.view = mountView(CanvasView, element, props);
   }
 
   draw(): void {
-    this.view?.invoke("draw", []);
+    this.view?.methods.draw();
   }
 }
 
@@ -283,8 +280,20 @@ export function installCanvas(): void {
             "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.",
             "InvalidStateError",
           );
-        if (type !== "2d") return null;
         const { surface } = canvas;
+        if (type !== "2d") {
+          const gl = webglContext(surface, this, type, options, afterFrame);
+          if (gl != null) {
+            surface.ensure();
+            canvas.sync();
+          }
+          return (gl ?? null) as CanvasRenderingContext2D | null;
+        }
+        if (
+          surface.context != null &&
+          !(surface.context instanceof CanvasRenderingContext2D)
+        )
+          return null;
         surface.context ??= new CanvasRenderingContext2D(surface, options);
         surface.ensure();
         canvas.sync();
@@ -339,7 +348,7 @@ export function installCanvas(): void {
         const { surface } = canvas;
         const id = surface.ensure();
         canvas.isTransferred = true;
-        canvas.view?.destroy();
+        canvas.view?.close();
         canvas.view = null;
         canvas.sync();
         return new OffscreenCanvas(surface.width, surface.height, id);

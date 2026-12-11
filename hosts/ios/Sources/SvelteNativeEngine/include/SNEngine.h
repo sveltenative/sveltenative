@@ -27,6 +27,26 @@ typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *arg
 typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active, double object);
 typedef double (*SNNativeControl)(void *context, double target, int op);
 
+NS_SWIFT_SENDABLE
+@interface SNWorkerLink : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+- (void)settle:(double)call value:(SNValue)value NS_SWIFT_NAME(settle(_:value:));
+- (void)stream:(double)stream state:(int)state value:(SNValue)value NS_SWIFT_NAME(stream(_:state:value:));
+- (nullable NSData *)emit:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(emit(_:bytes:length:));
+@end
+
+typedef struct {
+  void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
+  void (*_Nonnull close)(void *context);
+  double (*_Nonnull bind)(void *context, const char *name, const char *hash);
+  SNNativeCall call;
+  SNNativeObserve observe;
+  SNNativeControl control;
+} SNWorkerNatives;
+
+FOUNDATION_EXPORT void SNSetWorkerNatives(SNWorkerNatives natives);
+
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
@@ -49,11 +69,6 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineCookie:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
-- (void)engineShare:(double)identifier
-              title:(NSString *)title
-               text:(NSString *)text
-                url:(NSString *)url NS_SWIFT_NAME(engineShare(_:title:text:url:));
-- (void)engineDismissShare;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -76,10 +91,6 @@ NS_SWIFT_UI_ACTOR
                           body:(nullable NSData *)body
                        timeout:(double)timeout
                    credentials:(BOOL)credentials NS_SWIFT_NONISOLATED NS_SWIFT_NAME(engineRequestSync(_:url:headers:body:timeout:credentials:));
-- (NSString *)engineWeb:(NSString *)op
-                     id:(double)target
-                   json:(NSString *)json
-                   data:(nullable NSData *)data NS_SWIFT_NAME(engineWeb(_:id:json:data:));
 - (void)engineLoadFont:(uint32_t)index;
 - (NSDictionary<NSString *, NSNumber *> *)engineStats;
 - (void)engineSweep:(uint32_t)target
@@ -120,8 +131,6 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked
     NS_SWIFT_NAME(input(_:value:marked:));
-- (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data
-    NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
 - (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat
@@ -130,13 +139,13 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;
 - (void)keyboard:(double)inset;
-- (void)shared:(double)identifier done:(BOOL)done NS_SWIFT_NAME(shared(_:done:));
 @property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));
 - (void)scrollEnded:(uint32_t)target NS_SWIFT_NAME(scrollEnded(_:));
 - (void)receive:(NSString *)text;
+- (void)wake;
 - (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
 - (void)resized;
 - (void)fontsChanged;

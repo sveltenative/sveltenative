@@ -1817,6 +1817,105 @@ fn resolution_media_queries_follow_the_screen_scale() {
 }
 
 #[test]
+fn contrast_and_transparency_follow_the_system_settings() {
+    use sveltenative_core::style::media_matches;
+    let env = Env {
+        more_contrast: true,
+        reduced_transparency: true,
+        ..Env::default()
+    };
+    let cases = [
+        ("(prefers-contrast)", true),
+        ("(prefers-contrast: more)", true),
+        ("(prefers-contrast: less)", false),
+        ("(prefers-contrast: custom)", false),
+        ("(prefers-contrast: no-preference)", false),
+        ("(prefers-reduced-transparency)", true),
+        ("(prefers-reduced-transparency: reduce)", true),
+        ("(prefers-reduced-transparency: no-preference)", false),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(media_matches(query, &env), expected, "{query}");
+    }
+}
+
+#[test]
+fn media_features_match_chromium_on_a_phone() {
+    use sveltenative_core::style::media_matches;
+    let env = Env {
+        scale: 3.0,
+        ..Env::default()
+    };
+    let cases = [
+        ("(aspect-ratio)", true),
+        ("(aspect-ratio: 390/844)", true),
+        ("(min-aspect-ratio: 1/3)", true),
+        ("(max-aspect-ratio: 1/2)", true),
+        ("(aspect-ratio > 1/3)", true),
+        ("(aspect-ratio: 0.462)", false),
+        ("(aspect-ratio: 390 / 844)", true),
+        ("(device-width: 390px)", true),
+        ("(device-height: 844px)", true),
+        ("(min-device-width: 300px)", true),
+        ("(device-aspect-ratio: 390/844)", true),
+        ("(device-width)", true),
+        ("(color-gamut)", true),
+        ("(color-gamut: srgb)", true),
+        ("(color-gamut: p3)", false),
+        ("(color-index)", false),
+        ("(color-index: 0)", true),
+        ("(min-color-index: 0)", true),
+        ("(monochrome)", false),
+        ("(monochrome: 0)", true),
+        ("(dynamic-range: standard)", true),
+        ("(dynamic-range: high)", false),
+        ("(dynamic-range)", true),
+        ("(prefers-contrast)", false),
+        ("(prefers-contrast: no-preference)", true),
+        ("(prefers-contrast: more)", false),
+        ("(prefers-reduced-transparency: no-preference)", true),
+        ("(prefers-reduced-transparency)", false),
+        ("(scan)", false),
+        ("(scan: progressive)", false),
+        ("(scan: interlace)", false),
+        ("(update)", true),
+        ("(update: fast)", true),
+        ("(update: slow)", false),
+        ("(grid)", false),
+        ("(grid: 0)", true),
+        ("(grid: 1)", false),
+        ("(overflow-block: scroll)", true),
+        ("(overflow-block)", true),
+        ("(overflow-inline: scroll)", true),
+        ("(display-mode)", true),
+        ("(-webkit-transform-3d)", true),
+        ("(-webkit-transform-3d: 1)", true),
+        ("(-webkit-transform-3d: 0)", false),
+        ("(horizontal-viewport-segments: 1)", true),
+        ("(vertical-viewport-segments: 1)", true),
+        ("(horizontal-viewport-segments)", true),
+        ("not (foo)", false),
+        ("(foo)", false),
+        ("(color: 8)", true),
+        ("(min-color: 1)", true),
+        ("(color)", true),
+        ("(width: 390px) and (foo)", false),
+        ("(width > 1px) or (foo)", true),
+        ("(300px < width <= 390px)", true),
+        ("(width: 390px)", true),
+        ("(orientation: portrait)", true),
+        ("(hover: none)", true),
+        ("(pointer: coarse)", true),
+        ("not (hover)", true),
+        ("(min-grid: 0)", false),
+        ("screen and (min-aspect-ratio: 1/3)", true),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(media_matches(query, &env), expected, "{query}");
+    }
+}
+
+#[test]
 fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
     with_card("background: color(display-p3 1 0 0)", |_, node, _| {
         let color = node.background;

@@ -95,6 +95,7 @@ function sourceHash(): string {
   const folder = import.meta.dirname;
   const files = readdirSync(folder).toSorted((a, b) => a.localeCompare(b));
   for (const file of files) hash.update(readFileSync(path.join(folder, file)));
+  hash.update(readFileSync(path.join(folder, "..", "phone.ts")));
   return hash.digest("hex").slice(0, 12);
 }
 

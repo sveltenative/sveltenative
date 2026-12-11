@@ -23,6 +23,7 @@ import {
   respondResource,
   startResource,
 } from "./performance.ts";
+import Uploads from "./uploads.native.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
 export type BodyInit =
@@ -36,7 +37,7 @@ export type BodyInit =
   | null;
 type Transport = Pick<
   Host,
-  "request" | "cancelRequest" | "baseURL" | "web" | "requestSync" | "worker"
+  "request" | "cancelRequest" | "baseURL" | "requestSync" | "worker"
 >;
 
 type SyncWire =
@@ -1408,7 +1409,7 @@ export function createFetch(
     if (request.url.startsWith("data:"))
       return dataResponse(request, true).response;
     const stream =
-      native.web != null && !payloads.has(request) ? request.body : null;
+      Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =
       stream != null
         ? null
@@ -1477,22 +1478,13 @@ export function createFetch(
     headers: Array<[string, string]>,
     stream: ReadableStream<Uint8Array>,
   ): void {
-    const send = (op: string, data: ArrayBuffer | null = null): void => {
-      native.web?.(
-        op,
-        id,
-        op === "upload.start"
-          ? JSON.stringify({
-              method: request.method,
-              url: request.url,
-              headers,
-              credentials: request.hasCredentials,
-            })
-          : "{}",
-        data,
-      );
-    };
-    send("upload.start");
+    Uploads.start(
+      id,
+      request.method,
+      request.url,
+      headers,
+      request.hasCredentials,
+    );
     const reader = stream.getReader();
     void (async () => {
       try {
@@ -1504,9 +1496,9 @@ export function createFetch(
           }
           if (done) break;
           if (!isBytes(value)) throw new TypeError("Failed to fetch");
-          send("upload.chunk", new Uint8Array(value).buffer);
+          Uploads.write(id, new Uint8Array(value).buffer);
         }
-        send("upload.end");
+        Uploads.end(id);
       } catch (error) {
         fail(id, error);
       }

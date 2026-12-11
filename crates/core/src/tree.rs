@@ -29,6 +29,8 @@ impl Pseudo {
     }
 }
 
+pub const FIRST_LETTER: &str = "::first-letter";
+
 pub fn is_pseudo(id: NodeId) -> bool {
     id & PSEUDO != 0
 }
@@ -494,6 +496,13 @@ impl Tree {
                     .element(child)
                     .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
         })
+    }
+
+    pub fn is_first_letter(&self, id: NodeId) -> bool {
+        is_pseudo(id)
+            && self
+                .element(id)
+                .is_some_and(|element| element.tag == FIRST_LETTER)
     }
 
     pub fn originating(&self, id: NodeId) -> NodeId {

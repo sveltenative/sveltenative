@@ -19,6 +19,7 @@ use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::generated::{self, Generated};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
+use crate::multicol::{self, Multicol};
 use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
@@ -37,6 +38,8 @@ pub struct Env {
     pub hover: bool,
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
+    pub more_contrast: bool,
+    pub reduced_transparency: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
     pub profile: Profile,
@@ -67,6 +70,8 @@ impl Default for Env {
             hover: false,
             coarse_pointer: true,
             reduced_motion: false,
+            more_contrast: false,
+            reduced_transparency: false,
             safe_area: [0.0; 4],
             scale: 1.0,
             profile: if cfg!(target_os = "ios") {
@@ -651,6 +656,10 @@ pub struct ComputedStyle {
     pub container_name: Rc<str>,
     pub contain: u8,
     pub contain_intrinsic: [container::Intrinsic; 2],
+    pub content_visibility: u8,
+    pub skipped: bool,
+    pub unrendered: bool,
+    pub locked: bool,
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
@@ -663,6 +672,7 @@ pub struct ComputedStyle {
     pub user_select: u8,
     pub user_modify: u8,
     pub snap: Rc<Snap>,
+    pub multicol: Rc<Multicol>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
@@ -944,6 +954,10 @@ impl Decoration {
 }
 
 impl ComputedStyle {
+    pub fn shown(&self) -> bool {
+        self.visible && !self.unrendered
+    }
+
     pub fn initial(env: &Env) -> Self {
         Self {
             display: Display::Inline,
@@ -1065,6 +1079,10 @@ impl ComputedStyle {
             container_name: Rc::from(""),
             contain: 0,
             contain_intrinsic: [container::Intrinsic::default(); 2],
+            content_visibility: container::VISIBLE,
+            skipped: false,
+            unrendered: false,
+            locked: false,
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
@@ -1077,6 +1095,7 @@ impl ComputedStyle {
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
+            multicol: Rc::new(Multicol::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
         }
@@ -1104,6 +1123,8 @@ impl ComputedStyle {
             caption_bottom: parent.caption_bottom,
             empty_cells_hide: parent.empty_cells_hide,
             visible: parent.visible,
+            unrendered: parent.unrendered || parent.skipped,
+            locked: parent.locked || parent.content_visibility == container::HIDDEN,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
             user_select: parent.user_select,
@@ -1723,6 +1744,9 @@ pub(crate) fn serialize_text_box_edge(edge: Option<[u8; 2]>) -> String {
 }
 
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+    if name.starts_with("-webkit-column-break-") {
+        return multicol::legacy_break(name, value).into_iter().collect();
+    }
     if let Some(target) = alias(name) {
         return expand(target, value);
     }
@@ -2101,6 +2125,28 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "transition" | "animation" | "animation-range" | "scroll-timeline" | "view-timeline" => {
             motion::expand(name, value, keyword).unwrap_or_default()
         }
+        "column-rule" => {
+            let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
+            if keyword {
+                (width, style, color) = (value, value, value);
+            } else {
+                for part in &parts {
+                    if is_border_style(part) {
+                        style = part;
+                    } else if is_color(part) {
+                        color = part;
+                    } else {
+                        width = part;
+                    }
+                }
+            }
+            vec![
+                ("column-rule-width".to_owned(), width.to_owned()),
+                ("column-rule-style".to_owned(), style.to_owned()),
+                ("column-rule-color".to_owned(), color.to_owned()),
+            ]
+        }
+        "columns" => multicol::expand(value, keyword),
         "outline" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
@@ -2220,7 +2266,7 @@ pub(crate) const NO_UNITS: Units = Units {
     rlh: 16.0,
 };
 
-fn border_style(value: &str) -> Option<BorderStyle> {
+pub(crate) fn border_style(value: &str) -> Option<BorderStyle> {
     Some(match value {
         "none" => BorderStyle::None,
         "hidden" => BorderStyle::Hidden,
@@ -2811,12 +2857,16 @@ impl ComputedStyle {
             "contain" => self.contain = from.contain,
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
+            "content-visibility" => self.content_visibility = from.content_visibility,
             _ if NO_EFFECT.contains(&name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
             }
             _ if snap::is_longhand(name) => {
                 snap::copy(Rc::make_mut(&mut self.snap), name, &from.snap)
+            }
+            _ if multicol::is_longhand(name) => {
+                multicol::copy(Rc::make_mut(&mut self.multicol), name, &from.multicol);
             }
             _ if motion::index(name).is_some() => {
                 motion::copy(Rc::make_mut(&mut self.motion), name, &from.motion);
@@ -2859,6 +2909,15 @@ impl ComputedStyle {
         }
         if snap::is_longhand(name) {
             return snap::set(Rc::make_mut(&mut self.snap), name, value, units);
+        }
+        if multicol::is_longhand(name) {
+            return multicol::set(
+                Rc::make_mut(&mut self.multicol),
+                name,
+                value,
+                units,
+                self.dark,
+            );
         }
         if motion::index(name).is_some() {
             return motion::set(Rc::make_mut(&mut self.motion), name, value);
@@ -3786,6 +3845,15 @@ impl ComputedStyle {
                     .map(|value| self.contain_intrinsic[axis] = value)
                     .is_some()
             }
+            "content-visibility" => {
+                self.content_visibility = match value {
+                    "visible" => container::VISIBLE,
+                    "auto" => container::AUTO,
+                    "hidden" => container::HIDDEN,
+                    _ => return false,
+                };
+                true
+            }
             "container-type" => {
                 self.container_type = match value {
                     "normal" => container::NORMAL,
@@ -4037,6 +4105,9 @@ impl ComputedStyle {
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
+            "content-visibility" => {
+                ["visible", "auto", "hidden"][usize::from(self.content_visibility)].to_owned()
+            }
             "container-type" => match self.container_type {
                 container::INLINE_SIZE => "inline-size",
                 container::SIZE => "size",
@@ -4065,6 +4136,9 @@ impl ComputedStyle {
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
+            _ if multicol::is_longhand(name) => {
+                multicol::css_value(&self.multicol, name, self.color)?
+            }
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ if typography::is_longhand(name) => {
                 typography::css_value(&self.text, name, self.color)?
@@ -4366,107 +4440,289 @@ fn substitute_env(value: &str, env: &Env) -> String {
     out
 }
 
-fn media_resolution(token: &Token) -> Option<f32> {
-    let Token::Dimension { value, unit, .. } = token else {
-        return None;
-    };
-    match unit.to_ascii_lowercase().as_str() {
-        "dppx" | "x" => Some(*value),
-        "dpi" => Some(value / 96.0),
-        "dpcm" => Some(value * 2.54 / 96.0),
-        _ => None,
-    }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MediaValue {
+    Length(f32),
+    Ratio(f32),
+    Number(f32),
+    Resolution(f32),
+    Ident(&'static str),
 }
 
-fn media_value(token: &Token, env: &Env) -> Option<(f32, bool)> {
-    media_resolution(token)
-        .map(|value| (value, true))
-        .or_else(|| media_length(token, env).map(|value| (value, false)))
-}
-
-fn media_length(token: &Token, env: &Env) -> Option<f32> {
+fn media_value(input: &mut Parser, env: &Env, ratio: bool) -> Option<MediaValue> {
+    let token = input.next().ok()?.clone();
     match token {
-        Token::Dimension { value, unit, .. } => {
-            let units = Units::viewport([env.width, env.height], env.medium());
-            values::length(&format!("{value}{unit}"), &units).map(|l| l.px)
+        Token::Ident(ident) => Some(MediaValue::Ident(
+            match ident.to_ascii_lowercase().as_str() {
+                "portrait" => "portrait",
+                "landscape" => "landscape",
+                "dark" => "dark",
+                "light" => "light",
+                "reduce" => "reduce",
+                "no-preference" => "no-preference",
+                "enabled" => "enabled",
+                "initial-only" => "initial-only",
+                "none" => "none",
+                "active" => "active",
+                "hover" => "hover",
+                "coarse" => "coarse",
+                "fine" => "fine",
+                "srgb" => "srgb",
+                "p3" => "p3",
+                "rec2020" => "rec2020",
+                "standard" => "standard",
+                "high" => "high",
+                "more" => "more",
+                "less" => "less",
+                "custom" => "custom",
+                "progressive" => "progressive",
+                "interlace" => "interlace",
+                "fast" => "fast",
+                "slow" => "slow",
+                "scroll" => "scroll",
+                "paged" => "paged",
+                "optional-paged" => "optional-paged",
+                "browser" => "browser",
+                "minimal-ui" => "minimal-ui",
+                "standalone" => "standalone",
+                "fullscreen" => "fullscreen",
+                "window-controls-overlay" => "window-controls-overlay",
+                "picture-in-picture" => "picture-in-picture",
+                "android" => "android",
+                "ios" => "ios",
+                _ => "",
+            },
+        )),
+        Token::Number { value, .. } if ratio => {
+            let state = input.state();
+            if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+                if let Ok(Token::Number { value: below, .. }) = input.next().cloned() {
+                    return (value >= 0.0 && below >= 0.0).then(|| {
+                        MediaValue::Ratio(if below == 0.0 {
+                            f32::INFINITY
+                        } else {
+                            value / below
+                        })
+                    });
+                }
+                return None;
+            }
+            input.reset(&state);
+            (value >= 0.0).then_some(MediaValue::Ratio(value))
         }
-        Token::Number { value, .. } if *value == 0.0 => Some(0.0),
+        Token::Number { value, .. } => Some(MediaValue::Number(value)),
+        Token::Dimension {
+            value, ref unit, ..
+        } => match unit.to_ascii_lowercase().as_str() {
+            "dppx" | "x" => Some(MediaValue::Resolution(value)),
+            "dpi" => Some(MediaValue::Resolution(value / 96.0)),
+            "dpcm" => Some(MediaValue::Resolution(value * 2.54 / 96.0)),
+            _ => {
+                let units = Units::viewport([env.width, env.height], env.medium());
+                values::length(&format!("{value}{unit}"), &units).map(|l| MediaValue::Length(l.px))
+            }
+        },
         _ => None,
     }
 }
 
-fn media_feature(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+fn media_feature(
+    input: &mut Parser,
+    env: &Env,
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     let state = input.state();
     if let Ok(name) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
         if !agent && name.starts_with("-internal-") {
             return Err(input.new_error_for_next_token());
         }
+        let (bound, base) = if let Some(base) = name.strip_prefix("-webkit-min-") {
+            (Some(">="), format!("-webkit-{base}"))
+        } else if let Some(base) = name.strip_prefix("-webkit-max-") {
+            (Some("<="), format!("-webkit-{base}"))
+        } else if let Some(base) = name.strip_prefix("min-") {
+            (Some(">="), base.to_owned())
+        } else if let Some(base) = name.strip_prefix("max-") {
+            (Some("<="), base.to_owned())
+        } else {
+            (None, name.clone())
+        };
+        let Some((actual, ranged)) = media_feature_value(&base, env) else {
+            while input.next().is_ok() {}
+            return Ok(None);
+        };
+        if bound.is_some() && !ranged {
+            while input.next().is_ok() {}
+            return Ok(None);
+        }
+        let ratio = matches!(actual, MediaValue::Ratio(_));
         if input.is_exhausted() {
-            return Ok(match name.as_str() {
-                "hover" | "any-hover" => env.hover,
-                "color" | "pointer" | "any-pointer" | "scripting" => true,
-                "forced-colors" => false,
-                _ => false,
+            return Ok(if bound.is_some() {
+                None
+            } else {
+                Some(media_truthy(actual))
             });
         }
         if input.try_parse(Parser::expect_colon).is_ok() {
-            let token = input.next()?.clone();
-            let ident = match &token {
-                Token::Ident(ident) => ident.to_ascii_lowercase(),
-                _ => String::new(),
-            };
-            let length = media_length(&token, env);
-            let resolution = media_resolution(&token);
-            let ratio = match token {
-                Token::Number { value, .. } => Some(value),
-                _ => None,
-            };
-            return Ok(match name.as_str() {
-                "min-resolution" => resolution.is_some_and(|r| env.scale >= r - 0.001),
-                "max-resolution" => resolution.is_some_and(|r| env.scale <= r + 0.001),
-                "resolution" => resolution.is_some_and(|r| (env.scale - r).abs() < 0.001),
-                "-webkit-min-device-pixel-ratio" => ratio.is_some_and(|r| env.scale >= r - 0.001),
-                "-webkit-max-device-pixel-ratio" => ratio.is_some_and(|r| env.scale <= r + 0.001),
-                "-webkit-device-pixel-ratio" => {
-                    ratio.is_some_and(|r| (env.scale - r).abs() < 0.001)
-                }
-                "min-width" => length.is_some_and(|l| env.width >= l),
-                "max-width" => length.is_some_and(|l| env.width <= l),
-                "min-height" => length.is_some_and(|l| env.height >= l),
-                "max-height" => length.is_some_and(|l| env.height <= l),
-                "width" => length.is_some_and(|l| (env.width - l).abs() < 0.01),
-                "height" => length.is_some_and(|l| (env.height - l).abs() < 0.01),
-                "orientation" => (ident == "portrait") == (env.height >= env.width),
-                "prefers-color-scheme" => (ident == "dark") == env.dark,
-                "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
-                "scripting" => ident == "enabled",
-                "forced-colors" => ident == "none",
-                "-internal-profile" => ident == env.profile.name(),
-                "hover" | "any-hover" => (ident == "hover") == env.hover,
-                "pointer" | "any-pointer" => match ident.as_str() {
-                    "coarse" => env.coarse_pointer,
-                    "fine" => !env.coarse_pointer,
-                    _ => false,
-                },
-                _ => false,
-            });
+            let value = media_value(input, env, ratio);
+            if !input.is_exhausted() {
+                return Ok(None);
+            }
+            return Ok(
+                value.and_then(|value| media_compare(actual, bound.unwrap_or("="), value, &base))
+            );
+        }
+        if bound.is_some() || !ranged {
+            return Ok(None);
         }
         let op = media_op(input)?;
-        let length =
-            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
-        return Ok(compare_feature(&name, op, length, env, false));
+        let value = media_value(input, env, ratio);
+        return Ok(value.and_then(|value| media_compare(actual, op, value, &base)));
     }
     input.reset(&state);
-    let length = media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+    let probe = input.state();
+    let _ = input.next();
     let op = media_op(input)?;
     let name = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = compare_feature(&name, op, length, env, true);
+    let after = input.state();
+    let Some((actual, true)) = media_feature_value(&name, env) else {
+        while input.next().is_ok() {}
+        return Ok(None);
+    };
+    input.reset(&probe);
+    let ratio = matches!(actual, MediaValue::Ratio(_));
+    let low = media_value(input, env, ratio);
+    input.reset(&after);
+    let flipped = match op {
+        "<" => ">",
+        "<=" => ">=",
+        ">" => "<",
+        ">=" => "<=",
+        _ => "=",
+    };
+    let mut result = low.and_then(|low| media_compare(actual, flipped, low, &name));
     if let Ok(second) = input.try_parse(media_op) {
-        let other =
-            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
-        result = result && compare_feature(&name, second, other, env, false);
+        let high = media_value(input, env, ratio);
+        let other = high.and_then(|high| media_compare(actual, second, high, &name));
+        result = match (result, other) {
+            (Some(a), Some(b)) => Some(a && b),
+            _ => None,
+        };
     }
     Ok(result)
+}
+
+fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
+    let pointer = if env.coarse_pointer { "coarse" } else { "fine" };
+    let mut ratio = env.width / env.height;
+    if !ratio.is_finite() {
+        ratio = f32::INFINITY;
+    }
+    Some(match name {
+        "width" | "device-width" => (MediaValue::Length(env.width), true),
+        "height" | "device-height" => (MediaValue::Length(env.height), true),
+        "aspect-ratio" | "device-aspect-ratio" => (MediaValue::Ratio(ratio), true),
+        "resolution" => (MediaValue::Resolution(env.scale), true),
+        "-webkit-device-pixel-ratio" => (MediaValue::Number(env.scale), true),
+        "color" => (MediaValue::Number(8.0), true),
+        "color-index" | "monochrome" => (MediaValue::Number(0.0), true),
+        "grid" => (MediaValue::Number(0.0), false),
+        "-webkit-transform-3d" => (MediaValue::Number(1.0), false),
+        "horizontal-viewport-segments" | "vertical-viewport-segments" => {
+            (MediaValue::Number(1.0), true)
+        }
+        "orientation" => (
+            MediaValue::Ident(if env.height >= env.width {
+                "portrait"
+            } else {
+                "landscape"
+            }),
+            false,
+        ),
+        "prefers-color-scheme" => (
+            MediaValue::Ident(if env.dark { "dark" } else { "light" }),
+            false,
+        ),
+        "prefers-reduced-motion" => (
+            MediaValue::Ident(if env.reduced_motion {
+                "reduce"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
+        "prefers-contrast" => (
+            MediaValue::Ident(if env.more_contrast {
+                "more"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
+        "prefers-reduced-transparency" => (
+            MediaValue::Ident(if env.reduced_transparency {
+                "reduce"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
+        "scripting" => (MediaValue::Ident("enabled"), false),
+        "forced-colors" => (MediaValue::Ident("none"), false),
+        "hover" | "any-hover" => (
+            MediaValue::Ident(if env.hover { "hover" } else { "none" }),
+            false,
+        ),
+        "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
+        "color-gamut" => (MediaValue::Ident("srgb"), false),
+        "dynamic-range" => (MediaValue::Ident("standard"), false),
+        "update" => (MediaValue::Ident("fast"), false),
+        "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
+        "display-mode" => (MediaValue::Ident("standalone"), false),
+        "scan" => (MediaValue::Ident(""), false),
+        "-internal-profile" => (MediaValue::Ident(env.profile.name()), false),
+        _ => return None,
+    })
+}
+
+fn media_truthy(value: MediaValue) -> bool {
+    match value {
+        MediaValue::Ident(ident) => !matches!(ident, "" | "none" | "no-preference"),
+        MediaValue::Length(number)
+        | MediaValue::Ratio(number)
+        | MediaValue::Number(number)
+        | MediaValue::Resolution(number) => number != 0.0,
+    }
+}
+
+fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) -> Option<bool> {
+    let (a, b) = match (actual, value) {
+        (MediaValue::Ident(a), MediaValue::Ident(b)) => {
+            return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);
+        }
+        (MediaValue::Length(a), MediaValue::Length(b))
+        | (MediaValue::Ratio(a), MediaValue::Ratio(b))
+        | (MediaValue::Resolution(a), MediaValue::Resolution(b))
+        | (MediaValue::Number(a), MediaValue::Number(b)) => (a, b),
+        (MediaValue::Length(a), MediaValue::Number(b)) if b == 0.0 => (a, b),
+        _ => return None,
+    };
+    if matches!(name, "grid" | "-webkit-transform-3d") && b != 0.0 && b != 1.0 {
+        return None;
+    }
+    let tolerance = match actual {
+        MediaValue::Length(_) => 0.01,
+        MediaValue::Ratio(_) => 0.000_001,
+        _ => 0.001,
+    };
+    let close = a == b || (a - b).abs() < tolerance;
+    Some(match op {
+        "<" => a < b && !close,
+        "<=" => a <= b || close,
+        ">" => a > b && !close,
+        ">=" => a >= b || close,
+        _ => close,
+    })
 }
 
 fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
@@ -4484,50 +4740,34 @@ fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
     Ok(first)
 }
 
-fn compare_feature(
-    name: &str,
-    op: &str,
-    (length, is_resolution): (f32, bool),
+fn media_condition(
+    input: &mut Parser,
     env: &Env,
-    reversed: bool,
-) -> bool {
-    let actual = match (name, is_resolution) {
-        ("width", false) => env.width,
-        ("height", false) => env.height,
-        ("resolution", true) => env.scale,
-        _ => return false,
-    };
-    let (a, b) = if reversed {
-        (length, actual)
-    } else {
-        (actual, length)
-    };
-    match op {
-        "<" => a < b,
-        "<=" => a <= b,
-        ">" => a > b,
-        ">=" => a >= b,
-        _ => (a - b).abs() < 0.01,
-    }
-}
-
-fn media_condition(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     if input.try_parse(|i| i.expect_ident_matching("not")).is_ok() {
-        return media_in_parens(input, env, agent).map(|v| !v);
+        return media_in_parens(input, env, agent).map(|v| v.map(|v| !v));
     }
     let mut result = media_in_parens(input, env, agent)?;
     while let Ok(op) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
         let next = media_in_parens(input, env, agent)?;
-        result = if op == "and" {
-            result && next
-        } else {
-            result || next
+        result = match (op.as_str(), result, next) {
+            ("and", Some(false), _) | ("and", _, Some(false)) => Some(false),
+            ("and", Some(true), Some(true)) => Some(true),
+            ("or", Some(true), _) | ("or", _, Some(true)) => Some(true),
+            ("or", Some(false), Some(false)) => Some(false),
+            ("and" | "or", _, _) => None,
+            _ => return Err(ParseError::custom(())),
         };
     }
     Ok(result)
 }
 
-fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+fn media_in_parens(
+    input: &mut Parser,
+    env: &Env,
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|inner| {
         if let Ok(result) = inner.try_parse(|i| {
@@ -4536,22 +4776,33 @@ fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, P
         }) {
             return Ok(result);
         }
-        media_condition(inner, env, agent)
+        if let Ok(result) = inner.try_parse(|i| {
+            media_condition(i, env, agent)
+                .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
+        }) {
+            return Ok(result);
+        }
+        while inner.next().is_ok() {}
+        Ok(None)
     })
 }
 
 fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     if let Ok(result) = input.try_parse(|i| media_condition(i, env, agent)) {
-        return Ok(result);
+        return Ok(result == Some(true));
     }
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
     let _ = input.try_parse(|i| i.expect_ident_matching("only"));
     let media_type = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = matches!(media_type.as_str(), "all" | "screen");
+    let mut result = Some(matches!(media_type.as_str(), "all" | "screen"));
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
-        result = media_in_parens(input, env, agent)? && result;
+        result = match (media_in_parens(input, env, agent)?, result) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        };
     }
-    Ok(result != negate)
+    Ok(result.is_some_and(|result| result != negate))
 }
 
 pub fn uses_viewport(value: &str) -> bool {
@@ -4805,6 +5056,7 @@ pub struct Styler {
     parts: Vec<usize>,
     starting: bool,
     highlights: bool,
+    first_letter: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
@@ -5243,6 +5495,7 @@ impl Styler {
             parts: Vec::new(),
             starting: false,
             highlights: false,
+            first_letter: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
@@ -5514,6 +5767,7 @@ impl Styler {
         self.parts.clear();
         self.starting = false;
         self.highlights = false;
+        self.first_letter = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
@@ -5538,6 +5792,9 @@ impl Styler {
                             .scan(&declaration.value, &HashMap::default());
                     }
                 }
+                self.first_letter |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
+                });
                 let index = self.active.len();
                 self.active.push((e, r));
                 let mut flags = 0;
@@ -5839,6 +6096,10 @@ impl Styler {
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+    }
+
+    pub fn has_first_letter(&self) -> bool {
+        self.first_letter
     }
 
     pub fn has_highlights(&self) -> bool {

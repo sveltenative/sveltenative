@@ -1,8 +1,7 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import { parse, parseFragment, serialize } from "parse5";
-import type { HostDetail } from "./channel.ts";
 import type { EventInit, MouseEventInit } from "./events.ts";
-import { callHost, onHostEvent } from "./channel.ts";
+import Host from "./clipboard.native.ts";
 import {
   DOMException,
   Event,
@@ -12,7 +11,7 @@ import {
   MouseEvent,
   userActivation,
 } from "./events.ts";
-import { Blob, File, FileList, join } from "./form-data.ts";
+import { Blob, File, FileList } from "./form-data.ts";
 import { idl } from "./idl.ts";
 
 type ItemValue = string | Blob;
@@ -84,7 +83,7 @@ function isSupported(type: string): boolean {
   return WRITABLE.has(type) || isWebFormat(type);
 }
 
-const state = { isReading: false, nextRead: 0 };
+const state = { isReading: false };
 
 export class ClipboardItem {
   static supports(...args: Array<unknown>): boolean {
@@ -265,41 +264,13 @@ function documentHtml(markup: string, baseURL: string): string {
   return serialize(document);
 }
 
-export function encodeClipboard(entries: Array<ClipboardEntry>): {
-  detail: HostDetail;
-  data: ArrayBuffer;
-} {
-  return {
-    detail: {
-      types: entries.map(({ type, data }) => ({ type, size: data.length })),
-    },
-    data: join(entries.map((entry) => entry.data)).buffer,
-  };
-}
-
-export function decodeClipboard(
-  detail: HostDetail,
-  data: ArrayBuffer | null,
-): Array<ClipboardEntry> {
-  const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
-  const types = Array.isArray(detail.types)
-    ? (detail.types as Array<unknown>)
-    : [];
-  const entries: Array<ClipboardEntry> = [];
-  let offset = 0;
-  for (const entry of types) {
-    if (typeof entry !== "object" || entry == null) continue;
-    const type = String(Reflect.get(entry, "type"));
-    const size = Number(Reflect.get(entry, "size"));
-    entries.push({ type, data: bytes.slice(offset, offset + size) });
-    offset += size;
-  }
-  return entries;
-}
-
 export function writeClipboard(entries: Array<ClipboardEntry>): void {
-  const { detail, data } = encodeClipboard(entries);
-  callHost("clipboard.write", 0, detail, data);
+  Host.write(
+    entries.map(({ type, data }) => ({
+      type,
+      data: Uint8Array.from(data).buffer,
+    })),
+  );
 }
 
 export function textEntries(text: string, html: string): Array<ClipboardEntry> {
@@ -311,28 +282,12 @@ export function textEntries(text: string, html: string): Array<ClipboardEntry> {
   return entries;
 }
 
-type Read = { entries: Array<ClipboardEntry> | null };
-type Waiter = (read: Read) => void;
-
-const reads = new Map<number, Waiter>();
-
-onHostEvent("clipboard.read", (id, detail, data) => {
-  const waiter = reads.get(id);
-  reads.delete(id);
-  waiter?.({
-    entries: detail.denied === true ? null : decodeClipboard(detail, data),
-  });
-});
-
 async function readHost(): Promise<Array<ClipboardEntry> | null> {
-  state.nextRead += 1;
-  const id = state.nextRead;
-  return new Promise((resolve) => {
-    reads.set(id, (read) => {
-      resolve(read.entries);
-    });
-    callHost("clipboard.read", id);
-  });
+  const items = await Host.read();
+  return (
+    items?.map(({ type, data }) => ({ type, data: new Uint8Array(data) })) ??
+    null
+  );
 }
 
 type Context = {

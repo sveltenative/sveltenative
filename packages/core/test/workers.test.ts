@@ -243,6 +243,7 @@ describe("workers", () => {
     const missing = new Worker(fixture("missing.js"));
     const failed = await next<Event>(missing, "error");
     expect(failed).not.toBeInstanceOf(ErrorEvent);
+    expect(failed.cancelable).toBe(true);
     const broken = new Worker(fixture("broken.js"));
     const thrown = await next<ErrorEvent>(broken, "error");
     expect(thrown.message).toBe("Uncaught TypeError: broken at start");

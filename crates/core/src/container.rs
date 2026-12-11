@@ -115,9 +115,19 @@ pub fn clips(style: &ComputedStyle) -> bool {
     style.overflow_x != taffy::Overflow::Visible || used_contain(style, false) & CONTAIN_PAINT != 0
 }
 
+pub const VISIBLE: u8 = 0;
+pub const AUTO: u8 = 1;
+pub const HIDDEN: u8 = 2;
+
 pub fn used_contain(style: &ComputedStyle, replaced: bool) -> u8 {
     use crate::style::Display;
     let mut bits = style.contain;
+    if style.content_visibility != VISIBLE {
+        bits |= CONTAIN_LAYOUT | CONTAIN_PAINT | CONTAIN_STYLE;
+    }
+    if style.skipped {
+        bits |= CONTAIN_SIZE;
+    }
     match style.container_type {
         SIZE => bits |= CONTAIN_SIZE | CONTAIN_STYLE,
         INLINE_SIZE => bits |= CONTAIN_INLINE_SIZE | CONTAIN_STYLE,

@@ -4,6 +4,7 @@ mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
+pub mod codec;
 pub mod compositor;
 pub mod computed;
 pub mod container;
@@ -19,9 +20,11 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod letter;
 mod markup;
 pub mod mask;
 pub mod motion;
+pub mod multicol;
 pub mod paint;
 pub mod palette;
 pub mod parts;
@@ -43,6 +46,7 @@ pub mod svg_text;
 pub mod text;
 pub mod theme;
 pub mod timeline;
+pub mod timing;
 pub mod tree;
 pub mod typography;
 pub mod values;
@@ -406,6 +410,14 @@ pub struct Core {
     anchors: rustc_hash::FxHashMap<NodeId, anchor::Anchor>,
     anchor_disabled: rustc_hash::FxHashSet<NodeId>,
     anchored: Vec<(NodeId, f32, f32)>,
+    autos: rustc_hash::FxHashSet<NodeId>,
+    letter_blocks: rustc_hash::FxHashSet<NodeId>,
+    letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
+    relevant: rustc_hash::FxHashSet<NodeId>,
+    determined: rustc_hash::FxHashSet<NodeId>,
+    skips: Vec<(NodeId, bool)>,
+    shape_access: rustc_hash::FxHashMap<Rc<str>, Option<bool>>,
+    shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
     changes: Changes,
     render: Vec<RenderNode>,
@@ -441,6 +453,7 @@ pub struct Core {
     drawing_generation: u64,
     font_swaps: u64,
     images_changed: bool,
+    timing: timing::Timing,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
     split: bool,
@@ -478,6 +491,14 @@ impl Core {
             anchors: rustc_hash::FxHashMap::default(),
             anchor_disabled: rustc_hash::FxHashSet::default(),
             anchored: Vec::new(),
+            autos: rustc_hash::FxHashSet::default(),
+            letter_blocks: rustc_hash::FxHashSet::default(),
+            letters: rustc_hash::FxHashMap::default(),
+            relevant: rustc_hash::FxHashSet::default(),
+            determined: rustc_hash::FxHashSet::default(),
+            skips: Vec::new(),
+            shape_access: rustc_hash::FxHashMap::default(),
+            shape_asks: Vec::new(),
             layout: LayoutState::default(),
             changes: Changes {
                 layout: true,
@@ -516,6 +537,7 @@ impl Core {
             drawing_generation: 0,
             font_swaps: 0,
             images_changed: false,
+            timing: timing::Timing::default(),
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
             split: false,
@@ -563,6 +585,7 @@ impl Core {
         self.update();
         let mut moved = std::mem::take(&mut self.timelines_moved);
         self.animation.observe(now);
+        self.timing.stamp(self.animation.time());
         moved |= self.spin();
         if self
             .font_due
@@ -571,24 +594,30 @@ impl Core {
         {
             moved = true;
         }
+        let timed = if self.timing.pending() {
+            ffi::SN_TICK_EVENTS
+        } else {
+            0
+        };
         if !self.animation.has_any() {
             if moved {
                 self.update();
             }
-            let active = if self.font_due.is_some() || !self.spinners.is_empty() {
-                ffi::SN_TICK_ACTIVE
-            } else {
-                0
-            };
-            return active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
+            let active =
+                if self.font_due.is_some() || !self.spinners.is_empty() || self.timing.waiting() {
+                    ffi::SN_TICK_ACTIVE
+                } else {
+                    0
+                };
+            return timed | active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
         let changed = moved || !outcome.changed.is_empty();
         for id in outcome.changed {
             self.animation_changed(id);
         }
-        let mut flags = 0;
-        if outcome.active || !self.spinners.is_empty() {
+        let mut flags = timed;
+        if outcome.active || !self.spinners.is_empty() || self.timing.waiting() {
             flags |= ffi::SN_TICK_ACTIVE;
         }
         if outcome.events {
@@ -601,7 +630,10 @@ impl Core {
     }
 
     pub fn animating(&self) -> bool {
-        self.font_due.is_some()
+        self.timing.pending()
+            || self.timing.waiting()
+            || self.timing.is_stale()
+            || self.font_due.is_some()
             || !self.spinners.is_empty()
             || self.animation.animating()
             || self.animation.has_events()
@@ -643,6 +675,10 @@ impl Core {
                 ));
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("performance") {
+                results.push(self.timing_request(op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("timeline") {
                 results.push(self.timeline_state(op));
                 continue;
@@ -653,13 +689,56 @@ impl Core {
                 results.push(self.snap_request(kind, op));
                 continue;
             }
-            if op.get("op").and_then(serde_json::Value::as_str) == Some("anchored") {
-                results.push(serde_json::json!(
-                    self.take_anchored()
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("settled") {
+                results.push(serde_json::json!({
+                    "anchored": self.take_anchored()
                         .into_iter()
                         .map(|(id, x, y)| serde_json::json!({"id": id, "x": x, "y": y}))
-                        .collect::<Vec<_>>()
-                ));
+                        .collect::<Vec<_>>(),
+                    "shapes": std::mem::take(&mut self.shape_asks).iter().map(|url| &**url).collect::<Vec<_>>(),
+                    "skips": self.take_skips(),
+                }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("skips") {
+                results.push(self.take_skips());
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("letters") {
+                let mut letters: Vec<_> = self
+                    .letters
+                    .values()
+                    .map(|letter| [letter.text, letter.units, letter.pseudo])
+                    .collect();
+                letters.sort_unstable();
+                results.push(serde_json::json!(letters));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("pseudo") {
+                let id = op.get("id").and_then(serde_json::Value::as_u64);
+                let tag = op.get("tag").and_then(serde_json::Value::as_str);
+                let found = id
+                    .zip(tag)
+                    .and_then(|(id, tag)| self.pseudo_node(id as NodeId, tag));
+                results.push(serde_json::json!(found));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("skipped") {
+                let skipped = op
+                    .get("id")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|id| self.style(id as NodeId))
+                    .is_some_and(|style| style.skipped);
+                results.push(serde_json::json!(skipped));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("shapeAccess") {
+                if let Some(url) = op.get("url").and_then(serde_json::Value::as_str) {
+                    let allowed =
+                        op.get("allowed").and_then(serde_json::Value::as_bool) == Some(true);
+                    self.set_shape_access(url, allowed);
+                }
+                results.push(serde_json::Value::Null);
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
@@ -668,7 +747,17 @@ impl Core {
                     .and_then(serde_json::Value::as_f64)
                     .unwrap_or(self.animation.now);
                 self.animation.freeze(Some(time), 0.0);
-                results.push(serde_json::json!({"flags": self.tick(time)}));
+                let mut flags = self.tick(time);
+                self.update();
+                if self.timing.observed_at != Some(time) {
+                    self.timing.observed_at = Some(time);
+                    self.observe_timing();
+                    self.timing.stamp_paint(self.animation.time());
+                }
+                if self.timing.pending() {
+                    flags |= ffi::SN_TICK_EVENTS;
+                }
+                results.push(serde_json::json!({"flags": flags}));
                 continue;
             }
             results.push(self.animation.request(op, &self.tree));
@@ -780,6 +869,9 @@ impl Core {
             return None;
         }
         let input = element.labeled_input();
+        if tag == tree::FIRST_LETTER {
+            return self.letter_of(id);
+        }
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -1812,6 +1904,23 @@ impl Core {
                 if let Some(element) = self.tree.element(id) {
                     parts::reset_fallback(element, &mut style);
                 }
+                style.skipped = match style.content_visibility {
+                    container::HIDDEN => true,
+                    container::AUTO => {
+                        for value in &mut style.contain_intrinsic {
+                            value.auto = true;
+                        }
+                        self.autos.insert(id);
+                        !self.relevant.contains(&id)
+                    }
+                    _ => {
+                        if self.autos.remove(&id) {
+                            self.relevant.remove(&id);
+                            self.determined.remove(&id);
+                        }
+                        false
+                    }
+                };
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
@@ -1875,6 +1984,7 @@ impl Core {
                         }
                         if previous.display != style.display
                             || previous.visible != style.visible
+                            || previous.skipped != style.skipped
                             || previous.overflow_x != style.overflow_x
                             || previous.overflow_y != style.overflow_y
                             || previous.position != style.position
@@ -1927,6 +2037,7 @@ impl Core {
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
+                    self.track_letter(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden
@@ -1951,6 +2062,7 @@ impl Core {
             }
         }
         self.number();
+        self.sync_letters(rem, &initial);
     }
 
     fn inherit_vars(
@@ -2042,6 +2154,9 @@ impl Core {
                     }
                 }
                 for url in self.layout.wanted_shape_images() {
+                    if !self.shape_allowed(&url, true) {
+                        continue;
+                    }
                     if let Some(picture) = self.image(&url) {
                         for id in self.layout.shape_image(&url, Some(picture)) {
                             self.layout.invalidate(&self.tree, id);
@@ -2087,13 +2202,15 @@ impl Core {
                 self.pins_stale = true;
             }
             let containers = self.sync_containers();
-            if !self.sync_timelines() && !containers {
+            let relevance = self.sync_relevance();
+            if !self.sync_timelines() && !containers && !relevance {
                 break;
             }
         }
         if let Some(pending) = anchoring {
             self.adjust_anchors(pending);
         }
+        self.hide_skipped();
         self.sync_pins();
         self.sync_drawings();
         self.sync_clips();
@@ -2847,8 +2964,11 @@ impl Core {
             return;
         };
         *slot = picture.map(Rc::new);
-        for id in self.layout.shape_image(url, slot.clone()) {
-            self.layout.invalidate(&self.tree, id);
+        let picture = slot.clone();
+        if self.shape_allowed(&Rc::from(url), false) {
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
         }
         self.images_changed = true;
         self.dirty = true;
@@ -2869,6 +2989,39 @@ impl Core {
             if let Some(picture) = self.image(&Rc::from(href.as_str())) {
                 markup.sources.insert(&href, &picture);
             }
+        }
+    }
+
+    fn shape_allowed(&mut self, url: &Rc<str>, ask: bool) -> bool {
+        if url
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        {
+            return true;
+        }
+        match self.shape_access.get(url) {
+            Some(access) => *access == Some(true),
+            None => {
+                if ask {
+                    self.shape_access.insert(url.clone(), None);
+                    self.shape_asks.push(url.clone());
+                }
+                false
+            }
+        }
+    }
+
+    pub fn set_shape_access(&mut self, url: &str, allowed: bool) {
+        let Some(access) = self.shape_access.get_mut(url) else {
+            return;
+        };
+        *access = Some(allowed);
+        if allowed {
+            let picture = self.images.get(url).cloned().flatten();
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
+            self.dirty = true;
         }
     }
 
@@ -3259,6 +3412,159 @@ impl Core {
         self.drawn(id)
     }
 
+    fn sync_relevance(&mut self) -> bool {
+        for node in &self.render[..self.main_len] {
+            if node.id != node.style_of || node.paint != layout::Paint::Box {
+                continue;
+            }
+            let Some(style) = self.style(node.id).filter(|style| {
+                !style.skipped
+                    && (style.contain_intrinsic[0].auto || style.contain_intrinsic[1].auto)
+            }) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            self.layout.remembered.insert(
+                node.id,
+                [
+                    inner(node.frame.width, 1, 3),
+                    inner(node.frame.height, 0, 2),
+                ],
+            );
+        }
+        if self.autos.is_empty() {
+            return false;
+        }
+        let margin = [self.env.width * 1.5, self.env.height * 1.5];
+        let near = |index: usize| {
+            let Some(frame) = self.absolute(index, true) else {
+                return false;
+            };
+            let mut clip = [
+                -margin[0],
+                -margin[1],
+                self.env.width + margin[0],
+                self.env.height + margin[1],
+            ];
+            let mut current = self.render[index].parent;
+            while let Some(parent) = current {
+                let Some(&at) = self.render_index.get(&parent) else {
+                    break;
+                };
+                current = self.render[at].parent;
+                let viewport = parent == HTML
+                    || self
+                        .tree
+                        .element(parent)
+                        .is_some_and(|element| element.tag == "body");
+                let Some(style) = self.style(parent).filter(|_| !viewport) else {
+                    continue;
+                };
+                let axes = [
+                    style.overflow_x != Overflow::Visible,
+                    style.overflow_y != Overflow::Visible,
+                ];
+                if axes == [false, false] {
+                    continue;
+                }
+                let Some(outer) = self.absolute(at, true) else {
+                    continue;
+                };
+                let edges = [
+                    outer.x + style.border(3),
+                    outer.y + style.border(0),
+                    outer.x + outer.width - style.border(1),
+                    outer.y + outer.height - style.border(2),
+                ];
+                for axis in 0..2 {
+                    if axes[axis] {
+                        clip[axis] = clip[axis].max(edges[axis] - margin[axis]);
+                        clip[axis + 2] = clip[axis + 2].min(edges[axis + 2] + margin[axis]);
+                    }
+                }
+            }
+            frame.x <= clip[2]
+                && frame.x + frame.width >= clip[0]
+                && frame.y <= clip[3]
+                && frame.y + frame.height >= clip[1]
+        };
+        fn within(tree: &Tree, inner: NodeId, outer: NodeId) -> bool {
+            std::iter::successors(Some(inner), |&id| tree.get(id).and_then(|node| node.parent))
+                .any(|id| id == outer)
+        }
+        let mut autos: Vec<NodeId> = self.autos.iter().copied().collect();
+        autos.sort_unstable();
+        let mut states = Vec::new();
+        for id in autos {
+            if self.tree.get(id).is_none() {
+                states.push((id, None));
+                continue;
+            }
+            let Some(&index) = self.render_index.get(&id) else {
+                continue;
+            };
+            let relevant = near(index)
+                || self
+                    .focused
+                    .iter()
+                    .any(|&focused| within(&self.tree, focused, id))
+                || self
+                    .layout
+                    .top_layer
+                    .iter()
+                    .any(|&top| within(&self.tree, top, id));
+            states.push((id, Some(relevant)));
+        }
+        let mut changed = false;
+        for (id, state) in states {
+            let Some(relevant) = state else {
+                self.autos.remove(&id);
+                self.relevant.remove(&id);
+                self.determined.remove(&id);
+                continue;
+            };
+            let first = self.determined.insert(id);
+            if relevant == self.relevant.contains(&id) {
+                if first {
+                    self.skips.push((id, !relevant));
+                }
+                continue;
+            }
+            if relevant {
+                self.relevant.insert(id);
+            } else {
+                self.relevant.remove(&id);
+            }
+            self.skips.push((id, !relevant));
+            self.invalidate(id, RESTYLE_SELF);
+            changed = true;
+        }
+        changed
+    }
+
+    fn take_skips(&mut self) -> serde_json::Value {
+        serde_json::json!({
+            "watching": !self.autos.is_empty(),
+            "changes": std::mem::take(&mut self.skips),
+        })
+    }
+
+    fn hide_skipped(&mut self) {
+        for index in 0..self.main_len {
+            let node = &self.render[index];
+            let text = matches!(node.paint, layout::Paint::Text { .. });
+            if self
+                .style(node.style_of)
+                .is_some_and(|style| style.unrendered || (text && style.skipped))
+            {
+                self.render[index].hidden = true;
+            }
+        }
+    }
+
     fn sync_containers(&mut self) -> bool {
         let mut sizes = rustc_hash::FxHashMap::default();
         for node in &self.render {
@@ -3303,8 +3609,33 @@ impl Core {
         !changed.is_empty()
     }
 
+    fn observe_timing(&mut self) {
+        if !self.timing.enabled
+            || !(self.changes.layout
+                || !self.changes.moved.is_empty()
+                || !self.changes.inserted.is_empty()
+                || self.timing.is_stale())
+        {
+            return;
+        }
+        let placed = self.timing_places();
+        let tree = &self.tree;
+        let is_timed = |id: NodeId| {
+            tree.element(id)
+                .is_some_and(|element| element.attr("elementtiming").is_some())
+        };
+        let viewport = [self.env.width.round(), self.env.height.round()];
+        self.timing.observe(&placed, viewport, &is_timed);
+    }
+
     pub fn take_changes(&mut self) -> Changes {
         self.update();
+        if self.changes.layout
+            || !self.changes.moved.is_empty()
+            || !self.changes.inserted.is_empty()
+        {
+            self.timing.invalidate();
+        }
         let mut changes = std::mem::take(&mut self.changes);
         let tree = &self.tree;
         changes.styles.retain(|&id| tree.get(id).is_some());
@@ -3500,6 +3831,7 @@ impl Core {
                 Some("img" | "button" | "select" | "svg" | "iframe")
             ))
             && let Some(node) = self.render_node(id)
+            && let Some(frame) = self.unfragmented(id)
         {
             let [start, end] = if vertical { [0, 2] } else { [3, 1] };
             let collapsed = self.used_border(id).map(|(widths, _)| *widths);
@@ -3515,11 +3847,7 @@ impl Core {
                     style.border_width[i]
                 }
             };
-            let outer = if vertical {
-                node.frame.height
-            } else {
-                node.frame.width
-            };
+            let outer = if vertical { frame.height } else { frame.width };
             let used = match style.box_sizing {
                 taffy::BoxSizing::BorderBox => outer,
                 taffy::BoxSizing::ContentBox => {
@@ -3531,7 +3859,7 @@ impl Core {
         if matches!(
             name,
             "transform" | "transform-origin" | "perspective-origin"
-        ) && let Some(node) = self.render_node(id)
+        ) && let Some(frame) = self.unfragmented(id)
         {
             let atomic = style.display != style::Display::Inline
                 || self.control(id).is_some()
@@ -3539,7 +3867,6 @@ impl Core {
                     self.tag(id),
                     Some("img" | "button" | "select" | "svg" | "iframe")
                 );
-            let frame = node.frame;
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
@@ -3842,9 +4169,11 @@ impl Core {
         let changed = self.scroll_offset(id) != (x, y);
         if changed {
             self.hits.get_mut().clear();
+            self.timing.invalidate();
             self.anchors.remove(&id);
         }
-        let moves = changed && (self.animation.has_timelines() || !self.pins.is_empty());
+        let moves = changed
+            && (self.animation.has_timelines() || !self.pins.is_empty() || !self.autos.is_empty());
         if moves {
             self.dirty = true;
         }
@@ -4493,6 +4822,13 @@ impl Core {
                 let mut described = face.describe();
                 described["key"] = face.key().into();
                 described["status"] = STATUS[usize::from(self.font_status(face))].into();
+                if let Some(source) = face.sources.iter().find(|source| !source.local) {
+                    described["url"] = source.url.as_str().into();
+                }
+                if let Some((start, end)) = self.font_times.get(&face.key()) {
+                    described["start"] = (*start).into();
+                    described["end"] = end.unwrap_or(*start).into();
+                }
                 described
             })
             .collect();
@@ -4596,6 +4932,23 @@ impl Core {
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [values::Rgba; 4])> {
         self.layout.used_border(id)
+    }
+
+    fn unfragmented(&self, id: NodeId) -> Option<Frame> {
+        let fragments = self.fragments(id);
+        let mut frame = fragments.first()?.frame;
+        if fragments[0].paint == layout::Paint::Box {
+            frame.height = fragments
+                .iter()
+                .filter(|fragment| fragment.paint == layout::Paint::Box)
+                .map(|fragment| fragment.frame.height)
+                .sum();
+        }
+        Some(frame)
+    }
+
+    pub fn box_cut(&self, id: NodeId) -> u8 {
+        self.layout.cut(id)
     }
 
     pub fn table_paint(&self, id: NodeId) -> Option<&layout::TablePaint> {
@@ -4873,10 +5226,14 @@ impl Core {
         } else {
             [0.0, 0.0, width, height]
         };
+        let cut = match node.paint {
+            layout::Paint::Box => self.layout.cut(node.id),
+            _ => 0,
+        };
         let inside = Self::overlaps(probe, bounds)
             && style.is_none_or(|style| {
-                node.id != node.style_of
-                    || Self::within_rounded(style, probe, [width, height], false)
+                node.id != node.style_of && cut == 0
+                    || Self::within_rounded(style, probe, [width, height], false, cut)
             });
         let member = self.members.get(&node.id);
         let clipped = node.id == node.style_of
@@ -4898,7 +5255,7 @@ impl Core {
             }));
         let inside = inside
             || !clipped
-                && node.id == node.style_of
+                && (node.id == node.style_of || cut != 0)
                 && self
                     .layout
                     .line_boxes(node.id)
@@ -5143,9 +5500,21 @@ impl Core {
         left < right && top < bottom && x0 < right && x1 > left && y0 < bottom && y1 > top
     }
 
-    fn within_rounded(style: &ComputedStyle, probe: [f32; 4], size: [f32; 2], inset: bool) -> bool {
+    fn within_rounded(
+        style: &ComputedStyle,
+        probe: [f32; 4],
+        size: [f32; 2],
+        inset: bool,
+        cut: u8,
+    ) -> bool {
         let edges = if inset {
-            [0, 1, 2, 3].map(|side| style.border(side))
+            [0, 1, 2, 3].map(|side| {
+                if layout::side_cut(cut, side) {
+                    0.0
+                } else {
+                    style.border(side)
+                }
+            })
         } else {
             [0.0; 4]
         };
@@ -5154,7 +5523,9 @@ impl Core {
         if !Self::overlaps(probe, [left, top, right, bottom]) {
             return false;
         }
-        let radii = ffi::corner_radii(style, size[0], size[1], |_| false);
+        let radii = ffi::corner_radii(style, size[0], size[1], |corner| {
+            layout::corner_cut(cut, corner)
+        });
         let corners = [
             (
                 left,
@@ -5211,7 +5582,7 @@ impl Core {
             return false;
         }
         let inset = scrolls;
-        !Self::within_rounded(style, probe, [width, height], inset)
+        !Self::within_rounded(style, probe, [width, height], inset, 0)
     }
 
     fn clips_point(
@@ -5284,6 +5655,253 @@ impl Core {
             std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
                 .any(|current| current == id)
         })
+    }
+
+    fn timing_request(&mut self, op: &serde_json::Value) -> serde_json::Value {
+        let number = |key: &str| op.get(key).and_then(serde_json::Value::as_f64);
+        if let Some(enabled) = op.get("enable").and_then(serde_json::Value::as_bool) {
+            self.timing.enabled = enabled;
+            self.timing.lcp = enabled;
+        }
+        if let Some(node) = number("image") {
+            let url = op
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let natural = [
+                number("width").unwrap_or(0.0) as f32,
+                number("height").unwrap_or(0.0) as f32,
+            ];
+            self.timing.watch_image(node as NodeId, url, natural);
+            if let Some(time) = number("time") {
+                self.timing.settle(time);
+            }
+            self.dirty = true;
+        }
+        if let Some(lcp) = op.get("lcp").and_then(serde_json::Value::as_bool) {
+            self.timing.lcp = lcp;
+        }
+        if let Some(since) = op.get("since") {
+            self.timing.since = since.as_f64().map(|since| since as NodeId);
+        }
+        serde_json::Value::Array(self.timing.take())
+    }
+
+    pub fn task_timed(&mut self, start: f64, end: f64, rendering: bool) {
+        let offset = self.animation.clock_offset();
+        let has_render = rendering || self.dirty || self.animation.animating();
+        self.timing.task(start + offset, end + offset, has_render);
+    }
+
+    pub fn background_painted(&mut self, id: NodeId, url: String, natural: [f32; 2], time: f64) {
+        let offset = self.animation.clock_offset();
+        self.timing
+            .watch_background(id, url, natural, time + offset);
+    }
+
+    pub fn frame_timed(&mut self, start: f64, end: f64) -> bool {
+        let offset = self.animation.clock_offset();
+        self.update();
+        self.observe_timing();
+        self.timing.task(start + offset, end + offset, true);
+        self.timing.stamp_shifts(end + offset);
+        self.timing.frame(start + offset, end + offset);
+        self.timing.pending()
+    }
+
+    fn timing_places(&self) -> Vec<timing::Placed> {
+        let mut layout: Vec<[f32; 2]> = Vec::with_capacity(self.render.len());
+        let mut maps: Vec<paint::Projective> = Vec::with_capacity(self.render.len());
+        let mut blocks: Vec<Option<(NodeId, usize)>> = Vec::with_capacity(self.render.len());
+        let mut clear: Vec<bool> = Vec::with_capacity(self.render.len());
+        let mut clips: Vec<timing::Rect> = Vec::with_capacity(self.render.len());
+        let mut parents: Vec<Option<usize>> = Vec::with_capacity(self.render.len());
+        let mut spaces: Vec<Option<NodeId>> = Vec::with_capacity(self.render.len());
+        let mut scrollers: Vec<NodeId> = Vec::with_capacity(self.render.len());
+        let mut contents: Vec<Option<(timing::Rect, [bool; 2])>> =
+            Vec::with_capacity(self.render.len());
+        let mut out: Vec<timing::Placed> = Vec::with_capacity(self.render.len());
+        for (index, node) in self.render.iter().enumerate() {
+            let parent = self.parent_index(index);
+            let (base, outer, block, faded, clip) = parent.map_or(
+                (
+                    [0.0; 2],
+                    paint::IDENTITY_PROJECTIVE,
+                    None,
+                    false,
+                    timing::UNCLIPPED,
+                ),
+                |parent| {
+                    (
+                        layout[parent],
+                        maps[parent],
+                        blocks[parent],
+                        clear[parent],
+                        clips[parent],
+                    )
+                },
+            );
+            let is_text = matches!(node.paint, layout::Paint::Text { .. });
+            let is_inline = matches!(node.paint, layout::Paint::Inline { .. });
+            let faded = faded
+                || (!is_text
+                    && self
+                        .style(node.node)
+                        .is_some_and(|style| style.opacity <= 0.0));
+            let (sx, sy) = self.shift_of(node.parent, node.id, true);
+            let clip = [clip[0] + sx, clip[1] + sy, clip[2], clip[3]];
+            let here = [base[0] + node.frame.x, base[1] + node.frame.y];
+            let map = paint::project(&outer, &self.step(index, true));
+            clear.push(faded);
+            layout.push(here);
+            maps.push(map);
+            blocks.push(if is_text || is_inline {
+                block
+            } else {
+                Some((node.node, index))
+            });
+            let content = self
+                .style(node.node)
+                .filter(|_| !is_text && !is_inline)
+                .map(|style| {
+                    let propagated = node.node == HTML
+                        || node.node == tree::BODY
+                            && (style.overflow_x, style.overflow_y) == self.viewport_overflow();
+                    let clips = |overflow: taffy::Overflow| {
+                        overflow != taffy::Overflow::Visible && !propagated
+                    };
+                    let paint =
+                        container::used_contain(style, false) & container::CONTAIN_PAINT != 0;
+                    let [top, right, bottom, left] = self
+                        .used_border(node.node)
+                        .map_or([0.0; 4], |(width, _)| *width);
+                    (
+                        [
+                            here[0] + left,
+                            here[1] + top,
+                            node.frame.width - left - right,
+                            node.frame.height - top - bottom,
+                        ],
+                        [
+                            paint || clips(style.overflow_x),
+                            paint || clips(style.overflow_y),
+                        ],
+                    )
+                });
+            clips.push(content.map_or(clip, |(inner, axes)| timing::clip_axes(clip, inner, axes)));
+            contents.push(content);
+            parents.push(parent);
+            let space = if self
+                .style(node.node)
+                .is_some_and(|style| style.position == style::Position::Fixed)
+            {
+                Some(node.node)
+            } else {
+                parent.and_then(|parent| spaces[parent])
+            };
+            spaces.push(space);
+            let scroller = parent.map_or(HTML, |parent| {
+                let owner = self.render[parent].node;
+                if self.is_scroll_container(owner) {
+                    owner
+                } else {
+                    scrollers[parent]
+                }
+            });
+            scrollers.push(scroller);
+            let style = self.style(node.style_of);
+            out.push(timing::Placed {
+                node: node.node,
+                kind: if is_text {
+                    timing::Kind::Text
+                } else {
+                    timing::Kind::Box
+                },
+                layout: [here[0], here[1], node.frame.width, node.frame.height],
+                overflow: [here[0], here[1], node.frame.width, node.frame.height],
+                map,
+                clip,
+                rtl: style.is_some_and(|style| style.rtl),
+                owner: self.tree.originating(node.node),
+                space,
+                scroller,
+                tracked: !node.hidden && !is_inline && style.is_none_or(|style| style.visible),
+                transparent: faded,
+                aggregator: if is_text {
+                    block.map(|(block, _)| block)
+                } else {
+                    None
+                },
+            });
+        }
+        let mut has_children = vec![false; out.len()];
+        for parent in parents.iter().flatten() {
+            has_children[*parent] = true;
+        }
+        for (index, item) in out.iter_mut().enumerate() {
+            if item.kind == timing::Kind::Text || has_children[index] {
+                continue;
+            }
+            let replaced = self.tree.element(item.node).is_some_and(|element| {
+                matches!(
+                    element.tag.as_ref(),
+                    "img"
+                        | "video"
+                        | "canvas"
+                        | "iframe"
+                        | "svg"
+                        | "input"
+                        | "textarea"
+                        | "select"
+                        | "button"
+                        | "object"
+                        | "embed"
+                )
+            });
+            let painted = self.style(item.node).is_some_and(|style| {
+                style.generated.image().is_some()
+                    || style.background_color.resolve(style.color).a > 0.0
+                    || style
+                        .paint
+                        .images
+                        .iter()
+                        .any(|image| !matches!(image, paint::Image::None))
+            }) || self
+                .used_border(item.node)
+                .is_some_and(|(width, _)| width.iter().any(|side| *side > 0.0));
+            item.tracked &= replaced || painted;
+        }
+        for index in (0..out.len()).rev() {
+            let Some(parent) = parents[index] else {
+                continue;
+            };
+            if self.render[index].hidden {
+                continue;
+            }
+            let overflow = match contents[parent] {
+                Some((_, [true, true])) => continue,
+                Some((inner, axes)) => timing::clip_axes(timing::UNCLIPPED, inner, axes),
+                None => timing::UNCLIPPED,
+            };
+            let child = timing::intersect(out[index].overflow, overflow);
+            if !timing::is_empty(child) {
+                out[parent].overflow = timing::bounds(out[parent].overflow, child);
+            }
+        }
+        for (index, block) in blocks.iter().enumerate() {
+            let (Some((_, block)), timing::Kind::Text) = (block, out[index].kind) else {
+                continue;
+            };
+            let [left, _, width, _] = out[*block].overflow;
+            let [x, y, w, h] = out[index].layout;
+            out[index].overflow = if out[index].rtl {
+                [left, y, x + w - left, h]
+            } else {
+                [x, y, left + width - x, h]
+            };
+        }
+        out
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
@@ -5595,6 +6213,15 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        let mut out = match self.letter_split(id) {
+            Some((letter, _)) => self.placed_fragments(letter),
+            None => Vec::new(),
+        };
+        out.extend(self.placed_fragments(id));
+        out
+    }
+
+    fn placed_fragments(&self, id: NodeId) -> Vec<Frame> {
         if self
             .tree
             .get(id)

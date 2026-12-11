@@ -14,6 +14,8 @@ export default antfu(
       ".oracle/**",
       "tools/oracle/*-support.json",
       "packages/core/src/dom/frame-relay.js",
+      "packages/core/src/web/parts/webgl/idl.ts",
+      "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
     ],
     stylistic: false,
@@ -127,6 +129,7 @@ export default antfu(
       "apps/*/test/**",
       "tools/oracle/test/**",
       "packages/core/test/date-locales.test.ts",
+      "packages/core/test/khronos.test.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
@@ -149,7 +152,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/url/**"],
+    files: [
+      "packages/core/src/web/url/**",
+      "packages/core/src/web/parts/urlpattern/**",
+    ],
     rules: {
       "sonarjs/cognitive-complexity": "off",
       "unicorn/prefer-code-point": "off",
@@ -173,6 +179,15 @@ export default antfu(
       "packages/core/src/native/validate.ts",
     ],
     rules: { "sonarjs/cognitive-complexity": "off" },
+  },
+  {
+    files: ["packages/core/src/web/parts/webgl/**", "scripts/gpu/**"],
+    rules: {
+      "sonarjs/cognitive-complexity": "off",
+      "ts/unbound-method": "off",
+      "unicorn/prefer-math-trunc": "off",
+      "unicorn/prefer-switch": "off",
+    },
   },
   {
     files: ["packages/core/src/native/types.ts"],
@@ -220,6 +235,7 @@ export default antfu(
   },
   {
     files: [
+      "packages/core/test/*-chromium.test.ts",
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",

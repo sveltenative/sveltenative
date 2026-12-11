@@ -20,13 +20,13 @@ struct Point: Sendable, Equatable {
 
 extension Point: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    x = try r.f64()
-    y = try r.f64()
+    self.x = try r.f64()
+    self.y = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(x)
-    w.f64(y)
+    w.f64(self.x)
+    w.f64(self.y)
   }
 }
 
@@ -42,13 +42,13 @@ struct ShapeCircle: Sendable, Equatable {
 
 extension ShapeCircle: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    center = try Point(reading: &r)
-    radius = try r.f64()
+    self.center = try Point(reading: &r)
+    self.radius = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try center.write(to: &w)
-    w.f64(radius)
+    try self.center.write(to: &w)
+    w.f64(self.radius)
   }
 }
 
@@ -62,11 +62,11 @@ struct ShapeSquare: Sendable, Equatable {
 
 extension ShapeSquare: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    side = try r.f64()
+    self.side = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(side)
+    w.f64(self.side)
   }
 }
 
@@ -82,13 +82,13 @@ struct Take: Sendable, Equatable {
 
 extension Take: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    session = try r.object(Session.self)
-    marks = try r.array { (r: inout NativeReader) throws in try r.object(Session.self) }
+    self.session = try r.object(Session.self)
+    self.marks = try r.array { (r: inout NativeReader) throws in try r.object(Session.self) }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.object(session)
-    try w.array(marks) { (w: inout NativeWriter, x) throws in try w.object(x) }
+    try w.object(self.session)
+    try w.array(self.marks) { (w: inout NativeWriter, x) throws in try w.object(x) }
   }
 }
 
@@ -441,12 +441,7 @@ extension SessionSpec {
 
   func emitLevel(_ detail: Double) {
     var w = nativeWriter()
-    do {
-      w.f64(detail)
-    } catch {
-      nativeFailed(error)
-      return
-    }
+    w.f64(detail)
     nativeEmit(34, w)
   }
 }

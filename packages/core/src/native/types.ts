@@ -105,6 +105,7 @@ export type WebModule<Spec> = {
 
 export type ModuleOptions<Spec> = {
   permissions?: Record<string, string>;
+  workers?: boolean;
   web?: () => Promise<{ default: WebModule<Spec> }>;
 };
 
@@ -251,6 +252,7 @@ export type Descriptor = {
   hash: string;
   isDev: boolean;
   permissions: Array<{ name: string; purpose: string }>;
+  workers?: boolean;
   types: {
     enums: Record<string, Array<string>>;
     records: Record<string, Array<{ name: string; type: WireType }>>;
@@ -281,5 +283,10 @@ export type HeadlessNatives = {
   get: (name: string, member: string) => unknown;
   set: (name: string, member: string, value: unknown) => void;
   observe: (name: string, member: string, isActive: boolean) => void;
-  construct: (name: string, owner: string, args: Array<unknown>) => object;
+  construct: (
+    name: string,
+    owner: string,
+    args: Array<unknown>,
+    emit: (type: string, detail: unknown) => unknown,
+  ) => object;
 };

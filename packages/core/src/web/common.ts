@@ -1,4 +1,4 @@
-import "./event-globals.ts";
+import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
 import "core-js/modules/es.array.to-sorted.js";
 import "core-js/modules/es.typed-array.to-reversed.js";
@@ -7,17 +7,27 @@ import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { attachChannel } from "./channel.ts";
 import { installTransfer, structuredClone } from "./clone.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
+import {
+  TaskController,
+  TaskPriorityChangeEvent,
+  TaskSignal,
+} from "./events.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { installPerformance } from "./performance.ts";
-import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
+import { installScheduler, Scheduler } from "./scheduling.ts";
+import {
+  CompressionStream,
+  DecompressionStream,
+  TextDecoderStream,
+  TextEncoderStream,
+} from "./streams.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {
@@ -32,7 +42,6 @@ export const native = (
 
 installTransfer();
 installPerformance();
-if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
 if (randomBytes != null) {
@@ -45,9 +54,11 @@ if (randomBytes != null) {
   registerLazyHostType("CryptoKey", subtlePart);
 }
 
-installObjectURLs(URL);
 define("URL", URL);
+installObjectURLs(URL);
+if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
+defineFrom("urlpattern", ["URLPattern"]);
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
@@ -55,19 +66,54 @@ define("Response", Response);
 defineFrom("streams", [
   "ReadableStream",
   "ReadableStreamDefaultReader",
+  "ReadableStreamDefaultController",
+  "ReadableStreamBYOBReader",
+  "ReadableStreamBYOBRequest",
   "ReadableByteStreamController",
   "WritableStream",
+  "WritableStreamDefaultWriter",
+  "WritableStreamDefaultController",
   "TransformStream",
+  "TransformStreamDefaultController",
   "ByteLengthQueuingStrategy",
   "CountQueuingStrategy",
 ]);
+define("scheduler", installScheduler(native != null));
+define("Scheduler", Scheduler);
+define("TaskController", TaskController);
+define("TaskSignal", TaskSignal);
+define("TaskPriorityChangeEvent", TaskPriorityChangeEvent);
 define("TextDecoderStream", TextDecoderStream);
 define("TextEncoderStream", TextEncoderStream);
+if (native?.codec != null) {
+  define("CompressionStream", CompressionStream);
+  define("DecompressionStream", DecompressionStream);
+}
 define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);
 define("FileReader", FileReader);
 for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
+defineFrom("webgl", [
+  "WebGLRenderingContext",
+  "WebGL2RenderingContext",
+  "WebGLActiveInfo",
+  "WebGLBuffer",
+  "WebGLContextEvent",
+  "WebGLFramebuffer",
+  "WebGLObject",
+  "WebGLProgram",
+  "WebGLQuery",
+  "WebGLRenderbuffer",
+  "WebGLSampler",
+  "WebGLShader",
+  "WebGLShaderPrecisionFormat",
+  "WebGLSync",
+  "WebGLTexture",
+  "WebGLTransformFeedback",
+  "WebGLUniformLocation",
+  "WebGLVertexArrayObject",
+]);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));
@@ -76,7 +122,12 @@ if (native?.request != null) {
   define("XMLHttpRequestUpload", XMLHttpRequestUpload);
   define("XMLHttpRequest", XMLHttpRequest);
 }
-if (native?.web != null) define("WebSocket", WebSocket);
+if (
+  native?.nativeModule != null ||
+  native?.natives != null ||
+  native?.worker != null
+)
+  define("WebSocket", WebSocket);
 
 if (native?.portChannel != null) {
   connectMessaging(native);

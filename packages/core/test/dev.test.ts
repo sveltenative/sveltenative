@@ -147,6 +147,30 @@ it("drives the app over the hub", async () => {
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
+it("delivers CSS images to the core", async () => {
+  await drive("eval", [
+    `(() => {
+      const box = document.createElement("div");
+      box.id = "shaped";
+      box.setAttribute("style", "display: flow-root; width: 300px");
+      const float = document.createElement("div");
+      float.setAttribute("style", "float: left; width: 100px; height: 100px; shape-outside: url(/triangle.svg)");
+      const text = document.createElement("p");
+      text.setAttribute("style", "margin: 0");
+      text.textContent = "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
+      box.append(float, text);
+      document.body.append(box);
+    })()`,
+  ]);
+  const starts = `(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector("#shaped p"));
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.left))).size;
+  })()`;
+  await until(async () => ((await drive("eval", [starts])) as number) > 2);
+  await drive("eval", ['document.querySelector("#shaped").remove()']);
+}, 20_000);
+
 it("lists and dismisses a pending share sheet", async () => {
   await drive("eval", [
     "globalThis.shareResult = 'pending'; navigator.share({ title: 'notes', text: 'hello' }).catch((error) => { globalThis.shareResult = error.name; }); 0",
@@ -179,6 +203,19 @@ it("gives the app the same web classes that the globals use", async () => {
       })()`,
     ]),
   ).toEqual([true, true, true, true, true, true]);
+});
+
+it("passes a timer's extra arguments to its callback", async () => {
+  await drive("eval", [
+    "globalThis.timed = []; setTimeout((...args) => timed.push(args), 0, 'a', 2); const id = setInterval((...args) => { clearInterval(id); timed.push(args); }, 0, 'b'); 0",
+  ]);
+  await until(
+    async () => ((await drive("eval", ["timed.length"])) as number) === 2,
+  );
+  expect(await drive("eval", ["timed"])).toEqual([["a", 2], ["b"]]);
+  expect(
+    await drive("eval", ["[setTimeout.length, setInterval.length]"]),
+  ).toEqual([1, 1]);
 });
 
 it("drags a finger through the host's touch handling", async () => {

@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
+import { setRelay } from "./relay.ts";
 
 export type WorkerSettings = {
   url: string;
@@ -33,7 +34,6 @@ native.request = (id, method, url, headers, body, hasCredentials) => {
 native.cancelRequest = (id) => {
   send(["cancel", id]);
 };
-native.web = (op, id, json, data) => {
-  send(["web", id, op, json, data]);
-  return "";
-};
+setRelay((name, member, [id, ...args]) => {
+  send(["spec", id, name, member, ...args]);
+});

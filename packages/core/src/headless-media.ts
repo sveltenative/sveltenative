@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { nodeFetch } from "./headless-web.ts";
+import { imageSize } from "./image-size.ts";
 
-type Send = (type: string, detail: Record<string, unknown>) => void;
+type Send = (type: string, detail: Record<string, unknown> | null) => void;
 type Props = Record<string, unknown>;
 type Probe = { duration: number; width: number; height: number };
 
-export const MEDIA_VIEW = "#media";
 const SPEED = 8;
 const TICK = 30;
 const MP3_RATES = [
@@ -144,7 +145,16 @@ function probeMedia(bytes: Uint8Array): Probe | null {
 async function bytesOf(src: string): Promise<Uint8Array> {
   if (src.startsWith("file:"))
     return new Uint8Array(await readFile(fileURLToPath(src)));
-  const response = await fetch(src);
+  if (src.startsWith("blob:")) {
+    const [{ resolveBlobURL }, { blobBytes }] = await Promise.all([
+      import("./web/blob-url.ts"),
+      import("./web/form-data.ts"),
+    ]);
+    const blob = resolveBlobURL(src);
+    if (blob == null) throw new Error("404");
+    return blobBytes(blob);
+  }
+  const response = await nodeFetch(src);
   if (!response.ok) throw new Error(String(response.status));
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -152,21 +162,17 @@ async function bytesOf(src: string): Promise<Uint8Array> {
 export class HeadlessMedia {
   private readonly send: Send;
   private src = "";
+  private poster = "";
   private probe: Probe | null = null;
   private time = 0;
   private rate = 1;
   private isPlaying = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
-  readonly handle: number;
-  readonly node: number;
-  props: Props = {};
 
-  constructor(handle: number, node: number, props: Props, send: Send) {
-    this.handle = handle;
-    this.node = node;
+  constructor(_node: number, props: Props, send: Send) {
     this.send = send;
-    this.update(props);
+    this.update(0, props);
   }
 
   private async load(src: string): Promise<void> {
@@ -191,14 +197,26 @@ export class HeadlessMedia {
       return;
     }
     this.probe = found;
-    this.send("metadata", { ...found });
+    this.send("metadata", { ...found, live: false });
     this.send("buffered", {
       buffered: [[0, found.duration]],
       seekable: [[0, found.duration]],
-      done: "true",
+      done: true,
     });
     this.send("ready", { level: 4 });
     this.run();
+  }
+
+  private async loadPoster(poster: string): Promise<void> {
+    if (poster === "") return;
+    let size: ReturnType<typeof imageSize> = null;
+    try {
+      size = imageSize(await bytesOf(poster));
+    } catch {
+      return;
+    }
+    if (size == null || poster !== this.poster) return;
+    this.send("poster", { width: size[0], height: size[1] });
   }
 
   private run(): void {
@@ -222,7 +240,7 @@ export class HeadlessMedia {
     this.send("time", { time: this.time });
     if (this.time < probe.duration) return;
     this.stop();
-    this.send("ended", {});
+    this.send("ended", null);
   }
 
   private stop(): void {
@@ -230,32 +248,38 @@ export class HeadlessMedia {
     this.timer = null;
   }
 
-  update(props: Props): void {
-    this.props = { ...this.props, ...props };
+  update(_changed: number, props: Props): { width: number; height: number } {
     if (typeof props.rate === "number") this.rate = props.rate;
     if (typeof props.playing === "boolean") this.isPlaying = props.playing;
+    if (typeof props.poster === "string" && props.poster !== this.poster) {
+      this.poster = props.poster;
+      void this.loadPoster(props.poster);
+    }
     if (typeof props.src === "string" && props.src !== this.src) {
       this.src = props.src;
       void this.load(props.src);
-      return;
-    }
-    this.run();
+    } else this.run();
+    return { width: 0, height: 0 };
   }
 
-  call(fn: string, args: Array<unknown>): void {
-    const [value] = args;
-    if (fn === "seek") {
-      this.stop();
-      this.time = Number(value);
-      setTimeout(() => {
-        this.send("seeked", { time: this.time });
-        this.send("ready", { level: 4 });
-        this.run();
-      }, 5);
-    } else if (fn === "fullscreen")
-      setTimeout(() => {
-        this.send("fullscreen", { active: String(value === true) });
-      }, 0);
+  seek(time: number): void {
+    this.stop();
+    this.time = time;
+    setTimeout(() => {
+      this.send("seeked", { time: this.time });
+      this.send("ready", { level: 4 });
+      this.run();
+    }, 5);
+  }
+
+  fullscreen(isActive: boolean): void {
+    setTimeout(() => {
+      this.send("fullscreen", { active: isActive });
+    }, 0);
+  }
+
+  frame(): null {
+    return null;
   }
 
   close(): void {

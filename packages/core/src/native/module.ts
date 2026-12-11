@@ -1,7 +1,6 @@
-import { flushSync } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
-import { flush, nativeHost } from "#renderer";
+import { connection, nativeHost } from "#connection";
 import type { Instance } from "./objects.ts";
 import type {
   Binding,
@@ -14,6 +13,7 @@ import type {
 } from "./types.ts";
 import { LISTEN, NativeObject } from "./object.ts";
 import {
+  emitToObject,
   instances,
   Observers,
   own,
@@ -75,8 +75,7 @@ function abortSignal(signal: unknown): AbortSignal | null {
 const shared = new WeakMap<Host, Shared>();
 
 function settle(): void {
-  flushSync();
-  flush();
+  connection.settle();
 }
 
 function sharedOf(host: Host): Shared {
@@ -675,6 +674,10 @@ export class ModuleState {
         `${this.descriptor.name} needs a native host, and none is running`,
       );
     if (this.host === host) return this;
+    if (host.worker != null && this.descriptor.workers !== true)
+      throw notSupported(
+        `${this.descriptor.name} isn't available in workers; its spec can opt in with workers: true`,
+      );
     const headless = this.headless(host);
     this.isWeb = false;
     if (headless != null) {
@@ -723,7 +726,7 @@ export class ModuleState {
     set.add(listener);
     if (set.size === 1) {
       if (this.host === nativeHost()) this.observe(slot, true, instance);
-      else this.bound();
+      else void this.supported;
     }
     return () => {
       const current = listeners.get(type);
@@ -740,7 +743,7 @@ export class ModuleState {
     const observers = instance?.observers ?? this.observers;
     observers.watchers.set(getter, update);
     if (this.host === nativeHost()) this.observe(getter + 1, true, instance);
-    else this.bound();
+    else void this.supported;
     return () => {
       observers.watchers.delete(getter);
       observers.cache.delete(getter);
@@ -843,7 +846,11 @@ export class ModuleState {
         wrapper,
         name,
         0,
-        headless.construct(this.descriptor.name, name, args),
+        headless.construct(this.descriptor.name, name, args, (type, detail) => {
+          const result = emitToObject(wrapper, type, detail);
+          settle();
+          return result;
+        }),
       );
       return;
     }
@@ -998,32 +1005,35 @@ export function defineModule<Spec>(
       `defineModule("${name}") must be the default export of a *.native.ts file, which the Svelte Native Vite plugin compiles`,
     );
   const target: Record<string, unknown> = {};
-  const state = new ModuleState(descriptor, target, options.web);
-  registerPermissions(descriptor, (member) => target[member], "denied");
+  let created: ModuleState | null = null;
+  const state = (): ModuleState =>
+    (created ??= new ModuleState(descriptor, target, options.web));
+  if (descriptor.permissions.length > 0)
+    registerPermissions(descriptor, (member) => target[member], "denied");
   Object.defineProperties(target, {
-    supported: { get: () => state.supported, enumerable: true },
+    supported: { get: () => state().supported, enumerable: true },
     on: {
       value: (type: string, listener: (detail: unknown) => unknown) =>
-        state.on(type, listener, null),
+        state().on(type, listener, null),
     },
   });
   for (const [index, slot] of descriptor.slots.entries()) {
-    if (slot.k === "c") state.define(slot.name);
+    if (slot.k === "c") state().define(slot.name);
     if (slot.owner != null) continue;
     if (slot.k === "f")
       Object.defineProperty(target, slot.name, {
-        get: () => state.member(index),
+        get: () => state().member(index),
         enumerable: true,
         configurable: true,
       });
     else if (slot.k === "g" && slot.observed) {
       const subscribe = createSubscriber((update) =>
-        state.watch(index, update, null),
+        state().watch(index, update, null),
       );
       Object.defineProperty(target, slot.name, {
         get: () => {
           subscribe();
-          return state.observed(index, null);
+          return state().observed(index, null);
         },
         enumerable: true,
       });
@@ -1031,10 +1041,10 @@ export function defineModule<Spec>(
       const setter = descriptor.slots[index + 1];
       const hasSetter = setter?.k === "s" && setter.name === slot.name;
       Object.defineProperty(target, slot.name, {
-        get: () => state.member(index)(),
+        get: () => state().member(index)(),
         ...(hasSetter && {
           set: (value: never) => {
-            state.member(index + 1)(value);
+            state().member(index + 1)(value);
           },
         }),
         enumerable: true,

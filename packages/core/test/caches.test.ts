@@ -7,9 +7,9 @@ import type { StorageManager } from "#web/data-store";
 import { HeadlessData } from "#headless-data";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { createCacheStorage } from "#web/caches";
-import { attachChannel } from "#web/channel";
-import { createStorageManager, hostDataStore } from "#web/data-store";
+import { createStorageManager } from "#web/data-store";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
+import { hostDataStore } from "#web/storage";
 
 vi.stubGlobal("self", globalThis);
 const { CacheFirst, NetworkFirst, StaleWhileRevalidate } =
@@ -71,10 +71,8 @@ function launch(data: HeadlessData): {
     cancelRequest: (id) => {
       requests.get(id)?.abort();
     },
-    web: (op, id, json, bytes) => web.call(op, id, json, bytes),
   };
-  attachChannel(host);
-  web.connect(host);
+  web.serve(host);
   const store = hostDataStore(base);
   if (store == null) throw new Error("no store");
   const caches = createCacheStorage(store);

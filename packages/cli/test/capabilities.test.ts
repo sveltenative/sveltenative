@@ -29,7 +29,11 @@ async function build(name: string): Promise<App> {
   return bundleApp(fixture(name), { outDir: out, hasBytecode: false });
 }
 
-function declarations(app: App): { info: string; manifest: string } {
+function declarations(app: App): {
+  info: string;
+  manifest: string;
+  dependencies: string;
+} {
   const project = iosProject(app, HOST, "/project", {
     modules: "/project/Modules.swift",
     specs: null,
@@ -37,6 +41,7 @@ function declarations(app: App): { info: string; manifest: string } {
   return {
     info: JSON.stringify(project.targets[app.product]?.info.properties),
     manifest: manifestOverlay(app, androidProject(app)),
+    dependencies: JSON.stringify(project.targets[app.product]?.dependencies),
   };
 }
 
@@ -52,7 +57,10 @@ it("links a family the app uses, with its purpose string and permissions", async
   expect(capabilities.families.geolocation).toEqual([
     { file: "src/main.ts", line: 1, column: 0 },
   ]);
-  const { info, manifest } = declarations(app);
+  const { info, manifest, dependencies } = declarations(app);
+  expect(dependencies).toContain(
+    '{"package":"SvelteNative","product":"SvelteNativeGeolocation"}',
+  );
   expect(info).toContain(
     '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
   );
@@ -87,9 +95,49 @@ it("fails a build whose family has no purpose string, naming the call site", asy
 it("links nothing for an app that uses no family", async () => {
   const app = await build("unused");
   expect(app.linked.families).toEqual([]);
-  const { info, manifest } = declarations(app);
+  const { info, manifest, dependencies } = declarations(app);
+  expect(dependencies).not.toContain("SvelteNativeGeolocation");
   expect(info).not.toContain("UsageDescription");
   expect(manifest).not.toContain("uses-permission");
+}, 60_000);
+
+it("links the GL unit only for an app that asks for a WebGL context", async () => {
+  const app = await build("webgl");
+  expect(app.linked.families).toEqual(["gl"]);
+  expect(app.linked.units).toEqual({
+    ios: ["SvelteNativeGL"],
+    android: ["gl"],
+    modules: [],
+  });
+  const project = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  expect(JSON.stringify(project.targets[app.product]?.dependencies)).toContain(
+    '"product":"SvelteNativeGL"',
+  );
+  const unused = await build("unused");
+  expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
+}, 60_000);
+
+it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contact Picker", async () => {
+  const app = await build("contacts");
+  expect(app.linked.families).toEqual(["contacts"]);
+  const { info, manifest } = declarations(app);
+  expect(manifest).toContain(
+    '<uses-permission android:name="android.permission.READ_CONTACTS" android:maxSdkVersion="36" />',
+  );
+  expect(info).not.toContain("NSContactsUsageDescription");
+  const project = androidProject(app);
+  project.manifest.permissions = [
+    ...(project.manifest.permissions ?? []),
+    "android.permission.READ_CONTACTS",
+  ];
+  const merged = manifestOverlay(app, project);
+  expect(merged.match(/READ_CONTACTS/g)).toHaveLength(1);
+  expect(merged).toContain(
+    '<uses-permission android:name="android.permission.READ_CONTACTS" />',
+  );
 }, 60_000);
 
 it("links a family the analysis can't see when capabilities.include names it", async () => {

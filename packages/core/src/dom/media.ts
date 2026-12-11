@@ -1,4 +1,9 @@
-import { CustomView } from "#native-bridge";
+import type {
+  MediaMetadata,
+  MediaPoster,
+  Media as MediaSpec,
+} from "#web/media.native";
+import { mountView } from "#native/view.svelte";
 import {
   childElements,
   document,
@@ -15,9 +20,11 @@ import {
 import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import MediaView from "#web/media.native";
+import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
 
-const MEDIA_VIEW = "#media";
+type View = NonNullable<ReturnType<typeof mountView<MediaSpec>>>;
 
 const EMPTY = 0;
 const IDLE = 1;
@@ -185,8 +192,8 @@ idl(TimeRanges);
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
 const states = new WeakMap<SNElement, Media>();
-const released = new FinalizationRegistry<CustomView>((view) => {
-  view.destroy();
+const released = new FinalizationRegistry<View>((view) => {
+  view.close();
 });
 const installed = { isDone: false, isScheduled: false };
 const fullscreen: { element: SNElement | null } = { element: null };
@@ -217,22 +224,10 @@ function isMedia(element: SNElement): boolean {
   return slots(element).tag === "video" || slots(element).tag === "audio";
 }
 
-function rangesOf(value: unknown): Array<Range> {
-  if (!Array.isArray(value)) return [];
+function rangesOf(value: Array<Array<number>>): Array<Range> {
   const ranges: Array<Range> = [];
-  for (const item of value as Array<unknown>)
-    if (Array.isArray(item)) ranges.push([Number(item[0]), Number(item[1])]);
+  for (const [start = 0, end = 0] of value) ranges.push([start, end]);
   return ranges;
-}
-
-function numberOf(detail: unknown, key: string): number {
-  if (typeof detail !== "object" || detail == null) return NaN;
-  return Number(Reflect.get(detail, key));
-}
-
-function stringOf(detail: unknown, key: string): string {
-  if (typeof detail !== "object" || detail == null) return "";
-  return String(Reflect.get(detail, key) ?? "");
 }
 
 function isKnownCodec(codec: string, isOpen: boolean): boolean {
@@ -264,8 +259,8 @@ function playability(type: string): "" | "maybe" | "probably" {
 }
 
 class Media {
-  private view: CustomView | null = null;
-  private sent = "";
+  private view: View | null = null;
+  private handlers: object | null = null;
   private generation = 0;
   private candidates: Array<SNElement> | null = null;
   private candidate: SNElement | null = null;
@@ -304,6 +299,7 @@ class Media {
   videoWidth = 0;
   videoHeight = 0;
   showPoster = true;
+  posterSize: MediaPoster | null = null;
 
   constructor(element: SNElement) {
     this.element = element;
@@ -354,7 +350,7 @@ class Media {
     this.stamp = performance.now();
   }
 
-  private props(): Record<string, unknown> {
+  private props(): MediaSpec["props"] {
     const { element } = this;
     const poster = element.getAttribute("poster");
     return {
@@ -371,90 +367,98 @@ class Media {
       volume: this.volume,
       rate: this.playbackRate,
       preload: element.getAttribute("preload") ?? "auto",
-      ...(slots(element).tag === "video" &&
-        element.isConnected &&
-        presentation(element)),
+      ...(slots(element).tag === "video" && element.isConnected
+        ? presentation(element)
+        : { fit: "contain", position: [0.5, 0.5], rendering: "auto" }),
     };
   }
 
-  private receive(type: string, detail: unknown): null {
-    switch (type) {
-      case "metadata": {
-        this.metadata(detail);
-        break;
-      }
-      case "ready": {
-        this.nativeLevel = numberOf(detail, "level");
-        if (!this.seeking && this.readyState >= METADATA)
-          this.setReadyState(this.nativeLevel);
-        break;
-      }
-      case "buffered": {
-        this.buffered = rangesOf(Reflect.get(new Object(detail), "buffered"));
-        this.seekable = rangesOf(Reflect.get(new Object(detail), "seekable"));
-        if (
-          this.networkState === LOADING &&
-          stringOf(detail, "done") === "true"
-        )
-          this.networkState = IDLE;
-        break;
-      }
-      case "time": {
-        this.position = numberOf(detail, "time");
-        this.stamp = performance.now();
-        if (this.isMarching) this.queueEvent("timeupdate");
-        break;
-      }
-      case "seeked": {
-        this.seeked(numberOf(detail, "time"));
-        break;
-      }
-      case "ended": {
-        this.ended();
-        break;
-      }
-      case "error": {
-        this.failed(numberOf(detail, "code"), stringOf(detail, "message"));
-        break;
-      }
-      case "user": {
-        if (stringOf(detail, "action") === "play")
-          void this.play().catch(() => null);
-        else this.pause();
-        break;
-      }
-      case "volume": {
-        this.setVolume(
-          numberOf(detail, "volume"),
-          stringOf(detail, "muted") === "true",
-        );
-        break;
-      }
-      case "seek": {
-        this.seek(numberOf(detail, "time"), false);
-        break;
-      }
-      case "fullscreen": {
-        this.fullscreen(stringOf(detail, "active") === "true");
-        break;
-      }
-      default:
-    }
-    return null;
+  private listeners(): object {
+    const media = new WeakRef(this);
+    return {
+      onmetadata: (detail: MediaMetadata) => media.deref()?.metadata(detail),
+      onready: ({ level }: { level: number }) => {
+        const self = media.deref();
+        if (self == null) return;
+        self.nativeLevel = level;
+        if (!self.seeking && self.readyState >= METADATA)
+          self.setReadyState(level);
+      },
+      onbuffered: (detail: {
+        buffered: Array<Array<number>>;
+        seekable: Array<Array<number>>;
+        done: boolean;
+      }) => {
+        const self = media.deref();
+        if (self == null) return;
+        self.buffered = rangesOf(detail.buffered);
+        self.seekable = rangesOf(detail.seekable);
+        if (self.networkState === LOADING && detail.done)
+          self.networkState = IDLE;
+      },
+      ontime: ({ time }: { time: number }) => {
+        const self = media.deref();
+        if (self == null) return;
+        self.position = time;
+        self.stamp = performance.now();
+        if (self.isMarching) self.queueEvent("timeupdate");
+      },
+      onseeked: ({ time }: { time: number }) => media.deref()?.seeked(time),
+      onended: () => media.deref()?.ended(),
+      onerror: ({ code, message }: { code: number; message: string }) =>
+        media.deref()?.failed(code, message),
+      onuser: ({ action }: { action: string }) => {
+        const self = media.deref();
+        if (action === "play") void self?.play().catch(() => null);
+        else self?.pause();
+      },
+      onvolume: ({ volume, muted }: { volume: number; muted: boolean }) =>
+        media.deref()?.setVolume(volume, muted),
+      onseek: ({ time }: { time: number }) => media.deref()?.seek(time, false),
+      onfullscreen: ({ active }: { active: boolean }) =>
+        media.deref()?.fullscreen(active),
+      onposter: (detail: MediaPoster) => media.deref()?.posterLoaded(detail),
+    };
   }
 
-  private metadata(detail: unknown): void {
+  private posterLoaded(size: MediaPoster): void {
+    this.posterSize = size;
+    if (!this.showPoster) return;
+    this.resize();
+    const poster = this.element.getAttribute("poster");
+    if (poster == null || poster === "") return;
+    imageLoaded(
+      this.element,
+      slots(this.element).nodeId,
+      resolved(poster),
+      size.width,
+      size.height,
+      "video",
+    );
+  }
+
+  private resize(): void {
+    const size =
+      this.showPoster && this.posterSize != null
+        ? this.posterSize
+        : { width: this.videoWidth, height: this.videoHeight };
+    if (size.width > 0 && size.height > 0)
+      setNaturalSize(slots(this.element).nodeId, size.width, size.height);
+  }
+
+  private hidePoster(): void {
+    this.showPoster = false;
+    if (this.posterSize != null) this.resize();
+  }
+
+  private metadata({ duration, live, width, height }: MediaMetadata): void {
     if (this.readyState !== NOTHING) return;
-    const duration = numberOf(detail, "duration");
-    const isLive = stringOf(detail, "live") === "true";
-    this.duration = isLive ? Infinity : duration;
+    this.duration = live ? Infinity : duration;
     this.queueEvent("durationchange");
-    const width = numberOf(detail, "width");
-    const height = numberOf(detail, "height");
     if (slots(this.element).tag === "video" && width > 0 && height > 0) {
       this.videoWidth = width;
       this.videoHeight = height;
-      setNaturalSize(slots(this.element).nodeId, width, height);
+      this.resize();
       this.queueEvent("resize");
     }
     this.readyState = METADATA;
@@ -504,7 +508,7 @@ class Media {
     )
       return;
     this.paused = false;
-    this.showPoster = false;
+    this.hidePoster();
     this.stamp = performance.now();
     this.queueEvent("play");
     this.notifyPlaying();
@@ -707,21 +711,12 @@ class Media {
   }
 
   push(): void {
-    const props = this.props();
-    const key = JSON.stringify(props);
-    if (key === this.sent) return;
-    this.sent = key;
+    this.handlers ??= this.listeners();
+    const props = { ...this.props(), ...this.handlers };
     if (this.view == null) {
       if (this.currentSrc === "" && slots(this.element).tag === "audio") return;
-      if (nativeHost()?.native == null) return;
-      const media = new WeakRef(this);
-      this.view = new CustomView(
-        MEDIA_VIEW,
-        slots(this.element).nodeId,
-        props,
-        (type, detail) => media.deref()?.receive(type, detail),
-      );
-      released.register(this, this.view);
+      this.view = mountView(MediaView, this.element, props);
+      if (this.view != null) released.register(this, this.view);
       return;
     }
     this.view.update(props);
@@ -800,7 +795,7 @@ class Media {
     this.canAutoplay = false;
     if (this.paused) {
       this.paused = false;
-      this.showPoster = false;
+      this.hidePoster();
       this.stamp = performance.now();
       this.queueEvent("play");
       if (this.readyState <= CURRENT) this.queueEvent("waiting");
@@ -838,14 +833,14 @@ class Media {
     const end = Number.isFinite(this.duration) ? this.duration : Infinity;
     const clamped = Math.max(0, Math.min(time, end));
     this.seeking = true;
-    this.showPoster = false;
+    this.hidePoster();
     this.target = clamped;
     this.position = clamped;
     this.queueEvent("seeking");
     const previous = this.readyState;
     this.readyState = METADATA;
     if (previous >= FUTURE && !this.paused) this.queueEvent("waiting");
-    if (isOwn) this.view?.invoke("seek", [clamped]);
+    if (isOwn) this.view?.methods.seek(clamped);
     this.push();
   }
 
@@ -872,16 +867,10 @@ class Media {
 
   frame(): Frame | null {
     if (this.readyState < CURRENT || this.view == null) return null;
-    const found = this.view.invoke("frame", [this.frameImage]);
-    if (typeof found !== "object" || found == null) return null;
-    const id = numberOf(found, "id");
-    if (Number.isNaN(id) || id <= 0) return null;
-    this.frameImage = id;
-    return {
-      id,
-      width: numberOf(found, "width"),
-      height: numberOf(found, "height"),
-    };
+    const found = this.view.methods.frame(this.frameImage);
+    if (found == null || found.id <= 0) return null;
+    this.frameImage = found.id;
+    return found;
   }
 
   requestFrame(callback: (now: number, metadata: object) => void): number {
@@ -898,11 +887,11 @@ class Media {
   async requestFullscreen(): Promise<void> {
     if (this.view == null || slots(this.element).tag !== "video")
       throw new TypeError("Fullscreen request denied");
-    this.view.invoke("fullscreen", [true]);
+    this.view.methods.fullscreen(true);
   }
 
   exitFullscreen(): void {
-    this.view?.invoke("fullscreen", [false]);
+    this.view?.methods.fullscreen(false);
   }
 }
 

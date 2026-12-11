@@ -1,5 +1,6 @@
 import {
   CompositionEvent,
+  ContentVisibilityAutoStateChangeEvent,
   FocusEvent,
   FormDataEvent,
   HashChangeEvent,
@@ -31,6 +32,7 @@ for (const type of [
   FocusEvent,
   InputEvent,
   CompositionEvent,
+  ContentVisibilityAutoStateChangeEvent,
   SnapEvent,
   SubmitEvent,
   FormDataEvent,

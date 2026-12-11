@@ -86,6 +86,8 @@ impl Page {
                     hover: false,
                     coarse_pointer: true,
                     reduced_motion: false,
+                    more_contrast: false,
+                    reduced_transparency: false,
                     safe_area: [0.0; 4],
                     scale: 3.0,
                 },

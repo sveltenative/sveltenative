@@ -14,17 +14,27 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 
 - `<canvas>`, `<video>`, and `<audio>` have a few gaps, which the [canvas and media](canvas-and-media) guide lists
 - an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame
+- an element's `id` (or the `name` of a form, image, iframe, embed, or object) shows up on `window` as an own property of `window`, while Chromium keeps it on a named-properties object in the prototype chain. Hermes doesn't let the global object's prototype change, so `Object.hasOwn(window, "canvas")` is `true`. A name stays in `"canvas" in window` until the current update ends after its element goes, though reading it gives `undefined` right away. If you assign to such a name and then delete it, the element shows up on `window` again only when its `id` or `name` changes or it's inserted again
 - `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`, because Hermes can't make an object falsy. Code that tests `document.all` to detect old browsers takes the old-browser branch. Because `document.all` exists only for that kind of legacy detection, use `document.querySelectorAll("*")` to list every element
 - a custom element's `formStateRestoreCallback` never runs, because nothing restores form state
 - a classic script's top-level `let`, `const`, or `class` shows up on `window` (`window.x`, `"x" in window`, and `Object.getOwnPropertyNames(window)`), though `Object.keys(window)` and `for...in` leave it out
 - when a classic script's first statement is on line one and the script throws, its top-level `let`, `const`, and `class` declarations don't reach later scripts
 - reading another script's `let` or `const` before its declaration runs gives `undefined` instead of a `ReferenceError`, because Hermes doesn't check the temporal dead zone
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
-- in an import cycle, an export declared with `let`, `const`, or `class` reads as `undefined` until its module runs, while Chromium throws a `ReferenceError`
+- in an import cycle, reading an export declared with `let`, `const`, or `class` before its module runs throws a `ReferenceError` with the message `accessing an uninitialized variable`, while Chromium names the binding (`Cannot access 'x' before initialization`)
+- `URLPattern` throws a `TypeError` for a regular expression group that uses set notation, such as `([[a-z]--a])` or `([\d&&[0-1]])`, because Hermes doesn't support the `v` flag that Chromium compiles these groups with
 - `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
-- `PerformanceObserver` reports marks, measures, navigation, resources, paints, events, the first input, and visibility changes, but no `largest-contentful-paint`, `layout-shift`, `longtask`, `long-animation-frame`, `element`, or `soft-navigation` entries. `PerformanceObserver.supportedEntryTypes` leaves those types out, so check it before you observe one
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
-- an error thrown by a call reports the column of the call's opening parenthesis in `colno` and `error.stack`, where Chromium reports the column of the function name or of `new`
+- `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
+- on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
+- on iOS, `navigator.setAppBadge()` with no number clears the badge, as it does in Safari, because an app icon can only show a count. A badge shows only if the user allows notifications for the app
+- on Android, `navigator.setAppBadge()` and `navigator.clearAppBadge()` resolve but change nothing, because Android launchers draw badges from the app's notifications
+- the `timestamp` of a sensor reading is the time the reading reached the app, where Chromium reports the time the hardware took it
+- when the platform can't find a position, the `POSITION_UNAVAILABLE` error's `message` is always `Position update is unavailable`, while Chrome on Android passes on the location provider's own message
+- on Android, `navigator.geolocation` reads the platform's `LocationManager` and picks its provider the way Chrome does without Google Play services, so a first position can take longer and be less accurate than in Chrome
+- `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
+- on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
+- on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
 
 ## Intl
 
@@ -34,7 +44,3 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 - spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
 - locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
 - CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
-
-## Text
-
-- the document ignores the `lang` attribute on `<html>`, so `hyphens: auto` and the language-dependent `line-break` rules only apply inside an element that sets `lang` itself (set `lang` on your root element)

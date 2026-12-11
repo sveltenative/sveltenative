@@ -1,6 +1,7 @@
 package dev.sveltenative
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,6 +22,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import dev.sveltenative.specs.FrameLink
+import dev.sveltenative.specs.FrameMessage
+import dev.sveltenative.specs.SnFrameChanges
+import dev.sveltenative.specs.SnFrameEvents
+import dev.sveltenative.specs.SnFrameProps
+import dev.sveltenative.specs.SnFrameViewSpec
 import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,25 +36,10 @@ import org.json.JSONTokener
 private const val HANDLER = "sveltenative"
 private val FRAMED_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
 
-internal class Frames : Module() {
-  override fun definition() =
-    ModuleDefinition {
-      Name("#frames")
-
-      View("#iframe", ::FrameView) {
-        Events("message", "open", "navigate")
-        Prop("page") { view: FrameView, page: List<String> -> view.load(page) }
-        Function("run") { view: FrameView, script: String -> view.run(script) }
-        AsyncFunction("evaluate") { view: FrameView, script: String -> view.evaluate(script) }
-        OnDestroy { view: FrameView -> view.close() }
-      }
-    }
-}
-
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "JavascriptInterface")
-internal class FrameView(private val events: ViewContext) : WebView(events.context) {
+internal class SnFrameView(context: Context, private val events: SnFrameEvents) : WebView(context), SnFrameViewSpec {
   private val main = Handler(Looper.getMainLooper())
-  private val files = events.root.appFiles
+  private val files = events.instance.nativeView?.appFiles
   var label = ""
 
   init {
@@ -70,7 +62,7 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
   private inner class Relay {
     @JavascriptInterface
     fun postMessage(text: String) {
-      main.post { events.emit("message", mapOf("data" to text)) }
+      main.post { events.message(FrameMessage(text)) }
     }
   }
 
@@ -78,18 +70,18 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       val url = request.url
       if (request.isForMainFrame) {
-        events.emit("navigate", mapOf("url" to url.toString()))
+        events.navigate(FrameLink(url.toString()))
         return true
       }
       if (url.scheme?.lowercase() in FRAMED_SCHEMES) return false
-      events.emit("open", mapOf("url" to url.toString()))
+      events.open(FrameLink(url.toString()))
       return true
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
       val method = request.method
       if (method != "GET" && method != "HEAD") return null
-      val asset = files.asset(request.url.toString()) ?: return null
+      val asset = files?.asset(request.url.toString()) ?: return null
       val type = files.type(asset)
       val body = if (method == "HEAD") ByteArrayInputStream(ByteArray(0)) else context.assets.open(asset)
       return WebResourceResponse(type, null, 200, "OK", mapOf("Content-Type" to type), body)
@@ -104,7 +96,7 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
       probe.webViewClient =
         object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            events.emit("open", mapOf("url" to request.url.toString()))
+            events.open(FrameLink(request.url.toString()))
             main.post { probe.destroy() }
             return true
           }
@@ -124,16 +116,20 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
     AccessibilityNodeInfoCompat.wrap(info).containerTitle = label.ifEmpty { null }
   }
 
-  fun load(page: List<String>) {
+  override fun update(props: SnFrameProps, changed: SnFrameChanges) {
+    if (changed.page) load(props.page)
+  }
+
+  private fun load(page: List<String>) {
     if (page.size < 2) return
     loadDataWithBaseURL(page[0], page[1], "text/html", "utf-8", null)
   }
 
-  fun run(script: String) {
+  override fun run(script: String) {
     evaluateJavascript(script, null)
   }
 
-  suspend fun evaluate(script: String): String =
+  override suspend fun evaluate(script: String): String =
     suspendCancellableCoroutine { continuation ->
       evaluateJavascript(script) { result ->
         continuation.resume(runCatching { JSONTokener(result).nextValue() as? String }.getOrNull() ?: "")
@@ -152,7 +148,7 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
     }
   }
 
-  fun close() {
+  override fun close() {
     stopLoading()
     removeJavascriptInterface(HANDLER)
     destroy()

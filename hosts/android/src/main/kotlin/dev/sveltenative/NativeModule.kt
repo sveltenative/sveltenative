@@ -6,10 +6,16 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import androidx.annotation.Keep
+import dev.sveltenative.specs.SnCanvasViewModule
+import dev.sveltenative.specs.SnFrameViewModule
+import dev.sveltenative.specs.SnMediaViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +40,8 @@ public open class DOMException(public val name: String, message: String) : Excep
     public fun data(message: String): DOMException = DOMException("DataError", message)
     public fun security(message: String): DOMException = DOMException("SecurityError", message)
     public fun operation(message: String): DOMException = DOMException("OperationError", message)
+    public fun quotaExceeded(message: String): DOMException = DOMException("QuotaExceededError", message)
+    public fun unknown(message: String): DOMException = DOMException("UnknownError", message)
 
     internal fun nameOf(error: Throwable): String =
       when (error) {
@@ -329,6 +337,9 @@ public abstract class NativeObject {
   internal var nativeBase = 0
   internal var nativeOwner: NativeModules? = null
 
+  internal val nativeView: SvelteNativeView?
+    get() = nativeOwner?.view
+
   public abstract val nativeModuleName: String
 
   public open val nativeSize: Long
@@ -354,7 +365,10 @@ public abstract class NativeObject {
       object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(target: View) {
           target.removeOnAttachStateChangeListener(this)
-          target.post(attached)
+          target.post {
+            root.embed(node)
+            attached()
+          }
         }
 
         override fun onViewDetachedFromWindow(target: View) = Unit
@@ -376,7 +390,11 @@ public abstract class NativeObject {
   }
 }
 
-public abstract class NativeModule(public val nativeName: String, public val nativeHash: String) {
+public abstract class NativeModule(
+  public val nativeName: String,
+  public val nativeHash: String,
+  internal val workers: Boolean = false,
+) {
   internal var modules: NativeModules? = null
   internal var base = 0
 
@@ -384,7 +402,12 @@ public abstract class NativeModule(public val nativeName: String, public val nat
     get() = modules?.view?.context ?: error("$nativeName is not attached to an app")
 
   public val activity: Activity?
-    get() = modules?.view?.natives?.activity
+    get() = modules?.view?.activity
+
+  internal val nativeView: SvelteNativeView?
+    get() = modules?.view
+
+  internal open fun detach() {}
 
   public abstract val nativeSignatures: Array<String>
 
@@ -436,16 +459,53 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   }
 }
 
-internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
+internal interface NativeSink {
+  fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String)
+
+  fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String)
+
+  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray?
+
+  fun invokeSpec(id: Double, data: ByteArray?): ByteArray?
+
+  fun releaseSpec(id: Double)
+}
+
+internal class NativeModules(
+  val view: SvelteNativeView,
+  private val host: NativeSink,
+  private val home: CoroutineDispatcher = Dispatchers.Main.immediate,
+  private val isWorker: Boolean = false,
+) {
   companion object {
-    val registered = linkedMapOf<String, () -> NativeModule>("sn.permissions" to ::PermissionsHost)
+    val registered =
+      linkedMapOf<String, () -> NativeModule>(
+        "sn.permissions" to ::PermissionsHost,
+        "sn.system" to ::SystemHost,
+        "sn.storage" to ::StorageHost,
+        "sn.clipboard" to ::ClipboardHost,
+        "sn.sockets" to ::SocketsHost,
+        "sn.uploads" to ::UploadsHost,
+        "sn.files" to ::FilesHost,
+        "sn.share" to ::ShareHost,
+        "sn.contacts" to ::ContactsHost,
+        "sn.gamepad" to ::GamepadHost,
+        "sn.device" to ::DeviceHost,
+        "sn.sensors" to ::SensorsHost,
+        "sn.geolocation" to ::GeolocationHost,
+        "sn.forms" to ::FormsHost,
+        "sn.editor" to ::EditorHost,
+        "sn.frame" to ::SnFrameViewModule,
+        "sn.canvas" to ::SnCanvasViewModule,
+        "sn.media" to ::SnMediaViewModule,
+      )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 
   private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val modules = HashMap<String, NativeModule>()
-  private val jobs = HashMap<Double, Job>()
-  private val streams = HashMap<Double, Channel<NativeResult>>()
+  private val jobs = ConcurrentHashMap<Double, Job>()
+  private val streams = ConcurrentHashMap<Double, Channel<NativeResult>>()
   private val objects = HashMap<Double, Pair<NativeObject, Int>>()
   private var next = 0
   var scratch: ByteBuffer? = null
@@ -456,6 +516,7 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
     modules[name]?.let { return if (hash == null || it.nativeHash == hash) it.base else -2 }
     val module = registered[name]?.invoke() ?: return -1
     if (hash != null && module.nativeHash != hash) return -2
+    if (isWorker && !module.workers) return -1
     module.modules = this
     module.base = next
     next += module.nativeSignatures.size
@@ -501,9 +562,9 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   }
 
   fun launch(call: Double, body: suspend () -> NativeResult) {
-    jobs[call] = scope.launch {
+    val job = scope.launch(start = CoroutineStart.LAZY) {
       val outcome = runCatching { body() }
-      withContext(Dispatchers.Main.immediate) {
+      withContext(home) {
         if (jobs.remove(call) == null) return@withContext
         outcome.fold(
           { host.settleSpec(call, true, it, "", "") },
@@ -511,6 +572,8 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
         )
       }
     }
+    jobs[call] = job
+    job.start()
   }
 
   fun stream(id: Double, flow: Flow<NativeResult>, latest: Boolean) {
@@ -529,7 +592,7 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
 
   private fun pull(id: Double) {
     val channel = streams[id] ?: return
-    scope.launch(Dispatchers.Main.immediate) {
+    scope.launch(home) {
       val result = channel.receiveCatching()
       if (streams[id] !== channel) return@launch
       val value = result.getOrNull()
@@ -573,7 +636,10 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   fun reset() {
     scope.cancel()
     scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    for (module in modules.values) module.modules = null
+    for (module in modules.values) {
+      module.detach()
+      module.modules = null
+    }
     modules.clear()
     jobs.clear()
     streams.clear()

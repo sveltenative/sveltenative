@@ -98,19 +98,25 @@ function catalog(shell: Shell, project: string): void {
   );
 }
 
-function registration(shell: Shell, specs: Array<{ type: string }>): string {
-  const { modules } = shell.linked.ios;
-  const lines: Array<string> = [];
-  if (modules.length > 0)
-    lines.push(
-      `  registerModules(${modules.map((name) => `${name}.self`).join(", ")})`,
-    );
-  if (specs.length > 0)
-    lines.push(
-      `  registerNativeModules(${specs.map((spec) => `${spec.type}.self`).join(", ")})`,
-    );
-  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}\n`;
-  return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
+function registration(
+  specs: Array<{ type: string; workers: boolean }>,
+  units: Array<string>,
+): string {
+  const calls = [
+    ["registerNativeModules", specs.filter((spec) => !spec.workers)],
+    ["registerNativeWorkerModules", specs.filter((spec) => spec.workers)],
+  ] as const;
+  const body = calls
+    .filter(([, group]) => group.length > 0)
+    .map(
+      ([call, group]) =>
+        `\n  ${call}(${group.map((spec) => `${spec.type}.self`).join(", ")})`,
+    )
+    .join("");
+  const imports = units.map((unit) => `import ${unit}\n`).join("");
+  const registered =
+    units.map((unit) => `\n  register${unit}()`).join("") + body;
+  return `import SvelteNative\n${imports}\n@MainActor\nfunc registerAppModules() {${registered}${registered === "" ? "" : "\n"}}\n`;
 }
 
 function packageName(url: string): string {
@@ -451,7 +457,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   rmSync(specDirectory, { recursive: true, force: true });
   for (const spec of specs)
     write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(shell, specs));
+  write(modules, registration(specs, linked.units.modules));
   write(
     path.join(generated, "PrivacyInfo.xcprivacy"),
     plist(privacyManifest(linked.ios.privacy)),

@@ -17,11 +17,19 @@ import { webView } from "./web-view.ts";
 
 type Props = Record<string, unknown>;
 type Size = { width: number; height: number };
+type MountedView<Spec extends ViewSpec> = {
+  methods: ViewMethods<Spec>;
+  update: (props: object) => void;
+  close: () => void;
+};
+type Mount = (element: object, props: object) => MountedView<ViewSpec> | null;
 type Instance = {
   update: (changed: number, props: Props) => Size;
   close: () => void;
   on: (type: string, listener: (detail: unknown) => unknown) => () => void;
 };
+
+const mounts = new WeakMap<object, Mount>();
 
 function isSame(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -88,6 +96,55 @@ export function defineView<Spec extends ViewSpec>(
       if (!isSame(previous[prop.name], next[prop.name])) mask |= 1 << index;
     return mask;
   };
+  const mount = (element: object, props: object): MountedView<Spec> | null => {
+    if (Native == null || !module.supported || module.isWeb) return null;
+    const node = nodeIdOf(element) ?? 0;
+    let current = props;
+    let sent = pick(props);
+    let size: Size = { width: -1, height: -1 };
+    const resize = (next: Size): void => {
+      if (next.width === size.width && next.height === size.height) return;
+      size = next;
+      setNaturalSize(node, next.width, next.height);
+    };
+    const instance = new Native(node, sent);
+    const stops = view.events.map((event) =>
+      instance.on(event, (detail) => {
+        const handler: unknown = Reflect.get(
+          current,
+          `on${event.toLowerCase()}`,
+        );
+        return typeof handler === "function"
+          ? (handler as (detail: unknown) => unknown)(detail)
+          : undefined;
+      }),
+    );
+    stops.push(instance.on("resize", (next) => resize(next as Size)));
+    resize(instance.update(0, sent));
+    const methods: Record<string, unknown> = {};
+    for (const method of view.methods)
+      methods[method] = (...args: Array<unknown>): unknown =>
+        Reflect.apply(
+          Reflect.get(instance, method) as (...each: Array<unknown>) => unknown,
+          instance,
+          args,
+        );
+    return {
+      methods,
+      update: (next) => {
+        current = next;
+        const plain = pick(next);
+        const changed = changes(sent, plain);
+        sent = plain;
+        if (changed !== 0) resize(instance.update(changed, plain));
+      },
+      close: () => {
+        for (const stop of stops) stop();
+        instance.close();
+        resize({ width: 0, height: 0 });
+      },
+    };
+  };
   const show =
     (props: () => ViewProps<Spec>, ref?: ViewMethods<Spec>) =>
     (element: HTMLElement): (() => void) | undefined => {
@@ -98,52 +155,29 @@ export function defineView<Spec extends ViewSpec>(
         return;
       }
       if (module.isWeb) return web(props, ref)(element);
-      const node = nodeIdOf(element) ?? 0;
       element.setAttribute(VIEW_ATTRIBUTE, name);
       flush();
-      let current: object = untrack(props);
-      let sent = pick(current);
-      let size: Size = { width: -1, height: -1 };
-      const resize = (next: Size): void => {
-        if (next.width === size.width && next.height === size.height) return;
-        size = next;
-        setNaturalSize(node, next.width, next.height);
-      };
-      const instance = new Native(node, sent);
-      const stops = view.events.map((event) =>
-        instance.on(event, (detail) => {
-          const handler: unknown = Reflect.get(
-            current,
-            `on${event.toLowerCase()}`,
-          );
-          return typeof handler === "function"
-            ? (handler as (detail: unknown) => unknown)(detail)
-            : undefined;
-        }),
-      );
-      stops.push(instance.on("resize", (next) => resize(next as Size)));
-      resize(instance.update(0, sent));
+      const mounted = mount(element, untrack(props));
+      if (mounted == null) return;
       bindRef(ref, (fn, args) =>
         Reflect.apply(
-          Reflect.get(instance, fn) as (...args: Array<unknown>) => unknown,
-          instance,
+          Reflect.get(mounted.methods, fn) as (
+            ...each: Array<unknown>
+          ) => unknown,
+          mounted.methods,
           args,
         ),
       );
       $effect(() => {
         const next = props();
-        current = next;
-        const plain = pick(next);
-        const changed = changes(sent, plain);
-        sent = plain;
-        if (changed !== 0)
-          untrack(() => resize(instance.update(changed, plain)));
+        pick(next);
+        untrack(() => {
+          mounted.update(next);
+        });
       });
       return () => {
         bindRef(ref, null);
-        for (const stop of stops) stop();
-        instance.close();
-        resize({ width: 0, height: 0 });
+        mounted.close();
         element.removeAttribute(VIEW_ATTRIBUTE);
       };
     };
@@ -153,5 +187,16 @@ export function defineView<Spec extends ViewSpec>(
   });
   Object.defineProperty(attach, "supported", { get: () => module.supported });
   component.connect$(attach);
-  return { attach, Component: component.default };
+  const defined = { attach, Component: component.default };
+  mounts.set(defined, mount);
+  return defined;
+}
+
+export function mountView<Spec extends ViewSpec>(
+  view: NativeView<Spec>,
+  element: object,
+  props: NoInfer<ViewProps<Spec>>,
+): MountedView<Spec> | null {
+  return (mounts.get(view)?.(element, props) ??
+    null) as MountedView<Spec> | null;
 }

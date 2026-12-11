@@ -35,6 +35,7 @@ export const PROPERTIES = [
   "text-overflow",
   "container-type",
   "container-name",
+  "content-visibility",
   "grid-template-columns",
   "grid-template-rows",
   "grid-template-areas",
@@ -394,6 +395,8 @@ export const PAINT_FIXTURES = [
   "ClipPathHtml",
   "MaskHtml",
   "FilterHtml",
+  "MulticolHits",
+  "MulticolPaint",
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],

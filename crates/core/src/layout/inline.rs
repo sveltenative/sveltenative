@@ -786,6 +786,7 @@ impl Layout<'_> {
         raw: &str,
         style: &ComputedStyle,
     ) {
+        let from = self.state.letters.get(&node).copied().unwrap_or(0);
         let mode = style.white_space;
         let collapses = mode.collapses();
         let keeps_newlines = mode.keeps_newlines();
@@ -807,6 +808,9 @@ impl Layout<'_> {
             for ch in raw.chars() {
                 let offset = at;
                 at += ch.len_utf16() as u32;
+                if offset < from {
+                    continue;
+                }
                 transformed.clear();
                 transform(
                     &mut transformed,
@@ -826,6 +830,9 @@ impl Layout<'_> {
         for ch in raw.chars() {
             let offset = at;
             at += ch.len_utf16() as u32;
+            if offset < from {
+                continue;
+            }
             match ch {
                 '\r' => {}
                 '\n' if keeps_newlines => {
@@ -3218,6 +3225,11 @@ impl Layout<'_> {
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
         let mut top = 0.0f32;
+        let marked = inline
+            .boxes
+            .iter()
+            .any(|inline_box| inline_box.marks != [0.0; 2]);
+        let mut annotation = style.padding[0].resolve(width) + inline.lead.max(0.0);
         if inline.trim[0] && count > 0 {
             let lead = indent.at(true, false);
             let skipped = vec![false; inline.floats.len()];
@@ -3356,7 +3368,7 @@ impl Layout<'_> {
                     false,
                     Truncate::No,
                     origin,
-                    None,
+                    (marked || last).then_some(annotation),
                     &mut scratch,
                 );
                 if placed.height > need + EPSILON && tries < 4 {
@@ -3379,9 +3391,13 @@ impl Layout<'_> {
                 false,
                 Truncate::No,
                 origin,
-                None,
+                (marked || last).then_some(annotation),
                 &mut arranged.oof,
             );
+            if placed.content && (marked || last) {
+                annotation = placed.space;
+                arranged.end = annotation;
+            }
             if placed.content {
                 if arranged.first.is_none() {
                     arranged.first = Some(slot[1] + placed.baseline);
@@ -3406,6 +3422,9 @@ impl Layout<'_> {
             cut = line.end;
             after_hard = line.hard;
             index += 1;
+        }
+        if marked && annotation < 0.0 {
+            arranged.height -= (-annotation).min(style.padding[2].resolve(width));
         }
         arranged
     }

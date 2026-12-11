@@ -5,6 +5,7 @@
   } from "@sveltenative/core/native";
   import Contacts from "./contacts.native.ts";
   import Device, { Probe } from "./device.native.ts";
+  import Hasher from "./hasher.native.ts";
   import Lab from "./lab.native.ts";
   import { MeterView } from "./meter.native.ts";
   import { SliderView } from "./slider.native.ts";
@@ -25,6 +26,19 @@
   let stamped = $state("idle");
   let people = $state("idle");
   let access = $state("unknown");
+  let hashed = $state("idle");
+
+  function hash() {
+    hashed = "hashing";
+    const worker = new Worker(new URL("./hash.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.addEventListener("message", (event: MessageEvent<string>) => {
+      hashed = `${Hasher.thread} | ${event.data}`;
+      worker.terminate();
+    });
+    worker.postMessage([104, 105, 33]);
+  }
 
   async function countPeople() {
     try {
@@ -201,6 +215,7 @@
   <div class="actions">
     <button onclick={countPeople}>People</button>
     <button onclick={() => openPermissionSettings()}>Settings</button>
+    <button onclick={hash}>Hash</button>
   </div>
   <p class="battery">
     Battery {battery == null ? "unknown" : `${Math.round(battery * 100)}%`}
@@ -213,6 +228,7 @@
   <p class="probed">Probed {probed}</p>
   <p class="stamped">Stamped {stamped}</p>
   <p class="people">People {people}, contacts {access}</p>
+  <p class="hashed">Hashed {hashed}</p>
 </main>
 
 <style>

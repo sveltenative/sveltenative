@@ -4,16 +4,22 @@ import { Buffer } from "node:buffer";
 import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessGamepads } from "./headless-gamepad.ts";
+import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type {
   HeadlessNativeTools,
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
+import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection } from "./dom/text-selection.ts";
@@ -25,6 +31,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import { headlessGL } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -37,7 +44,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
-import { HeadlessWeb, transfer } from "./headless-web.ts";
+import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -70,15 +77,16 @@ import renderer, {
   slots,
   SNElement,
 } from "./renderer.ts";
+import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
-import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { hostDataStore } from "./web/data-store.ts";
 import { ProgressEvent, report } from "./web/events.ts";
+import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
+import { Blob, File, FormData } from "./web/form-data.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -90,8 +98,13 @@ import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
-import { createStorage } from "./web/storage.ts";
+import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
+import {
+  XMLHttpRequest,
+  XMLHttpRequestEventTarget,
+  XMLHttpRequestUpload,
+} from "./web/xhr.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -152,11 +165,28 @@ export type HeadlessViewport = {
   dark?: boolean;
   safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
+  moreContrast?: boolean;
+  reducedTransparency?: boolean;
   scale?: number;
 };
 const PHONE: HeadlessViewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
 const SETTLE_ROUNDS = 50;
+
+const pageFetches = new WeakSet<object>();
+
+function isOwnFetch(current: unknown): boolean {
+  return (
+    current === nodeFetch ||
+    (typeof current === "function" && pageFetches.has(current))
+  );
+}
+
+function pageFetch(host: Parameters<typeof createFetch>[0]): unknown {
+  const fetch = createFetch(host);
+  pageFetches.add(fetch);
+  return fetch;
+}
 
 type ImageSize = [width: number, height: number] | null;
 
@@ -189,6 +219,32 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
     const { shadow } = slots(child);
     if (shadow != null) yield* elements(shadow);
     yield* elements(child);
+  }
+}
+
+function imeEvent(
+  op: string,
+  detail: Record<string, unknown>,
+): [string, unknown] {
+  switch (op) {
+    case "state": {
+      return ["sync", undefined];
+    }
+    case "insert": {
+      return [op, String(detail.text ?? "")];
+    }
+    case "paste": {
+      return [op, String(detail.value ?? "")];
+    }
+    case "caret": {
+      return [op, Number(detail.offset ?? 0)];
+    }
+    case "key": {
+      return [op, { key: String(detail.key), shift: detail.shift === true }];
+    }
+    default: {
+      return [op, detail];
+    }
   }
 }
 
@@ -259,6 +315,11 @@ class Headless {
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
+  readonly device: HeadlessDevice;
+  readonly sensors: HeadlessSensors;
+  readonly geolocation: HeadlessGeolocation;
+  readonly contacts: HeadlessContacts;
+  readonly gamepads: HeadlessGamepads;
 
   constructor(
     component: Component,
@@ -280,7 +341,7 @@ class Headless {
     this.cssImages = cssImages;
     this.core.setViewport({ ...this.viewport, profile });
     const natives = new HeadlessNatives(this.core, () => this.viewport, {
-      modules,
+      modules: { ...web.stubs(), ...modules },
       views,
       elements: {
         byId: (node) => {
@@ -333,7 +394,6 @@ class Headless {
         natives.call(handle, name, method, props),
       natives: natives.specs,
       permissions: this.permissions,
-      web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
@@ -358,14 +418,8 @@ class Headless {
         this.requests.get(id)?.abort();
         web.cancel(id);
       },
-      share: (id, title, text, url) => {
-        this.internal.shares.push({ id, title, text, url });
-      },
-      dismissShare: () => {
-        const share = this.internal.shares.shift();
-        if (share != null) nativeHost()?.shared?.(share.id, false);
-      },
       canvas: canvasRun,
+      gl: headlessGL,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -382,7 +436,12 @@ class Headless {
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
     this.host = host;
-    this.internal = { core: this.core, natives, web, workers, shares: [] };
+    this.internal = { core: this.core, natives, web, workers };
+    this.device = web.device;
+    this.sensors = web.sensors;
+    this.geolocation = web.geolocation;
+    this.contacts = web.contacts;
+    this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -396,7 +455,18 @@ class Headless {
     };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
+    installObjectURLs(URL);
     const webGlobals = {
+      ...(isOwnFetch(fetch) && { fetch: pageFetch(host) }),
+      Blob,
+      File,
+      FormData,
+      Headers,
+      Request,
+      Response,
+      XMLHttpRequestEventTarget,
+      XMLHttpRequestUpload,
+      XMLHttpRequest,
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
@@ -410,11 +480,13 @@ class Headless {
         configurable: true,
       });
     connect(host);
-    settleAfterHostEvents(() => {
+    connection.settle = () => {
       this.settle();
-    });
+    };
     natives.connect(host);
-    web.connect(host);
+    web.connect(host, (name, event, detail) =>
+      natives.isBound(name) ? natives.emit(name, event, detail) : null,
+    );
     const store = hostDataStore("http://localhost");
     if (store != null) {
       const indexedDB = createIndexedDB(store);
@@ -725,8 +797,8 @@ class Headless {
   }
 
   dismiss(reason: "outside" | "escape" = "outside"): boolean {
-    if (this.internal.shares.length > 0) {
-      nativeHost()?.dismissShare?.();
+    if (this.internal.web.shares.length > 0) {
+      this.internal.web.finishShare(false);
       this.settle();
       return true;
     }
@@ -804,7 +876,7 @@ class Headless {
     activate(element, "pointerdown", point);
     const menu = this.contextMenuOf(element);
     if (menu != null) this.internal.natives.open(menu);
-    const result = this.internal.web.emit("text.press", 0, {
+    const result = this.internal.web.emit("sn.editor", "press", {
       x,
       y,
       claimed: menu != null,
@@ -814,7 +886,7 @@ class Headless {
       activate(element, "click", point);
     } else activate(element, "pointercancel", point);
     this.settle();
-    return (result as { handled?: boolean } | null)?.handled === true;
+    return result === true;
   }
 
   dragHandle(
@@ -825,21 +897,26 @@ class Headless {
     for (const [index, { x, y }] of path.entries()) {
       const phase =
         index === 0 ? "begin" : index === path.length - 1 ? "end" : "move";
-      this.internal.web.emit("text.handle", 0, { handle, x, y, phase });
+      this.internal.web.emit("sn.editor", "drag", { handle, x, y, phase });
       this.settle();
     }
+  }
+
+  setHidden(isHidden: boolean): void {
+    this.host.visibility?.(isHidden);
+    this.settle();
   }
 
   setOnline(isOnline: boolean): void {
     this.settle();
     this.internal.web.isOnline = isOnline;
-    this.internal.web.emit("network", 0, { isOnline });
+    this.internal.web.emit("sn.system", "online", isOnline);
     this.settle();
   }
 
   setLanguages(languages: Array<string>): void {
     this.settle();
-    this.internal.web.emit("languages", 0, { languages });
+    this.internal.web.emit("sn.system", "languages", languages);
     this.settle();
   }
 
@@ -851,7 +928,7 @@ class Headless {
 
   ime(op: string, detail: Record<string, unknown> = {}): unknown {
     this.settle();
-    const result = this.internal.web.emit(`editor.${op}`, 0, detail);
+    const result = this.internal.web.emit("sn.editor", ...imeEvent(op, detail));
     const { editor } = this.internal.web;
     if (editor != null && result != null && !Array.isArray(result))
       this.internal.web.editor = { ...editor, ...result };
@@ -861,7 +938,7 @@ class Headless {
 
   textMenu(action: string): void {
     this.settle();
-    this.internal.web.emit("text.action", 0, { action });
+    this.internal.web.emit("sn.editor", "action", action);
     this.settle();
   }
 
@@ -1029,8 +1106,19 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
+export type {
+  HeadlessBattery,
+  HeadlessDevice,
+  HeadlessNetwork,
+} from "./headless-device.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
+export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";
+export type {
+  HeadlessGeolocation,
+  HeadlessPosition,
+} from "./headless-geolocation.ts";
 export type {
   HeadlessCall,
   HeadlessNativeTools,
@@ -1040,4 +1128,8 @@ export type {
   HeadlessViewContext,
 } from "./headless-natives.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type {
+  HeadlessSensorKind,
+  HeadlessSensors,
+} from "./headless-sensors.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";

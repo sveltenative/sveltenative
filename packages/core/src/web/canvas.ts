@@ -1,5 +1,12 @@
+import { nativeHost } from "#connection";
 import { commands, OP } from "./canvas-commands.ts";
-import { DOMException, EventTarget, withEventHandlers } from "./events.ts";
+import {
+  dispatch,
+  DOMException,
+  EventTarget,
+  trust,
+  withEventHandlers,
+} from "./events.ts";
 import { Blob, blobBytes } from "./form-data.ts";
 import {
   DOMMatrix,
@@ -14,6 +21,7 @@ import {
 } from "./geometry.ts";
 import { registerHostType } from "./host-types.ts";
 import { idl, illegal, mixin, slotted } from "./idl.ts";
+import { part } from "./parts.ts";
 
 type Matrix = [number, number, number, number, number, number];
 type Rgba = [number, number, number, number];
@@ -327,6 +335,8 @@ export class Surface {
   height: number;
   context: object | null = null;
   element: object | null = null;
+  beforeRead: (() => void) | null = null;
+  onResize: ((width: number, height: number) => void) | null = null;
   readonly owner: SurfaceOwner | null;
   readonly isLive: boolean;
 
@@ -358,10 +368,12 @@ export class Surface {
       commands.target(this.id);
       commands.push(OP.resize, this.id, width, height);
     }
-    if (this.context != null) painterOf(this.context).resetState();
+    if (this.onResize != null) this.onResize(width, height);
+    else if (this.context != null) painterOf(this.context).resetState();
   }
 
   source(): CanvasSource {
+    this.beforeRead?.();
     return {
       kind: "canvas",
       id: this.ensure(),
@@ -372,6 +384,7 @@ export class Surface {
 
   encode(type: string, quality: unknown): Uint8Array | null {
     if (this.width === 0 || this.height === 0) return null;
+    this.beforeRead?.();
     commands.target(this.ensure());
     const kind = ENCODINGS.indexOf(type);
     const level = typeof quality === "number" ? quality : -1;
@@ -391,6 +404,84 @@ export class Surface {
     if (bytes == null) return null;
     return new Blob([bytes], { type: encodedType(requested, bytes) });
   }
+}
+
+const WEBGL_VERSIONS: Record<string, 1 | 2> = {
+  webgl: 1,
+  "experimental-webgl": 1,
+  webgl2: 2,
+};
+
+export function webglContext(
+  surface: Surface,
+  canvas: EventTarget,
+  type: string,
+  options: unknown,
+  schedule: (run: () => void) => void,
+): object | null | undefined {
+  const version = WEBGL_VERSIONS[type];
+  if (version == null) return undefined;
+  const existing = surface.context;
+  if (existing != null) {
+    const webgl = part("webgl");
+    if (!webgl.isWebGLContext(existing)) return null;
+    const isTwo = existing instanceof webgl.WebGL2RenderingContext;
+    return isTwo === (version === 2) ? existing : null;
+  }
+  const host = nativeHost()?.gl?.() ?? null;
+  if (host == null) return null;
+  const webgl = part("webgl");
+  webgl.setHost(host);
+  const state = { isScheduled: false };
+  const context = webgl.createContext(
+    version,
+    {
+      canvas,
+      width: () => surface.width,
+      height: () => surface.height,
+      fire: (name) => {
+        const event = new webgl.WebGLContextEvent(name, {
+          cancelable: name === "webglcontextlost",
+          statusMessage: "",
+        });
+        trust(event);
+        dispatch(canvas, event);
+        return event.defaultPrevented;
+      },
+      publish: (pixels, width, height) => {
+        if (width !== surface.width || height !== surface.height) return;
+        commands.target(surface.ensure());
+        commands.query(
+          OP.putImageData,
+          [width, height, 0, 0, 0, 0, width, height],
+          pixels.buffer,
+        );
+      },
+      changed: () => {
+        if (state.isScheduled) return;
+        state.isScheduled = true;
+        schedule(() => {
+          state.isScheduled = false;
+          if (
+            surface.context != null &&
+            Reflect.get(canvas, "isConnected") !== false
+          )
+            webgl.present(surface.context);
+        });
+      },
+    },
+    options,
+  );
+  if (context == null) return null;
+  surface.context = context;
+  surface.beforeRead = () => {
+    webgl.publishIfChanged(context);
+  };
+  surface.onResize = (width, height) => {
+    webgl.resizeContext(context, width, height);
+  };
+  surface.ensure();
+  return context;
 }
 
 const metrics = slotted<Array<number>>();
@@ -1937,19 +2028,27 @@ export class OffscreenCanvas extends EventTarget {
   getContext(
     type: string,
     options: Record<string, unknown> = {},
-  ): OffscreenCanvasRenderingContext2D | null {
+  ): object | null {
     if (type !== "2d") {
-      offscreenSurface(this, "getContext");
-      if (["webgl", "webgl2", "bitmaprenderer", "webgpu"].includes(type))
-        return null;
+      const target = offscreenSurface(this, "getContext");
+      const gl = webglContext(target, this, type, options, (run) => {
+        setTimeout(run, 0);
+      });
+      if (gl !== undefined) return gl;
+      if (["bitmaprenderer", "webgpu"].includes(type)) return null;
       throw new TypeError(
         `${prefix("getContext", "OffscreenCanvas")}The provided value '${type}' is not a valid enum value of type OffscreenRenderingContextType.`,
       );
     }
     const surface = offscreenSurface(this, "getContext");
+    if (
+      surface.context != null &&
+      !(surface.context instanceof OffscreenCanvasRenderingContext2D)
+    )
+      return null;
     surface.context ??= new OffscreenCanvasRenderingContext2D(surface, options);
     surface.ensure();
-    return surface.context as OffscreenCanvasRenderingContext2D;
+    return surface.context;
   }
 
   transferToImageBitmap(): ImageBitmap {

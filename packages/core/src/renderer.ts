@@ -16,8 +16,10 @@ import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
 import type { ResourceRecord } from "./web/performance.ts";
+import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import {
@@ -46,6 +48,7 @@ import {
   nodeList,
   optionsCollection,
   treeChanged,
+  treeHooks,
 } from "./dom/lists.ts";
 import {
   keepObserving,
@@ -108,7 +111,6 @@ import {
   validate,
   valueAsNumber,
 } from "./validity.ts";
-import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
 import {
   ClipboardEvent,
   DataTransfer,
@@ -117,10 +119,12 @@ import {
   textEntries,
   writeClipboard,
 } from "./web/clipboard.ts";
+import Editor from "./web/editor.native.ts";
 import {
   accelerator,
   CompositionEvent,
   consumeActivation,
+  ContentVisibilityAutoStateChangeEvent,
   createSnapEvent,
   dispatch,
   DOMException,
@@ -147,6 +151,7 @@ import {
   trust,
   userActivation,
 } from "./web/events.ts";
+import Files from "./web/files.native.ts";
 import {
   File,
   FileList,
@@ -154,8 +159,11 @@ import {
   FORM_ENTRIES,
   FormData,
 } from "./web/form-data.ts";
+import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
+import { imageLoaded, userScrolled } from "./web/rendering.ts";
+import System from "./web/system.native.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -239,8 +247,6 @@ export type Change =
     };
 
 export const journal: { log: Array<Change> | null } = { log: null };
-
-const connection: { host: Host | null } = { host: null };
 
 const layoutListeners = new Set<() => void>();
 
@@ -439,6 +445,10 @@ class Bridge {
     return this.nextId++;
   }
 
+  get upcoming(): number {
+    return this.nextId;
+  }
+
   string(value: string): number {
     this.strings.push(value);
     return this.strings.length - 1;
@@ -533,7 +543,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
-    applyAnchoring(isScheduled);
+    settle(isScheduled);
     resnap(isScheduled);
   }
 }
@@ -551,7 +561,6 @@ const lifetimes = new FinalizationRegistry<number>((id) => {
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
-  attachChannel(backend);
   for (const child of nodesOf(roots().head)) detach(child);
   bridge.connect(backend);
   bridge.emit(
@@ -565,6 +574,11 @@ export function connect(backend: Host): void {
     slots(roots().head).nodeId,
     slots(roots().body).nodeId,
   );
+  for (const module of [Editor, Files, Forms, System]) void module.supported;
+}
+
+export function nextNodeId(): number {
+  return bridge.upcoming;
 }
 
 export function elementById(id: number): SNElement | undefined {
@@ -1099,6 +1113,8 @@ export function adoptNode(node: SNNode, owner: SNDocument): void {
   const visit = (current: SNNode): void => {
     if (isMain) owners.delete(current);
     else owners.set(current, owner);
+    if (isMain && current instanceof SNElement && slots(current).tag === "img")
+      trackImageLoad(current, slots(current).attributes.get("src") ?? "");
     for (const child of nodesOf(current)) visit(child);
     const content =
       current instanceof SNElement ? templateContent(current) : null;
@@ -1742,10 +1758,6 @@ const focus: {
 
 const BODY_ID = 1;
 
-export function nativeHost(): Host | null {
-  return connection.host;
-}
-
 export type Animator = {
   animate: (element: SNElement, keyframes: unknown, options: unknown) => object;
   list: (scope: SNElement | null, isSubtree: boolean) => Array<object>;
@@ -2359,7 +2371,11 @@ export class SNElement extends SNNode {
       }
       case "button": {
         const lower = type.toLowerCase();
-        return lower === "reset" || lower === "button" ? lower : "submit";
+        if (["reset", "button", "submit"].includes(lower)) return lower;
+        const { attributes } = slots(this);
+        return attributes.has("command") || attributes.has("commandfor")
+          ? "button"
+          : "submit";
       }
       case "select": {
         return slots(this).attributes.has("multiple")
@@ -4159,11 +4175,8 @@ onRangeGeometry(
 );
 
 onControlSelection((control, { start, end, direction }) => {
-  callHost("selection.set", slots(control as SNElement).nodeId, {
-    start,
-    end,
-    direction,
-  });
+  if (Forms.supported)
+    Forms.select(slots(control as SNElement).nodeId, start, end, direction);
 });
 
 function fileLabel(list: FileList | null): string {
@@ -4178,49 +4191,30 @@ function pickFiles(input: SNElement): void {
     );
     return;
   }
-  callHost("file.pick", slots(input).nodeId, {
-    accept: slots(input).attributes.get("accept") ?? "",
-    multiple: slots(input).attributes.has("multiple"),
-    capture: slots(input).attributes.get("capture") ?? null,
-  });
+  if (!Files.supported) return;
+  Files.pick(
+    slots(input).nodeId,
+    slots(input).attributes.get("accept") ?? "",
+    slots(input).attributes.has("multiple"),
+    slots(input).attributes.get("capture") ?? null,
+  );
 }
 
-type PickedFile = {
-  name: string;
-  type: string;
-  size: number;
-  lastModified: number;
-};
-
-onHostEvent("file.picked", (id, { files }, data) => {
-  const input = bridge.element(id);
+Files.on("picked", ({ node, files }) => {
+  const input = bridge.element(node);
   if (input == null) return;
-  if (!Array.isArray(files)) {
+  if (files == null) {
     fire(input, "cancel", { bubbles: true });
     return;
   }
-  const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
-  let offset = 0;
-  const picked: Array<File> = [];
-  for (const file of files as Array<PickedFile>) {
-    picked.push(
-      new File([bytes.subarray(offset, offset + file.size)], file.name, {
-        type: file.type,
-        lastModified: file.lastModified,
-      }),
-    );
-    offset += file.size;
-  }
-  input.files = new FileList(picked);
+  input.files = new FileList(files as Array<File>);
   fire(input, "input", { bubbles: true, composed: true });
   fire(input, "change", { bubbles: true });
 });
 
-onHostEvent("selection", (id, detail) => {
-  const element = bridge.element(id);
+Forms.on("selected", ({ node, anchor, focus }) => {
+  const element = bridge.element(node);
   if (element == null || !isSelectable(element)) return;
-  const anchor = Number(detail.anchor);
-  const focus = Number(detail.focus);
   const start = Math.min(anchor, focus);
   const end = Math.max(anchor, focus);
   selectControl(element, start, end, directionOf(anchor, focus), {
@@ -5313,8 +5307,16 @@ const frames: {
   lag: number;
   isInside: boolean;
   isRequested: boolean;
+  isWatchingSkips: boolean;
   queue: Array<{ at: number; target: EventTarget; event: Event }>;
-} = { index: 0, lag: 0, isInside: false, isRequested: false, queue: [] };
+} = {
+  index: 0,
+  lag: 0,
+  isInside: false,
+  isRequested: false,
+  isWatchingSkips: false,
+  queue: [],
+};
 
 function requestFrame(): void {
   if (frames.isRequested || !("requestAnimationFrame" in globalThis)) return;
@@ -5369,6 +5371,10 @@ function layoutRead(): void {
 
 export function beginFrame(): void {
   if (fixup.isPending) fixFocus();
+  if (frames.isWatchingSkips) {
+    const skips = askCore({ op: "skips" }) as Skips | null;
+    if (skips != null) dispatchSkips(skips);
+  }
   if (!frames.isInside) {
     frames.isInside = true;
     frames.index += 1;
@@ -5380,8 +5386,16 @@ export function beginFrame(): void {
   if (frames.queue.length > 0) requestFrame();
 }
 
+const frameEnd: Array<() => void> = [];
+
+export function afterFrame(callback: () => void): void {
+  frameEnd.push(callback);
+  if (!frames.isInside) requestFrame();
+}
+
 export function endFrame(): void {
   frames.isInside = false;
+  for (const callback of frameEnd.splice(0)) callback();
 }
 
 function queueEvent(target: EventTarget, event: Event, at: number): void {
@@ -5408,6 +5422,15 @@ function queueScroll(
 ): void {
   const target = scrollTarget(scroller);
   queueEvent(target, new Event(type, { bubbles: target !== scroller }), at);
+}
+
+export function pseudoNodeOf(element: SNElement, tag: string): number | null {
+  const found = askCore({ op: "pseudo", id: slots(element).nodeId, tag });
+  return typeof found === "number" ? found : null;
+}
+
+export function isContentSkipped(element: SNElement): boolean {
+  return askCore({ op: "skipped", id: slots(element).nodeId }) === true;
 }
 
 function askCore(request: Record<string, unknown>): unknown {
@@ -5585,18 +5608,69 @@ function resnapScroller(
   if (isMoving) queueScroll(scroller, "scrollend", scrollAt);
 }
 
-function applyAnchoring(isScheduled: boolean): void {
-  const adjusted = askCore({ op: "anchored" });
-  if (!Array.isArray(adjusted)) return;
+async function shapeAccess(url: string): Promise<void> {
+  const allow = (isAllowed: boolean): void => {
+    askCore({ op: "shapeAccess", url, allowed: isAllowed });
+  };
+  const { location } = globalThis as { location?: Location };
+  let resolved: URL | null = null;
+  try {
+    resolved = new URL(url, roots().document.baseURI);
+  } catch {}
+  if (
+    resolved == null ||
+    location == null ||
+    resolved.protocol === "data:" ||
+    resolved.origin === location.origin
+  ) {
+    allow(true);
+    return;
+  }
+  try {
+    await fetch(resolved);
+    allow(true);
+  } catch {
+    allow(false);
+  }
+}
+
+function settle(isScheduled: boolean): void {
+  const settled = askCore({ op: "settled" }) as {
+    anchored: Array<{ id: number; x: number; y: number }>;
+    shapes: Array<string>;
+    skips: Skips;
+  } | null;
+  if (settled == null) return;
+  for (const url of settled.shapes) void shapeAccess(url);
+  applyAnchoring(isScheduled, settled.anchored);
+  dispatchSkips(settled.skips);
+}
+
+type Skips = { watching: boolean; changes: Array<[number, boolean]> };
+
+function dispatchSkips({ watching, changes }: Skips): void {
+  frames.isWatchingSkips = watching;
+  for (const [id, isSkipped] of changes) {
+    const target = bridge.element(id);
+    if (target?.isConnected !== true) continue;
+    const event = new ContentVisibilityAutoStateChangeEvent(
+      "contentvisibilityautostatechange",
+      { bubbles: true, cancelable: true, skipped: isSkipped },
+    );
+    queueEvent(target, event, frames.index + 1);
+  }
+}
+
+function applyAnchoring(
+  isScheduled: boolean,
+  adjusted: Array<{ id: number; x: number; y: number }>,
+): void {
+  if (adjusted.length === 0) return;
   const at =
     isScheduled || frames.isInside
       ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
       : frames.index + 2;
-  for (const { id, x, y } of adjusted as Array<{
-    id: number;
-    x: number;
-    y: number;
-  }>) {
+  for (const { id, x, y } of adjusted) {
     const scroller = id === 0 ? html : bridge.element(id);
     if (scroller?.isConnected !== true) continue;
     slots(scroller).scrollPosition = { x, y };
@@ -5844,12 +5918,20 @@ function transformed(data: string, transform: string): string {
   return data;
 }
 
+const letterSplits = new Map<number, [number, string]>();
+
 function collectTextNode(
   raw: string,
   out: TextBuilder,
   parent: SNElement,
+  split?: [number, string] | null,
 ): void {
-  const data = transformed(raw, computedOf(parent, "text-transform"));
+  const transform = computedOf(parent, "text-transform");
+  const data =
+    split == null || split[1] === "none" || split[1] === transform
+      ? transformed(raw, transform)
+      : transformed(raw.slice(0, split[0]), split[1]) +
+        transformed(raw.slice(split[0]), transform);
   if (computedOf(parent, "visibility") !== "visible") {
     out.invisible(data);
     return;
@@ -5885,8 +5967,9 @@ function collectTextData(
   parent: SNElement,
   range?: Range,
 ): void {
+  const split = range == null ? letterSplits.get(slots(node).nodeId) : null;
   const data = range == null ? node.data : rangeSlice(node, range);
-  if (data != null) collectTextNode(data, out, parent);
+  if (data != null) collectTextNode(data, out, parent, split);
 }
 
 function collectText(
@@ -5990,7 +6073,18 @@ selectionHooks.type = nodeTree.type;
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
   const out = new TextBuilder();
+  const found = askCore({ op: "letters" });
+  letterSplits.clear();
+  if (Array.isArray(found))
+    for (const [text, units, pseudo] of found as Array<
+      [number, number, number]
+    >)
+      letterSplits.set(text, [
+        units,
+        nativeHost()?.computed?.(pseudo, "text-transform") ?? "none",
+      ]);
   for (const child of nodesOf(element)) collectText(child, out, element);
+  letterSplits.clear();
   return out.text;
 }
 
@@ -6110,7 +6204,14 @@ const imageLoads = new WeakMap<SNElement, ResourceRecord>();
 
 function imageSourceChanged(element: SNElement, text: string): void {
   slots(element).isImageComplete = text === "";
-  const record = text === "" ? null : startImage(resolveURL(text, element));
+  trackImageLoad(element, text);
+}
+
+function trackImageLoad(element: SNElement, text: string): void {
+  const record =
+    text === "" || ownerOf(element) !== roots().document
+      ? null
+      : startImage(resolveURL(text, element));
   if (record == null) imageLoads.delete(element);
   else imageLoads.set(element, record);
 }
@@ -6486,6 +6587,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
+  treeHooks.detaching?.(node);
   journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
@@ -6519,6 +6621,7 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
     next: anchor,
     isInsert: true,
   });
+  treeHooks.attached?.(node);
 }
 
 export const moving = { isActive: false };
@@ -6975,15 +7078,14 @@ function download(anchor: SNElement, url: URL): void {
     .then(async (response) => {
       if (!response.ok) return;
       const blob = await response.blob();
-      nativeHost()?.web?.(
-        "download.save",
-        0,
-        JSON.stringify({
-          name: downloadName(requested, response, url),
-          type: blob.type,
-        }),
-        await blob.arrayBuffer(),
-      );
+      if (Files.supported)
+        Files.save(
+          new globalThis.File(
+            [new Uint8Array(await blob.arrayBuffer())],
+            downloadName(requested, response, url),
+            { type: blob.type },
+          ),
+        );
     })
     .catch(() => {});
 }
@@ -7212,26 +7314,24 @@ function openPicker(input: SNElement): void {
     slots(input).attributes.get(name) ?? "";
   const anchor = input.getBoundingClientRect();
   pickerTypes.set(input, input.type);
-  callHost("picker.open", slots(input).nodeId, {
+  if (!Forms.supported) return;
+  Forms.openPicker(slots(input).nodeId, {
     type: input.type,
     value: input.value,
     min: attribute("min"),
     max: attribute("max"),
     step: attribute("step"),
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
+    box: boxOf(anchor),
   });
 }
 
-onHostEvent("picker.picked", (id, { value }) => {
-  const input = bridge.element(id);
+Forms.on("chosen", ({ node, value }) => {
+  const input = bridge.element(node);
   if (input == null) return;
   const type = pickerTypes.get(input);
   pickerTypes.delete(input);
   if (
-    typeof value !== "string" ||
+    value == null ||
     value === input.value ||
     !input.isConnected ||
     input.type !== type ||
@@ -7240,6 +7340,10 @@ onHostEvent("picker.picked", (id, { value }) => {
     return;
   setControlValue(input, value);
 });
+
+function boxOf(rect: DOMRect): FieldBox {
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
 
 function showNativePicker(input: SNElement): void {
   if (input.type === "file") pickFiles(input);
@@ -7705,7 +7809,7 @@ const bubble: { id: number | null; keyboard: number } = {
 
 function hideBubble(): void {
   if (bubble.id == null) return;
-  callHost("bubble.hide", bubble.id);
+  if (Forms.supported) Forms.hideBubble(bubble.id);
   bubble.id = null;
 }
 
@@ -7716,14 +7820,13 @@ function showBubble(element: SNElement, isRevealed = true): void {
     element.scrollIntoView();
   bubble.id = slots(element).nodeId;
   const anchor = element.getBoundingClientRect();
-  callHost("bubble.show", slots(element).nodeId, {
-    message: element.validationMessage,
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
-    limit: visible,
-  });
+  if (Forms.supported)
+    Forms.showBubble(
+      slots(element).nodeId,
+      element.validationMessage,
+      boxOf(anchor),
+      visible,
+    );
 }
 
 export function keyboardMoved(inset: number): void {
@@ -9196,7 +9299,7 @@ function hideFieldPopups(field: SNElement): void {
 
 function hideSuggestions(): void {
   if (suggesting.id === 0) return;
-  callHost("datalist.hide", suggesting.id);
+  if (Forms.supported) Forms.hideSuggestions(suggesting.id);
   suggesting.id = 0;
 }
 
@@ -9209,18 +9312,13 @@ function suggest(input: SNElement): void {
   }
   const anchor = input.getBoundingClientRect();
   suggesting.id = slots(input).nodeId;
-  callHost("datalist.show", slots(input).nodeId, {
-    options,
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
-  });
+  if (Forms.supported)
+    Forms.showSuggestions(slots(input).nodeId, options, boxOf(anchor));
 }
 
-onHostEvent("datalist.picked", (id, { value }) => {
-  const input = bridge.element(id);
-  if (input == null || typeof value !== "string" || !isMutable(input)) return;
+Forms.on("suggested", ({ node, value }) => {
+  const input = bridge.element(node);
+  if (input == null || !isMutable(input)) return;
   setControlValue(input, value);
   suggest(input);
 });
@@ -10245,6 +10343,10 @@ function resolveURL(url: string, element: SNElement): string {
   }
 }
 
+function isImageSource(element: SNElement): boolean {
+  return slots(element).attributes.has("src") || slots(element).tag === "img";
+}
+
 function sourceOf(element: SNElement): string {
   const src = slots(element).attributes.get("src") ?? "";
   return src === "" ? "" : resolveURL(src, element);
@@ -10258,6 +10360,13 @@ export function hostLoaded(
 ): void {
   const element = bridge.element(id);
   if (element == null) return;
+  if (!isImageSource(element)) {
+    bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+    const url = /^url\("(.*)"\)$/.exec(computedOf(element, "content"))?.[1];
+    if (url != null)
+      imageLoaded(element, id, resolveURL(url, element), width, height, "css");
+    return;
+  }
   slots(element).imageWidth = width;
   slots(element).imageHeight = height;
   slots(element).isImageComplete = true;
@@ -10266,6 +10375,7 @@ export function hostLoaded(
   imageLoads.delete(element);
   if (record != null) finishImage(record);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  imageLoaded(element, id, slots(element).sourceURL, width, height);
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);
     bridge.emit(
@@ -10280,6 +10390,10 @@ export function hostLoaded(
 export function hostFailed(id: number): void {
   const element = bridge.element(id);
   if (element == null) return;
+  if (!isImageSource(element)) {
+    bridge.emit(OP.setNaturalSize, id, NONE, NONE);
+    return;
+  }
   slots(element).imageWidth = 0;
   slots(element).imageHeight = 0;
   slots(element).isImageComplete = true;
@@ -10296,6 +10410,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
     0.75 /
     Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
   if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
+    userScrolled();
     beginFrame();
     const start = gestures.get(element) ?? from;
     gestures.set(element, start);
@@ -10429,3 +10544,5 @@ installObservable();
 installElementMembers();
 installHTMLInsertion();
 installLegacyObjects();
+
+export { nativeHost } from "./connection.ts";
