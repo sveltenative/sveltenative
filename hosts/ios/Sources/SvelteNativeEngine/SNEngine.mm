@@ -917,7 +917,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineScrollBy:target(rt, args[0]) dx:args[1].asNumber() dy:args[2].asNumber()];
     return jsi::Value::undefined();
   });
-  method(host, "type", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  method(host, "type", 2, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     NSMutableArray<NSString *> *marked = [NSMutableArray array];
     if (count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)) {
       jsi::Array steps = args[2].getObject(rt).getArray(rt);

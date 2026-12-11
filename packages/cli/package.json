@@ -14,6 +14,7 @@
   "exports": {
     "./internal/android": "./src/android.ts",
     "./internal/build": "./src/build.ts",
+    "./internal/hosts": "./src/hosts.ts",
     "./internal/ios": "./src/ios.ts",
     "./internal/servers": "./src/servers.ts",
     "./internal/stamp": "./src/stamp.ts"
@@ -29,6 +30,7 @@
     "@sveltenative/android": "workspace:*",
     "@sveltenative/core": "workspace:*",
     "@sveltenative/ios": "workspace:*",
+    "ajv": "8.20.0",
     "create-sveltenative": "workspace:*",
     "cross-spawn": "8.0.0",
     "hermes-compiler": "260318099.0.9",

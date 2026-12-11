@@ -733,6 +733,9 @@ impl Painter<'_> {
             }
         }
         let glyph_paint = shadow.clone().unwrap_or(color);
+        let stroke = decorated
+            .filter(|paint| paint.stroke_width > 0.0)
+            .map(|paint| (pick(paint.stroke_color), paint.stroke_width));
         let gaps = decorated.map_or(&[][..], |paint| &paint.gaps[..]);
         let advance = |text: &str| {
             glyphs::source()
@@ -757,7 +760,7 @@ impl Painter<'_> {
                 &part,
                 matrix.pre_translate(left, baseline),
                 Some(glyph_paint.clone()),
-                None,
+                stroke.clone(),
             );
             x += width + gap;
             from = end;

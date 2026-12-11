@@ -2,6 +2,7 @@ import type { Component } from "svelte";
 import type { Attachment } from "svelte/attachments";
 import type { HTMLAttributes } from "svelte/elements";
 import type { NativeObject } from "./object.ts";
+import type { PermissionState } from "./permissions.ts";
 import type { Reader, Writer } from "./wire.ts";
 
 declare const BINDABLE: unique symbol;
@@ -98,9 +99,12 @@ export type WebModule<Spec> = {
           : never;
     }[keyof Spec]
   ) => () => void;
+  permissionState?: (name: string) => Promise<PermissionState>;
+  requestPermission?: (name: string) => Promise<PermissionState>;
 };
 
 export type ModuleOptions<Spec> = {
+  permissions?: Record<string, string>;
   web?: () => Promise<{ default: WebModule<Spec> }>;
 };
 
@@ -271,7 +275,8 @@ export type HeadlessNatives = {
     name: string,
     descriptor: Descriptor,
     emit: (event: string, detail: unknown) => unknown,
-  ) => void;
+    web: unknown,
+  ) => boolean;
   call: (name: string, member: string, args: Array<unknown>) => unknown;
   get: (name: string, member: string) => unknown;
   set: (name: string, member: string, value: unknown) => void;

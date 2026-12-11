@@ -16,6 +16,7 @@ pub struct Measured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub trait TextMeasurer {
@@ -154,7 +155,8 @@ pub fn is_invisible(ch: char) -> bool {
 impl Ahem {
     pub fn advance(size: f32, letter_spacing: f32) -> f64 {
         let scale = f64::from(crate::device::scale());
-        (f64::from(size) * scale * 100.0 + 1e-3).floor() / 100.0 / scale + f64::from(letter_spacing)
+        f64::from((size * crate::device::scale() * 100.0).trunc()) / 100.0 / scale
+            + f64::from(letter_spacing)
     }
 
     pub fn ascent_descent(size: f32) -> (f32, f32) {
@@ -201,6 +203,7 @@ impl TextMeasurer for Ahem {
             float_ascent: size * 0.8,
             underline_position: size * 0.1,
             underline_thickness: size * 0.05,
+            cap_height: size * 0.8,
         }
     }
 

@@ -38,7 +38,7 @@ The document has `getElementById`, `querySelector`, `activeElement`, `title`, `c
 
 On `window`, you'll find `matchMedia` (which answers from the device and fires `change`), `getComputedStyle`, the `innerWidth` and `innerHeight` pair (which fires `resize` on `window` when the screen size changes), `devicePixelRatio` (the screen's scale, which changes along with `matchMedia('(resolution: …)')` when the app moves to another screen), `scrollTo` and `scrollY`, `visualViewport` (which shrinks by the keyboard's height and fires `resize`), `requestAnimationFrame` on the display link, `IntersectionObserver`, `ResizeObserver`, and `MutationObserver`. `window.open` hands its URL to the system, as does a link (or a change to `location`) that goes to another origin.
 
-`navigator.share` opens the platform's share sheet with the `title`, `text`, and `url` you pass. Files can't be shared, so `navigator.canShare` returns `false` for data with `files`. On iOS, the promise settles when the sheet closes and rejects with an `AbortError` if the user cancels, while on Android it resolves once the sheet opens.
+`navigator.share` opens the platform's share sheet with the `title`, `text`, and `url` you pass. Files can't be shared, so `navigator.canShare` returns `false` for data with `files`. The promise resolves when the user picks a target. If they close the sheet without picking one, it rejects with an `AbortError`, the same as in Safari and Chrome.
 
 `navigator.clipboard` reads and writes the system clipboard with `read`, `write`, `readText`, and `writeText`. A `ClipboardItem` can hold `text/plain`, `text/html`, `image/png`, `image/svg+xml`, and `web ` custom formats; `ClipboardItem.supports` reports which ones. On Android, the API follows Chromium's rules: the document must be focused, and errors carry Chromium's messages. On iOS, it follows Safari's: a call works only during a user gesture. The system also asks the user before your app reads what another app copied. `read` sanitizes HTML as Chromium does unless you pass `{ unsanitized: ["text/html"] }`. A paste into a text field fires a `paste` event (its `clipboardData` holds what was pasted), which you can cancel.
 
@@ -197,6 +197,12 @@ The Cache API has `caches` and the whole `Cache` interface (`match()`, `matchAll
 IndexedDB and the Cache API belong to the app's origin. They survive app restarts and are gone once the user clears the app's data. `navigator.storage.estimate()` reports how much the app stores and its quota. Because the system doesn't evict an app's data, `navigator.storage.persist()` resolves to `true`.
 
 There's no `storage` event on native.
+
+## Permissions
+
+`navigator.permissions.query()` follows Chrome on Android. It takes the same names and rejects the same descriptors with the same errors. Each call returns a new `PermissionStatus`, with Chrome's internal names (`video_capture` for `camera`, for example). The status fires `change` when the state changes, including when the app comes back to the foreground after the user changed the permission in Settings. Names that the app's native modules declare work too.
+
+Until the APIs behind them arrive, `geolocation`, `camera`, `microphone`, and `notifications` answer `denied`. Because the system doesn't evict an app's data, `persistent-storage` answers `granted`. The other names answer `prompt`, as they do on a new site in Chrome.
 
 ## `Intl`
 

@@ -58,6 +58,7 @@ internal class FrameProbe(
       }
     }
     val sorted = deltas.sorted()
+    val p50 = if (sorted.isEmpty()) 0.0 else sorted[sorted.size / 2]
     val p95 = if (sorted.isEmpty()) 0.0 else sorted[min(sorted.size - 1, (sorted.size * 0.95).toInt())]
     val values = mapOf(
       "frames" to deltas.size.toDouble(),
@@ -65,6 +66,7 @@ internal class FrameProbe(
       "longFrames" to long.toDouble(),
       "droppedFrames" to dropped.toDouble(),
       "longestFrameMilliseconds" to (sorted.lastOrNull() ?: 0.0),
+      "p50FrameMilliseconds" to p50,
       "p95FrameMilliseconds" to p95,
       "maxScrollWorkMilliseconds" to (work.maxOrNull() ?: 0.0),
       "meanScrollWorkMilliseconds" to if (work.isEmpty()) 0.0 else work.sum() / work.size,

@@ -63,9 +63,10 @@ function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
-const headers = mkdtempSync(path.join(os.tmpdir(), "sveltenative-header-"));
-const generated = path.join(headers, "sveltenative.h");
-const generatedCrypto = path.join(headers, "sveltenative_crypto.h");
+const scratch = mkdtempSync(path.join(os.tmpdir(), "sveltenative-generated-"));
+const generated = path.join(scratch, "sveltenative.h");
+const generatedCrypto = path.join(scratch, "sveltenative_crypto.h");
+const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const results = await Promise.all([
   didPassInOrder([
@@ -117,6 +118,37 @@ const results = await Promise.all([
         generatedCrypto,
       ],
     },
+  ]),
+  didPassInOrder([
+    { name: "schema", command: "node", args: ["scripts/schema.ts", schema] },
+    {
+      name: "schema matches",
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        "packages/core/schema.json",
+        schema,
+      ],
+    },
+  ]),
+  didPassInOrder([
+    { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
+    ...[
+      "hosts/ios/Sources/SvelteNative/Specs",
+      "hosts/android/src/main/kotlin/dev/sveltenative/specs",
+    ].map((folder) => ({
+      name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        folder,
+        path.join(scratch, folder),
+      ],
+    })),
   ]),
   (async () => {
     const isReady = await didPassInOrder([

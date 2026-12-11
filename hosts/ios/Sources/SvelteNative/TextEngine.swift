@@ -108,7 +108,7 @@ final class TextEngine {
       max_char_width: Float(ascent),
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
       float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
-      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)))
+      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)))
   }
 
   private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {
@@ -485,6 +485,8 @@ final class TextEngine {
     return stub
   }
 
+  static let installedFamilies = Dictionary(
+    UIFont.familyNames.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
   private static let hanFamilies = ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "PingFang TC", "PingFang HK"]
 
   private static func hanFamily(_ language: String) -> String? {
@@ -500,29 +502,40 @@ final class TextEngine {
     }
   }
 
-  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+  private static func named(_ family: String, _ weight: UIFont.Weight) -> UIFontDescriptor {
     UIFontDescriptor(fontAttributes: [
-      .family: "Times New Roman",
+      .family: family,
       .traits: [UIFontDescriptor.TraitKey.weight: weight],
     ])
+  }
+
+  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+    named("Times New Roman", weight)
   }
 
   private func system(_ family: String, _ style: TextStyle) -> UIFontDescriptor? {
     let weight = Self.weight(style.weight)
     switch family {
-    case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
+    case "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
+    case "sans-serif":
+      return Self.named("Helvetica", weight)
     case "serif", "times", "times new roman":
       return Self.times(weight)
+    case "monospace":
+      return Self.named("Courier", weight)
+    case "cursive":
+      return Self.named("Snell Roundhand", weight)
+    case "fantasy":
+      return Self.named("Papyrus", weight)
     case "ui-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
-    case "monospace", "ui-monospace":
+    case "ui-monospace":
       return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
     case "ui-rounded":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
     default:
-      let installed = UIFont.familyNames.first { $0.lowercased() == family }
-      guard let installed else { return nil }
+      guard let installed = Self.installedFamilies[family] else { return nil }
       return UIFontDescriptor(fontAttributes: [
         .family: installed,
         .traits: [UIFontDescriptor.TraitKey.weight: weight],

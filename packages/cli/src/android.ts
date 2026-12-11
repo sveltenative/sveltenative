@@ -1,10 +1,23 @@
+import type {
+  AndroidComponent,
+  AndroidProject,
+  IntentFilter,
+} from "@sveltenative/core/internal/specs";
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
+import {
+  DEV_APP,
+  escapeXml,
+  host,
+  lockHost,
+  run,
+  stage,
+  write,
+} from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
 
 const ABIS =
@@ -41,6 +54,7 @@ function settings(shell: Shell, android: Host): string {
 }
 
 const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
+const KOTLIN = "2.5.0";
 
 function registration(
   shell: Shell,
@@ -60,14 +74,141 @@ function registration(
   return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
-function overlay(shell: Shell): string {
-  const permissions = shell.linked.android.permissions
-    .map((name) => `  <uses-permission android:name="${escapeXml(name)}" />\n`)
+function attributes(
+  values: Record<string, string | boolean | undefined>,
+): string {
+  return Object.entries(values)
+    .filter(([, value]) => value != null)
+    .map(([name, value]) => ` ${name}="${escapeXml(String(value))}"`)
     .join("");
-  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n${permissions}  <application android:name="${APPLICATION}" />\n</manifest>\n`;
 }
 
-function appBuild(shell: Shell, android: Host): string {
+function intentBody(filter: IntentFilter, inner: string): string {
+  const lines = [
+    ...filter.actions.map(
+      (name) => `${inner}<action${attributes({ "android:name": name })} />`,
+    ),
+    ...(filter.categories ?? []).map(
+      (name) => `${inner}<category${attributes({ "android:name": name })} />`,
+    ),
+    ...(filter.data ?? []).map(
+      (data) =>
+        `${inner}<data${attributes({
+          "android:scheme": data.scheme,
+          "android:host": data.host,
+          "android:pathPrefix": data.pathPrefix,
+          "android:mimeType": data.mimeType,
+        })} />`,
+    ),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+function intentFilter(filter: IntentFilter, indent: string): string {
+  return `${indent}<intent-filter${attributes({ "android:autoVerify": filter.autoVerify })}>\n${intentBody(filter, `${indent}  `)}${indent}</intent-filter>\n`;
+}
+
+function metadata(
+  values: Record<string, string> | undefined,
+  indent: string,
+): string {
+  return Object.entries(values ?? {})
+    .map(
+      ([name, value]) =>
+        `${indent}<meta-data${attributes({ "android:name": name, "android:value": value })} />\n`,
+    )
+    .join("");
+}
+
+function component(tag: string, item: AndroidComponent): string {
+  const body = [
+    ...(item.intentFilters ?? []).map((filter) =>
+      intentFilter(filter, " ".repeat(6)),
+    ),
+    metadata(item.metaData, " ".repeat(6)),
+  ].join("");
+  const open = `    <${tag}${attributes({
+    "android:name": item.name,
+    "android:exported": item.exported ?? false,
+    "android:permission": item.permission,
+    "android:authorities": item.authorities,
+    "android:foregroundServiceType": item.foregroundServiceType,
+  })}`;
+  return body === "" ? `${open} />\n` : `${open}>\n${body}    </${tag}>\n`;
+}
+
+export function androidProject(shell: Shell): AndroidProject {
+  const { android } = shell.linked;
+  const project: AndroidProject = {
+    manifest: structuredClone(android.manifest ?? {}),
+    gradle: {
+      plugins: [
+        ...(android.compose === true
+          ? [{ id: "org.jetbrains.kotlin.plugin.compose", version: KOTLIN }]
+          : []),
+        ...(android.plugins ?? []),
+      ],
+      dependencies: [
+        ...shell.linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+        ...(android.dependencies ?? []),
+      ],
+      proguard: android.proguard ?? [],
+    },
+  };
+  shell.hooks?.android?.(project);
+  return project;
+}
+
+export function manifestOverlay(
+  shell: Shell,
+  { manifest }: AndroidProject,
+): string {
+  const blocked = new Set(shell.linked.android.blockedPermissions);
+  const permissions = [
+    ...(manifest.permissions ?? [])
+      .filter((name) => !blocked.has(name))
+      .map(
+        (name) =>
+          `  <uses-permission${attributes({ "android:name": name })} />\n`,
+      ),
+    ...[...blocked].map(
+      (name) =>
+        `  <uses-permission${attributes({ "android:name": name, "tools:node": "remove" })} />\n`,
+    ),
+  ].join("");
+  const features = (manifest.features ?? [])
+    .map(
+      (feature) =>
+        `  <uses-feature${attributes({ "android:name": feature.name, "android:required": feature.required ?? true })} />\n`,
+    )
+    .join("");
+  const queries =
+    (manifest.queries ?? []).length === 0
+      ? ""
+      : `  <queries>\n${(manifest.queries ?? [])
+          .map((query) =>
+            "package" in query
+              ? `    <package${attributes({ "android:name": query.package })} />\n`
+              : `    <intent>\n${intentBody(query.intent, " ".repeat(6))}    </intent>\n`,
+          )
+          .join("")}  </queries>\n`;
+  const activity =
+    (manifest.intentFilters ?? []).length === 0
+      ? ""
+      : `    <activity android:name="dev.sveltenative.SvelteNativeActivity">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
+  const components = [
+    ...(manifest.services ?? []).map((item) => component("service", item)),
+    ...(manifest.receivers ?? []).map((item) => component("receiver", item)),
+    ...(manifest.providers ?? []).map((item) => component("provider", item)),
+  ].join("");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n  xmlns:tools="http://schemas.android.com/tools">\n${permissions}${features}${queries}  <application android:name="${APPLICATION}">\n${metadata(manifest.metaData, " ".repeat(4))}${activity}${components}  </application>\n</manifest>\n`;
+}
+
+function appBuild(
+  shell: Shell,
+  android: Host,
+  project: AndroidProject,
+): string {
   const isDev = shell.stamp != null;
   const { linked } = shell;
   const dependency =
@@ -85,17 +226,27 @@ function appBuild(shell: Shell, android: Host): string {
   const devSources = isDev
     ? `\n    manifest.srcFile(${kotlinPath(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${kotlinPath(path.join(devapp, "res"))})`
     : "";
-  const sources = `\n  sourceSets.getByName("main") {${devSources}${kotlin}\n  }\n  sourceSets.getByName("${isDev ? "debug" : "release"}") {\n    manifest.srcFile("src/generated/AndroidManifest.xml")\n  }\n`;
-  const compose = linked.android.compose
-    ? "\n  buildFeatures {\n    compose = true\n  }\n"
-    : "";
-  const dependencies = linked.android.dependencies
+  const resources = (linked.android.resources ?? [])
+    .map((directory) => `\n    res.srcDir(${kotlinPath(directory)})`)
+    .join("");
+  const sources = `\n  sourceSets.getByName("main") {${devSources}${resources}${kotlin}\n  }\n  sourceSets.getByName("${isDev ? "debug" : "release"}") {\n    manifest.srcFile("src/generated/AndroidManifest.xml")\n  }\n`;
+  const compose =
+    linked.android.compose === true
+      ? "\n  buildFeatures {\n    compose = true\n  }\n"
+      : "";
+  const dependencies = project.gradle.dependencies
     .map((item) => `\n  implementation(${JSON.stringify(item)})`)
+    .join("");
+  const proguard = project.gradle.proguard
+    .map((file) => `, file(${kotlinPath(file)})`)
     .join("");
   const release = isDev
     ? ""
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
-  return `plugins {\n  id("com.android.application")${linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose")' : ""}\n}\n\nval keystore = providers.gradleProperty("sveltenativeKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+  const plugins = project.gradle.plugins
+    .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
+    .join("");
+  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("sveltenativeKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
 function manifest(shell: Shell): string {
@@ -138,6 +289,7 @@ function generate(shell: Shell, android: Host, project: string): void {
     .filter((line) => !line.startsWith("hermesVersion="))
     .join("\n");
   const specs = kotlinSpecs(shell.linked);
+  const model = androidProject(shell);
   const specDirectory = path.join(
     project,
     "app/src/generated/kotlin/dev/sveltenative/specs",
@@ -145,8 +297,8 @@ function generate(shell: Shell, android: Host, project: string): void {
   rmSync(specDirectory, { recursive: true, force: true });
   const files: Record<string, string> = {
     "settings.gradle.kts": settings(shell, android),
-    "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version "2.5.0" apply false${shell.linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false' : ""}\n}\n`,
-    "app/src/generated/AndroidManifest.xml": overlay(shell),
+    "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version ${JSON.stringify(KOTLIN)} apply false${model.gradle.plugins.map((plugin) => `\n  id(${JSON.stringify(plugin.id)})${plugin.version == null ? "" : ` version ${JSON.stringify(plugin.version)}`} apply false`).join("")}\n}\n`,
+    "app/src/generated/AndroidManifest.xml": manifestOverlay(shell, model),
     "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
       registration(shell, specs),
     ...Object.fromEntries(
@@ -157,7 +309,7 @@ function generate(shell: Shell, android: Host, project: string): void {
       path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
       "utf8",
     ),
-    "app/build.gradle.kts": appBuild(shell, android),
+    "app/build.gradle.kts": appBuild(shell, android, model),
   };
   for (const [file, text] of Object.entries(files))
     write(path.join(project, file), text);
@@ -177,6 +329,15 @@ function generate(shell: Shell, android: Host, project: string): void {
 }
 
 export function buildAndroid(app: App): Array<string> {
+  const release = lockHost("android");
+  try {
+    return buildAndroidApp(app);
+  } finally {
+    release();
+  }
+}
+
+function buildAndroidApp(app: App): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".sveltenative", "android");
   generate(app, android, project);
@@ -200,6 +361,15 @@ export function buildAndroidDevApp(
   shell: Shell,
   abis: Array<string> = [],
 ): string {
+  const release = lockHost("android");
+  try {
+    return buildAndroidDevShell(shell, abis);
+  } finally {
+    release();
+  }
+}
+
+function buildAndroidDevShell(shell: Shell, abis: Array<string>): string {
   const android = host("android");
   const project = path.join(shell.root, ".sveltenative", "dev-android");
   generate(shell, android, project);

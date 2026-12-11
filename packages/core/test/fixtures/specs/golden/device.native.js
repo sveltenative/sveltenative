@@ -1,3 +1,4 @@
+import * as web$ from "./device.web.ts";
 import type { Event, Int } from "@sveltenative/core/native";
 import { defineModule } from "@sveltenative/core/native";
 
@@ -16,7 +17,7 @@ export interface Device {
 }
 
 export default defineModule<Device>("Device", {
-  web: undefined,
+  web: web$,
 }, desc$());
 
 const ImpactStyle$ = ["light","medium","heavy"];

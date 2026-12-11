@@ -540,6 +540,9 @@ impl Core {
                 for part in parts {
                     let frames = match part[..] {
                         [id, start, end] => self.text_rects(id as NodeId, start as u32, end as u32),
+                        [id] if parsed.get("boxes").and_then(Value::as_bool) == Some(true) => {
+                            self.absolute_fragments(id as NodeId)
+                        }
                         [id] => {
                             self.update();
                             let mut frames = Vec::new();

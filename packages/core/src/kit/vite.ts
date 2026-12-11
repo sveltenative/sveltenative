@@ -6,9 +6,11 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { normalizePath } from "vite";
+import type { AppConfig } from "#native/config";
 import type { AppOptions } from "#plugins";
 import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#plugins";
+import { templateOf } from "#template";
 import { INTL_MODULE } from "#vite-intl";
 
 export type KitOptions = Record<string, unknown> & {
@@ -21,32 +23,7 @@ export type KitOptions = Record<string, unknown> & {
   compilerOptions?: CompileOptions;
 };
 
-type Attributes = Record<string, string>;
-export type Template = {
-  html: Attributes;
-  body: Attributes;
-  target: { tag: string; attributes: Attributes } | null;
-};
-
 const ENTRY = "virtual:sveltenative/kit-entry";
-const TAG = /<(\/?)([a-z][\w-]*)((?:[\s/][^>]*)?)>/gi;
-const ATTRIBUTE =
-  /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-const VOID = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "source",
-  "track",
-  "wbr",
-]);
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const EXT = path.extname(import.meta.filename);
@@ -65,40 +42,6 @@ const GUARDS = new Set([
   "vite-plugin-sveltekit-guard",
   "vite-plugin-sveltekit-remote-guard",
 ]);
-
-function attributesOf(source: string): Attributes {
-  const found: Attributes = {};
-  for (const [, name = "", double, single, bare] of source.matchAll(
-    ATTRIBUTE,
-  )) {
-    const value = double ?? single ?? bare ?? "";
-    if (!value.includes("%sveltekit.")) found[name.toLowerCase()] = value;
-  }
-  return found;
-}
-
-export function templateOf(source: string): Template {
-  const placeholder = source.indexOf("%sveltekit.body%");
-  const template: Template = { html: {}, body: {}, target: null };
-  const open: Array<{ tag: string; attributes: Attributes }> = [];
-  for (const match of source.matchAll(TAG)) {
-    const [, closing, name = "", rest = ""] = match;
-    const tag = name.toLowerCase();
-    if (closing !== "") {
-      const index = open.findLastIndex((item) => item.tag === tag);
-      if (index !== -1 && match.index < placeholder) open.splice(index);
-      continue;
-    }
-    const attributes = attributesOf(rest.replace(/\/$/, ""));
-    if (tag === "html" || tag === "body") template[tag] = attributes;
-    if (match.index < placeholder && !VOID.has(tag) && !rest.endsWith("/"))
-      open.push({ tag, attributes });
-  }
-  const target = open.at(-1);
-  if (target != null && target.tag !== "body" && target.tag !== "html")
-    template.target = target;
-  return template;
-}
 
 function lazy(modules: Record<string, string>): string {
   return Object.entries(modules)
@@ -202,7 +145,12 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 
 export async function kitPlugins(
   config: KitOptions,
-  { ui, intl, app }: { ui: boolean; intl: IntlOptions; app: AppOptions },
+  {
+    ui,
+    intl,
+    app,
+    config: appConfig,
+  }: { ui: boolean; intl: IntlOptions; app: AppOptions; config: AppConfig },
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
@@ -221,6 +169,7 @@ export async function kitPlugins(
     ui,
     intl,
     app,
+    config: appConfig,
     entry: ENTRY,
     web: scoped(
       plugins.filter((plugin) => !isGuard(plugin)),

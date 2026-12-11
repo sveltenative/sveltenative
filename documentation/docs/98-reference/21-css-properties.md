@@ -317,11 +317,14 @@ These properties are not supported:
 | `alignment-baseline` | `alphabetic`, `baseline`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
 | `baseline-shift`     | `<length-percentage>`, `sub`, `super`                                                   |               |
 | `line-height`        | `<length-percentage>`, `<number>`, `normal`                                             |               |
+| `text-box`           | `<'text-box-edge'>`, `<'text-box-trim'>`, `normal`                                      |               |
+| `text-box-edge`      | `alphabetic`, `auto`, `cap`, `ex`, `text`                                               |               |
+| `text-box-trim`      | `none`, `trim-both`, `trim-end`, `trim-start`                                           |               |
 | `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`                                    |               |
 
 These properties are not supported:
 
-`baseline-source`, `initial-letter`, `text-box`, `text-box-edge`, `text-box-trim`
+`baseline-source`, `initial-letter`
 
 ## CSS Lists and Counters
 
@@ -480,9 +483,9 @@ These properties are not supported:
 
 ## CSS Scroll Anchoring
 
-These properties are not supported:
-
-`overflow-anchor`
+| Property          | Values         | Not supported |
+| ----------------- | -------------- | ------------- |
+| `overflow-anchor` | `auto`, `none` |               |
 
 ## CSS Scroll Snap
 
@@ -550,33 +553,30 @@ These properties are not supported:
 
 ## CSS Text
 
-| Property                | Values                                                         | Not supported |
-| ----------------------- | -------------------------------------------------------------- | ------------- |
-| `hyphenate-character`   | `<string>`, `auto`                                             |               |
-| `hyphenate-limit-chars` | `<integer>`, `auto`                                            |               |
-| `hyphens`               | `auto`, `manual`, `none`                                       |               |
-| `letter-spacing`        | `<length-percentage>`, `normal`                                |               |
-| `line-break`            | `anywhere`, `auto`, `loose`, `normal`, `strict`                |               |
-| `overflow-wrap`         | `anywhere`, `break-word`, `normal`                             |               |
-| `tab-size`              | `<length>`, `<number>`                                         |               |
-| `text-align`            | Shorthand for `text-align-last`                                |               |
-| `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start`   |               |
-| `text-autospace`        | `no-autospace`, `normal`                                       |               |
-| `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                  |               |
-| `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`                |               |
-| `text-spacing-trim`     | `space-all`, `space-first`, `trim-start`                       |               |
-| `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`              |               |
-| `text-wrap-mode`        | `nowrap`, `wrap`                                               |               |
-| `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                          |               |
-| `white-space`           | Shorthand for `white-space-collapse`, `text-wrap-mode`         |               |
-| `white-space-collapse`  | `break-spaces`, `collapse`, `preserve`, `preserve-breaks`      |               |
-| `word-break`            | `auto-phrase`, `break-all`, `break-word`, `keep-all`, `normal` |               |
-| `word-spacing`          | `<length-percentage>`, `normal`                                |               |
-| `word-wrap`             | `normal`                                                       |               |
-
-These properties are not supported:
-
-`text-fit`
+| Property                | Values                                                                             | Not supported |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------- |
+| `hyphenate-character`   | `<string>`, `auto`                                                                 |               |
+| `hyphenate-limit-chars` | `<integer>`, `auto`                                                                |               |
+| `hyphens`               | `auto`, `manual`, `none`                                                           |               |
+| `letter-spacing`        | `<length-percentage>`, `normal`                                                    |               |
+| `line-break`            | `anywhere`, `auto`, `loose`, `normal`, `strict`                                    |               |
+| `overflow-wrap`         | `anywhere`, `break-word`, `normal`                                                 |               |
+| `tab-size`              | `<length>`, `<number>`                                                             |               |
+| `text-align`            | Shorthand for `text-align-last`                                                    |               |
+| `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start`                       |               |
+| `text-autospace`        | `no-autospace`, `normal`                                                           |               |
+| `text-fit`              | `<percentage>`, `consistent`, `grow`, `none`, `per-line`, `per-line-all`, `shrink` |               |
+| `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                                      |               |
+| `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`                                    |               |
+| `text-spacing-trim`     | `space-all`, `space-first`, `trim-start`                                           |               |
+| `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`                                  |               |
+| `text-wrap-mode`        | `nowrap`, `wrap`                                                                   |               |
+| `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                                              |               |
+| `white-space`           | Shorthand for `white-space-collapse`, `text-wrap-mode`                             |               |
+| `white-space-collapse`  | `break-spaces`, `collapse`, `preserve`, `preserve-breaks`                          |               |
+| `word-break`            | `auto-phrase`, `break-all`, `break-word`, `keep-all`, `normal`                     |               |
+| `word-spacing`          | `<length-percentage>`, `normal`                                                    |               |
+| `word-wrap`             | `normal`                                                                           |               |
 
 ## CSS Text Decoration
 
@@ -693,6 +693,7 @@ These properties are not supported:
 | `-webkit-font-smoothing`   | Accepted, with no effect |               |
 | `-webkit-line-break`       | `auto`                   |               |
 | `-webkit-text-orientation` | `vertical-right`         |               |
+| `-webkit-text-security`    | `none`                   |               |
 | `-webkit-writing-mode`     | `horizontal-tb`          |               |
 
 These properties are not supported:
@@ -809,7 +810,11 @@ These properties are not supported:
 | `-webkit-perspective`                | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-perspective-origin`         | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-tap-highlight-color`        | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-text-fill-color`            | `<color>`                                                                                                                                                                                                                     |               |
 | `-webkit-text-size-adjust`           | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-text-stroke`                | Shorthand for `-webkit-text-stroke-width`, `-webkit-text-stroke-color`                                                                                                                                                        |               |
+| `-webkit-text-stroke-color`          | `<color>`                                                                                                                                                                                                                     |               |
+| `-webkit-text-stroke-width`          | `<line-width>`                                                                                                                                                                                                                |               |
 | `-webkit-transform`                  | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-transform-origin`           | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-transform-style`            | `flat`                                                                                                                                                                                                                        |               |

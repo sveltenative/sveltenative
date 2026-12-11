@@ -17,7 +17,11 @@ import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection } from "./dom/text-selection.ts";
-import { keyboardChanged, viewportResized } from "./dom/window.ts";
+import {
+  installWindow,
+  keyboardChanged,
+  viewportResized,
+} from "./dom/window.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
@@ -30,6 +34,7 @@ import {
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
@@ -78,7 +83,6 @@ import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
 import { transformHandler } from "./web/handler-transform.ts";
-import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
   IntersectionObserver,
@@ -190,6 +194,7 @@ type LoadedImage =
   | null;
 
 export type HeadlessOptions = {
+  url?: string;
   viewport?: HeadlessViewport;
   profile?: Profile;
   localStorage?: Map<string, string>;
@@ -276,10 +281,12 @@ class Headless {
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
+  readonly permissions: HeadlessPermissions = new HeadlessPermissions();
 
   constructor(
     component: Component,
     {
+      url,
       viewport,
       profile = "android",
       localStorage,
@@ -323,6 +330,7 @@ class Headless {
         configurable: true,
       });
     const host: Host = {
+      ...(url != null && { url }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -347,6 +355,7 @@ class Headless {
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
       natives: natives.specs,
+      permissions: this.permissions,
       web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
@@ -460,7 +469,7 @@ class Headless {
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
-    exposeInterfaces();
+    installWindow();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
@@ -1062,5 +1071,7 @@ export type {
   HeadlessStub,
   HeadlessSurface,
   HeadlessView,
+  HeadlessViewContext,
 } from "./headless-natives.ts";
+export type { HeadlessPermissions } from "./headless-permissions.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";

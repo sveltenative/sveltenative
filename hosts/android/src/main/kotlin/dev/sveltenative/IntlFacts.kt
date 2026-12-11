@@ -220,12 +220,12 @@ internal object IntlFacts {
 
   private fun unitPattern(locale: ULocale): String? {
     if (Build.VERSION.SDK_INT < 30) return null
-    val euro = Currency.getInstance("EUR")
-    val formatted = NumberFormatter.withLocale(locale).unit(euro).unitWidth(NumberFormatter.UnitWidth.FULL_NAME)
-      .precision(Precision.integer()).format(2).toString()
+    val currency = Currency.getInstance("EUR")
+    val formatted = NumberFormatter.withLocale(locale).unit(currency).unitWidth(NumberFormatter.UnitWidth.FULL_NAME)
+      .precision(Precision.integer()).runCatching { format(2).toString() }.getOrNull() ?: return null
     val text = withNumber(formatted, NumberFormatter.withLocale(locale).format(2).toString()) ?: return null
     val name = listOf("other", "few", "many", "two", "one", "zero")
-      .map { euro.getName(locale, Currency.PLURAL_LONG_NAME, it, null) }
+      .map { currency.getName(locale, Currency.PLURAL_LONG_NAME, it, null) }
       .sortedByDescending { it.length }
       .firstOrNull { text.contains(it) } ?: return null
     return text.replaceFirst(name, "{1}")

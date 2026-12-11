@@ -1,10 +1,18 @@
+import type {
+  IosExtension,
+  IosProject,
+  PlistValue,
+  PrivacyConfig,
+  SwiftPackage,
+  XcodegenTarget,
+} from "@sveltenative/core/internal/specs";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { host, run, stage, write } from "./hosts.ts";
+import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 
 async function prepare(ios: Host): Promise<void> {
@@ -109,50 +117,241 @@ function packageName(url: string): string {
   return path.basename(url).replace(/\.git$/, "");
 }
 
-function generate(shell: Shell, ios: Host, project: string): void {
+function plistValue(value: PlistValue, indent: string): string {
+  if (typeof value === "string")
+    return `${indent}<string>${escapeXml(value)}</string>\n`;
+  if (typeof value === "boolean") return `${indent}<${value} />\n`;
+  if (typeof value === "number")
+    return Number.isSafeInteger(value)
+      ? `${indent}<integer>${value}</integer>\n`
+      : `${indent}<real>${value}</real>\n`;
+  const inner = `${indent}  `;
+  if (Array.isArray(value))
+    return `${indent}<array>\n${value.map((item) => plistValue(item, inner)).join("")}${indent}</array>\n`;
+  const entries = Object.entries(value)
+    .map(
+      ([key, item]) =>
+        `${inner}<key>${escapeXml(key)}</key>\n${plistValue(item, inner)}`,
+    )
+    .join("");
+  return `${indent}<dict>\n${entries}${indent}</dict>\n`;
+}
+
+export function plist(value: Record<string, PlistValue>): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n${plistValue(value, "")}</plist>\n`;
+}
+
+const HOST_PRIVACY: Array<{ type: string; reasons: Array<string> }> = [
+  { type: "NSPrivacyAccessedAPICategoryUserDefaults", reasons: ["CA92.1"] },
+  {
+    type: "NSPrivacyAccessedAPICategoryFileTimestamp",
+    reasons: ["C617.1", "3B52.1"],
+  },
+  { type: "NSPrivacyAccessedAPICategorySystemBootTime", reasons: ["35F9.1"] },
+];
+
+export function privacyManifest(
+  privacy: PrivacyConfig = {},
+): Record<string, PlistValue> {
+  const reasons = new Map<string, Set<string>>();
+  for (const { type, reasons: listed } of [
+    ...HOST_PRIVACY,
+    ...(privacy.accessedApiTypes ?? []),
+  ])
+    for (const reason of listed)
+      reasons.set(type, (reasons.get(type) ?? new Set()).add(reason));
+  return {
+    NSPrivacyTracking: privacy.tracking ?? false,
+    NSPrivacyTrackingDomains: privacy.trackingDomains ?? [],
+    NSPrivacyCollectedDataTypes: privacy.collectedDataTypes ?? [],
+    NSPrivacyAccessedAPITypes: [...reasons].map(([type, listed]) => ({
+      NSPrivacyAccessedAPIType: type,
+      NSPrivacyAccessedAPITypeReasons: [...listed],
+    })),
+  };
+}
+
+const EXTENSIONS: Record<
+  IosExtension["kind"],
+  { type: string; info: Record<string, PlistValue> }
+> = {
+  "notification-service": {
+    type: "app-extension",
+    info: {
+      NSExtension: {
+        NSExtensionPointIdentifier: "com.apple.usernotifications.service",
+        NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService",
+      },
+    },
+  },
+  "notification-content": {
+    type: "app-extension",
+    info: {
+      NSExtension: {
+        NSExtensionPointIdentifier:
+          "com.apple.usernotifications.content-extension",
+        NSExtensionPrincipalClass:
+          "$(PRODUCT_MODULE_NAME).NotificationViewController",
+      },
+    },
+  },
+  widget: {
+    type: "app-extension",
+    info: {
+      NSExtension: {
+        NSExtensionPointIdentifier: "com.apple.widgetkit-extension",
+      },
+    },
+  },
+  share: {
+    type: "app-extension",
+    info: {
+      NSExtension: {
+        NSExtensionPointIdentifier: "com.apple.share-services",
+        NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController",
+      },
+    },
+  },
+  intents: {
+    type: "extensionkit-extension",
+    info: {
+      EXAppExtensionAttributes: {
+        EXExtensionPointIdentifier: "com.apple.appintents-extension",
+      },
+    },
+  },
+};
+
+function isDict(
+  value: PlistValue | undefined,
+): value is Record<string, PlistValue> {
+  return typeof value === "object" && !Array.isArray(value);
+}
+
+function overlay(
+  base: Record<string, PlistValue>,
+  over: Record<string, PlistValue>,
+): Record<string, PlistValue> {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    const current = out[key];
+    out[key] =
+      isDict(current) && isDict(value) ? overlay(current, value) : value;
+  }
+  return out;
+}
+
+function extensionTarget(
+  shell: Shell,
+  project: string,
+  extension: IosExtension,
+): [string, XcodegenTarget] {
+  const name = extension.name ?? path.basename(extension.sources);
+  const kind = EXTENSIONS[extension.kind];
+  return [
+    name,
+    {
+      type: kind.type,
+      platform: "iOS",
+      sources: [extension.sources],
+      dependencies: [],
+      info: {
+        path: path.join(project, "Generated", name, "Info.plist"),
+        properties: overlay(
+          {
+            CFBundleDisplayName: name,
+            CFBundleShortVersionString: shell.version,
+            CFBundleVersion: String(shell.build),
+            ...kind.info,
+          },
+          extension.info ?? {},
+        ),
+      },
+      ...(extension.entitlements != null && {
+        entitlements: {
+          path: path.join(project, "Generated", name, `${name}.entitlements`),
+          properties: extension.entitlements,
+        },
+      }),
+      settings: {
+        base: {
+          PRODUCT_NAME: name,
+          PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${name}`,
+          SWIFT_VERSION: "6.0",
+        },
+      },
+    },
+  ];
+}
+
+function swiftPackages(packages: Array<SwiftPackage>): IosProject["packages"] {
+  const out: IosProject["packages"] = {};
+  for (const item of packages) {
+    const name = packageName(item.url);
+    const entry =
+      item.exact == null
+        ? { url: item.url, from: item.from ?? "1.0.0" }
+        : { url: item.url, exactVersion: item.exact };
+    const existing = out[name];
+    if (existing != null && JSON.stringify(existing) !== JSON.stringify(entry))
+      throw new Error(
+        `the Swift package ${name} is linked twice with different versions (${JSON.stringify(existing)} and ${JSON.stringify(entry)}); ask for one version`,
+      );
+    out[name] = entry;
+  }
+  return out;
+}
+
+export function iosProject(
+  shell: Shell,
+  ios: Host,
+  project: string,
+  specFiles: { modules: string; specs: string | null },
+): IosProject {
   const isDev = shell.stamp != null;
   const { linked } = shell;
-  catalog(shell, project);
-  const modules = path.join(project, "Generated", "Modules.swift");
-  const specs = swiftSpecs(linked);
-  const specDirectory = path.join(project, "Generated", "Specs");
-  rmSync(specDirectory, { recursive: true, force: true });
-  for (const spec of specs)
-    write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(shell, specs));
-  const packages = Object.fromEntries(
-    linked.ios.packages.map((item) => [
-      packageName(item.url),
-      {
-        url: item.url,
-        ...(item.exact == null
-          ? { from: item.version ?? "1.0.0" }
-          : { exactVersion: item.exact }),
-      },
-    ]),
+  const native = linked.ios;
+  const generated = path.join(project, "Generated");
+  const isLocalized = Object.keys(linked.localized).length > 0;
+  const extensions = (native.extensions ?? []).map((extension) =>
+    extensionTarget(shell, project, extension),
   );
-  const products = linked.ios.packages.flatMap((item) =>
-    item.products.map((product) => ({
-      package: packageName(item.url),
-      product,
-    })),
-  );
-  const spec = {
+  const packages = native.packages ?? [];
+  const spec: IosProject = {
     name: shell.product,
     options: {
       bundleIdPrefix: shell.id.split(".").slice(0, -1).join("."),
       deploymentTarget: { iOS: "26.0" },
     },
-    packages: { SvelteNative: { path: ios.directory }, ...packages },
+    packages: {
+      SvelteNative: { path: ios.directory },
+      ...swiftPackages(packages),
+    },
     targets: {
       [shell.product]: {
         type: "application",
         platform: "iOS",
         sources: [
           "Assets.xcassets",
-          modules,
-          ...(specs.length > 0 ? [specDirectory] : []),
-          ...linked.ios.sources,
+          specFiles.modules,
+          ...(specFiles.specs == null ? [] : [specFiles.specs]),
+          ...native.sources,
+          {
+            path: path.join(generated, "PrivacyInfo.xcprivacy"),
+            buildPhase: "resources",
+          },
+          ...(isLocalized
+            ? [
+                {
+                  path: path.join(generated, "Localized"),
+                  buildPhase: "resources",
+                },
+              ]
+            : []),
+          ...(native.resources ?? []).map((resource) => ({
+            path: resource,
+            buildPhase: "resources",
+          })),
           ...(isDev
             ? [path.join(ios.directory, "DevApp", "App")]
             : [
@@ -160,9 +359,27 @@ function generate(shell: Shell, ios: Host, project: string): void {
                 { path: "app", type: "folder", buildPhase: "resources" },
               ]),
         ],
-        dependencies: [{ package: "SvelteNative" }, ...products],
+        dependencies: [
+          { package: "SvelteNative" },
+          ...linked.units.ios.map((product) => ({
+            package: "SvelteNative",
+            product,
+          })),
+          ...packages.flatMap((item) =>
+            item.products.map((product) => ({
+              package: packageName(item.url),
+              product,
+            })),
+          ),
+          ...(native.frameworks ?? []).map((framework) => ({
+            sdk: framework.endsWith(".framework")
+              ? framework
+              : `${framework}.framework`,
+          })),
+          ...extensions.map(([name]) => ({ target: name })),
+        ],
         info: {
-          path: path.join(project, "Generated", "Info.plist"),
+          path: path.join(generated, "Info.plist"),
           properties: {
             CFBundleDisplayName: shell.name,
             CFBundleShortVersionString: shell.version,
@@ -179,7 +396,18 @@ function generate(shell: Shell, ios: Host, project: string): void {
               "UIInterfaceOrientationLandscapeLeft",
               "UIInterfaceOrientationLandscapeRight",
             ],
-            ...linked.ios.info,
+            ...(native.backgroundModes != null && {
+              UIBackgroundModes: native.backgroundModes,
+            }),
+            ...(native.urlSchemes != null && {
+              CFBundleURLTypes: [
+                {
+                  CFBundleURLName: shell.id,
+                  CFBundleURLSchemes: native.urlSchemes,
+                },
+              ],
+            }),
+            ...native.info,
             ...(shell.origin != null && { sveltenativeOrigin: shell.origin }),
             ...(shell.stamp != null && {
               sveltenativeSourceStamp: shell.stamp,
@@ -190,17 +418,59 @@ function generate(shell: Shell, ios: Host, project: string): void {
             }),
           },
         },
+        ...(native.entitlements != null && {
+          entitlements: {
+            path: path.join(generated, `${shell.product}.entitlements`),
+            properties: native.entitlements,
+          },
+        }),
         settings: {
           base: {
             PRODUCT_NAME: shell.product,
             PRODUCT_BUNDLE_IDENTIFIER: shell.id,
             SWIFT_VERSION: "6.0",
             ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
+            ...native.settings,
           },
         },
       },
+      ...Object.fromEntries(extensions),
     },
   };
+  shell.hooks?.ios?.(spec);
+  return spec;
+}
+
+function generate(shell: Shell, ios: Host, project: string): void {
+  const { linked } = shell;
+  catalog(shell, project);
+  const generated = path.join(project, "Generated");
+  const modules = path.join(generated, "Modules.swift");
+  const specs = swiftSpecs(linked);
+  const specDirectory = path.join(generated, "Specs");
+  rmSync(specDirectory, { recursive: true, force: true });
+  for (const spec of specs)
+    write(path.join(specDirectory, spec.name), spec.text);
+  write(modules, registration(shell, specs));
+  write(
+    path.join(generated, "PrivacyInfo.xcprivacy"),
+    plist(privacyManifest(linked.ios.privacy)),
+  );
+  rmSync(path.join(generated, "Localized"), { recursive: true, force: true });
+  for (const [locale, strings] of Object.entries(linked.localized))
+    write(
+      path.join(generated, "Localized", `${locale}.lproj`, "InfoPlist.strings"),
+      Object.entries(strings)
+        .map(
+          ([key, text]) =>
+            `${JSON.stringify(key)} = ${JSON.stringify(text)};\n`,
+        )
+        .join(""),
+    );
+  const spec = iosProject(shell, ios, project, {
+    modules,
+    specs: specs.length > 0 ? specDirectory : null,
+  });
   const file = path.join(project, "project.json");
   write(file, JSON.stringify(spec, null, 2));
   run("xcodegen", ["generate", "--quiet", "--spec", file], project);
@@ -232,10 +502,22 @@ function xcodebuild(
 }
 
 function exportOptions(team: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>method</key>\n  <string>app-store-connect</string>\n  <key>teamID</key>\n  <string>${team}</string>\n</dict>\n</plist>\n`;
+  return plist({ method: "app-store-connect", teamID: team });
 }
 
 export async function buildIos(
+  app: App,
+  options: { simulator: boolean; team: string | undefined },
+): Promise<Array<string>> {
+  const release = lockHost("ios");
+  try {
+    return await buildIosApp(app, options);
+  } finally {
+    release();
+  }
+}
+
+async function buildIosApp(
   app: App,
   { simulator, team }: { simulator: boolean; team: string | undefined },
 ): Promise<Array<string>> {
@@ -309,6 +591,15 @@ export async function buildIos(
 }
 
 export async function buildIosDevApp(shell: Shell): Promise<string> {
+  const release = lockHost("ios");
+  try {
+    return await buildIosDevShell(shell);
+  } finally {
+    release();
+  }
+}
+
+async function buildIosDevShell(shell: Shell): Promise<string> {
   const ios = host("ios");
   await prepare(ios);
   const project = path.join(shell.root, ".sveltenative", "dev-ios");

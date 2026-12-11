@@ -1,0 +1,155 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it } from "vitest";
+import type { App } from "@sveltenative/cli/internal/build";
+import { androidProject, manifestOverlay } from "#android";
+import { iosProject, plist, privacyManifest } from "#ios";
+import { bundleApp } from "@sveltenative/cli/internal/build";
+
+const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
+
+const outs: Array<string> = [];
+
+afterEach(() => {
+  for (const out of outs.splice(0))
+    rmSync(out, { recursive: true, force: true });
+});
+
+function fixture(name: string): string {
+  return fileURLToPath(
+    new URL(`fixtures/capabilities/${name}`, import.meta.url),
+  );
+}
+
+async function build(name: string): Promise<App> {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-capabilities-"));
+  outs.push(out);
+  return bundleApp(fixture(name), { outDir: out, hasBytecode: false });
+}
+
+function declarations(app: App): { info: string; manifest: string } {
+  const project = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  return {
+    info: JSON.stringify(project.targets[app.product]?.info.properties),
+    manifest: manifestOverlay(app, androidProject(app)),
+  };
+}
+
+it("links a family the app uses, with its purpose string and permissions", async () => {
+  const app = await build("used");
+  expect(app.linked.families).toEqual(["geolocation"]);
+  const capabilities = JSON.parse(
+    readFileSync(
+      path.join(fixture("used"), ".sveltenative/capabilities.json"),
+      "utf8",
+    ),
+  ) as { families: Record<string, Array<{ file: string; line: number }>> };
+  expect(capabilities.families.geolocation).toEqual([
+    { file: "src/main.ts", line: 1, column: 0 },
+  ]);
+  const { info, manifest } = declarations(app);
+  expect(info).toContain(
+    '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
+  );
+  expect(info).not.toContain("NSCameraUsageDescription");
+  expect(app.linked.localized).toEqual({
+    en: { NSLocationWhenInUseUsageDescription: "Show nearby stores" },
+    fr: {
+      NSLocationWhenInUseUsageDescription: "Afficher les magasins proches",
+    },
+  });
+  expect(manifest).toContain("android.permission.ACCESS_FINE_LOCATION");
+  expect(manifest).not.toContain("android.permission.CAMERA");
+  expect(manifest).not.toContain("android.permission.POST_NOTIFICATIONS");
+  expect(manifest).toContain(
+    '<uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />',
+  );
+  expect(manifest).toContain(
+    '<meta-data android:name="com.vendor.key" android:value="abc" />',
+  );
+  const main = readFileSync(path.join(app.bundle, "main.js"), "utf8");
+  expect(main.split("\n", 1)[0]).toBe(
+    '"use strict";globalThis[Symbol.for("sveltenative.families")] = ["geolocation"];',
+  );
+}, 60_000);
+
+it("fails a build whose family has no purpose string, naming the call site", async () => {
+  await expect(build("missing")).rejects.toThrow(
+    'geolocation needs a purpose string on iOS; add permissions: { "geolocation": "Why the app needs it" } to sveltenative() in vite.config.ts (the app uses it at src/main.ts:1:1)',
+  );
+}, 60_000);
+
+it("links nothing for an app that uses no family", async () => {
+  const app = await build("unused");
+  expect(app.linked.families).toEqual([]);
+  const { info, manifest } = declarations(app);
+  expect(info).not.toContain("UsageDescription");
+  expect(manifest).not.toContain("uses-permission");
+}, 60_000);
+
+it("links a family the analysis can't see when capabilities.include names it", async () => {
+  const app = await build("dynamic");
+  expect(app.linked.families).toEqual(["geolocation"]);
+  expect(declarations(app).info).toContain(
+    '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
+  );
+}, 60_000);
+
+it("writes entitlements, the privacy manifest, extensions, and hook changes into the projects", async () => {
+  const app = await build("used");
+  const linked = {
+    ...app.linked,
+    ios: {
+      ...app.linked.ios,
+      extensions: [
+        {
+          kind: "notification-service" as const,
+          sources: "/app/ios/NotificationService",
+        },
+      ],
+    },
+  };
+  const project = iosProject({ ...app, linked }, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  const target = project.targets[app.product];
+  expect(target?.entitlements?.properties).toEqual({
+    "com.apple.developer.associated-domains": ["applinks:example.com"],
+  });
+  expect(target?.dependencies).toContainEqual({
+    target: "NotificationService",
+  });
+  expect(project.targets.NotificationService).toMatchObject({
+    type: "app-extension",
+    sources: ["/app/ios/NotificationService"],
+    settings: {
+      base: { PRODUCT_BUNDLE_IDENTIFIER: `${app.id}.NotificationService` },
+    },
+  });
+  expect(project.options.createIntermediateGroups).toBe(true);
+  const privacy = plist(privacyManifest(app.linked.ios.privacy));
+  expect(privacy).toContain("<key>NSPrivacyTracking</key>\n  <false />");
+  expect(privacy).toContain(
+    "<string>NSPrivacyAccessedAPICategoryUserDefaults</string>",
+  );
+  expect(manifestOverlay(app, androidProject(app))).toContain(
+    '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
+  );
+}, 60_000);
+
+it("writes a spec's purpose strings under the keys its package names, letting the app override them", async () => {
+  const { info } = declarations(await build("declared"));
+  expect(info).toContain(
+    '"NSContactsUsageDescription":"Invite people from your address book"',
+  );
+  expect(info).toContain(
+    '"NSCalendarsFullAccessUsageDescription":"Plan your week"',
+  );
+  expect(info).not.toContain("purposes");
+}, 60_000);

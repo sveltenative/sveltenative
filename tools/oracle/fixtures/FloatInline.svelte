@@ -33,7 +33,7 @@
   <span class="l" style="width: 40px; height: 20px"></span>aa bb cc
   <span class="r" style="width: 30px; height: 10px"></span>
 </div>
-<div style="width: 1px">
+<div style="width: 0">
   <div class="shrink">
     <span class="l" style="width: 40px; height: 20px"></span>aaaa bb
   </div>

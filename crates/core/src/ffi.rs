@@ -87,6 +87,7 @@ pub struct SnMeasured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub type SnMeasure =
@@ -208,6 +209,8 @@ pub struct SnTextPaint {
     pub gaps: *const u32,
     pub gap_sizes: *const f32,
     pub gap_count: usize,
+    pub stroke_width: f32,
+    pub stroke_color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -537,6 +540,7 @@ impl TextMeasurer for Callback {
             float_ascent: measured.float_ascent,
             underline_position: measured.underline_position,
             underline_thickness: measured.underline_thickness,
+            cap_height: measured.cap_height,
         }
     }
 }
@@ -847,25 +851,28 @@ fn node_of(
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
-    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity) = match &node.paint {
-        Paint::Text {
-            text,
-            baseline,
-            rtl,
-            word_spacing,
-            letter_spacing,
-            opacity,
-            ..
-        } => (
-            Some(&**text),
-            *baseline,
-            *rtl,
-            *word_spacing,
-            *letter_spacing,
-            *opacity,
-        ),
-        _ => (None, 0.0, false, 0.0, 0.0, 1.0),
-    };
+    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity, text_scale) =
+        match &node.paint {
+            Paint::Text {
+                text,
+                baseline,
+                rtl,
+                word_spacing,
+                letter_spacing,
+                opacity,
+                scale,
+                ..
+            } => (
+                Some(&**text),
+                *baseline,
+                *rtl,
+                *word_spacing,
+                *letter_spacing,
+                *opacity,
+                *scale,
+            ),
+            _ => (None, 0.0, false, 0.0, 0.0, 1.0, 1.0),
+        };
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
             element
@@ -1022,8 +1029,9 @@ fn node_of(
         baseline,
         rtl: rtl || menu && style.rtl,
         word_spacing,
-        color: style.color.into(),
+        color: style.text.fill_color.resolve(style.color).into(),
         font: SnFont {
+            size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
             ..font_of(style)
         },
@@ -2363,6 +2371,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             mark_size: 0.0,
             mark_y: 0.0,
             gaps: Vec::new(),
+            stroke_width: 0.0,
+            stroke_color: Rgba::TRANSPARENT,
         });
     text.lines = paint
         .lines
@@ -2423,6 +2433,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         gaps: text.gaps.as_ptr(),
         gap_sizes: text.gap_sizes.as_ptr(),
         gap_count: text.gaps.len(),
+        stroke_width: paint.stroke_width,
+        stroke_color: paint.stroke_color.into(),
     }
 }
 

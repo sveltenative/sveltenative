@@ -23,6 +23,7 @@ extern "C" fn measure(_: *mut c_void, text: SnStr, font: *const SnFont) -> SnMea
         float_ascent: 0.0,
         underline_position: 0.0,
         underline_thickness: 0.0,
+        cap_height: 0.0,
     }
 }
 

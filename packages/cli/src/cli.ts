@@ -158,7 +158,7 @@ async function androidStamp(serial: string, id: string): Promise<string> {
 
 async function launchIos(url: string, device: NativeDevice): Promise<void> {
   if (!device.running) await run("xcrun", ["simctl", "boot", device.id]);
-  const shell = devShell(process.cwd(), "ios");
+  const shell = await devShell(process.cwd(), "ios");
   await ensureDevApp(
     "ios",
     shell,
@@ -180,7 +180,7 @@ async function launchIos(url: string, device: NativeDevice): Promise<void> {
 async function launchAndroid(url: string, device: NativeDevice): Promise<void> {
   const { port } = new URL(url);
   const serial = device.id;
-  const shell = devShell(process.cwd(), "android");
+  const shell = await devShell(process.cwd(), "android");
   await ensureDevApp(
     "android",
     shell,

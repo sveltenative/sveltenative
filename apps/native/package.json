@@ -14,10 +14,18 @@
     "@sveltenative/cli": "workspace:*"
   },
   "sveltenative": {
+    "ios": {
+      "purposes": {
+        "contacts": "NSContactsUsageDescription"
+      }
+    },
     "android": {
-      "permissions": [
-        "android.permission.VIBRATE"
-      ],
+      "manifest": {
+        "permissions": [
+          "android.permission.VIBRATE",
+          "android.permission.READ_CONTACTS"
+        ]
+      },
       "compose": true,
       "dependencies": [
         "androidx.compose.material3:material3:1.5.0"

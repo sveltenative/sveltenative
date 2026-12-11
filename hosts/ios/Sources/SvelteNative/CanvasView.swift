@@ -171,9 +171,8 @@ enum CanvasText {
     }
     let weight = UIFont.Weight(rawValue: (CGFloat(style.weight) - 400) / 500)
     let system = UIFont.systemFont(ofSize: style.size, weight: weight)
-    guard let name, !name.isEmpty, UIFont.familyNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
-    else { return system }
-    return CTFontCreateWithName(name as CFString, style.size, nil)
+    guard let name, let installed = TextEngine.installedFamilies[name.lowercased()] else { return system }
+    return CTFontCreateWithName(installed as CFString, style.size, nil)
   }
 
   private static func line(_ text: String, _ style: TextStyle, rtl: Bool) -> (CTLine, CTFont) {
@@ -212,7 +211,7 @@ enum CanvasText {
       width: Float(width), ascent: Float(CTFontGetAscent(primary)), descent: Float(CTFontGetDescent(primary)),
       line_height: Float(CTFontGetAscent(primary) + CTFontGetDescent(primary)),
       x_height: Float(CTFontGetXHeight(primary)), avg_char_width: 0, max_char_width: 0, vertical: 0, float_ascent: 0,
-      underline_position: 0, underline_thickness: 0)
+      underline_position: 0, underline_thickness: 0, cap_height: Float(CTFontGetCapHeight(primary)))
   }
 
   private static func emit(_ path: CGPath, into sink: OpaquePointer) {

@@ -348,6 +348,8 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   for (size_t byte = 0; byte < paint.mark.len; ++byte) out.push_back(paint.mark.ptr[byte]);
   out.push_back(static_cast<float>(paint.gap_count));
   for (size_t i = 0; i < paint.gap_count; ++i) out.insert(out.end(), {static_cast<float>(paint.gaps[i]), paint.gap_sizes[i]});
+  out.push_back(paint.stroke_width);
+  encodeColor(out, paint.stroke_color);
   return out;
 }
 
@@ -663,6 +665,7 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID dismissShare;
   jmethodID wantImages;
   jmethodID share;
   jmethodID wordBreaks;
@@ -1789,6 +1792,10 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "dismissShare", hostFunction("dismissShare", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      call(rt, dismissShare);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "wordBreaks", hostFunction("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
@@ -1821,7 +1828,7 @@ struct Host {
     };
     bridge.setProperty(rt, "scrollTo", byOffset("scrollTo", &scrollTo));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
-    bridge.setProperty(rt, "type", hostFunction("type", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[1].asString(rt).utf16(rt));
       jsi::Array steps = count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)
@@ -2451,9 +2458,9 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   e->DeleteLocalRef(features);
-  float out[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 10, out);
-  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6], 0, out[7], out[8], out[9]};
+  float out[11] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 11, out);
+  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6], 0, out[7], out[8], out[9], out[10]};
 }
 
 Host* from(jlong handle) {
@@ -2519,6 +2526,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->dismissShare = env->GetMethodID(type, "dismissShare", "()V");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");

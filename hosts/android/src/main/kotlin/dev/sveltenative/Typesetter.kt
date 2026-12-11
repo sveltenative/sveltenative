@@ -33,6 +33,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
   private val precise = java.util.IdentityHashMap<TextPaint, TextPaint>()
+  private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
@@ -40,12 +41,15 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private val metrics = Paint.FontMetrics()
   private val bounds = Rect()
+  private val capPath = Path()
+  private val capBounds = RectF()
 
   fun reset() {
     paints.clear()
     keys.clear()
     variants.clear()
     precise.clear()
+    unspaced.clear()
   }
 
   private fun precise(paint: TextPaint): TextPaint =
@@ -66,8 +70,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     val count = segment.end - segment.start
     val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(segment.source, segment.start, count, segment.start, count, 0f, 0f, false, measuring)
+    val plain = unspaced(measuring)?.let { android.graphics.text.TextRunShaper.shapeTextRun(segment.source, segment.start, count, segment.start, count, 0f, 0f, false, it) }?.takeIf { it.glyphCount() == glyphs.glyphCount() }
     val scaled = (size * 64f).toLong()
+    val linear = Math.round(size.toDouble() * 65536)
     var width = 0f
+    var fixedWidth = 0L
     var from = 0f
     var first = 0
     for (index in 1..glyphs.glyphCount()) {
@@ -82,14 +89,26 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         for (glyph in first until index) {
           val design = if (glyph + 1 == index) left else Math.round((glyphs.getGlyphX(glyph + 1) - glyphs.getGlyphX(glyph)).toDouble() * upem / measuring.textSize)
           left -= design
-          val product = design * fixed
-          width += ((if (product >= 0) product + 32 else product - 32) / 64).toFloat() / 65536f
+          val base = plain?.let { Math.round(((if (glyph + 1 < it.glyphCount()) it.getGlyphX(glyph + 1) else it.advance) - it.getGlyphX(glyph)).toDouble() * upem / measuring.textSize) } ?: design
+          val product = base * fixed
+          fixedWidth += (if (product >= 0) product + 32 else product - 32) / 64
+          if (base != design) fixedWidth += Math.round((design - base).toDouble() * linear / upem)
         }
       }
       from = to
       first = index
     }
-    return width
+    return (width + fixedWidth / 65536.0).toFloat()
+  }
+
+  private fun unspaced(paint: TextPaint): TextPaint? {
+    val settings = paint.fontFeatureSettings ?: return null
+    if (SPACING.none { "'$it'" in settings }) return null
+    return unspaced.getOrPut(paint) {
+      TextPaint(paint).apply {
+        fontFeatureSettings = settings.split(',').filter { entry -> SPACING.none { "'$it'" in entry } }.joinToString(",")
+      }
+    }
   }
 
   private fun units(font: android.graphics.fonts.Font): Int =
@@ -142,6 +161,13 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
+  private fun outlineHeight(paint: TextPaint, glyph: String): Float {
+    capPath.reset()
+    paint.getTextPath(glyph, 0, 1, 0f, 0f, capPath)
+    capPath.computeBounds(capBounds, true)
+    return -capBounds.top
+  }
+
   fun measure(
     text: String,
     family: String,
@@ -161,21 +187,27 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       return
     }
     paint.getFontMetrics(metrics)
-    val ascent = (-metrics.ascent).roundToInt() / density
-    val descent = metrics.descent.roundToInt() / density
-    paint.getTextBounds("x", 0, 1, bounds)
+    var ascentPixels = (-metrics.ascent).roundToInt()
+    var descentPixels = metrics.descent.roundToInt()
+    if (descentPixels < metrics.descent && ascentPixels >= 1) {
+      descentPixels += 1
+      ascentPixels -= 1
+    }
+    val ascent = ascentPixels / density
+    val descent = descentPixels / density
     out[0] = 0f
     out[1] = ascent
     out[2] = descent
     out[3] = ascent + descent + metrics.leading.roundToInt() / density
-    out[4] = -bounds.top / density
     val widths = widths(family, weight, italic, keys[paint])
+    out[4] = widths?.getOrNull(2)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "x") / density)
     out[5] = (widths?.get(0) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
     out[6] = (widths?.get(1) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
     out[7] = -metrics.ascent / density
     val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     out[8] = if (modern) paint.underlinePosition / density else 0f
     out[9] = if (modern) paint.underlineThickness / density else 0f
+    out[10] = widths?.getOrNull(3)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "H") / density)
   }
 
   fun draw(
@@ -520,6 +552,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private companion object {
     val CAPS = mapOf(1 to listOf("smcp"), 2 to listOf("c2sc", "smcp"), 3 to listOf("pcap"), 4 to listOf("c2pc", "pcap"), 5 to listOf("unic"), 6 to listOf("titl"))
     const val PRECISION = 16f
+    val SPACING = listOf("halt", "chws", "palt", "vhal", "vchw", "vpal")
 
     fun chromeSize(size: Float): Float {
       val cents = (size * 100f).toInt() / 100f

@@ -478,6 +478,7 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     };
     let mode = white_space(core, id);
     let mut out = collapse(text, mode);
+    let collapsed = out.clone();
     if mode.collapses() {
         let [starts_line, ends_line] = wrapped_edges(core, id);
         if out.starts_with(' ')
@@ -502,13 +503,32 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     let Some(style) = tree.node(id).parent.and_then(|parent| core.style(parent)) else {
         return out;
     };
-    if style.text_transform == TextTransform::None {
-        return out;
-    }
     let word_start = !matches!(
         neighbor(core, id, false),
         Some(Neighbor::Char('\x21'..) | Neighbor::Atomic)
     );
+    if let Some(mask) = style.text.security_mask() {
+        if out.is_empty() {
+            return out;
+        }
+        let blank = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c');
+        let mut kept: &str = text;
+        if collapsed.starts_with(' ') && !out.starts_with(' ') {
+            kept = kept.trim_start_matches(blank);
+        }
+        if collapsed.ends_with(' ') && !out.ends_with(' ') {
+            kept = kept.trim_end_matches(blank);
+        }
+        let shown = if style.text_transform == TextTransform::None {
+            kept.to_owned()
+        } else {
+            transform(kept, style.text_transform, word_start)
+        };
+        return shown.chars().map(|_| mask).collect();
+    }
+    if style.text_transform == TextTransform::None {
+        return out;
+    }
     transform(&out, style.text_transform, word_start)
 }
 

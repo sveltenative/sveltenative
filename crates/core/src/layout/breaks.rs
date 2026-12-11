@@ -184,7 +184,7 @@ fn unicode(text: &str, rules: Rules) -> Vec<(usize, Break)> {
     } else {
         text
     };
-    linebreaks(source)
+    let mut breaks: Vec<(usize, Break)> = linebreaks(source)
         .map(|(position, opportunity)| {
             let kind = match opportunity {
                 BreakOpportunity::Mandatory => Break::Hard,
@@ -192,7 +192,90 @@ fn unicode(text: &str, rules: Rules) -> Vec<(usize, Break)> {
             };
             (position, kind)
         })
-        .collect()
+        .collect();
+    let quotes = east_asian_quote_breaks(text);
+    if !quotes.is_empty() {
+        for position in quotes {
+            if let Err(at) = breaks.binary_search_by_key(&position, |&(at, _)| at) {
+                breaks.insert(at, (position, Break::Soft));
+            }
+        }
+    }
+    breaks
+}
+
+fn is_east_asian(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{1100}'..='\u{115F}'
+            | '\u{2E80}'..='\u{303E}'
+            | '\u{3041}'..='\u{33FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{A000}'..='\u{A4CF}'
+            | '\u{AC00}'..='\u{D7A3}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF60}'
+            | '\u{FFE0}'..='\u{FFE6}'
+            | '\u{20000}'..='\u{3FFFD}'
+    )
+}
+
+fn east_asian_quote_breaks(text: &str) -> Vec<usize> {
+    use BreakClass::{
+        CloseParenthesis, ClosePunctuation, CombiningMark, Exclamation, InfixSeparator,
+        NonBreakingGlue, NonStarter, OpenPunctuation, Quotation, Symbol, WordJoiner,
+        ZeroWidthSpace,
+    };
+    let mut found = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (index, &(offset, ch)) in chars.iter().enumerate() {
+        if break_property(ch as u32) != Quotation {
+            continue;
+        }
+        let (Some(&(_, previous)), Some(&(next_offset, next))) = (
+            index.checked_sub(1).and_then(|at| chars.get(at)),
+            chars.get(index + 1),
+        ) else {
+            continue;
+        };
+        if !is_east_asian(previous) || !is_east_asian(next) {
+            continue;
+        }
+        let closing = matches!(ch, '\u{2019}' | '\u{201D}' | '\u{00BB}' | '\u{203A}');
+        let opening = matches!(
+            ch,
+            '\u{2018}' | '\u{201C}' | '\u{201B}' | '\u{201F}' | '\u{00AB}' | '\u{2039}'
+        );
+        if closing
+            && !matches!(
+                break_property(next as u32),
+                CloseParenthesis
+                    | ClosePunctuation
+                    | CombiningMark
+                    | Exclamation
+                    | NonBreakingGlue
+                    | InfixSeparator
+                    | NonStarter
+                    | Quotation
+                    | Symbol
+                    | WordJoiner
+                    | ZeroWidthSpace
+            )
+        {
+            found.push(next_offset);
+        }
+        if opening
+            && !matches!(
+                break_property(previous as u32),
+                OpenPunctuation | NonBreakingGlue | Quotation | WordJoiner | ZeroWidthSpace
+            )
+        {
+            found.push(offset);
+        }
+    }
+    found
 }
 
 pub(super) struct Breaks {
