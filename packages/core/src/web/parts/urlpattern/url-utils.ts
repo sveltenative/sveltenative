@@ -203,7 +203,8 @@ export function ipv6HostnameEncodeCallback(input: string): string {
 
 export function portEncodeCallback(input: string): string {
   if (input === "") return input;
-  if (/^\d*$/.test(input) && Number(input) <= 65_535) return input;
+  const digits = /^\d*/.exec(input.replaceAll(/[\t\n\r]/g, ""))?.[0] ?? "";
+  if (digits !== "" && Number(digits) <= 65_535) return digits;
   throw new TypeError(`Invalid port '${input}'.`);
 }
 
