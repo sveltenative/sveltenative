@@ -57,6 +57,32 @@ async function probe(): Promise<Record<string, unknown>> {
     run(() => vibrateWith()),
     run(() => vibrateWith({ [Symbol.iterator]: 1 })),
   ]);
+  const badgeWith = async (...args: Array<unknown>): Promise<unknown> =>
+    call("setAppBadge", args);
+  result.badge = [
+    (member(navigator, "setAppBadge") as () => void).length,
+    (member(navigator, "clearAppBadge") as () => void).length,
+    Object.prototype.toString.call(call("setAppBadge", [1])),
+    ...(await Promise.all(
+      [
+        [],
+        [3],
+        [0],
+        [null],
+        ["7"],
+        [1.5],
+        [-0.5],
+        [-1],
+        ["x"],
+        [NaN],
+        [Infinity],
+        [2 ** 53],
+        [Number.MAX_SAFE_INTEGER],
+        [10n],
+      ].map(async (args) => run(async () => badgeWith(...args))),
+    )),
+    await run(async () => call("clearAppBadge", [])),
+  ];
   result.wakeLock = [
     await run(async () => navigator.wakeLock.request("system" as WakeLockType)),
     await run(() => Object.prototype.toString.call(navigator.wakeLock)),

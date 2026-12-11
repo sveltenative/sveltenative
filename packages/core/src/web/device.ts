@@ -402,9 +402,40 @@ function connection(): NetworkInformation {
   return info;
 }
 
+function badgeError(message: string): TypeError {
+  return new TypeError(
+    `Failed to execute 'setAppBadge' on 'Navigator': ${message}`,
+  );
+}
+
+function badgeCount(value: unknown): number {
+  if (typeof value === "bigint")
+    throw badgeError("Cannot convert a BigInt value to a number");
+  const number = Number(value);
+  if (Number.isNaN(number))
+    throw badgeError("Value is not of type 'unsigned long long'.");
+  if (!Number.isFinite(number))
+    throw badgeError("Value is infinite and not of type 'unsigned long long'.");
+  const count = Math.trunc(number);
+  if (count < 0 || count > Number.MAX_SAFE_INTEGER)
+    throw badgeError("Value is outside the 'unsigned long long' value range.");
+  return count + 0;
+}
+
+async function setAppBadge(...args: Array<unknown>): Promise<void> {
+  const [contents] = args;
+  Device.setBadge(contents === undefined ? null : badgeCount(contents));
+}
+
+async function clearAppBadge(): Promise<void> {
+  Device.setBadge(0);
+}
+
 export function installDevice(): Record<string, unknown> {
   if (!Device.supported) return {};
   return {
+    setAppBadge,
+    clearAppBadge,
     vibrate: isVibrationAccepted,
     wakeLock: new WakeLock(INTERNAL),
     getBattery,

@@ -1,6 +1,7 @@
 import CoreHaptics
 import Network
 import UIKit
+import UserNotifications
 
 @MainActor enum OrientationLock {
   static var mask: UIInterfaceOrientationMask?
@@ -28,6 +29,10 @@ final class DeviceHost: SnDeviceSpec {
       OrientationLock.mask = nil
       applyOrientation(nil)
     }
+  }
+
+  func setBadge(count: Double?) throws {
+    UNUserNotificationCenter.current().setBadgeCount(Int(count ?? 0)) { _ in }
   }
 
   func vibrate(pattern: [Double]) throws {

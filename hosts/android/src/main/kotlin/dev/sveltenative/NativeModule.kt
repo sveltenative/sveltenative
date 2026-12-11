@@ -486,6 +486,7 @@ internal class NativeModules(
         "sn.files" to ::FilesHost,
         "sn.share" to ::ShareHost,
         "sn.device" to ::DeviceHost,
+        "sn.sensors" to ::SensorsHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,
