@@ -7,6 +7,7 @@ typedef NSString *_Nullable (^SNIntlFacts)(NSString *kind, NSString *identifier,
 @interface SNIntlData : NSObject
 
 @property(class, nonatomic, copy, nullable) SNIntlFacts facts;
+@property(class, nonatomic, copy, nullable) NSString *gapPack;
 
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request;
 

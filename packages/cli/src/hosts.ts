@@ -57,11 +57,18 @@ export function escapeXml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function stage(bundle: string, target: string): void {
+export function stage(
+  bundle: string,
+  target: string,
+  platform: NativePlatform,
+): void {
+  const other = `intl/${platform === "ios" ? "android" : "ios"}.gaps`;
   rmSync(target, { recursive: true, force: true });
   cpSync(bundle, target, {
     recursive: true,
-    filter: (file) =>
-      !SKIPPED.test(path.relative(bundle, file).replaceAll("\\", "/")),
+    filter: (file) => {
+      const relative = path.relative(bundle, file).replaceAll("\\", "/");
+      return !SKIPPED.test(relative) && relative !== other;
+    },
   });
 }

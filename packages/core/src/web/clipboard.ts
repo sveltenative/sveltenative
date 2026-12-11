@@ -336,7 +336,7 @@ async function readHost(): Promise<Array<ClipboardEntry> | null> {
 }
 
 type Context = {
-  platform: string;
+  profile: () => "android" | "ios";
   hasFocus: () => boolean;
   baseURL: () => string;
   stage: (markup: string) => string;
@@ -362,7 +362,7 @@ class Clipboard extends EventTarget {
   }
 
   #check(method: string): void {
-    if (this.#context.platform === "ios") {
+    if (this.#context.profile() === "ios") {
       if (!userActivation.isActive)
         throw new DOMException(WEBKIT_DENIED, "NotAllowedError");
       return;
@@ -374,7 +374,7 @@ class Clipboard extends EventTarget {
   async #read(method: string): Promise<Array<ClipboardEntry>> {
     const entries = await readHost();
     if (entries != null) return entries;
-    throw this.#context.platform === "ios"
+    throw this.#context.profile() === "ios"
       ? new DOMException(WEBKIT_DENIED, "NotAllowedError")
       : failure(method, "Read permission denied.");
   }

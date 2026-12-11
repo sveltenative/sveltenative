@@ -13,21 +13,37 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
-const holders = path.join(os.homedir(), ".cache", "sveltenative", "heavy");
+type Holder = { pid: number; budget: number; protocol: number };
+type Device = { platform: "android" | "ios"; env: Record<string, string> };
+
+const argv = process.argv.slice(2);
+const options = new Map<string, string>();
+while (argv[0]?.startsWith("--") === true) {
+  const [name = "", value = ""] = argv.shift()?.slice(2).split("=", 2) ?? [];
+  options.set(name, value);
+}
+const [command, ...args] = argv;
+const deviceName = options.get("device");
+if (
+  command == null ||
+  deviceName === "" ||
+  options.size !== ["mem", "device"].filter((name) => options.has(name)).length
+) {
+  throw new Error(
+    "usage: node scripts/heavy.ts [--mem=<MB>] [--device=<simulator or AVD name>] <command> [args...]",
+  );
+}
+
+const PROTOCOL = 3;
+const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
+const MINIMUM_LEVEL = 40;
+const cache = path.join(os.homedir(), ".cache", "sveltenative");
+const holders = path.join(cache, "heavy");
+const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
 const capacity = Number(
   process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
 );
-const argv = process.argv.slice(2);
-const flag = argv[0]?.match(/^--mem=(\d+)$/);
-const [command, ...args] = flag == null ? argv : argv.slice(1);
-if (command == null) {
-  throw new Error(
-    "usage: node scripts/heavy.ts [--mem=<MB>] <command> [args...]",
-  );
-}
-const budget = Number(flag?.[1] ?? 3000);
-const minimumLevel = 40;
 
 function isAlive(pid: number): boolean {
   try {
@@ -38,29 +54,75 @@ function isAlive(pid: number): boolean {
   }
 }
 
-function memoryLevel(): number {
-  if (process.platform !== "darwin") return 100;
-  return Number(
-    execFileSync("sysctl", ["-n", "kern.memorystatus_level"], {
+function output(file: string, list: Array<string>): string {
+  try {
+    return execFileSync(file, list, {
       encoding: "utf8",
-    }),
-  );
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return "";
+  }
 }
 
-function heldBudget(): number {
-  let total = 0;
+function memoryLevel(): number {
+  if (process.platform !== "darwin") return 100;
+  return Number(output("sysctl", ["-n", "kern.memorystatus_level"]));
+}
+
+function readText(file: string): string {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function holderOf(name: string, isDirectory: boolean): Holder | null {
+  const file = path.join(holders, name);
+  if (isDirectory) {
+    const pid = Number(readText(path.join(file, "pid")));
+    if (isAlive(pid)) return { pid, budget: 0, protocol: 1 };
+    rmSync(file, { recursive: true, force: true });
+    return null;
+  }
+  const [, id, extension] = /^(\d+)(\.protocol)?$/.exec(name) ?? [];
+  const pid = Number(id);
+  if (!isAlive(pid)) {
+    rmSync(file, { force: true });
+    return null;
+  }
+  if (extension != null) return null;
+  const protocol = Number(readText(`${file}.protocol`) || 2);
+  return { pid, budget: Number(readText(file)), protocol };
+}
+
+function liveHolders(): Array<Holder> {
+  const found: Array<Holder> = [];
   const entries = readdirSync(holders, { withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isFile() || !/^\d+$/.test(entry.name)) continue;
-    const file = path.join(holders, entry.name);
-    if (!isAlive(Number(entry.name))) {
-      rmSync(file, { force: true });
-      continue;
-    }
-    const held = Number(readFileSync(file, "utf8"));
-    if (Number.isFinite(held)) total += held;
+    if (!/^\d+(?:\.protocol)?$/.test(entry.name)) continue;
+    const holder = holderOf(entry.name, entry.isDirectory());
+    if (holder != null) found.push(holder);
   }
-  return total;
+  return found;
+}
+
+function foreignError(foreign: Array<Holder>): Error {
+  const lines = foreign.map(({ pid, protocol }) => {
+    const cwd = /^n(.+)$/m.exec(
+      output("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]),
+    )?.[1];
+    const slots = protocol === 1 ? " (fixed slots)" : "";
+    return `  pid ${pid}${cwd == null ? "" : ` in ${cwd}`} uses protocol ${protocol}${slots}`;
+  });
+  return new Error(
+    [
+      `heavy: refusing to run, because these jobs hold memory under another heavy.ts protocol and can't see the budgets of this one (protocol ${PROTOCOL}):`,
+      ...lines,
+      "Merge main into the worktrees that run them, or wait for them to finish.",
+    ].join("\n"),
+  );
 }
 
 function didLock(): boolean {
@@ -69,10 +131,7 @@ function didLock(): boolean {
     writeFileSync(path.join(admission, "pid"), String(process.pid));
     return true;
   } catch {
-    let owner = NaN;
-    try {
-      owner = Number(readFileSync(path.join(admission, "pid"), "utf8"));
-    } catch {}
+    const owner = Number(readText(path.join(admission, "pid")));
     const stat = statSync(admission, { throwIfNoEntry: false });
     const isStale = stat != null && Date.now() - stat.mtimeMs > 10_000;
     if (isStale || (owner > 0 && !isAlive(owner)))
@@ -81,25 +140,31 @@ function didLock(): boolean {
   }
 }
 
-function didAdmit(): boolean {
-  if (memoryLevel() < minimumLevel || !didLock()) return false;
+function didAdmit(budget: number): boolean {
+  if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
   try {
-    const held = heldBudget();
+    const live = liveHolders();
+    const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
+    if (foreign.length > 0) throw foreignError(foreign);
+    let held = 0;
+    for (const holder of live) held += holder.budget;
     if (held > 0 && held + budget > capacity) return false;
-    writeFileSync(path.join(holders, String(process.pid)), String(budget));
+    const file = path.join(holders, String(process.pid));
+    writeFileSync(`${file}.protocol`, String(PROTOCOL));
+    writeFileSync(file, String(budget));
     return true;
   } finally {
     rmSync(admission, { recursive: true, force: true });
   }
 }
 
-async function acquire(): Promise<string> {
+async function acquire(budget: number): Promise<string> {
   mkdirSync(holders, { recursive: true });
   let isWaiting = false;
-  while (!didAdmit()) {
+  while (!didAdmit(budget)) {
     if (!isWaiting) {
       console.warn(
-        `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${minimumLevel} (${holders})`,
+        `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
       );
       isWaiting = true;
     }
@@ -108,23 +173,135 @@ async function acquire(): Promise<string> {
   return path.join(holders, String(process.pid));
 }
 
-const isHeld = process.env.SN_HEAVY_LOCK === "held";
-const holder = isHeld ? undefined : await acquire();
-const child = spawn(command, args, {
-  stdio: "inherit",
-  env: {
-    ...process.env,
-    SN_HEAVY_LOCK: "held",
-    NODE_OPTIONS:
-      `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
-  },
+function didLease(file: string): boolean {
+  const lease = `${path.basename(process.cwd())} ${process.pid} ${new Date().toISOString()}\n`;
+  try {
+    writeFileSync(file, lease, { flag: "wx" });
+    return true;
+  } catch {
+    const [, owner] = readText(file).split(/\s+/, 2);
+    if (isAlive(Number(owner))) return false;
+    rmSync(file, { force: true });
+    return didLease(file);
+  }
+}
+
+async function lease(name: string): Promise<string> {
+  mkdirSync(leases, { recursive: true });
+  const file = path.join(leases, name);
+  let isWaiting = false;
+  while (!didLease(file)) {
+    if (!isWaiting) {
+      console.warn(
+        `heavy: waiting for the lease on ${name}, which "${readText(file)}" holds (${file})`,
+      );
+      isWaiting = true;
+    }
+    await delay(5000);
+  }
+  return file;
+}
+
+function simulators(name: string): Array<string> {
+  if (process.platform !== "darwin") return [];
+  const listed = output("xcrun", ["simctl", "list", "devices", "-j"]);
+  if (listed === "") return [];
+  const { devices } = JSON.parse(listed) as {
+    devices: Record<string, Array<{ udid: string; name: string }>>;
+  };
+  return Object.values(devices)
+    .flat()
+    .filter((device) => device.name === name)
+    .map(({ udid }) => udid);
+}
+
+function emulatorSerial(name: string): string | null {
+  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
+  const emulator =
+    sdk == null ? "emulator" : path.join(sdk, "emulator", "emulator");
+  if (!output(emulator, ["-list-avds"]).split(/\s+/).includes(name))
+    return null;
+  const ports: Array<number> = [];
+  for (const line of output("adb", ["devices"]).split("\n")) {
+    const port = /^emulator-(\d+)\s/.exec(line)?.[1];
+    if (port == null) continue;
+    const serial = `emulator-${port}`;
+    const [avd] = output("adb", ["-s", serial, "emu", "avd", "name"]).split(
+      /\s+/,
+      1,
+    );
+    if (avd === name) return serial;
+    ports.push(Number(port));
+  }
+  for (let port = 5554; port <= 5682; port += 2)
+    if (!ports.includes(port)) return `emulator-${port}`;
+  throw new Error("heavy: every emulator port from 5554 to 5682 is taken");
+}
+
+function resolveDevice(name: string): Device {
+  const udids = simulators(name);
+  if (udids.length > 1)
+    throw new Error(
+      `heavy: ${udids.length} simulators are named ${name} (${udids.join(", ")}); rename or delete all but one`,
+    );
+  const [udid] = udids;
+  if (udid != null)
+    return { platform: "ios", env: { SN_SIMULATOR_UDID: udid } };
+  const serial = emulatorSerial(name);
+  if (serial == null)
+    throw new Error(
+      `heavy: no simulator or Android Virtual Device is named ${name}`,
+    );
+  return {
+    platform: "android",
+    env: {
+      ANDROID_SERIAL: serial,
+      SN_EMULATOR_PORT: serial.slice("emulator-".length),
+    },
+  };
+}
+
+const owned: Array<string> = [];
+process.on("exit", () => {
+  for (const file of owned) rmSync(file, { force: true });
 });
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    child.kill(signal);
+
+async function run(): Promise<void> {
+  if (deviceName != null) owned.push(await lease(deviceName));
+  const device = deviceName == null ? undefined : resolveDevice(deviceName);
+  const budget = Number(
+    options.get("mem") ??
+      (device == null ? 3000 : DEVICE_BUDGETS[device.platform]),
+  );
+  if (!Number.isSafeInteger(budget))
+    throw new TypeError("heavy: --mem takes a whole number of megabytes");
+  if (process.env.SN_HEAVY_LOCK !== "held") {
+    const holder = await acquire(budget);
+    owned.push(holder, `${holder}.protocol`);
+  }
+  const child = spawn(command ?? "", args, {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      ...device?.env,
+      SN_HEAVY_LOCK: "held",
+      NODE_OPTIONS:
+        `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
+    },
+  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      child.kill(signal);
+    });
+  }
+  child.on("exit", (code, signal) => {
+    process.exitCode = code ?? (signal == null ? 1 : 128);
   });
 }
-child.on("exit", (code, signal) => {
-  if (holder != null) rmSync(holder, { force: true });
-  process.exitCode = code ?? (signal == null ? 1 : 128);
-});
+
+try {
+  await run();
+} catch (error) {
+  console.warn(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

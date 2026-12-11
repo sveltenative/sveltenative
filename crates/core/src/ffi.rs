@@ -878,6 +878,10 @@ fn node_of(
     } else {
         None
     };
+    let ring = |side: usize| match theme {
+        Some(theme) if theme.border.is_some() => border(side).min(crate::device::line_width(1.0)),
+        _ => border(side),
+    };
     let mut out = SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
@@ -915,17 +919,13 @@ fn node_of(
         } else {
             style.background_color.resolve(style.color).into()
         },
-        border_width: [border(0), border(1), border(2), border(3)],
+        border_width: std::array::from_fn(ring),
         border_color: std::array::from_fn(|side| match theme {
             Some(theme) => theme.border.unwrap_or(theme.fill).into(),
             None => border_colors[side].0.into(),
         }),
-        border_inner_color: std::array::from_fn(|side| match theme {
-            Some(theme) => theme.fill.into(),
-            None => border_colors[side].1.into(),
-        }),
+        border_inner_color: std::array::from_fn(|side| border_colors[side].1.into()),
         border_style: std::array::from_fn(|side| match style.border_style[side] {
-            _ if theme.is_some_and(|theme| theme.border.is_some()) && border(side) >= 2.0 => 4,
             _ if theme.is_some() => 0,
             BorderStyle::Dashed => 1,
             BorderStyle::Dotted => 2,
@@ -949,7 +949,7 @@ fn node_of(
                 if is_cut(side) {
                     0.0
                 } else {
-                    node.padding[side]
+                    node.padding[side] + border(side) - ring(side)
                 }
             })
         },

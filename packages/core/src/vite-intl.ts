@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build, normalizePath } from "vite";
-import { GAP_DIRECTORY, gapFiles, numberingSystems } from "./vite-intl-gaps.ts";
+import type { GapPlatform } from "./vite-intl-gaps.ts";
+import { GAP_PLATFORMS, gapPack, numberingSystems } from "./vite-intl-gaps.ts";
 
 export type IntlOptions = false | { locales?: Array<string> };
 
@@ -211,12 +212,22 @@ function dayPeriodTable(directory: string): string {
   return `{ entries: [${entries.join(",")}], locales: ${JSON.stringify(locales)} }`;
 }
 
-const gapCache = new Map<string, string>();
+const packs = new Map<GapPlatform, ReturnType<typeof gapPack>>();
 
-function gaps(): Map<string, string> {
-  if (gapCache.size === 0)
-    for (const [locale, source] of gapFiles()) gapCache.set(locale, source);
-  return gapCache;
+function packOf(platform: GapPlatform): ReturnType<typeof gapPack> {
+  let found = packs.get(platform);
+  if (found == null) {
+    found = gapPack(platform);
+    packs.set(platform, found);
+  }
+  return found;
+}
+
+function gapLocales(): Array<string> {
+  const locales = new Set<string>();
+  for (const platform of GAP_PLATFORMS)
+    for (const locale of packOf(platform).locales) locales.add(locale);
+  return [...locales];
 }
 
 type Sources = { specs: string; imports: Array<string>; payload: string };
@@ -329,7 +340,7 @@ async function collect(
   return {
     specs: `[\n${specs.join(",\n")}\n]`,
     imports,
-    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify([...gaps().keys()])}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
+    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
   };
 }
 
@@ -423,21 +434,6 @@ export function intlPolyfills(
       isLoaded = true;
       return isBuild ? stubSource(locales()) : intlSource(locales());
     },
-    configureServer(server) {
-      server.middlewares.use(
-        `/${GAP_DIRECTORY}/`,
-        (request, response, next) => {
-          const locale = /^\/([\w-]+)\.js$/u.exec(request.url ?? "")?.[1];
-          const source = locale == null ? undefined : gaps().get(locale);
-          if (source == null) {
-            next();
-            return;
-          }
-          response.setHeader("content-type", "text/javascript; charset=utf-8");
-          response.end(source);
-        },
-      );
-    },
     async generateBundle() {
       if (!isBuild || !isLoaded) return;
       this.emitFile({
@@ -445,11 +441,11 @@ export function intlPolyfills(
         fileName: INTL_SCRIPT,
         source: await lazyScript(locales(), target),
       });
-      for (const [locale, source] of gaps())
+      for (const platform of GAP_PLATFORMS)
         this.emitFile({
           type: "asset",
-          fileName: `${GAP_DIRECTORY}/${locale}.js`,
-          source,
+          fileName: `intl/${platform}.gaps`,
+          source: packOf(platform).pack,
         });
     },
   };

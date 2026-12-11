@@ -29,6 +29,7 @@ export type HostStorage = {
 
 export type Host = Backend & {
   platform?: string;
+  profile?: "android" | "ios";
   name?: string;
   reload?: (url?: string) => void;
   url?: string;

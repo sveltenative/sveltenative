@@ -160,7 +160,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   private func makeEngine() -> SNEngine {
-    IntlFacts.install()
+    IntlFacts.install(files: files)
     let engine = SNEngine(
       core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "",
       files: files?.path ?? "", delegate: self)

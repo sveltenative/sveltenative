@@ -22,6 +22,8 @@ overrides:
   "@awesome.me/webawesome>@lit/react": "-"
 
   katex: ^0.18.2
+patchedDependencies:
+  "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
 allowBuilds:
   core-js: false
   esbuild: true

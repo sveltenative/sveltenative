@@ -161,7 +161,11 @@ export function buildAndroid(app: App): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".sveltenative", "android");
   generate(app, android, project);
-  stage(app.bundle, path.join(project, "app", "src", "main", "assets", "app"));
+  stage(
+    app.bundle,
+    path.join(project, "app", "src", "main", "assets", "app"),
+    "android",
+  );
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);
   const outputs = path.join(project, "app", "build", "outputs");
   const out = path.join(app.root, "dist", "android");
