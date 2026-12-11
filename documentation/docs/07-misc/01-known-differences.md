@@ -37,3 +37,4 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 ## Text
 
 - the document ignores the `lang` attribute on `<html>`, so `hyphens: auto` and the language-dependent `line-break` rules only apply inside an element that sets `lang` itself (set `lang` on your root element)
+- `font-palette` recolors only fonts that you load with `@font-face`. A system color font, such as the emoji font, keeps its default palette, because neither iOS nor Android lets an app change the palette of a system font (load the font with `@font-face` if you need another palette)

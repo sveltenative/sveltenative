@@ -20,7 +20,7 @@ These selectors warn:
 
 These at-rules warn:
 
-`@counter-style`, `@font-palette-values`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
+`@counter-style`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
 
 These media features warn:
 
@@ -32,7 +32,7 @@ These container features warn:
 
 Declarations inside these at-rules never warn:
 
-`@font-face`, `@property`, `@counter-style`, `@page`
+`@font-face`, `@font-feature-values`, `@font-palette-values`, `@property`, `@counter-style`, `@page`
 
 <!-- end generated -->
 

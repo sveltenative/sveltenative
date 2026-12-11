@@ -241,6 +241,7 @@ These properties are not supported:
 | `font-kerning`              | `auto`, `none`, `normal`                                                                                                                                                                               |               |
 | `font-language-override`    | `<string>`, `normal`                                                                                                                                                                                   |               |
 | `font-optical-sizing`       | `auto`, `none`                                                                                                                                                                                         |               |
+| `font-palette`              | `<dashed-ident>`, `dark`, `light`, `normal`                                                                                                                                                            |               |
 | `font-size`                 | `<length-percentage>`, `large`, `larger`, `math`, `medium`, `small`, `smaller`, `x-large`, `x-small`, `xx-large`, `xx-small`, `xxx-large`                                                              |               |
 | `font-size-adjust`          | `<number>`, `cap-height`, `ch-width`, `ex-height`, `from-font`, `ic-height`, `ic-width`, `none`                                                                                                        |               |
 | `font-stretch`              | `normal`                                                                                                                                                                                               |               |
@@ -259,10 +260,6 @@ These properties are not supported:
 | `font-variant-position`     | `normal`, `sub`, `super`                                                                                                                                                                               |               |
 | `font-variation-settings`   | `<number>`, `normal`                                                                                                                                                                                   |               |
 | `font-weight`               | `<number>`, `bold`, `bolder`, `lighter`, `normal`                                                                                                                                                      |               |
-
-These properties are not supported:
-
-`font-palette`
 
 ## CSS Fragmentation
 

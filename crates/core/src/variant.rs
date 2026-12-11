@@ -35,7 +35,7 @@ const ALTERNATES: [&str; 7] = [
     "character-variant",
 ];
 
-pub const LONGHANDS: [&str; 12] = [
+pub const LONGHANDS: [&str; 13] = [
     "font-kerning",
     "font-variant-ligatures",
     "font-variant-caps",
@@ -48,6 +48,7 @@ pub const LONGHANDS: [&str; 12] = [
     "font-synthesis-small-caps",
     "font-language-override",
     "font-size-adjust",
+    "font-palette",
 ];
 
 pub const VARIANT: [&str; 7] = [
@@ -88,6 +89,7 @@ pub struct Variant {
     pub language: Option<Rc<str>>,
     pub size_adjust: SizeAdjust,
     pub family_features: Rc<str>,
+    pub palette: crate::palette::Palette,
 }
 
 pub type FeatureValues =
@@ -109,6 +111,7 @@ impl Default for Variant {
             language: None,
             size_adjust: SizeAdjust::None,
             family_features: Rc::from(""),
+            palette: crate::palette::Palette::Normal,
         }
     }
 }
@@ -311,6 +314,9 @@ pub fn set(variant: &mut Variant, name: &str, value: &str) -> bool {
         "font-size-adjust" => size_adjust(value)
             .map(|adjust| variant.size_adjust = adjust)
             .is_some(),
+        "font-palette" => crate::palette::parse(value)
+            .map(|palette| variant.palette = palette)
+            .is_some(),
         _ => false,
     }
 }
@@ -335,6 +341,7 @@ pub fn copy(variant: &mut Variant, name: &str, from: &Variant) {
         }
         "font-language-override" => variant.language = from.language.clone(),
         "font-size-adjust" => variant.size_adjust = from.size_adjust,
+        "font-palette" => variant.palette = from.palette.clone(),
         _ => {}
     }
 }
@@ -426,6 +433,7 @@ pub fn css_value(variant: &Variant, name: &str, adjusted: Option<f32>) -> Option
                 on.join(" ")
             }
         }
+        "font-palette" => crate::palette::serialize(&variant.palette, true),
         "font-language-override" => variant
             .language
             .as_ref()
@@ -753,7 +761,19 @@ pub fn adjusted_size(size: f32, features: &str, aspects: &[f32; 5]) -> f32 {
 }
 
 impl Variant {
-    pub fn resolve_alternates(&self, family: &str, values: &FeatureValues) -> String {
+    pub fn family_directives(
+        &self,
+        family: &str,
+        values: &FeatureValues,
+        palettes: &crate::palette::Rules,
+    ) -> String {
+        let mut out = vec![self.resolve_alternates(family, values)];
+        out.extend(crate::palette::directive(&self.palette, family, palettes));
+        out.retain(|part| !part.is_empty());
+        out.join(",")
+    }
+
+    fn resolve_alternates(&self, family: &str, values: &FeatureValues) -> String {
         let named = || {
             self.alternates
                 .iter()

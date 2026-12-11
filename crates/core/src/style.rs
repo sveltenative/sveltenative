@@ -4483,9 +4483,19 @@ pub struct Styler {
     highlights: bool,
     font_generation: u32,
     feature_values: variant::FeatureValues,
+    palettes: crate::palette::Rules,
 }
 
-fn register_feature_values(into: &mut variant::FeatureValues, sheet: &Sheet) {
+fn register_feature_values(
+    into: &mut variant::FeatureValues,
+    palettes: &mut crate::palette::Rules,
+    sheet: &Sheet,
+) {
+    for (name, families, values) in &sheet.palette_values {
+        for family in families {
+            palettes.insert((name.clone(), family.clone()), values.clone());
+        }
+    }
     for rule in &sheet.feature_values {
         for family in &rule.families {
             let defined = into.entry(family.clone()).or_default();
@@ -4896,6 +4906,7 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::default(),
             feature_values: variant::FeatureValues::default(),
+            palettes: crate::palette::Rules::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -4929,7 +4940,7 @@ impl Styler {
             self.registered.insert(name.clone(), registration.clone());
         }
         if scope.is_none() {
-            register_feature_values(&mut self.feature_values, &sheet);
+            register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
         }
         let ranks = sheet
             .rules
@@ -4990,9 +5001,10 @@ impl Styler {
         self.layers = Layers::default();
         self.registered.clear();
         self.feature_values.clear();
+        self.palettes.clear();
         for entry in &mut self.entries {
             if entry.scope.is_none() {
-                register_feature_values(&mut self.feature_values, &entry.sheet);
+                register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
             }
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
@@ -6031,9 +6043,11 @@ impl Styler {
             }
         }
         style.rtl = rtl;
-        let family_features = style
-            .variant
-            .resolve_alternates(&style.font_family, &self.feature_values);
+        let family_features = style.variant.family_directives(
+            &style.font_family,
+            &self.feature_values,
+            &self.palettes,
+        );
         if *style.variant.family_features != *family_features {
             style.variant.family_features = Rc::from(family_features);
             style.settle_font();
