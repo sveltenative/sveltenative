@@ -55,6 +55,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - On the first run, CSS had 1,190 items supported and 452 gaps, HTML had 767 supported and 45 gaps, and Web APIs had 4,613 supported and 1,156 gaps (486 whole interfaces in the window and 173 in workers).
 - The member checks in `dom.test.ts` moved onto the API snapshot. The test keeps the other direction: no prototype has a member that Chromium's lacks.
 
+### 2026-12-10: a gate that holds under load
+
+- At load averages of 25 to 54, each of five `pnpm fast` runs failed one to four tests that passed when run alone. These were the causes:
+- Every `svelte-kit sync` deletes and rewrites the root route's `$types.d.ts`, because SvelteKit 3.4.0 compares the folder `src/routes/` with a trailing slash. The kit tests' dev server and build also sync the app, which sometimes made svelte-check fail with "Cannot find module './$types'". fast now builds the Node binding and syncs the kit app once, before check and vitest start. The kit tests run in their own copies of the app under `apps/kit/.test`.
+- The CLI's build and storage tests both built apps/lab into `dist/native`. When one emptied the folder, hermesc couldn't write its output (exit status 6), or the other test couldn't read `main.js`. `bundleApp` takes an `outDir` (each of those tests builds into a temporary folder).
+- The shared Chromium's Playwright server ran in vitest's main process, which also transforms every module for the workers. When its event loop stalled for up to 1.7 s, every page call waited for it. The server now runs in a child process that exits when vitest's pipe to it closes.
+- Some tests depended on timing. The seeked animation oracle read an entry transition that Chromium had already finished when a fixture took over a second to load, so Chromium's animation clock is now frozen through CDP while the fixture loads. The focus fixup probe now reads focus after two frames instead of after one task and one frame, since under load a frame can land before either one, in Chromium and in the facade. Workbox and the UI entries now load with their test files instead of inside a timed test.
+- vitest stops with a clear message when the Node binding is older than the Rust sources. A stale binding was why the storage test failed when it ran alone.
+
 ### 2026-12-10: heavy.ts protocol versions and device leases
 
 - Each admitted job writes a `<pid>.protocol` file next to its budget file, holding the protocol version of the heavy.ts that admitted it (now 3). A budget file without one comes from protocol 2 (budgets without a version), and a numbered folder holding a `pid` file comes from protocol 1 (fixed slots). heavy.ts refuses to run while a live job holds memory under another protocol, because the two can't see each other's budgets. It prints the pid and folder of each such job, so that its worktree can merge main. Because the budget file still holds only the number, a protocol 2 heavy.ts still counts the budgets of protocol 3 jobs.

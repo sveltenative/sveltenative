@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { appCopy } from "#test/copy.ts";
 
 type Handler = (
   request: IncomingMessage,
@@ -13,7 +14,7 @@ type Handler = (
   next: () => void,
 ) => void;
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = appCopy("guard");
 const script = fileURLToPath(new URL("../test/build.ts", import.meta.url));
 const imports = [
   'import { items } from "#lib/server/items.ts"; console.log(items);',
@@ -33,7 +34,7 @@ const running: { http: Server | null; host: HeadlessHost | null } = {
 };
 
 async function until(isReady: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 250; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try {
       if (isReady()) return;
     } catch {}
@@ -137,7 +138,7 @@ describe("the release bundle", () => {
     server.isOffline = false;
     await reload();
     await until(() => read(".visits") === String(Number(visits) + 1));
-  });
+  }, 30_000);
 
   it("learns that the server moved on and fails a removed route without reloading", async () => {
     expect(read(".updated")).toBe("false");

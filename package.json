@@ -18,7 +18,7 @@
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
     "checkpoint": "node scripts/checkpoint.ts",
-    "test": "pnpm run build:node && node scripts/heavy.ts --mem=14000 vitest run",
+    "test": "pnpm run build:node && pnpm --filter kit exec svelte-kit sync && node scripts/heavy.ts --mem=14000 vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
     "format": "oxfmt --check && cargo fmt --check",

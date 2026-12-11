@@ -4801,13 +4801,9 @@ export const probes: Record<string, () => unknown> = {
       await Promise.resolve();
       log.push(`microtask ${active()}`);
       await new Promise((resolve) => {
-        setTimeout(resolve, 0);
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
       });
-      log.push(`task ${active()}`);
-      await new Promise((resolve) => {
-        requestAnimationFrame(resolve);
-      });
-      log.push(`frame ${active()}`);
+      log.push(`frames ${active()}`);
       await new Promise((resolve) => {
         setTimeout(resolve, 50);
       });

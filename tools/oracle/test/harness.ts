@@ -33,7 +33,7 @@ function testFile(): string {
   return file;
 }
 
-const TEST_TIMEOUT = 20_000;
+export const ORACLE_TIMEOUT = 20_000;
 
 const owned = new Map<string, Array<string>>();
 const active: Array<number> = [];
@@ -82,7 +82,7 @@ export function sharded(): {
   let index = 0;
   let mine: Array<() => void> = [];
   return {
-    fails: (name, body, timeout = TEST_TIMEOUT) => {
+    fails: (name, body, timeout = ORACLE_TIMEOUT) => {
       if (index++ % parts === part)
         mine.push(() => it.fails(name, body, timeout));
     },
@@ -95,7 +95,7 @@ export function sharded(): {
           for (const add of tests) add();
         });
     },
-    test: (name, body, timeout = TEST_TIMEOUT) => {
+    test: (name, body, timeout = ORACLE_TIMEOUT) => {
       if (index++ % parts === part) mine.push(() => it(name, body, timeout));
     },
   };
