@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
@@ -162,6 +163,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
         if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
       }
     }
+
+  private var contrastListener: Any? = null
 
   private val backCallback =
     object : OnBackPressedCallback(true) {
@@ -979,6 +982,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
       false,
       motionObserver,
     )
+    context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(HIGH_TEXT_CONTRAST), false, motionObserver)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      val listener = UiModeManager.ContrastChangeListener { motionObserver.onChange(false) }
+      context.getSystemService(UiModeManager::class.java)?.addContrastChangeListener(context.mainExecutor, listener)
+      contrastListener = listener
+    }
     backDispatcher = findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.also { it.addCallback(backCallback) }
     val window = (context as? Activity)?.window ?: return
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -1010,6 +1019,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
     accessibility.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      (contrastListener as? UiModeManager.ContrastChangeListener)?.let {
+        context.getSystemService(UiModeManager::class.java)?.removeContrastChangeListener(it)
+      }
+    }
+    contrastListener = null
     backCallback.remove()
     backDispatcher = null
     super.onDetachedFromWindow()
@@ -1064,12 +1079,17 @@ public class SvelteNativeView @JvmOverloads public constructor(
       preferredReducedMotion
         ?: (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
     this.reducedMotion = reducedMotion
+    val highContrast =
+      Settings.Secure.getInt(context.contentResolver, HIGH_TEXT_CONTRAST, 0) == 1 ||
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        context.getSystemService(UiModeManager::class.java)?.contrast == 1f
     host.setEnv(
       width / density,
       height / density,
       preferredFontScale ?: configuration.fontScale,
       dark,
       reducedMotion,
+      highContrast,
       safeArea,
       resources.displayMetrics.density,
     )
@@ -1092,6 +1112,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private companion object {
     private const val TAG = "SvelteNative"
+    private const val HIGH_TEXT_CONTRAST = "high_text_contrast_enabled"
     private const val FLING_GRACE = 100L
     private const val POOL_LIMIT = 256
     private const val DARK_CANVAS = 0xFF121212.toInt()

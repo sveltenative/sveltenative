@@ -1083,10 +1083,14 @@ impl Core {
             let mut layer_of: Vec<u32> = vec![0; range.len()];
             for index in tree.painted() {
                 let layer = tree.layer(index);
+                let replaced = self
+                    .tree()
+                    .element(self.render[index].node)
+                    .is_some_and(|element| !element.svg && element.tag == "img");
                 let starts = (tree.parent(index).is_none()
                     || layer.layered
                     || layer.stacking
-                    || layer.clips)
+                    || layer.clips && !replaced)
                     && !self.is_svg_part(self.render[index].id);
                 layer_of[index - range.start] = if starts {
                     counter += 1;
