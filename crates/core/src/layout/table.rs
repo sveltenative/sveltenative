@@ -789,6 +789,21 @@ impl Edges {
     }
 }
 
+pub(super) fn rule_paints(
+    out: &mut Vec<EdgePaint>,
+    rect: [f32; 4],
+    style: BorderStyle,
+    color: Rgba,
+) {
+    let edge = Edge {
+        style,
+        width: rect[2] - rect[0],
+        color,
+        ..EMPTY_EDGE
+    };
+    side_paints(out, rect, false, &edge);
+}
+
 fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: bool, edge: &Edge) {
     let fill = |out: &mut Vec<EdgePaint>, a0: f32, a1: f32, color: Rgba| {
         if a1 > a0 {
@@ -809,8 +824,9 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
     let thickness = a1 - a0;
     let color = edge.color;
     match collapsed(edge.style) {
-        BorderStyle::Double if thickness >= 3.0 => {
-            let third = ((thickness + 1.0) / 3.0).floor();
+        BorderStyle::Double if crate::device::pixels(thickness) >= 3.0 => {
+            let scale = crate::device::scale();
+            let third = ((thickness * scale + 1.0) / 3.0).floor() / scale;
             fill(out, a0, a0 + third, color);
             fill(out, a1 - third, a1, color);
         }
@@ -821,7 +837,8 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
             } else {
                 (light, dark)
             };
-            let middle = ((a0 + a1 + 1.0) / 2.0).floor();
+            let scale = crate::device::scale();
+            let middle = a0 + (thickness * scale / 2.0).ceil() / scale;
             fill(out, a0, middle, first);
             fill(out, middle, a1, second);
         }

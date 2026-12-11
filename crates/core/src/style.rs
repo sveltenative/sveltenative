@@ -19,6 +19,7 @@ use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::generated::{self, Generated};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
+use crate::multicol::{self, Multicol};
 use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
@@ -663,6 +664,7 @@ pub struct ComputedStyle {
     pub user_select: u8,
     pub user_modify: u8,
     pub snap: Rc<Snap>,
+    pub multicol: Rc<Multicol>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
@@ -1073,6 +1075,7 @@ impl ComputedStyle {
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
+            multicol: Rc::new(Multicol::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
         }
@@ -1719,6 +1722,9 @@ pub(crate) fn serialize_text_box_edge(edge: Option<[u8; 2]>) -> String {
 }
 
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+    if name.starts_with("-webkit-column-break-") {
+        return multicol::legacy_break(name, value).into_iter().collect();
+    }
     if let Some(target) = alias(name) {
         return expand(target, value);
     }
@@ -2097,6 +2103,28 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "transition" | "animation" | "animation-range" | "scroll-timeline" | "view-timeline" => {
             motion::expand(name, value, keyword).unwrap_or_default()
         }
+        "column-rule" => {
+            let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
+            if keyword {
+                (width, style, color) = (value, value, value);
+            } else {
+                for part in &parts {
+                    if is_border_style(part) {
+                        style = part;
+                    } else if is_color(part) {
+                        color = part;
+                    } else {
+                        width = part;
+                    }
+                }
+            }
+            vec![
+                ("column-rule-width".to_owned(), width.to_owned()),
+                ("column-rule-style".to_owned(), style.to_owned()),
+                ("column-rule-color".to_owned(), color.to_owned()),
+            ]
+        }
+        "columns" => multicol::expand(value, keyword),
         "outline" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
@@ -2216,7 +2244,7 @@ pub(crate) const NO_UNITS: Units = Units {
     rlh: 16.0,
 };
 
-fn border_style(value: &str) -> Option<BorderStyle> {
+pub(crate) fn border_style(value: &str) -> Option<BorderStyle> {
     Some(match value {
         "none" => BorderStyle::None,
         "hidden" => BorderStyle::Hidden,
@@ -2814,6 +2842,9 @@ impl ComputedStyle {
             _ if snap::is_longhand(name) => {
                 snap::copy(Rc::make_mut(&mut self.snap), name, &from.snap)
             }
+            _ if multicol::is_longhand(name) => {
+                multicol::copy(Rc::make_mut(&mut self.multicol), name, &from.multicol);
+            }
             _ if motion::index(name).is_some() => {
                 motion::copy(Rc::make_mut(&mut self.motion), name, &from.motion);
             }
@@ -2855,6 +2886,15 @@ impl ComputedStyle {
         }
         if snap::is_longhand(name) {
             return snap::set(Rc::make_mut(&mut self.snap), name, value, units);
+        }
+        if multicol::is_longhand(name) {
+            return multicol::set(
+                Rc::make_mut(&mut self.multicol),
+                name,
+                value,
+                units,
+                self.dark,
+            );
         }
         if motion::index(name).is_some() {
             return motion::set(Rc::make_mut(&mut self.motion), name, value);
@@ -4061,6 +4101,9 @@ impl ComputedStyle {
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
+            _ if multicol::is_longhand(name) => {
+                multicol::css_value(&self.multicol, name, self.color)?
+            }
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ if typography::is_longhand(name) => {
                 typography::css_value(&self.text, name, self.color)?

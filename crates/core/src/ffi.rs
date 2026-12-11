@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use crate::Core;
-use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
+use crate::layout::{Control, Paint};
 use crate::paint;
 use crate::stack::{PaintTree, Slot};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -780,13 +780,10 @@ fn node_of(
     let is_text = matches!(node.paint, Paint::Text { .. });
     let cut = match node.paint {
         Paint::Inline { cut } => cut,
-        _ => 0,
+        Paint::Box => core.box_cut(node.id),
+        Paint::Text { .. } => 0,
     };
-    let is_cut = |side: usize| match side {
-        1 => cut & CUT_RIGHT != 0,
-        3 => cut & CUT_LEFT != 0,
-        _ => false,
-    };
+    let is_cut = |side: usize| crate::layout::side_cut(cut, side);
     let used = if node.paint == Paint::Box {
         core.used_border(node.node)
     } else {
@@ -1005,7 +1002,7 @@ fn node_of(
             [theme.radius; 8]
         } else {
             corner_radii(style, frame.width, frame.height, |corner| {
-                is_cut(if corner == 0 || corner == 3 { 3 } else { 1 })
+                crate::layout::corner_cut(cut, corner)
             })
         },
         padding: if is_text {

@@ -1,5 +1,6 @@
 mod autospace;
 mod breaks;
+mod columns;
 mod exclusion;
 mod fieldset;
 mod han;
@@ -33,6 +34,17 @@ use inline::Inline;
 
 pub const CUT_LEFT: u8 = 1;
 pub const CUT_RIGHT: u8 = 2;
+pub const CUT_TOP: u8 = 4;
+pub const CUT_BOTTOM: u8 = 8;
+
+pub fn side_cut(cut: u8, side: usize) -> bool {
+    cut & [CUT_TOP, CUT_RIGHT, CUT_BOTTOM, CUT_LEFT][side % 4] != 0
+}
+
+pub fn corner_cut(cut: u8, corner: usize) -> bool {
+    side_cut(cut, if corner < 2 { 0 } else { 2 })
+        || side_cut(cut, if corner == 0 || corner == 3 { 3 } else { 1 })
+}
 pub const SYNTHETIC: NodeId = 0x8000_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -378,6 +390,7 @@ fn flow_style(style: &ComputedStyle) -> Style {
             Display::Block if style.flow_root => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
                 || style.overflow_y != taffy::Overflow::Visible
+                || style.multicol.is_container()
                 || style.container_type != crate::container::NORMAL
                 || contained
                     & (crate::container::CONTAIN_LAYOUT | crate::container::CONTAIN_PAINT)
@@ -579,6 +592,7 @@ struct BoxNode {
     floats: bool,
     measured: Size<f32>,
     lend: f32,
+    columns: Option<Box<columns::Columns>>,
 }
 
 impl BoxNode {
@@ -621,6 +635,7 @@ impl BoxNode {
             floats: false,
             measured: Size::ZERO,
             lend: 0.0,
+            columns: None,
         }
     }
 }
@@ -690,6 +705,9 @@ pub struct LayoutState {
     restructured: bool,
     shape_pictures: HashMap<Rc<str>, ShapePicture>,
     shape_rows: HashMap<String, Rc<Vec<Option<[i32; 2]>>>>,
+    fragmented: bool,
+    cuts: HashMap<NodeId, u8>,
+    fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -713,7 +731,17 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn cut(&self, id: NodeId) -> u8 {
+        if self.cuts.is_empty() {
+            return 0;
+        }
+        self.cuts.get(&id).copied().unwrap_or(0)
+    }
+
     pub fn line_boxes(&self, element: NodeId) -> &[[f32; 4]] {
+        if let Some(lines) = self.fragment_lines.get(&element) {
+            return lines;
+        }
         self.box_of(element)
             .and_then(|b| self.boxes[b].inline.as_deref())
             .map_or(&[], |inline| &inline.lines)
@@ -929,6 +957,7 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.shape_outside != b.shape_outside
         || a.shape_margin != b.shape_margin
         || a.shape_image_threshold != b.shape_image_threshold
+        || a.multicol != b.multicol
         || taffy_style(a) != taffy_style(b)
         || holds_fixed(a) != holds_fixed(b)
 }
@@ -941,7 +970,9 @@ pub fn holds_fixed(style: &ComputedStyle) -> bool {
 }
 
 pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
-    a.display != b.display || a.position != b.position
+    a.display != b.display
+        || a.position != b.position
+        || a.multicol.is_container() != b.multicol.is_container()
 }
 
 pub struct Layout<'a> {
@@ -1733,7 +1764,10 @@ impl<'a> Layout<'a> {
         if entries.is_empty() {
             return None;
         }
-        if !self.is_mixed(&entries) {
+        if !self.is_mixed(&entries)
+            && !(style.multicol.is_container()
+                && matches!(style.display, Display::Block | Display::InlineBlock))
+        {
             let nodes: Vec<NodeId> = self.rendered(id).collect();
             return Some(self.build_inline(id, &nodes, children));
         }
@@ -2530,6 +2564,7 @@ impl<'a> Layout<'a> {
             Content::Flow if let Some(legend) = self.rendered_legend(b) => {
                 self.compute_fieldset(b, legend, inputs)
             }
+            Content::Flow if self.is_multicol(b) => self.compute_multicol(b, inputs),
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
                 TaffyDisplay::Grid => taffy::compute_grid_layout(self, node, inputs),
@@ -2645,6 +2680,7 @@ impl<'a> Layout<'a> {
         let mut rect = output.scrollable_overflow_rect.rect();
         if is_scroll
             && node.content == Content::Flow
+            && node.columns.is_none()
             && matches!(
                 node.style.display,
                 TaffyDisplay::Block | TaffyDisplay::FlowRoot
@@ -2881,7 +2917,9 @@ impl<'a> Layout<'a> {
             self.adopt(root);
             let restructured = std::mem::take(&mut self.state.restructured);
             let patched = match previous {
-                Some((render, index)) if !restructured && !render.is_empty() => {
+                Some((render, index))
+                    if !restructured && !render.is_empty() && !self.state.fragmented =>
+                {
                     self.patch(root, HTML, [width, height], render, index, &mut laid)
                 }
                 _ => false,
@@ -3578,26 +3616,105 @@ impl<'a> Layout<'a> {
     fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
         let viewport_content = self.viewport_content(root, [width, height]);
         let mut out = Vec::new();
+        let mut tags: Vec<(u64, u8, Vec<[f32; 4]>)> = Vec::new();
         let is_main = top == HTML;
         if is_main {
             self.state.hoisted.clear();
+            self.state.cuts.clear();
+            self.state.fragment_lines.clear();
         }
         if is_main {
             self.state.epoch = self.state.epoch.wrapping_add(1).max(1);
         }
         let epoch = if is_main { self.state.epoch } else { 0 };
-        let mut stack = vec![(root, 0.0f32, 0.0f32)];
-        while let Some((b, px, py)) = stack.pop() {
+        let mut stack: Vec<(usize, f32, f32, Option<columns::Frag>)> = vec![(root, 0.0, 0.0, None)];
+        while let Some((b, px, py, frag)) = stack.pop() {
             let before = out.len();
             let node = &self.state.boxes[b];
             let used = node.layout;
             let (x, y) = (px + used.location.x, py + used.location.y);
-            if let Some(element) = node.element {
-                out.push(self.box_node(b, element, x, y, viewport_content));
-            }
-            if let Some(inline) = &node.inline {
-                for fragment in &inline.fragments {
-                    out.push(fragment_node(fragment, x, y, node.hidden));
+            let mut shift = (0.0, 0.0);
+            let mut pin = None;
+            match frag.as_ref() {
+                Some(frag) => {
+                    let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let pieces = columns.map_or_else(Vec::new, |columns| {
+                        frag.pieces(columns, x, y, used.size.height)
+                    });
+                    if let Some(element) = node.element {
+                        let base = self.box_node(b, element, x, y, viewport_content);
+                        let lines = node
+                            .inline
+                            .as_deref()
+                            .map_or(&[][..], |inline| &inline.lines[..]);
+                        let flow = y - frag.origin.1;
+                        for (index, piece) in pieces.iter().enumerate() {
+                            let mut fragment = base.clone();
+                            fragment.frame.x = piece.x;
+                            fragment.frame.y = piece.y;
+                            fragment.frame.height = piece.height;
+                            out.push(fragment);
+                            let last = index + 1 == pieces.len();
+                            let own = lines
+                                .iter()
+                                .filter(|line| {
+                                    let top = flow + line[1];
+                                    top >= piece.from - 0.01
+                                        && (last || top < piece.from + piece.height - 0.01)
+                                })
+                                .map(|&[lx, ly, lw, lh]| [lx, flow + ly - piece.from, lw, lh])
+                                .collect();
+                            tags.push((frag.tag(piece.segment), piece.cut, own));
+                        }
+                    }
+                    if let Some(first) = pieces.first() {
+                        shift = (first.x - x, first.y - y);
+                        if frag.pin.is_some() || self.is_monolithic(b) {
+                            pin = Some(first.segment);
+                        }
+                    }
+                    if let Some(inline) = &node.inline {
+                        for fragment in &inline.fragments {
+                            let mut placed = fragment_node(fragment, x, y, node.hidden);
+                            let piece = columns.and_then(|columns| {
+                                frag.with_pin(pin)
+                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0)
+                                    .into_iter()
+                                    .next()
+                            });
+                            if let Some(piece) = piece {
+                                placed.frame.x = piece.x;
+                                placed.frame.y = piece.y;
+                                if self
+                                    .tree
+                                    .element(fragment.node)
+                                    .is_some_and(|element| element.tag == "br")
+                                    && let Some(first) = pieces.first()
+                                    && let Some(own) =
+                                        pieces.iter().find(|own| own.segment == piece.segment)
+                                {
+                                    placed.frame.x += first.x - own.x;
+                                    placed.frame.y += first.y - own.y;
+                                }
+                                tags.push((frag.tag(piece.segment), 0, Vec::new()));
+                            } else {
+                                tags.push((columns::UNTAGGED, 0, Vec::new()));
+                            }
+                            out.push(placed);
+                        }
+                    }
+                }
+                None => {
+                    if let Some(element) = node.element {
+                        out.push(self.box_node(b, element, x, y, viewport_content));
+                        tags.push((columns::UNTAGGED, 0, Vec::new()));
+                    }
+                    if let Some(inline) = &node.inline {
+                        for fragment in &inline.fragments {
+                            out.push(fragment_node(fragment, x, y, node.hidden));
+                            tags.push((columns::UNTAGGED, 0, Vec::new()));
+                        }
+                    }
                 }
             }
             let emitted = (out.len() - before) as u32;
@@ -3607,16 +3724,26 @@ impl<'a> Layout<'a> {
             node.epoch = epoch;
             node.inline_nodes = inline_nodes(node.inline.as_deref());
             let node = &self.state.boxes[b];
+            let inner = |child: usize| match node.columns.as_deref() {
+                Some(columns) => Some(columns::Frag {
+                    container: b,
+                    origin: (x, y),
+                    item: columns.item_of(child),
+                    pin: None,
+                    shift,
+                }),
+                None => frag.map(|frag| frag.with_pin(pin)),
+            };
             let from = stack.len();
             for &child in node.children.iter().rev() {
                 let position = self.state.boxes[child].style.position;
                 if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
-                    stack.push((child, x, y));
+                    stack.push((child, x, y, inner(child)));
                 }
             }
             let hoisted_from = stack.len();
             for &child in node.hoisted.iter().rev() {
-                stack.push((child, x, y));
+                stack.push((child, x, y, inner(child)));
             }
             if is_main {
                 let node = &mut self.state.boxes[b];
@@ -3624,7 +3751,7 @@ impl<'a> Layout<'a> {
                     node.adopted = node.hoisted.clone();
                 }
             }
-            for (index, &(child, _, _)) in stack.iter().enumerate().skip(from) {
+            for (index, &(child, _, _, _)) in stack.iter().enumerate().skip(from) {
                 self.state.boxes[child].up = b;
                 if is_main && index >= hoisted_from {
                     self.state.hoisted.push(child);
@@ -3632,23 +3759,45 @@ impl<'a> Layout<'a> {
             }
         }
         self.state.stats.placed += out.len() as u32;
+        let fragmented = tags.iter().any(|(tag, _, _)| *tag != columns::UNTAGGED);
+        if is_main {
+            self.state.fragmented = fragmented;
+        }
         let mut origin: NodeVec<Option<(f32, f32)>> = NodeVec::new();
         origin.ensure(self.tree, None);
-        for node in &out {
+        let mut tagged: HashMap<(NodeId, u64), (f32, f32, u32)> = HashMap::default();
+        let mut ordinals: HashMap<NodeId, u32> = HashMap::default();
+        for (node, &(tag, _, _)) in out.iter().zip(&tags) {
             if node.paint == Paint::Box {
-                origin[node.node] = Some((node.frame.x, node.frame.y));
+                if tag == columns::UNTAGGED {
+                    origin[node.node] = Some((node.frame.x, node.frame.y));
+                } else {
+                    let ordinal = ordinals.entry(node.node).or_insert(0);
+                    tagged.insert((node.node, tag), (node.frame.x, node.frame.y, *ordinal));
+                    *ordinal += 1;
+                    origin[node.node].get_or_insert((node.frame.x, node.frame.y));
+                }
             }
         }
-        for node in &mut out {
+        let mut parents: Vec<u32> = vec![0; if fragmented { out.len() } else { 0 }];
+        for (index, node) in out.iter_mut().enumerate() {
             if node.node == top {
                 continue;
             }
+            let tag = tags[index].0;
             let mut current = self.paint_parent(node.node, top);
             while let Some(parent) = current {
-                if let Some((x, y)) = origin[parent] {
+                let found = tagged
+                    .get(&(parent, tag))
+                    .copied()
+                    .or_else(|| origin[parent].map(|(x, y)| (x, y, 0)));
+                if let Some((x, y, ordinal)) = found {
                     node.parent = Some(parent);
                     node.frame.x -= x;
                     node.frame.y -= y;
+                    if fragmented {
+                        parents[index] = ordinal;
+                    }
                     break;
                 }
                 if parent == top {
@@ -3668,7 +3817,32 @@ impl<'a> Layout<'a> {
             stack.extend(self.tree.children(id));
             stack[start..].reverse();
         }
-        out.sort_by_key(|node| order[node.node]);
+        let mut marks: Vec<(u8, Vec<[f32; 4]>)> = Vec::new();
+        if fragmented {
+            let mut sorted: Vec<(RenderNode, u32, u8, Vec<[f32; 4]>)> = out
+                .into_iter()
+                .zip(parents)
+                .zip(tags)
+                .map(|((node, parent), (tag, cut, lines))| {
+                    let lines = if tag == columns::UNTAGGED {
+                        Vec::new()
+                    } else {
+                        lines
+                    };
+                    (node, parent, cut, lines)
+                })
+                .collect();
+            sorted.sort_by_key(|(node, _, _, _)| order[node.node]);
+            out = Vec::with_capacity(sorted.len());
+            parents = Vec::with_capacity(sorted.len());
+            for (node, parent, cut, lines) in sorted {
+                out.push(node);
+                parents.push(parent);
+                marks.push((cut, lines));
+            }
+        } else {
+            out.sort_by_key(|node| order[node.node]);
+        }
         let previous = self.state.synthetic.remove(&top).unwrap_or_default();
         let mut synthetic = HashMap::default();
         let mut index = 0;
@@ -3690,6 +3864,23 @@ impl<'a> Layout<'a> {
                 next += 1;
             }
             index = next;
+        }
+        if fragmented {
+            for (index, node) in out.iter_mut().enumerate() {
+                if let Some(parent) = node.parent
+                    && parents[index] > 0
+                    && let Some(&id) = synthetic.get(&(parent, parents[index]))
+                {
+                    node.parent = Some(id);
+                }
+                let (cut, lines) = std::mem::take(&mut marks[index]);
+                if cut != 0 {
+                    self.state.cuts.insert(node.id, cut);
+                }
+                if node.paint == Paint::Box && (cut != 0 || !lines.is_empty()) {
+                    self.state.fragment_lines.insert(node.id, lines);
+                }
+            }
         }
         self.state.synthetic.insert(top, synthetic);
         out

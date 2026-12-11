@@ -394,6 +394,8 @@ export const PAINT_FIXTURES = [
   "ClipPathHtml",
   "MaskHtml",
   "FilterHtml",
+  "MulticolHits",
+  "MulticolPaint",
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],
