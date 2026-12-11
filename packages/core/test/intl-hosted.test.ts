@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { iosHost, LOCALES, withIntl } from "./intl-host.ts";
+import { duration, iosHost, LOCALES, withIntl } from "./intl-host.ts";
 
 function probes(locale: string): Array<string> {
   const out: Array<string> = [];
@@ -123,6 +123,7 @@ function plurals(locale: string): Array<string> {
 
 it("formats numbers, relative times, lists, and names in any device locale from the host's facts and the gap tables", async () => {
   const icuPlurals = PLURAL_LOCALES.map((locale) => plurals(locale));
+  const icuDurations = LOCALES.map((locale) => duration(locale));
   const expected = new Map<string, Array<string>>();
   await withIntl(undefined, LOCALES, () => {
     for (const locale of LOCALES) expected.set(locale, probes(locale));
@@ -136,6 +137,7 @@ it("formats numbers, relative times, lists, and names in any device locale from 
       });
     expect(new Intl.NumberFormat().resolvedOptions().locale).toBe("de-DE");
     expect(PLURAL_LOCALES.map((locale) => plurals(locale))).toEqual(icuPlurals);
+    expect(LOCALES.map((locale) => duration(locale))).toEqual(icuDurations);
   });
   expect(loads).toContain("de");
 }, 120_000);

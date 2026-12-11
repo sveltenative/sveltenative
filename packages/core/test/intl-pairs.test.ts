@@ -1,0 +1,152 @@
+import { createContext, runInContext, Script } from "node:vm";
+import { build } from "vite";
+import { expect, it } from "vitest";
+import { INTL_MODULE, intlPolyfills } from "#vite-intl";
+import { iosHost } from "./intl-host.ts";
+
+const ENTRY = "\0sveltenative:intl-pairs";
+
+const POLYFILLED = [
+  "Locale",
+  "PluralRules",
+  "NumberFormat",
+  "DateTimeFormat",
+  "RelativeTimeFormat",
+  "ListFormat",
+  "DisplayNames",
+  "Segmenter",
+  "DurationFormat",
+  "supportedValuesOf",
+];
+
+const PROBES: Record<string, string> = {
+  Locale: `new Intl.Locale("ar-EG").maximize().toString()`,
+  PluralRules: `new Intl.PluralRules("ar-EG").select(3)`,
+  NumberFormat: `new Intl.NumberFormat("ar-EG").format(1234.5)`,
+  DateTimeFormat: `new Intl.DateTimeFormat("ar-EG", { timeZone: "UTC", dateStyle: "long", timeStyle: "short" }).format(0)`,
+  RelativeTimeFormat: `new Intl.RelativeTimeFormat("ar-EG").format(-3, "day")`,
+  ListFormat: `new Intl.ListFormat("ar-EG").format(["a", "b", "c"])`,
+  DisplayNames: `new Intl.DisplayNames("ar-EG", { type: "region" }).of("JP")`,
+  Segmenter: `[...new Intl.Segmenter("ar-EG", { granularity: "word" }).segment("a b")].length`,
+  DurationFormat: `new Intl.DurationFormat("ar-EG", { style: "long" }).format({ hours: 2, minutes: 5 })`,
+  supportedValuesOf: `Intl.supportedValuesOf("calendar").length`,
+  Collator: `new Intl.Collator("ar-EG").compare("a", "b")`,
+  localeCompare: `"a".localeCompare("b", "ar-EG")`,
+  "Number#toLocaleString": `(1234.5).toLocaleString("ar-EG")`,
+  "Date#toLocaleString": `new Date(0).toLocaleString("ar-EG", { timeZone: "UTC" })`,
+  "Date#toLocaleDateString": `new Date(0).toLocaleDateString("ar-EG", { timeZone: "UTC", month: "long" })`,
+};
+
+type Bundle = { main: Script; lazy: Script; host: Record<string, unknown> };
+
+type Call = (kind: string, tag: string, request: string) => string;
+
+const COLLATOR = JSON.stringify({
+  id: 1,
+  collation: "default",
+  tagged: "",
+  caseFirst: "false",
+  ignorePunctuation: false,
+});
+
+function androidData(call: Call): Call {
+  return (kind, tag, request) => {
+    if (kind === "collatorLocales") return JSON.stringify(["ar", "en"]);
+    if (kind === "collator") return COLLATOR;
+    if (kind === "collationKey") return request;
+    return call(kind, tag, request);
+  };
+}
+
+async function deviceBundle(): Promise<Bundle> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "sveltenative:intl-pairs",
+        resolveId: (id) => (id === ENTRY ? id : null),
+        load: (id) =>
+          id === ENTRY ? `import ${JSON.stringify(INTL_MODULE)};` : null,
+      },
+      intlPolyfills({ locales: ["en"] }),
+    ],
+    build: {
+      write: false,
+      minify: false,
+      rolldownOptions: {
+        input: ENTRY,
+        output: { format: "iife", strict: true, codeSplitting: false },
+      },
+    },
+  });
+  const results = Array.isArray(output) ? output : [output];
+  let main: string | undefined;
+  let lazy: string | undefined;
+  for (const result of results)
+    if ("output" in result)
+      for (const file of result.output)
+        if (file.type === "chunk") main = file.code;
+        else if (file.fileName === "intl.js") lazy = String(file.source);
+  if (main == null || lazy == null)
+    throw new Error("the device bundle did not build");
+  return { main: new Script(main), lazy: new Script(lazy), host: iosHost() };
+}
+
+function runtime(bundle: Bundle, platform: string): (code: string) => string {
+  const context = createContext({
+    URL,
+    location: { href: "https://localhost/" },
+  });
+  runInContext(
+    `for (const name of ${JSON.stringify(POLYFILLED)}) delete Intl[name];`,
+    context,
+  );
+  const call = bundle.host.intlData as Call;
+  Reflect.set(context, "__sveltenative", {
+    ...bundle.host,
+    platform,
+    intlData: platform === "android" ? androidData(call) : call,
+    load: (url: string): boolean => {
+      if (!url.endsWith("/intl.js")) return false;
+      bundle.lazy.runInContext(context);
+      return true;
+    },
+  });
+  bundle.main.runInContext(context);
+  return (code) =>
+    runInContext(
+      `(() => { try { return String(${code}); } catch (error) { return "error " + error.message; } })()`,
+      context,
+    ) as string;
+}
+
+const bundle = deviceBundle();
+
+it.each(["ios", "android"])(
+  "gives every Intl API on %s the same answer whichever API a fresh runtime used first",
+  async (platform) => {
+    const fresh = runtime.bind(null, await bundle, platform);
+    const names = Object.keys(PROBES);
+    const probe = (run: (code: string) => string, name: string): string =>
+      `${name}: ${run(PROBES[name] ?? "")}`;
+    const alone = names.map((name) => probe(fresh(), name));
+    expect(alone.filter((line) => line.includes(": error "))).toEqual([]);
+    const ordered = names.flatMap((first) =>
+      names
+        .filter((second) => second !== first)
+        .map((second) => [first, second]),
+    );
+    const after: Array<string> = [];
+    const expected: Array<string> = [];
+    for (const [first = "", second = ""] of ordered) {
+      const run = fresh();
+      after.push(`${probe(run, first)} | ${probe(run, second)}`);
+      expected.push(
+        `${alone[names.indexOf(first)]} | ${alone[names.indexOf(second)]}`,
+      );
+    }
+    expect(after).toEqual(expected);
+  },
+  120_000,
+);

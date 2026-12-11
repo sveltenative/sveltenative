@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { inflateRawSync } from "node:zlib";
+import type { DateFacts } from "#intl-data";
 import { intlSource } from "#vite-intl";
 import { gapPack } from "#vite-intl-gaps";
 
@@ -135,7 +136,125 @@ function nameFacts(tag: string, parsed: Tree): string {
     : json(at(types, "language", "standard", "long", code) ?? null);
 }
 
+type Widths<T> = { narrow: T; short: T; long: T };
+
+export type RawDate = {
+  am: string;
+  pm: string;
+  dayPeriods: Widths<Record<string, string>>;
+  month: Widths<Array<string>>;
+  monthStandalone?: Widths<Array<string>>;
+  weekday: Widths<Array<string>>;
+  era: Widths<{ BC: string; AD: string }>;
+  dateFormat: Record<string, string>;
+  timeFormat: Record<string, string>;
+  dateTimeFormat: Record<string, string>;
+  dateTimeFormatAtTime: Record<string, string>;
+  intervalFormats: Record<string, unknown>;
+  hourCycle: string;
+  hourCycle12: string;
+  hourCycle24: string;
+  gmtFormat: string;
+  hourFormat: string;
+  nu: Array<string>;
+  formats: { gregory: Record<string, string> };
+  timeZoneName: Record<string, unknown>;
+};
+
+export function rawDate(locale: string): RawDate {
+  const directory = path.dirname(
+    require.resolve("@formatjs/intl-datetimeformat/polyfill-force.js"),
+  );
+  const added: Array<{ data: RawDate }> = [];
+  runInNewContext(
+    readFileSync(path.join(directory, "locale-data", `${locale}.js`), "utf8"),
+    {
+      Intl: {
+        DateTimeFormat: {
+          __addLocaleData: (entry: { data: RawDate }) => {
+            added.push(entry);
+          },
+        },
+      },
+      globalThis: {},
+      JSON,
+    },
+  );
+  const [entry] = added;
+  if (entry == null) throw new Error(`no data for ${locale}`);
+  return entry.data;
+}
+
+function widths<T>(value: Widths<T>): [T, T, T] {
+  return [value.narrow, value.short, value.long];
+}
+
+function rawDateOf(tag: string): RawDate | undefined {
+  try {
+    return rawDate(tag.split("-", 1)[0] ?? tag);
+  } catch {
+    return undefined;
+  }
+}
+
+export function factsFrom(
+  raw: RawDate,
+  requested: { skeletons: Array<string> },
+): DateFacts {
+  const formats: Record<string, string> = {};
+  for (const skeleton of requested.skeletons) {
+    const pattern = raw.formats.gregory[skeleton];
+    if (pattern != null) formats[skeleton] = pattern;
+  }
+  const intervals: Record<string, Record<string, string>> = {};
+  for (const [key, value] of Object.entries(raw.intervalFormats))
+    if (
+      typeof value === "object" &&
+      value != null &&
+      /^[A-Za-z]+$/u.test(key)
+    ) {
+      const { date: _, ...fields } = value as Record<string, string>;
+      intervals[key] = fields;
+    }
+  return {
+    nu: raw.nu[0] ?? "latn",
+    digits: [..."0123456789"],
+    hourCycle: raw.hourCycle,
+    hourCycle12: raw.hourCycle12,
+    hourCycle24: raw.hourCycle24,
+    am: raw.am,
+    pm: raw.pm,
+    periods: widths(raw.dayPeriods),
+    months: widths(raw.month),
+    standaloneMonths: widths(raw.monthStandalone ?? raw.month),
+    weekdays: widths(raw.weekday),
+    standaloneWeekdays: widths(raw.weekday),
+    eras: widths(raw.era).map((era) => [era.BC, era.AD]) as DateFacts["eras"],
+    dateStyles: raw.dateFormat as DateFacts["dateStyles"],
+    timeStyles: raw.timeFormat as DateFacts["timeStyles"],
+    glue: raw.dateTimeFormat as DateFacts["glue"],
+    atTime: raw.dateTimeFormatAtTime as DateFacts["atTime"],
+    formats,
+    intervals,
+    fallback: String(raw.intervalFormats.intervalFormatFallback),
+    gmt: raw.gmtFormat,
+    hourFormat: raw.hourFormat,
+  };
+}
+
 const FOUNDATION: Record<string, (tag: string, parsed: Tree) => string> = {
+  DateTimeFormat: (tag, parsed) => {
+    const data = rawDateOf(tag);
+    return data == null
+      ? ""
+      : json(factsFrom(data, parsed as { skeletons: Array<string> }));
+  },
+  zone: (tag, parsed) => {
+    const data = rawDateOf(tag);
+    return data == null
+      ? ""
+      : json(data.timeZoneName[String(parsed.zone)] ?? null);
+  },
   ListFormat: (tag) => {
     const data = raw("intl-listformat", tag);
     return data == null ? "" : json(without(data, ["unit"]));
