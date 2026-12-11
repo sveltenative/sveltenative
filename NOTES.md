@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: platform references
+
+- The owner split the spec (axiom 2): Chromium emulating a phone is correct for layout, CSS, paint, the DOM, and events, while editing, selection, the UI and values of form controls, and the keyboard follow each platform's mobile browser (Chrome on Android and Safari on iOS).
+- The oracle's Chromium runs as a phone (`phone()` in `tools/oracle/src/phone.ts`): a 390 by 844 viewport and screen, Playwright's Pixel 7 user agent, `isMobile` and `hasTouch`, a coarse pointer with no hover, Blink's Android editing behavior, and the direction strategy for touch selection. Every test that compares against Chromium uses it.
+- The facade reads the platform through `profile()` in `profile.ts`. A device host reports its profile (falling back to its platform), and the headless host takes it from the `profile` option of `render` or from `app.profile`. The core gets it through `Env.profile`.
+- `pnpm capture-platform` runs the probes in `tools/oracle/src/platform-probes.ts` in Chrome on an Android emulator over CDP and in Safari on an iOS simulator through `simctl openurl`, where the page posts its results back to the script. It writes `tools/oracle/platform/android.json` and `ios.json`, which record the browser and OS versions. When heavy.ts leases a device, the capture covers only that device. Chrome's first-run flags are set only for the capture and removed afterward. A probe's source travels as a string, so a probe can't use module constants.
+- `platform.test.ts` runs the same probes in the headless host under each profile, at each capture's device scale, and compares them against the captures. It skips the values that depend on the system font (iOS chooser widths).
+- The oracle leaves out platform-shaped elements by name (`PLATFORM_SHAPED`) and checks them against the captures instead.
+- Prior art checked: Playwright's device descriptors and `connectOverCDP`, Blink's `editingBehavior` and touch selection settings, Chrome's `chrome-command-line` file on Android, and `simctl openurl`.
+
 ### 2026-12-10: `-webkit-` aliases
 
 - The core resolves Chromium's `-webkit-` aliases through one sorted table in `style.rs`. The cascade, `getComputedStyle`, and `supports()` all read the standard name. Chromium's alias list comes from the inventory, because web-gaps can't list aliases (`getComputedStyle` doesn't enumerate them).
@@ -790,6 +800,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Because the facade's `document.execCommand` ignores its value argument, `insertText` can't insert the given text.
+- `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.

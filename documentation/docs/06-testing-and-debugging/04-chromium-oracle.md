@@ -2,7 +2,7 @@
 title: Chromium oracle
 ---
 
-Within the CSS that Svelte Native supports, Chromium's behavior is correct by definition, and a native difference is a bug. The _oracle_ is how the project holds itself to that. It renders the same Svelte component in two places, the Rust core through the [headless host](headless-tests) and plain DOM in headless Chromium, and compares every element.
+Any native difference is a bug, because within the CSS that Svelte Native supports, Chromium emulating a phone is correct by definition for layout, CSS, paint, the DOM, and events. The _oracle_ is how the project holds itself to that. It renders the same Svelte component in two places: the Rust core, through the [headless host](headless-tests), and plain DOM in headless Chromium. It compares every element.
 
 ## What it compares
 
@@ -17,6 +17,8 @@ The oracle walks both trees in document order and, for each element, compares:
 - for SVG shapes, the bounding box and the transform matrix
 
 Boxes match when they're within 1/64px, which is the precision Chromium lays out at. Computed values must match exactly, as strings.
+
+Chromium runs as a phone: a 390 by 844 viewport, touch input with a coarse pointer and no hover, a mobile user agent, and Android's editing behavior. Media queries such as `(pointer: coarse)` and `(hover: none)` answer the way they do on a device.
 
 Two smaller suites use the same setup. One pauses the animations in a fixture and seeks them to a series of times, then compares the animated values. The other compares the accessibility tree (roles, names, and states) with Chromium's, along with the order that Tab moves focus in.
 
@@ -70,6 +72,20 @@ Because Chromium comes from Playwright's cache on your machine, the oracle downl
 ```
 
 Each line names the element's index and tag, then what Chromium reported and what the core reported.
+
+## Platform references
+
+Some behavior belongs to the platform rather than the engine: editing, selection, the UI and values of form controls, and the keyboard. There, each platform follows its own mobile browser (Chrome on Android and Safari on iOS), and the headless host follows whichever one its [`profile`](headless-tests#options) names.
+
+Because desktop Chromium can't stand in for those browsers, the repo keeps a capture of each. A _probe_ in `tools/oracle/src/platform-probes.ts` builds a few elements, acts on them, and returns what it saw (the validation messages of an input, for example, or the keys a text field receives, or a date input's computed styles and the text its chooser shows). To capture them, run every probe in the real browsers:
+
+```sh
+pnpm capture-platform
+```
+
+The script runs the probes in Chrome on a running Android emulator and in Safari on a booted iOS simulator, then writes `tools/oracle/platform/android.json` and `ios.json` with each browser's version. `platform.test.ts` runs the same probes in the headless host under each profile and compares the results with the captures, so that `pnpm fast` can check them without a device. Recapture after a browser update or when you add a probe. Because Safari doesn't let a page read a chooser's text, the iOS capture records `null` there. The repo's tests check that text against what the simulator showed.
+
+When a platform-shaped element differs from desktop Chromium's, the oracle leaves it out by name: `PLATFORM_SHAPED` in `tools/oracle/src/properties.ts` lists each selector with the reason. Date and time inputs are on that list, because phones show one chooser button in place of desktop Chromium's segmented fields. Because the oracle's page still sizes them with Chrome on Android's rules, the layout around them stays checked.
 
 ## Web gaps
 
