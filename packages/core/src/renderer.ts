@@ -8549,12 +8549,18 @@ function implicitSubmit(input: SNElement): void {
   if (fields.length <= 1) submit(form, null);
 }
 
-const pasting: { pending: { id: number; text: string } | null } = {
-  pending: null,
-};
+const pending: {
+  edit: {
+    id: number;
+    inputType: string;
+    data: string | null;
+    isCanceled: boolean;
+  } | null;
+  undone: { id: number; caret: number } | null;
+} = { edit: null, undone: null };
 
 function didPaste(element: SNElement, value: string): boolean {
-  pasting.pending = null;
+  pending.edit = null;
   const entries = pastedEntries(value);
   const target = focus.element ?? element;
   const paste = new ClipboardEvent("paste", {
@@ -8576,8 +8582,40 @@ function didPaste(element: SNElement, value: string): boolean {
     data: text,
   });
   if (before.defaultPrevented) return false;
-  pasting.pending = { id: slots(target).nodeId, text };
+  pending.edit = {
+    id: slots(target).nodeId,
+    inputType: "insertFromPaste",
+    data: text,
+    isCanceled: false,
+  };
   return true;
+}
+
+function didChangeHistory(element: SNElement, value: string): boolean {
+  pending.edit = null;
+  const target = focus.element ?? element;
+  const undone = pending.undone;
+  pending.undone = null;
+  if (value === "" && undone?.id === slots(target).nodeId)
+    selectControl(target, undone.caret, undone.caret, "none", {
+      isSelectFired: false,
+      isForced: true,
+    });
+  if (value === "" || !isTextControl(target)) return true;
+  const inputType = value === "redo" ? "historyRedo" : "historyUndo";
+  const before = fire(target, "beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType,
+    data: null,
+  });
+  pending.edit = {
+    id: slots(target).nodeId,
+    inputType,
+    data: null,
+    isCanceled: before.defaultPrevented,
+  };
+  return !before.defaultPrevented;
 }
 
 function replaceControlText(
@@ -8767,17 +8805,21 @@ export function editControl(
 export function hostInput(id: number, value: string): void {
   const element = bridge.element(id);
   if (element == null) return;
-  const pasted = pasting.pending?.id === id ? pasting.pending.text : null;
-  pasting.pending = null;
+  const edit = pending.edit?.id === id ? pending.edit : null;
+  pending.edit = null;
+  if (edit?.isCanceled === true) {
+    emitAttribute(element, "value", element.value);
+    return;
+  }
   const key = {
     bubbles: true,
     cancelable: true,
     key: "Unidentified",
     keyCode: 229,
   };
-  if (pasted == null) fire(element, "keydown", key);
+  if (edit == null) fire(element, "keydown", key);
   if (bubble.id === id) hideBubble();
-  const typed = pasted == null ? typedOf(element.value, value) : null;
+  const typed = edit == null ? typedOf(element.value, value) : null;
   if (
     typed != null &&
     fire(element, "beforeinput", { ...typed, bubbles: true, cancelable: true })
@@ -8787,34 +8829,61 @@ export function hostInput(id: number, value: string): void {
     fire(element, "keyup", key);
     return;
   }
+  const span =
+    edit?.inputType.startsWith("history") === true
+      ? changedSpan(element.value, value)
+      : null;
+  const caret = writeHostValue(element, value, span?.end);
+  if (caret != null && span != null) pending.undone = { id, caret };
+  slots(element).isUserEdited = true;
+  markValidity();
+  if (element === focus.element) focus.isEdited = true;
+  fire(element, "input", {
+    bubbles: true,
+    ...(typed ?? {
+      inputType: edit?.inputType ?? "",
+      data: edit?.data ?? null,
+    }),
+  });
+  if (edit == null) fire(element, "keyup", key);
+  suggest(element);
+}
+
+function writeHostValue(
+  element: SNElement,
+  value: string,
+  at?: number,
+): number | null {
   const selected = isSelectable(element)
     ? { ...controlSelection(element) }
     : null;
   const previous = element.value.length;
   if (hasLiveValue(element)) setLiveValue(element, value);
   else writeAttribute(element, "value", value, false);
-  if (selected != null) {
-    const caret = selected.end + element.value.length - previous;
-    selectControl(element, caret, caret, "none", {
-      isSelectFired: false,
-      isPushed: false,
-    });
-  }
-  slots(element).isUserEdited = true;
-  markValidity();
-  if (element === focus.element) focus.isEdited = true;
-  fire(element, "input", {
-    bubbles: true,
-    ...(typed ?? { inputType: "insertFromPaste", data: pasted }),
+  if (selected == null) return null;
+  const caret = at ?? selected.end + element.value.length - previous;
+  selectControl(element, caret, caret, "none", {
+    isSelectFired: false,
+    isPushed: false,
   });
-  if (pasted == null) fire(element, "keyup", key);
-  suggest(element);
+  return caret;
 }
 
 function typedOf(
   before: string,
   after: string,
 ): { inputType: string; data: string | null } {
+  const { start, end } = changedSpan(before, after);
+  const inserted = after.slice(start, end);
+  return inserted === "" && before.length > after.length
+    ? { inputType: "deleteContentBackward", data: null }
+    : { inputType: "insertText", data: inserted };
+}
+
+function changedSpan(
+  before: string,
+  after: string,
+): { start: number; end: number } {
   let start = 0;
   while (
     start < before.length &&
@@ -8829,10 +8898,7 @@ function typedOf(
     before.at(-1 - end) === after.at(-1 - end)
   )
     end += 1;
-  const inserted = after.slice(start, after.length - end);
-  return inserted === "" && before.length > after.length
-    ? { inputType: "deleteContentBackward", data: null }
-    : { inputType: "insertText", data: inserted };
+  return { start, end: after.length - end };
 }
 
 function suggestions(
@@ -9293,6 +9359,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     collapse: (element) => didToggle(element, false),
     setValue: didSetValue,
     paste: didPaste,
+    history: didChangeHistory,
     scrollUp: (element) => didScrollPage(element, 0, -1),
     scrollDown: (element) => didScrollPage(element, 0, 1),
     scrollLeft: (element) => didScrollPage(element, -1, 0),

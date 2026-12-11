@@ -10,6 +10,14 @@ import {
 } from "#renderer";
 import { callHost, onHostEvent } from "#web/channel";
 import {
+  ClipboardEvent,
+  DataTransfer,
+  pastedData,
+  pastedEntries,
+  textEntries,
+  writeClipboard,
+} from "#web/clipboard";
+import {
   CompositionEvent,
   dispatch,
   InputEvent,
@@ -17,6 +25,8 @@ import {
   trust,
 } from "#web/events";
 import type { EditKind } from "./history.ts";
+import type { Range as TreeRange } from "./selection.ts";
+import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
 import {
   deleteRange,
@@ -459,6 +469,73 @@ function insertPlain(text: string): void {
     insertText(range, host, text);
   });
   didFireInput("input", "insertText", text);
+}
+
+function didCopySelection(type: "copy" | "cut"): boolean {
+  const range = currentRange();
+  const start = range?.startContainer;
+  const element =
+    start == null ? null : isElement(start) ? start : start.parentElement;
+  const target = element == null ? null : asNative(element);
+  if (range == null || target == null) return false;
+  const data = new DataTransfer();
+  const event = new ClipboardEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: data,
+  });
+  trust(event);
+  dispatch(target, event);
+  const tree: unknown = range;
+  const text = event.defaultPrevented
+    ? data.getData("text/plain")
+    : clipboardText(tree as TreeRange);
+  const html = event.defaultPrevented
+    ? data.getData("text/html")
+    : clipboardHtml(tree as TreeRange);
+  if (text !== "" || html !== "") writeClipboard(textEntries(text, html));
+  return !event.defaultPrevented;
+}
+
+function cutSelection(): void {
+  if (
+    !didCopySelection("cut") ||
+    currentRange()?.collapsed !== false ||
+    !didFireInput("beforeinput", "deleteByCut", null)
+  )
+    return;
+  edited((range, host) => {
+    const point = deleteRange(range, host);
+    selection()?.collapse(point.node, point.offset);
+  });
+  didFireInput("input", "deleteByCut", null);
+}
+
+function pasteText(value: string): void {
+  const target = hostTarget();
+  if (target == null) return;
+  const entries = pastedEntries(value);
+  const event = new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: pastedData(entries),
+  });
+  trust(event);
+  dispatch(target, event);
+  const plain = entries.find((entry) => entry.type === "text/plain");
+  if (
+    plain == null ||
+    event.defaultPrevented ||
+    !didFireInput("beforeinput", "insertFromPaste", null)
+  )
+    return;
+  const text = new TextDecoder().decode(plain.data);
+  edited((range, host) => {
+    insertText(range, host, text);
+  });
+  didFireInput("input", "insertFromPaste", null);
 }
 
 function paragraph(isLineBreak: boolean): void {
@@ -1070,6 +1147,17 @@ export function installEditor(): void {
   onHostEvent("editor.unmark", () => run(unmark, "ime"));
   onHostEvent("editor.history", () => ({ undo: canUndo(), redo: canRedo() }));
   onHostEvent("editor.undo", () => run(platformUndo));
+  onHostEvent("editor.copy", () =>
+    run(() => {
+      didCopySelection("copy");
+    }),
+  );
+  onHostEvent("editor.cut", () => run(cutSelection, "command"));
+  onHostEvent("editor.paste", (_id, detail) =>
+    run(() => {
+      pasteText(string(detail, "value"));
+    }, "command"),
+  );
   onHostEvent("editor.redo", () => run(platformRedo));
   onHostEvent("editor.region", (_id, detail) =>
     run(() => {

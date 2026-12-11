@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { installWindow } from "#dom/window";
-import { nativeHost } from "#renderer";
+import { nodeIdOf } from "#headless-internals";
+import { didPerformAction, hostInput, nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
@@ -218,4 +219,86 @@ it("fires paste and insertFromPaste before a text field takes the pasted text", 
   expect(app().paste(input)).toBe(false);
   expect(input.value).toBe("pasted");
   input.remove();
+});
+
+it("fires historyUndo instead of a typed edit when a native text field undoes", () => {
+  app().profile = "ios";
+  const input = document.createElement("input");
+  input.value = "abab";
+  document.body.append(input);
+  app().settle();
+  input.focus();
+  input.setSelectionRange(0, 0);
+  app().settle();
+  const events: Array<unknown> = [];
+  for (const type of ["keydown", "beforeinput", "input", "keyup"])
+    input.addEventListener(type, (event) => {
+      events.push(
+        event instanceof InputEvent
+          ? [type, event.inputType, event.data]
+          : [type],
+      );
+    });
+  const id = nodeIdOf(input);
+  expect(didPerformAction(id, "history", "undo")).toBe(true);
+  hostInput(id, "ab");
+  input.setSelectionRange(0, 0);
+  didPerformAction(id, "history", "");
+  app().settle();
+  expect(input.value).toBe("ab");
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+  expect(events).toEqual([
+    ["beforeinput", "historyUndo", null],
+    ["input", "historyUndo", null],
+  ]);
+  events.length = 0;
+  input.addEventListener("beforeinput", (event) => event.preventDefault());
+  expect(didPerformAction(id, "history", "redo")).toBe(false);
+  hostInput(id, "abab");
+  app().settle();
+  expect(input.value).toBe("ab");
+  expect(events).toEqual([["beforeinput", "historyRedo", null]]);
+  input.remove();
+});
+
+it("copies, cuts, and pastes in an editing host through the editor session", () => {
+  app().profile = "ios";
+  const editor = document.createElement("div");
+  editor.contentEditable = "true";
+  editor.textContent = "ab";
+  document.body.append(editor);
+  app().settle();
+  editor.focus();
+  app().settle();
+  const text = editor.firstChild;
+  if (text == null) throw new Error("no text");
+  getSelection()?.setBaseAndExtent(text, 0, text, 2);
+  app().settle();
+  const events: Array<unknown> = [];
+  for (const type of ["copy", "cut", "paste", "beforeinput", "input"])
+    editor.addEventListener(type, (event) => {
+      events.push(
+        event instanceof InputEvent
+          ? [type, event.inputType, event.data]
+          : [type],
+      );
+    });
+  app().ime("copy");
+  expect(app().copied()?.text).toBe("ab");
+  app().ime("cut");
+  expect(editor.textContent).toBe("");
+  app().ime("paste", {
+    value: JSON.stringify([{ type: "text/plain", text: "ab" }]),
+  });
+  expect(editor.textContent).toBe("ab");
+  expect(events).toEqual([
+    ["copy"],
+    ["cut"],
+    ["beforeinput", "deleteByCut", null],
+    ["input", "deleteByCut", null],
+    ["paste"],
+    ["beforeinput", "insertFromPaste", null],
+    ["input", "insertFromPaste", null],
+  ]);
+  editor.remove();
 });
