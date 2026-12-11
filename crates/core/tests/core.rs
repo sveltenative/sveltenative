@@ -2896,7 +2896,7 @@ fn font_variants_reach_the_host_as_features_and_directives() {
         "p",
         &[(
             "style",
-            "font-variant: small-caps no-common-ligatures super emoji; font-kerning: none",
+            "font-variant: small-caps no-common-ligatures super emoji; font-kerning: none; font-language-override: \"SRB\"",
         )],
     );
     let spaced = b.element(
@@ -2907,8 +2907,8 @@ fn font_variants_reach_the_host_as_features_and_directives() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(caps), "kern=0,liga=0,clig=0,sups=1,%emoji,^1");
-    assert_eq!(settings(spaced), "liga=0,clig=0,calt=0,^4!,@1:0.7");
+    assert_eq!(settings(caps), "kern=0,liga=0,clig=0,sups=1,%emoji,^1,&sr");
+    assert_eq!(settings(spaced), "liga=0,clig=0,calt=0,^4!,@1:0.7,~3");
 }
 
 #[test]

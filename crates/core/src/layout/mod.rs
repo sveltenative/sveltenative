@@ -577,6 +577,7 @@ struct BoxNode {
     claimed: Vec<usize>,
     floats: bool,
     measured: Size<f32>,
+    lend: f32,
 }
 
 impl BoxNode {
@@ -618,6 +619,7 @@ impl BoxNode {
             claimed: Vec::new(),
             floats: false,
             measured: Size::ZERO,
+            lend: 0.0,
         }
     }
 }

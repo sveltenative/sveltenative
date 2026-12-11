@@ -36,7 +36,4 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 
 ## Text
 
-- when emphasis marks (`text-emphasis`) reach past the first or last line of a block, the block grows to fit them, while Chromium lets them hang into the space before or after the block, or into the margins above it (the block's own padding absorbs them on both sides).
 - the document ignores the `lang` attribute on `<html>`, so `hyphens: auto` and the language-dependent `line-break` rules only apply inside an element that sets `lang` itself (set `lang` on your root element)
-- `font-language-override` computes as in Chrome, but the glyphs of the font follow the content language (`lang`) instead.
-- `font-synthesis-weight` and `font-synthesis-style` compute as in Chrome, but whether a missing bold or italic face gets synthesized follows the platform: Android synthesizes it even when the value is `none`, and iOS draws the nearest real face.

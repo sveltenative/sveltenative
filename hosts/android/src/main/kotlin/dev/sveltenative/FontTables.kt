@@ -22,6 +22,9 @@ internal object FontTables {
     return read(file, entry.index)
   }
 
+  fun has(family: String, bold: Boolean, italic: Boolean): Boolean =
+    families[family]?.any { (!bold || it.weight >= 600) && (!italic || it.italic) } ?: true
+
   fun read(file: File, index: Int = 0): FloatArray? = widths.getOrPut("${file.path}#$index") { runCatching { tables(file, index) }.getOrNull() }
 
   private fun tables(file: File, index: Int): FloatArray? =

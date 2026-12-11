@@ -2319,6 +2319,10 @@ impl ComputedStyle {
         }
         settings.extend(self.variant.caps_directive());
         settings.extend(self.variant.adjust_directive());
+        settings.extend(self.variant.synthesis_directive());
+        if let Some(language) = self.variant.shaping_language() {
+            settings.push(format!("&{language}"));
+        }
         settings.extend(
             axes.into_iter()
                 .map(|(tag, value)| format!("{tag}:{value}")),
