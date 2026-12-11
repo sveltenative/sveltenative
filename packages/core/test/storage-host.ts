@@ -3,11 +3,10 @@ import type { HeadlessData } from "#headless-data";
 import type { Host } from "#host";
 import { HeadlessWeb } from "#headless-web";
 import { createCacheStorage } from "#web/caches";
-import { attachChannel } from "#web/channel";
 import { structuredClone } from "#web/clone";
-import { hostDataStore } from "#web/data-store";
 import { Blob, File } from "#web/form-data";
 import { createIndexedDB } from "#web/indexeddb";
+import { hostDataStore } from "#web/storage";
 
 export type Globals = ReturnType<typeof createIndexedDB>;
 
@@ -18,12 +17,8 @@ export function launch(
 ): Globals {
   const web = new HeadlessWeb(undefined, data);
   web.storeLatency = latency;
-  const host: Host = {
-    apply: () => {},
-    web: (op, id, json, bytes) => web.call(op, id, json, bytes),
-  };
-  attachChannel(host);
-  web.connect(host);
+  const host: Host = { apply: () => {} };
+  web.serve(host);
   const store = hostDataStore("http://localhost");
   if (store == null) throw new Error("no store");
   const globals = createIndexedDB(store, cacheSize);

@@ -1,3 +1,4 @@
+import { Blob as WebBlob } from "#web/form-data";
 import type { Descriptor, WireType } from "./types.ts";
 
 function show(value: unknown): string {
@@ -87,7 +88,7 @@ export function problem(
     }
     case "blob":
     case "file": {
-      return value instanceof Blob
+      return value instanceof Blob || value instanceof WebBlob
         ? null
         : expect(`a ${type.kind === "file" ? "File" : "Blob"}`);
     }
@@ -101,7 +102,9 @@ export function problem(
     }
     case "buffer": {
       if (type.view === "ArrayBuffer")
-        return value instanceof ArrayBuffer ? null : expect("an ArrayBuffer");
+        return Object.prototype.toString.call(value) === "[object ArrayBuffer]"
+          ? null
+          : expect("an ArrayBuffer");
       return ArrayBuffer.isView(value) &&
         (!VIEWS.has(type.view) || value.constructor.name === type.view)
         ? null

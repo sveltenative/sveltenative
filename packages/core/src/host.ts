@@ -54,15 +54,6 @@ export type Host = Backend & {
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
-  share?: (id: number, title: string, text: string, url: string) => void;
-  shared?: (id: number, isDone: boolean) => void;
-  dismissShare?: () => void;
-  pendingShares?: () => Array<{
-    id: number;
-    title: string;
-    text: string;
-    url: string;
-  }>;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
@@ -138,18 +129,6 @@ export type Host = Backend & {
     timeout: number,
     hasCredentials: boolean,
   ) => [string, ArrayBuffer];
-  web?: (
-    op: string,
-    id: number,
-    json: string,
-    data: ArrayBuffer | null,
-  ) => string;
-  webEvent?: (
-    op: string,
-    id: number,
-    json: string,
-    data: ArrayBuffer | null,
-  ) => string;
   responded?: (
     id: number,
     status: number,

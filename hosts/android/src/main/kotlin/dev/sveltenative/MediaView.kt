@@ -1,6 +1,7 @@
 package dev.sveltenative
 
 import android.app.Dialog
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -36,46 +37,35 @@ import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.wav.WavExtractor
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
+import dev.sveltenative.specs.MediaAction
+import dev.sveltenative.specs.MediaBuffered
+import dev.sveltenative.specs.MediaFailure
+import dev.sveltenative.specs.MediaFrame
+import dev.sveltenative.specs.MediaFullscreen
+import dev.sveltenative.specs.MediaLevel
+import dev.sveltenative.specs.MediaMetadata
+import dev.sveltenative.specs.MediaTime
+import dev.sveltenative.specs.SnMediaChanges
+import dev.sveltenative.specs.SnMediaEvents
+import dev.sveltenative.specs.SnMediaProps
+import dev.sveltenative.specs.SnMediaViewSpec
 import java.net.URL
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
 
-internal class Media : Module() {
-  override fun definition() =
-    ModuleDefinition {
-      Name("#media-views")
-
-      View("#media", ::MediaView) {
-        Events("metadata", "ready", "buffered", "time", "seeked", "ended", "error", "user", "volume", "seek", "fullscreen")
-        Prop("kind") { view: MediaView, kind: String -> view.kind = kind }
-        Prop("src") { view: MediaView, src: String -> view.load(src) }
-        Prop("controls") { view: MediaView, isShown: Boolean -> view.showsControls = isShown }
-        Prop("poster") { view: MediaView, poster: String -> view.poster = poster }
-        Prop("showPoster") { view: MediaView, isShown: Boolean -> view.showsPoster = isShown }
-        Prop("playing") { view: MediaView, isPlaying: Boolean -> view.wantsPlaying = isPlaying }
-        Prop("muted") { view: MediaView, isMuted: Boolean -> view.isMuted = isMuted }
-        Prop("volume") { view: MediaView, volume: Double -> view.volume = volume.toFloat() }
-        Prop("rate") { view: MediaView, rate: Double -> view.rate = rate.toFloat() }
-        Prop("fit") { view: MediaView, fit: String -> view.fit = fit }
-        Prop("position") { view: MediaView, position: List<Double> -> view.position = position }
-        Function("seek") { view: MediaView, time: Double -> view.seek(time) }
-        Function("fullscreen") { view: MediaView, isActive: Boolean -> view.fullscreen(isActive) }
-        Function("frame") { view: MediaView, id: Double -> view.frame(id.toInt()) }
-        OnDestroy { view: MediaView -> view.close() }
-      }
-    }
-}
-
 @OptIn(UnstableApi::class)
-internal class MediaView(private val events: ViewContext) : FrameLayout(events.context), Player.Listener, TextureView.SurfaceTextureListener {
+internal class SnMediaView(
+  context: Context,
+  private val events: SnMediaEvents,
+) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
   private val player =
     ExoPlayer.Builder(
-      events.context,
-      DefaultRenderersFactory(events.context).setEnableDecoderFallback(true),
+      context,
+      DefaultRenderersFactory(context).setEnableDecoderFallback(true),
       DefaultMediaSourceFactory(
-        DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(events.context).createDataSource()) },
+        DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(context).createDataSource()) },
         ExtractorsFactory {
           arrayOf(
             FragmentedMp4Extractor(),
@@ -90,9 +80,9 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
         },
       ),
     ).build()
-  private val texture = TextureView(events.context)
-  private val posterView = ImageView(events.context)
-  private val controls = PlayerControlView(events.context)
+  private val texture = TextureView(context)
+  private val posterView = ImageView(context)
+  private val controls = PlayerControlView(context)
   private val main = Handler(Looper.getMainLooper())
   private val transform = Matrix()
   private var source = ""
@@ -105,7 +95,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   private val ticker = object : Runnable {
     override fun run() {
       if (hasMetadata && !isSeeking) {
-        events.emit("time", mapOf("time" to player.currentPosition / 1000.0))
+        events.time(MediaTime(player.currentPosition / 1000.0))
         buffered()
       }
       if (player.isPlaying) main.postDelayed(this, 250)
@@ -193,7 +183,21 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
     setOnClickListener { if (showsControls) controls.show() }
   }
 
-  fun load(src: String) {
+  override fun update(props: SnMediaProps, changed: SnMediaChanges) {
+    if (changed.kind) kind = props.kind
+    if (changed.controls) showsControls = props.controls
+    if (changed.poster) poster = props.poster
+    if (changed.showPoster) showsPoster = props.showPoster
+    if (changed.muted) isMuted = props.muted
+    if (changed.volume) volume = props.volume.toFloat()
+    if (changed.rate) rate = props.rate.toFloat()
+    if (changed.fit) fit = props.fit
+    if (changed.position) position = props.position
+    if (changed.src) load(props.src)
+    if (changed.playing) wantsPlaying = props.playing
+  }
+
+  private fun load(src: String) {
     if (src == source) return
     source = src
     hasMetadata = false
@@ -220,13 +224,12 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
           hasMetadata = true
           val duration = player.duration
           val size = player.videoSize
-          events.emit(
-            "metadata",
-            mapOf(
-              "duration" to if (duration == C.TIME_UNSET) 0.0 else duration / 1000.0,
-              "live" to (duration == C.TIME_UNSET),
-              "width" to size.width,
-              "height" to size.height,
+          events.metadata(
+            MediaMetadata(
+              if (duration == C.TIME_UNSET) 0.0 else duration / 1000.0,
+              duration == C.TIME_UNSET,
+              size.width.toDouble(),
+              size.height.toDouble(),
             ),
           )
           buffered()
@@ -234,14 +237,14 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
         }
         if (isSeeking) {
           isSeeking = false
-          events.emit("seeked", mapOf("time" to player.currentPosition / 1000.0))
+          events.seeked(MediaTime(player.currentPosition / 1000.0))
           level = 0
           apply()
         }
         ready(4)
       }
       Player.STATE_BUFFERING -> if (hasMetadata) ready(2)
-      Player.STATE_ENDED -> events.emit("ended")
+      Player.STATE_ENDED -> events.ended()
       else -> Unit
     }
   }
@@ -249,20 +252,13 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   private fun ready(next: Int) {
     if (next == level) return
     level = next
-    events.emit("ready", mapOf("level" to next))
+    events.ready(MediaLevel(next))
   }
 
   private fun buffered() {
     val duration = player.duration.takeIf { it != C.TIME_UNSET }?.div(1000.0) ?: 0.0
     val end = player.bufferedPosition / 1000.0
-    events.emit(
-      "buffered",
-      mapOf(
-        "buffered" to listOf(listOf(0.0, end)),
-        "seekable" to listOf(listOf(0.0, duration)),
-        "done" to (duration > 0 && end >= duration - 0.05),
-      ),
-    )
+    events.buffered(MediaBuffered(listOf(listOf(0.0, end)), listOf(listOf(0.0, duration)), duration > 0 && end >= duration - 0.05))
   }
 
   override fun onPlayerError(error: PlaybackException) {
@@ -271,14 +267,14 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
       error.errorCode in 2000..2999 -> 2
       else -> 3
     }
-    events.emit("error", mapOf("code" to code, "message" to (error.message ?: "MEDIA_ELEMENT_ERROR: Format error")))
+    events.error(MediaFailure(code, error.message ?: "MEDIA_ELEMENT_ERROR: Format error"))
   }
 
   override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
     if (isApplying || !hasMetadata || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) return
     if (playWhenReady == wantsPlaying) return
     wantsPlaying = playWhenReady
-    events.emit("user", mapOf("action" to if (playWhenReady) "play" else "pause"))
+    events.user(MediaAction(if (playWhenReady) "play" else "pause"))
   }
 
   override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -288,20 +284,20 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
   override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
     if (reason != Player.DISCONTINUITY_REASON_SEEK || isSeeking || !hasMetadata) return
     val time = newPosition.positionMs / 1000.0
-    events.emit("seek", mapOf("time" to time))
-    events.emit("seeked", mapOf("time" to time))
+    events.seek(MediaTime(time))
+    events.seeked(MediaTime(time))
   }
 
   override fun onVideoSizeChanged(videoSize: VideoSize) {
     fitVideo()
   }
 
-  fun seek(time: Double) {
+  override fun seek(time: Double) {
     isSeeking = true
     player.seekTo((time * 1000).toLong())
   }
 
-  fun fullscreen(isActive: Boolean) {
+  override fun fullscreen(isActive: Boolean) {
     if (!isActive) {
       dialog?.dismiss()
       return
@@ -319,14 +315,15 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
       full.player = null
       player.setVideoTextureView(texture)
       dialog = null
-      events.emit("fullscreen", mapOf("active" to false))
+      events.fullscreen(MediaFullscreen(false))
     }
     dialog = opened
     opened.show()
-    events.emit("fullscreen", mapOf("active" to true))
+    events.fullscreen(MediaFullscreen(true))
   }
 
-  fun frame(id: Int): Map<String, Int>? {
+  override fun frame(previous: Int): MediaFrame? {
+    val id = previous
     val size = player.videoSize
     if (size.width <= 0 || size.height <= 0 || !texture.isAvailable) return null
     val bitmap = texture.getBitmap(size.width, size.height) ?: return null
@@ -334,7 +331,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
     bitmap.copyPixelsToBuffer(buffer)
     bitmap.recycle()
     val stored = CanvasBridge.putImage(id, size.width, size.height, buffer)
-    return if (stored == 0) null else mapOf("id" to stored, "width" to size.width, "height" to size.height)
+    return if (stored == 0) null else MediaFrame(stored, size.width, size.height)
   }
 
   private fun fitVideo() {
@@ -396,7 +393,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
 
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
-  fun close() {
+  override fun close() {
     main.removeCallbacks(ticker)
     dialog?.dismiss()
     controls.player = null

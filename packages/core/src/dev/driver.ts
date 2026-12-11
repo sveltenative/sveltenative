@@ -26,7 +26,10 @@ import {
   SNElement,
   SNText,
 } from "#renderer";
-import { callHost } from "#web/channel";
+import Editor from "#web/editor.native";
+import Files from "#web/files.native";
+import Forms from "#web/forms.native";
+import { dismissShare, pendingShares } from "#web/share";
 import type { Op } from "./protocol.ts";
 import { dragOf, pointOf, preferences } from "./protocol.ts";
 import { devState } from "./state.ts";
@@ -246,7 +249,7 @@ function point(args: Array<string>): Point {
 }
 
 function surfaces(): unknown {
-  const shares = (host().pendingShares?.() ?? []).map((share) => ({
+  const shares = pendingShares().map((share) => ({
     handle: 0,
     name: "share",
     text: [share.title, share.text, share.url]
@@ -285,12 +288,9 @@ function topView(name?: string): { handle: number; name: string } {
 }
 
 function dismiss(args: Array<string>): unknown {
-  const native = host();
   const [reason = "outside"] = args;
-  if ((native.pendingShares?.() ?? []).length > 0) {
-    if (native.dismissShare == null)
-      throw new Error("this host cannot dismiss the share sheet");
-    native.dismissShare();
+  if (pendingShares().length > 0) {
+    dismissShare();
     settle();
     return { dismissed: "share" };
   }
@@ -512,7 +512,11 @@ function driveEditor(
   if (activeElement() !== element && !element.contains(activeElement()))
     element.focus();
   settle();
-  callHost("editor.drive", 0, detail);
+  Editor.drive({
+    key: detail.key ?? null,
+    text: detail.text,
+    marked: detail.marked ?? [],
+  });
   settle();
   return { html: element.getHTML() };
 }
@@ -561,27 +565,13 @@ function pick(args: Array<string>): unknown {
   const files = args.map(
     (arg) => JSON.parse(arg) as { name: string; data: string },
   );
-  const parts = files.map((file) => fromBase64(file.data));
-  let length = 0;
-  for (const part of parts) length += part.byteLength;
-  const data = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    data.set(part, offset);
-    offset += part.byteLength;
-  }
-  const isPicked = callHost(
-    "file.complete",
-    0,
-    {
-      files: files.map((file, index) => ({
-        name: file.name,
-        size: parts[index]?.byteLength ?? 0,
-      })),
-    },
-    data.buffer,
+  const isPicked = Files.complete(
+    files.map(
+      (file) =>
+        new File([fromBase64(file.data) as Uint8Array<ArrayBuffer>], file.name),
+    ),
   );
-  if (isPicked !== true) throw new Error("no file picker is open");
+  if (!isPicked) throw new Error("no file picker is open");
   settle();
   return { picked: files.map((file) => file.name) };
 }
@@ -769,8 +759,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "choose": {
       const value = args.join(" ");
-      if (callHost("picker.complete", 0, { value }) !== true)
-        throw new Error("no picker is open");
+      if (!Forms.completePicker(value)) throw new Error("no picker is open");
       settle();
       return { chose: value };
     }

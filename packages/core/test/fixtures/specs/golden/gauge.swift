@@ -227,7 +227,7 @@ final class GaugeObservableProps {
 
 @MainActor
 final class GaugeEvents {
-  private weak var instance: GaugeInstance?
+  weak var instance: GaugeInstance?
 
   init(_ instance: GaugeInstance) {
     self.instance = instance
@@ -257,9 +257,14 @@ final class GaugeEvents {
 protocol GaugeViewSpec: UIView {
   init(events: GaugeEvents)
   func update(_ props: GaugeProps, changed: GaugeProps.Changed)
+  func close()
   /// Moves the needle.
   func nudge(by: Int) throws
   func measure() async throws -> Double
+}
+
+extension GaugeViewSpec {
+  func close() {}
 }
 
 /// A gauge drawn by the platform.
@@ -298,6 +303,7 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec {
 
   func close() throws {
     nativeEmbed(nil, node: node)
+    view?.close()
     view = nil
   }
 

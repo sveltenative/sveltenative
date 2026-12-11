@@ -7,7 +7,6 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
 import type { Host } from "#host";
 import { HeadlessWeb, transfer } from "#headless-web";
-import { attachChannel } from "#web/channel";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 
 const { context: PHONE } = inject("phone");
@@ -147,10 +146,8 @@ it("types, filters, and checks responses across origins as Chromium does", async
       requests.get(id)?.abort();
       web.cancel(id);
     },
-    web: (op, id, json, data) => web.call(op, id, json, data),
   };
-  attachChannel(host);
-  web.connect(host);
+  web.serve(host);
   vi.stubGlobal("fetch", createFetch(host));
   vi.stubGlobal("Request", Request);
   vi.stubGlobal("Response", Response);

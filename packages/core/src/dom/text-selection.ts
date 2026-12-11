@@ -1,5 +1,5 @@
 import type { Profile } from "#profile";
-import type { HostDetail } from "#web/channel";
+import type { HandleDrag, SelectionView } from "#web/editor.native";
 import { profile } from "#profile";
 import {
   caretPoint,
@@ -22,13 +22,13 @@ import {
   textHooks,
   wordBreaks,
 } from "#renderer";
-import { callHost, onHostEvent } from "#web/channel";
 import {
   ClipboardEvent,
   DataTransfer,
   textEntries,
   writeClipboard,
 } from "#web/clipboard";
+import Editor from "#web/editor.native";
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
@@ -500,17 +500,28 @@ function snapshot(): string {
   });
 }
 
+function viewOf(snapshot: string): SelectionView | null {
+  if (snapshot === "null") return null;
+  const { caret, ...view } = JSON.parse(snapshot) as Omit<
+    SelectionView,
+    "caret"
+  > & { caret?: [number, number, number, number, string] };
+  return {
+    ...view,
+    caret:
+      caret == null
+        ? null
+        : { rect: caret.slice(0, 4) as Array<number>, color: caret[4] },
+  };
+}
+
 function render(): void {
   state.isQueued = false;
   syncEditor();
   const next = snapshot();
   if (next === state.shown) return;
   state.shown = next;
-  callHost(
-    "text.selection",
-    0,
-    next === "null" ? {} : (JSON.parse(next) as HostDetail),
-  );
+  if (Editor.supported) Editor.showSelection(viewOf(next));
 }
 
 export function flushTextSelection(): void {
@@ -686,12 +697,11 @@ function directionExtent(
   return next;
 }
 
-function dragHandle(detail: HostDetail): void {
+function dragHandle(detail: HandleDrag): void {
   const range = current();
   if (range == null) return;
   const handle: Handle = detail.handle === "start" ? "start" : "end";
-  const x = Number(detail.x);
-  const y = Number(detail.y);
+  const { x, y } = detail;
   if (detail.phase === "begin") {
     const moving: Point =
       handle === "start"
@@ -821,20 +831,14 @@ export function installTextSelection(): void {
     return true;
   };
   onLayout(queueRender);
-  onHostEvent("text.press", (_id, detail) => ({
-    handled: didLongPress(
-      Number(detail.x),
-      Number(detail.y),
-      detail.claimed === true,
-    ),
-  }));
-  onHostEvent("text.handle", (_id, detail) => {
+  Editor.on("press", ({ x, y, claimed }) => didLongPress(x, y, claimed));
+  Editor.on("drag", (detail) => {
     dragHandle(detail);
   });
-  onHostEvent("text.action", (_id, detail) => {
-    act(detail.action);
+  Editor.on("action", (action) => {
+    act(action);
   });
-  onHostEvent("text.dismiss", () => {
+  Editor.on("dismiss", () => {
     state.isMenuShown = false;
     render();
   });

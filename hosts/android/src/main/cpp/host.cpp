@@ -664,9 +664,7 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
-  jmethodID dismissShare;
   jmethodID wantImages;
-  jmethodID share;
   jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
@@ -679,7 +677,6 @@ struct Host {
   jmethodID storageClear;
   jmethodID request;
   jmethodID cancelRequest;
-  jmethodID web;
   jmethodID fontFaces;
   jmethodID loadFont;
   jmethodID overlay;
@@ -1515,25 +1512,6 @@ struct Host {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "web", hostFunction("web", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring op = javaString(e, args[0].asString(rt).utf16(rt));
-      jstring json = javaString(e, args[2].asString(rt).utf16(rt));
-      jbyteArray data = nullptr;
-      if (count > 3 && args[3].isObject() && args[3].asObject(rt).isArrayBuffer(rt)) {
-        jsi::ArrayBuffer buffer = args[3].asObject(rt).getArrayBuffer(rt);
-        data = e->NewByteArray(static_cast<jsize>(buffer.size(rt)));
-        e->SetByteArrayRegion(data, 0, static_cast<jsize>(buffer.size(rt)), reinterpret_cast<const jbyte*>(buffer.data(rt)));
-      }
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, web, op, args[1].asNumber(), json, data));
-      for (jobject ref : {static_cast<jobject>(op), static_cast<jobject>(json), static_cast<jobject>(data)}) {
-        if (ref != nullptr) e->DeleteLocalRef(ref);
-      }
-      check(rt, e);
-      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
-      if (text != nullptr) e->DeleteLocalRef(text);
-      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
-    }));
     bridge.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [fetches = fetches](const sveltenative::SyncRequest& request) {
       return fetches->request(request);
     }));
@@ -1770,21 +1748,6 @@ struct Host {
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
       call(rt, openURL, target);
       e->DeleteLocalRef(target);
-      return jsi::Value::undefined();
-    }));
-    bridge.setProperty(rt, "share", hostFunction("share", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring title = javaString(e, args[1].asString(rt).utf16(rt));
-      jstring text = javaString(e, args[2].asString(rt).utf16(rt));
-      jstring link = javaString(e, args[3].asString(rt).utf16(rt));
-      call(rt, share, static_cast<jint>(args[0].asNumber()), title, text, link);
-      e->DeleteLocalRef(title);
-      e->DeleteLocalRef(text);
-      e->DeleteLocalRef(link);
-      return jsi::Value::undefined();
-    }));
-    bridge.setProperty(rt, "dismissShare", hostFunction("dismissShare", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      call(rt, dismissShare);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "wordBreaks", hostFunction("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2265,20 +2228,6 @@ struct Host {
     return out;
   }
 
-  std::u16string webEvent(const std::u16string& op, double id, const std::u16string& json,
-                          std::optional<std::vector<uint8_t>> data) {
-    std::u16string out;
-    enter([&] {
-      jsi::Runtime& rt = *runtime;
-      jsi::Value buffer = data ? jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*data))))
-                               : jsi::Value::null();
-      jsi::Value value = callBridge("webEvent", jsi::String::createFromUtf16(rt, op.data(), op.size()), id,
-                                    jsi::String::createFromUtf16(rt, json.data(), json.size()), std::move(buffer));
-      if (value.isString()) out = value.getString(rt).utf16(rt);
-    });
-    return out;
-  }
-
   void receive(const std::u16string& text) {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
   }
@@ -2355,10 +2304,6 @@ struct Host {
 
   void keyboard(float inset) {
     enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
-  }
-
-  void shared(int id, bool done) {
-    enter([&] { callBridge("shared", static_cast<double>(id), done); });
   }
 
   void visibility(bool hidden) {
@@ -2494,7 +2439,6 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
-  host->web = env->GetMethodID(type, "web", "(Ljava/lang/String;DLjava/lang/String;[B)Ljava/lang/String;");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
@@ -2508,9 +2452,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
-  host->dismissShare = env->GetMethodID(type, "dismissShare", "()V");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
-  host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
@@ -2680,10 +2622,6 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeBack(JNIEnv*, 
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
   from(handle)->keyboard(inset);
-}
-
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShared(JNIEnv*, jobject, jlong handle, jint id, jboolean done) {
-  from(handle)->shared(id, done);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
@@ -3051,16 +2989,6 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeEmitSpec(JNI
 JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jstring type, jstring detail) {
   return javaString(env, from(handle)->nativeEvent(id, nativeString(env, type), nativeString(env, detail)));
-}
-
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeWebEvent(JNIEnv* env, jobject, jlong handle, jstring op,
-                                                                          jdouble id, jstring json, jbyteArray data) {
-  std::optional<std::vector<uint8_t>> bytes;
-  if (data != nullptr) {
-    bytes.emplace(static_cast<size_t>(env->GetArrayLength(data)));
-    env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes->size()), reinterpret_cast<jbyte*>(bytes->data()));
-  }
-  return javaString(env, from(handle)->webEvent(nativeString(env, op), id, nativeString(env, json), std::move(bytes)));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {

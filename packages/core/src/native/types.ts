@@ -281,5 +281,10 @@ export type HeadlessNatives = {
   get: (name: string, member: string) => unknown;
   set: (name: string, member: string, value: unknown) => void;
   observe: (name: string, member: string, isActive: boolean) => void;
-  construct: (name: string, owner: string, args: Array<unknown>) => object;
+  construct: (
+    name: string,
+    owner: string,
+    args: Array<unknown>,
+    emit: (type: string, detail: unknown) => unknown,
+  ) => object;
 };

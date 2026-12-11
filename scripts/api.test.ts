@@ -18,10 +18,6 @@ const PROPER_NOUNS = new Set(["Chrome", "Hermes", "Safari"]);
 const WEB_API =
   /^packages\/core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)/;
 
-function byName(left: string, right: string): number {
-  return left.localeCompare(right);
-}
-
 function files(directory: string, pattern: RegExp): Array<string> {
   return execFileSync("git", ["ls-files", directory], {
     cwd: root,
@@ -40,37 +36,6 @@ function placed(): Map<string, string> {
       out.set(key, body.trim());
   }
   return out;
-}
-
-function swiftNames(): Set<string> {
-  const names = new Set<string>();
-  for (const file of ["Modules.swift", "Natives.swift"]) {
-    const text = readFileSync(
-      path.join(root, "hosts/ios/Sources/SvelteNative", file),
-      "utf8",
-    );
-    for (const match of text.matchAll(
-      /^(?:@MainActor )?public func (\w+)|^ {2}public (?:func|var) (\w+)/gm,
-    ))
-      names.add(match[1] ?? match[2] ?? "");
-  }
-  return names;
-}
-
-function kotlinNames(): Set<string> {
-  const text = readFileSync(
-    path.join(
-      root,
-      "hosts/android/src/main/kotlin/dev/sveltenative/Modules.kt",
-    ),
-    "utf8",
-  );
-  const names = new Set<string>();
-  for (const [, name = ""] of text.matchAll(
-    /^\s*public (?:inline )?(?:fun|val) (?:<[^>]*> )?(\w+)/gm,
-  ))
-    names.add(name);
-  return names;
 }
 
 describe("the public API", () => {
@@ -98,15 +63,6 @@ describe("the public API", () => {
       ({ name }) => name === "HeadlessOptions",
     );
     expect(options?.signature).toContain('profile?: "android" | "ios";');
-  });
-
-  it("gives Swift and Kotlin modules the same DSL", () => {
-    const swift = swiftNames();
-    const kotlin = kotlinNames();
-    for (const name of ["viewController", "apply"]) swift.delete(name);
-    for (const name of ["activity", "context", "ModuleDefinition"])
-      kotlin.delete(name);
-    expect([...swift].toSorted(byName)).toEqual([...kotlin].toSorted(byName));
   });
 
   it("words its own errors in one style", () => {

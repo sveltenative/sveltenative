@@ -1,5 +1,6 @@
 package dev.sveltenative
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorSpace
@@ -15,30 +16,20 @@ import android.os.Looper
 import android.text.TextPaint
 import android.view.Choreographer
 import android.view.View
+import dev.sveltenative.specs.SnCanvasChanges
+import dev.sveltenative.specs.SnCanvasEvents
+import dev.sveltenative.specs.SnCanvasProps
+import dev.sveltenative.specs.SnCanvasViewSpec
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-internal class Canvases : Module() {
-  override fun definition() =
-    ModuleDefinition {
-      Name("#canvases")
-
-      View("#canvas", ::CanvasView) {
-        Prop("canvas") { view: CanvasView, id: Double -> view.show(id.toInt()) }
-        Prop("live") { view: CanvasView, isLive: Boolean -> view.isLive = isLive }
-        Prop("fit") { view: CanvasView, fit: String -> view.fit = fit }
-        Prop("position") { view: CanvasView, position: List<Double> -> view.position = position }
-        Prop("rendering") { view: CanvasView, rendering: String -> view.rendering = rendering }
-        Function("draw") { view: CanvasView -> view.draw() }
-        OnDestroy { view: CanvasView -> view.stop() }
-      }
-    }
-}
-
-internal class CanvasView(context: ViewContext) : View(context.context), Choreographer.FrameCallback {
+internal class SnCanvasView(
+  context: Context,
+  @Suppress("UNUSED_PARAMETER") events: SnCanvasEvents,
+) : View(context), Choreographer.FrameCallback, SnCanvasViewSpec {
   private var canvas = 0
   private var version = 0L
   private var bitmap: Bitmap? = null
@@ -72,6 +63,16 @@ internal class CanvasView(context: ViewContext) : View(context.context), Choreog
       paint.isFilterBitmap = value != "pixelated" && value != "crisp-edges"
       invalidate()
     }
+
+  override fun update(props: SnCanvasProps, changed: SnCanvasChanges) {
+    if (changed.live) isLive = props.live
+    if (changed.fit) fit = props.fit
+    if (changed.position) position = props.position
+    if (changed.rendering) rendering = props.rendering
+    if (changed.canvas) show(props.canvas)
+  }
+
+  override fun close() = stop()
 
   fun show(id: Int) {
     canvas = id
@@ -111,7 +112,7 @@ internal class CanvasView(context: ViewContext) : View(context.context), Choreog
     Choreographer.getInstance().postFrameCallback(this)
   }
 
-  fun draw() {
+  override fun draw() {
     if (canvas == 0 || !CanvasBridge.info(canvas, info) || info[2] == version) return
     val width = info[0].toInt()
     val height = info[1].toInt()

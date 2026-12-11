@@ -11,7 +11,9 @@ import {
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = process.argv[2] ?? root;
-const sources = path.join(root, "packages/core/src/native");
+const folders = ["native", "web"].map((folder) =>
+  path.join(root, "packages/core/src", folder),
+);
 const swift = path.join(out, "hosts/ios/Sources/SvelteNative/Specs");
 const kotlin = path.join(
   out,
@@ -20,13 +22,16 @@ const kotlin = path.join(
 
 mkdirSync(swift, { recursive: true });
 mkdirSync(kotlin, { recursive: true });
-const names = readdirSync(sources).toSorted((a, b) => a.localeCompare(b));
-for (const name of names) {
-  if (!name.endsWith(".native.ts")) continue;
-  const spec = parseSpec(
-    path.join(sources, name),
-    readFileSync(path.join(sources, name), "utf8"),
-  );
+const files = folders
+  .flatMap((folder) =>
+    readdirSync(folder)
+      .filter((name) => name.endsWith(".native.ts"))
+      .map((name) => path.join(folder, name)),
+  )
+  .toSorted((a, b) => a.localeCompare(b));
+for (const file of files) {
+  const name = path.basename(file);
+  const spec = parseSpec(file, readFileSync(file, "utf8"));
   if (spec == null) continue;
   const type = `${pascal(spec.name)}Spec`;
   writeFileSync(
@@ -35,9 +40,15 @@ for (const name of names) {
   );
   writeFileSync(
     path.join(kotlin, `${type}.kt`),
-    generateKotlin(spec, name).replaceAll(
-      /^(?=(?:abstract |enum |data |sealed )?(?:class|interface|object) )/gm,
-      "internal ",
-    ),
+    generateKotlin(spec, name)
+      .replaceAll(
+        /^(?=(?:abstract |enum |data |sealed |value )?(?:class|interface|object) )/gm,
+        "internal ",
+      )
+      .replace("package dev.sveltenative.specs\n", (line) =>
+        spec.view == null
+          ? line
+          : `${line}\nimport dev.sveltenative.${type.replace(/Spec$/, "View")}`,
+      ),
   );
 }

@@ -1,10 +1,10 @@
 import type { SNElement } from "#renderer";
-import { Calls, NativeView, SETTLE } from "#native-bridge";
+import type { Frame as FrameSpec } from "#web/frame.native";
+import { mountView } from "#native/view.svelte";
 import {
   document,
   hostFocused,
   interfaces,
-  nativeHost,
   onFlush,
   slots,
   tokenList,
@@ -18,10 +18,11 @@ import {
   MessageEvent,
   trust,
 } from "#web/events";
+import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
 import type { DOMTokenList } from "./token-list.ts";
 import { shell } from "./frame-shell.ts";
-import { decode, encode, FRAME_VIEW } from "./frame-wire.ts";
+import { decode, encode } from "./frame-wire.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -102,8 +103,7 @@ function attributesOf(element: SNElement): Array<[string, string]> {
 }
 
 class Frame {
-  private view: NativeView | null = null;
-  private readonly calls = new Calls();
+  private view: ReturnType<typeof mountView<FrameSpec>> = null;
   private observer: IntersectionObserver | null = null;
   private sent = new Map<string, string>();
   private queue: Array<string> = [];
@@ -219,7 +219,7 @@ class Frame {
       this.queue.push(script);
       return;
     }
-    this.view.call("call", { fn: "run", args: [script], id: 0 });
+    this.view.methods.run(script);
   }
 
   private isLazy(): boolean {
@@ -252,28 +252,22 @@ class Frame {
       shell(attributes, this.key, appOrigin()),
       isLocal(this.sent) ? "local" : "",
     ];
-    this.view = new NativeView(
-      FRAME_VIEW,
-      { node: slots(this.element).nodeId, props: { page } },
-      (type, detail) => {
-        if (type === SETTLE) return this.calls.settle(detail);
-        this.receive(type, detail);
-        return null;
+    this.view = mountView(FrameView, this.element, {
+      page,
+      onopen: ({ url }) => {
+        open(url);
       },
-    );
+      onnavigate: ({ url }) => {
+        location.assign(url);
+      },
+      onmessage: ({ data }) => {
+        this.receive(data);
+      },
+    });
   }
 
-  private receive(type: string, detail: Record<string, unknown>): void {
-    if (type === "open") {
-      open(String(detail.url ?? ""));
-      return;
-    }
-    if (type === "navigate") {
-      location.assign(String(detail.url ?? ""));
-      return;
-    }
-    if (type !== "message" || typeof detail.data !== "string") return;
-    const shellEvent = JSON.parse(detail.data) as Shell;
+  private receive(data: string): void {
+    const shellEvent = JSON.parse(data) as Shell;
     if (shellEvent.key !== this.key) return;
     switch (shellEvent.type) {
       case "ready": {
@@ -309,19 +303,13 @@ class Frame {
   async read(): Promise<unknown> {
     const { view } = this;
     if (view == null || !this.isReady) return null;
-    const text: unknown = await this.calls.start(
-      (detail) => view.call("call", detail),
-      "evaluate",
-      ["__sveltenative.read()"],
-    );
-    return typeof text === "string" && text !== ""
-      ? (JSON.parse(text) as unknown)
-      : null;
+    const text = await view.methods.evaluate("__sveltenative.read()");
+    return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
   sync(): void {
     const { element } = this;
-    if (!element.isConnected || nativeHost()?.native == null) {
+    if (!element.isConnected || !FrameView.attach.supported) {
       this.destroy();
       return;
     }
@@ -335,7 +323,7 @@ class Frame {
     }
     const next = new Map(attributesOf(element));
     if (isLocal(next) !== isLocal(this.sent)) {
-      this.view.destroy();
+      this.view.close();
       this.create();
       return;
     }
@@ -353,7 +341,7 @@ class Frame {
     this.observer?.disconnect();
     this.observer = null;
     this.isNear = false;
-    this.view?.destroy();
+    this.view?.close();
     this.view = null;
     this.isReady = false;
     this.queue = [];
