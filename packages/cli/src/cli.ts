@@ -28,6 +28,7 @@ import {
 } from "./devices.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
+import { hasNativeCode } from "./link.ts";
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { screenshot, verify } from "./verify.ts";
@@ -101,10 +102,9 @@ async function ensureDevApp(
   if (installed === shell.stamp) return;
   const { checkout } = host(platform);
   if (checkout != null) {
-    const app =
-      shell.linked[platform].modules.length > 0
-        ? path.relative(checkout, shell.root)
-        : undefined;
+    const app = hasNativeCode(shell.linked, platform)
+      ? path.relative(checkout, shell.root)
+      : undefined;
     throw new Error(
       `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core, host, or app native sources"}; rebuild it with \`${rebuildCommand(platform, device, app)}\``,
     );

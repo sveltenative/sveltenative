@@ -1,13 +1,6 @@
 import { flushSync } from "svelte";
 import type { Host } from "./host.ts";
-import type {
-  NativeDetail,
-  NativeEvents,
-  NativeFunctions,
-  NativeListener,
-  NativeModule,
-  NativeModuleOptions,
-} from "./native-types.ts";
+import type { NativeDetail, NativeListener } from "./native-types.ts";
 import {
   flush,
   nativeHost,
@@ -62,10 +55,6 @@ export function hasNativeView(name: string): boolean {
   return connect()?.native?.(0, name, "has", "{}") === "true";
 }
 
-export function hasNativeModule(name: string): boolean {
-  return connect()?.native?.(0, name, "hasModule", "{}") === "true";
-}
-
 export function nativeViews(): Array<NativeView> {
   return [...views.values()];
 }
@@ -116,8 +105,6 @@ type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 };
-
-type Binding = { host: Host; handle: number };
 
 type Reply = { value?: unknown; error?: string; pending?: boolean };
 
@@ -198,88 +185,5 @@ export class CustomView {
     this.view.destroy();
     this.resize({ width: 0, height: 0 });
   }
-}
-
-export function nativeModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents = Record<never, never>,
->(
-  name: string,
-  _options: NativeModuleOptions<Functions, Events> = {},
-): NativeModule<Functions, Events> {
-  const subscribers = new Map<string, Set<(detail: unknown) => void>>();
-  const calls = new Calls();
-  let binding: Binding | null = null;
-
-  function receive(type: string, detail: NativeDetail): unknown {
-    if (type === SETTLE) return calls.settle(detail);
-    const each = subscribers.get(type) ?? [];
-    for (const listener of each) listener(detail);
-    return null;
-  }
-
-  function bound(): Binding {
-    const host = connect();
-    if (host?.native == null)
-      throw new Error(`${name} needs a native host, and none is running`);
-    if (binding?.host === host) return binding;
-    if (binding != null) listeners.delete(binding.handle);
-    const handle = nextHandle();
-    listeners.set(handle, receive);
-    if (host.native(handle, name, "module", "{}") !== "true") {
-      listeners.delete(handle);
-      throw new Error(
-        `the app has no native module named ${name}; register it on both platforms and rebuild the app`,
-      );
-    }
-    binding = { host, handle };
-    for (const type of subscribers.keys())
-      host.native(handle, name, "observe", JSON.stringify({ event: type }));
-    return binding;
-  }
-
-  function send(method: string, detail: NativeDetail): string {
-    const { host, handle } = bound();
-    return host.native?.(handle, name, method, JSON.stringify(detail)) ?? "";
-  }
-
-  function call(fn: string, args: Array<unknown>): unknown {
-    return calls.start(
-      (detail) => {
-        const raw = send("call", detail);
-        return raw === "" ? null : (JSON.parse(raw) as unknown);
-      },
-      fn,
-      args,
-    );
-  }
-
-  function on(type: string, listener: (detail: unknown) => void): () => void {
-    let set = subscribers.get(type);
-    if (set == null) {
-      set = new Set();
-      subscribers.set(type, set);
-    }
-    const isFirst = set.size === 0;
-    set.add(listener);
-    if (isFirst) send("observe", { event: type });
-    return () => {
-      const current = subscribers.get(type);
-      if (current?.delete(listener) !== true || current.size > 0) return;
-      subscribers.delete(type);
-      const host = nativeHost();
-      if (host != null && binding?.host === host)
-        send("unobserve", { event: type });
-    };
-  }
-
-  const target = { on } as NativeModule<Functions, Events>;
-  return new Proxy(target, {
-    get(target, key) {
-      if (key === "on") return target.on;
-      if (typeof key !== "string" || key === "then") return;
-      return (...args: Array<unknown>) => call(key, args);
-    },
-  });
 }
 export type { MenuEntry, NativeDetail } from "./native-types.ts";

@@ -42,33 +42,6 @@ export type NativeViewFactory<
   ref: () => NativeViewRef<Methods>;
 };
 
-export type NativeEmitter<Detail> = (detail: Detail) => void;
-
-export type NativeWebModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = {
-  functions?: Partial<Functions>;
-  events?: {
-    [Type in keyof Events]?: (emit: NativeEmitter<Events[Type]>) => () => void;
-  };
-};
-
-export type NativeModuleOptions<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = { web?: NativeWebModule<Functions, Events> };
-
-export type NativeModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = Functions & {
-  on: <Type extends keyof Events & string>(
-    type: Type,
-    listener: (detail: Events[Type]) => void,
-  ) => () => void;
-};
-
 export function changedProps(
   previous: NativeDetail,
   next: NativeDetail,

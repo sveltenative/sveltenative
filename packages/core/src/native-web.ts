@@ -3,8 +3,6 @@ import { mount, unmount } from "svelte";
 import type {
   NativeEvents,
   NativeFunctions,
-  NativeModule,
-  NativeModuleOptions,
   NativeProps,
   NativeViewFactory,
   NativeViewOptions,
@@ -14,25 +12,25 @@ import type {
 import { bindRef, createRef } from "./native-types.ts";
 
 export type {
-  NativeEmitter,
   NativeEvents,
   NativeFunctions,
   NativeHandlers,
-  NativeModule,
-  NativeModuleOptions,
   NativeProps,
   NativeViewFactory,
   NativeViewOptions,
   NativeViewProps,
   NativeViewRef,
-  NativeWebModule,
 } from "./native-types.ts";
+export type {
+  Event,
+  Int,
+  ModuleOptions,
+  NativeModule,
+  WebModule,
+} from "./native/types.ts";
+export { defineModule } from "./native/web-module.ts";
 
 export function hasNativeView(_name: string): boolean {
-  return false;
-}
-
-export function hasNativeModule(_name: string): boolean {
   return false;
 }
 
@@ -84,62 +82,4 @@ export function nativeView<
       };
     };
   return Object.assign(attach, { ref: () => createRef<Methods>(name) });
-}
-
-export function nativeModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents = Record<never, never>,
->(
-  name: string,
-  { web = {} }: NativeModuleOptions<Functions, Events> = {},
-): NativeModule<Functions, Events> {
-  const subscribers = new Map<string, Set<(detail: unknown) => void>>();
-  const stops = new Map<string, () => void>();
-
-  function on(type: string, listener: (detail: unknown) => void): () => void {
-    let set = subscribers.get(type);
-    if (set == null) {
-      set = new Set();
-      subscribers.set(type, set);
-    }
-    set.add(listener);
-    const start = (
-      web.events as
-        | Record<
-            string,
-            ((emit: (detail: unknown) => void) => () => void) | undefined
-          >
-        | undefined
-    )?.[type];
-    if (start != null && set.size === 1)
-      stops.set(
-        type,
-        start((detail) => {
-          const current = subscribers.get(type) ?? [];
-          for (const each of current) each(detail);
-        }),
-      );
-    return () => {
-      const current = subscribers.get(type);
-      if (current?.delete(listener) !== true || current.size > 0) return;
-      subscribers.delete(type);
-      stops.get(type)?.();
-      stops.delete(type);
-    };
-  }
-
-  const target = { on } as NativeModule<Functions, Events>;
-  return new Proxy(target, {
-    get(target, key) {
-      if (key === "on") return target.on;
-      if (typeof key !== "string" || key === "then") return;
-      const fn: unknown = web.functions?.[key];
-      if (typeof fn === "function") return fn;
-      return () => {
-        throw new Error(
-          `${name}.${key} is not available on the web; pass a web implementation to nativeModule("${name}")`,
-        );
-      };
-    },
-  });
 }

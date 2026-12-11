@@ -18,7 +18,7 @@ import type { Linked } from "./link.ts";
 import { buildAndroid } from "./android.ts";
 import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
-import { link } from "./link.ts";
+import { hasNativeCode, link } from "./link.ts";
 import { devStamp } from "./stamp.ts";
 
 export type Shell = {
@@ -133,7 +133,7 @@ export function devShell(root: string, platform: NativePlatform): Shell {
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string };
   const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  const hasNative = linked[platform].modules.length > 0 && own !== "";
+  const hasNative = hasNativeCode(linked, platform) && own !== "";
   return {
     root,
     name: "Svelte Native",

@@ -1,3 +1,11 @@
+import type { Spec } from "@sveltenative/core/internal/specs";
+import {
+  generateKotlin,
+  generateSwift,
+  KOTLIN_PACKAGE,
+  parseSpec,
+  pascal,
+} from "@sveltenative/core/internal/specs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -23,11 +31,101 @@ type LinkedAndroid = {
   compose: boolean;
 };
 
+export type LinkedSpec = {
+  spec: Spec;
+  file: string;
+  ios: string | null;
+  android: string | null;
+};
+
 export type Linked = {
   ios: LinkedIos;
   android: LinkedAndroid;
+  specs: Array<LinkedSpec>;
   files: Array<string>;
 };
+
+const SKIPPED = new Set(["node_modules", "dist", "build", "test", "tests"]);
+
+function specFiles(directory: string): Array<string> {
+  if (!existsSync(directory)) return [];
+  const out: Array<string> = [];
+  const entries = readdirSync(directory).toSorted((a, b) => a.localeCompare(b));
+  for (const entry of entries) {
+    if (entry.startsWith(".") || SKIPPED.has(entry)) continue;
+    const file = path.join(directory, entry);
+    if (statSync(file).isDirectory()) out.push(...specFiles(file));
+    else if (entry.endsWith(".native.ts")) out.push(file);
+  }
+  return out;
+}
+
+function implementer(
+  files: Array<string>,
+  extension: string,
+  pattern: (type: string) => RegExp,
+  type: string,
+): string | null {
+  const found: Array<string> = [];
+  for (const file of files) {
+    if (!file.endsWith(extension)) continue;
+    const text = readFileSync(file, "utf8");
+    const match = pattern(type).exec(text);
+    if (match == null) continue;
+    const owner = /^package\s+([\w.]+)/m.exec(text)?.[1];
+    found.push(owner == null ? (match[1] ?? "") : `${owner}.${match[1] ?? ""}`);
+  }
+  if (found.length > 1)
+    throw new Error(`${found.join(" and ")} both implement ${type}; keep one`);
+  return found[0] ?? null;
+}
+
+const SWIFT_CLASS = (type: string): RegExp =>
+  new RegExp(String.raw`class\s+(\w+)\s*:[^{]*\b${type}\b`);
+const KOTLIN_CLASS = (type: string): RegExp =>
+  new RegExp(String.raw`class\s+(\w+)[^:{]*:\s*${type}\s*\(\s*\)`);
+
+function missing(spec: LinkedSpec, platform: "iOS" | "Android"): Error {
+  const type = `${pascal(spec.spec.name)}Spec`;
+  const language = platform === "iOS" ? "Swift" : "Kotlin";
+  return new Error(
+    `the native module ${spec.spec.name} (${spec.file}) has no ${platform} implementation; add a ${language} class that implements ${type} to the package's ${platform === "iOS" ? "ios" : "android"} sources`,
+  );
+}
+
+export function swiftSpecs(
+  linked: Linked,
+): Array<{ name: string; text: string; type: string }> {
+  return linked.specs.map((entry) => {
+    if (entry.ios == null) throw missing(entry, "iOS");
+    return {
+      name: `${pascal(entry.spec.name)}Spec.swift`,
+      text: generateSwift(entry.spec, path.basename(entry.file)),
+      type: entry.ios,
+    };
+  });
+}
+
+export function kotlinSpecs(
+  linked: Linked,
+): Array<{ name: string; text: string; type: string; module: string }> {
+  return linked.specs.map((entry) => {
+    if (entry.android == null) throw missing(entry, "Android");
+    return {
+      name: `${KOTLIN_PACKAGE.replaceAll(".", "/")}/${pascal(entry.spec.name)}Spec.kt`,
+      text: generateKotlin(entry.spec, path.basename(entry.file)),
+      type: entry.android,
+      module: entry.spec.name,
+    };
+  });
+}
+
+export function hasNativeCode(
+  linked: Linked,
+  platform: "ios" | "android",
+): boolean {
+  return linked[platform].modules.length > 0 || linked.specs.length > 0;
+}
 
 type IosConfig = {
   sources?: string;
@@ -90,6 +188,68 @@ function sourcesOf(
   return sources;
 }
 
+function moduleSpecs(directory: string): Array<{ file: string; spec: Spec }> {
+  const out: Array<{ file: string; spec: Spec }> = [];
+  const files = specFiles(path.join(directory, "src"));
+  for (const file of files) {
+    const spec = parseSpec(file, readFileSync(file, "utf8"));
+    if (spec?.kind === "module") out.push({ file, spec });
+  }
+  return out;
+}
+
+function linkIos(
+  linked: Linked,
+  directory: string,
+  ios: IosConfig | undefined,
+): Array<string> {
+  const sources = sourcesOf(directory, ios?.sources, "ios");
+  const swift = filesIn(sources);
+  linked.ios.sources.push(sources);
+  linked.ios.modules.push(...(ios?.modules ?? []));
+  linked.ios.packages.push(...(ios?.packages ?? []));
+  Object.assign(linked.ios.info, ios?.info);
+  linked.files.push(...swift);
+  return swift;
+}
+
+function linkAndroid(
+  linked: Linked,
+  directory: string,
+  android: AndroidConfig | undefined,
+): Array<string> {
+  const sources = sourcesOf(directory, android?.sources, "android");
+  const kotlin = filesIn(sources);
+  linked.android.sources.push(sources);
+  linked.android.modules.push(...(android?.modules ?? []));
+  linked.android.dependencies.push(...(android?.dependencies ?? []));
+  linked.android.permissions.push(...(android?.permissions ?? []));
+  linked.android.compose ||= android?.compose === true;
+  linked.files.push(...kotlin);
+  return kotlin;
+}
+
+function addSpecs(
+  linked: Linked,
+  specs: Array<{ file: string; spec: Spec }>,
+  swift: Array<string>,
+  kotlin: Array<string>,
+): void {
+  for (const { file, spec } of specs) {
+    const type = `${pascal(spec.name)}Spec`;
+    if (linked.specs.some((entry) => entry.spec.name === spec.name))
+      throw new Error(
+        `two native modules are named ${spec.name}; ${file} is the second`,
+      );
+    linked.specs.push({
+      spec,
+      file,
+      ios: implementer(swift, ".swift", SWIFT_CLASS, type),
+      android: implementer(kotlin, ".kt", KOTLIN_CLASS, type),
+    });
+  }
+}
+
 export function link(root: string): Linked {
   const linked: Linked = {
     ios: { sources: [], modules: [], packages: [], info: {} },
@@ -100,6 +260,7 @@ export function link(root: string): Linked {
       permissions: [],
       compose: false,
     },
+    specs: [],
     files: [],
   };
   const manifest = read(path.join(root, "package.json"));
@@ -112,25 +273,23 @@ export function link(root: string): Linked {
   const unique = new Set(directories);
   for (const directory of unique) {
     const config = read(path.join(directory, "package.json")).sveltenative;
-    if (config == null) continue;
-    linked.files.push(path.join(directory, "package.json"));
-    const { ios, android } = config;
-    if (ios?.modules != null && ios.modules.length > 0) {
-      const sources = sourcesOf(directory, ios.sources, "ios");
-      linked.ios.sources.push(sources);
-      linked.ios.modules.push(...ios.modules);
-      linked.ios.packages.push(...(ios.packages ?? []));
-      Object.assign(linked.ios.info, ios.info);
-      linked.files.push(...filesIn(sources));
-    }
-    if (android?.modules == null || android.modules.length === 0) continue;
-    const sources = sourcesOf(directory, android.sources, "android");
-    linked.android.sources.push(sources);
-    linked.android.modules.push(...android.modules);
-    linked.android.dependencies.push(...(android.dependencies ?? []));
-    linked.android.permissions.push(...(android.permissions ?? []));
-    linked.android.compose ||= android.compose === true;
-    linked.files.push(...filesIn(sources));
+    if (config == null && directory !== root) continue;
+    const specs = moduleSpecs(directory);
+    if (config == null && specs.length === 0) continue;
+    linked.files.push(
+      path.join(directory, "package.json"),
+      ...specs.map((entry) => entry.file),
+    );
+    const hasSpecs = specs.length > 0;
+    const swift =
+      hasSpecs || (config?.ios?.modules?.length ?? 0) > 0
+        ? linkIos(linked, directory, config?.ios)
+        : [];
+    const kotlin =
+      hasSpecs || (config?.android?.modules?.length ?? 0) > 0
+        ? linkAndroid(linked, directory, config?.android)
+        : [];
+    addSpecs(linked, specs, swift, kotlin);
   }
   linked.android.permissions = [...new Set(linked.android.permissions)];
   linked.android.dependencies = [...new Set(linked.android.dependencies)];

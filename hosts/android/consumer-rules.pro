@@ -11,3 +11,7 @@
 -keep class com.facebook.jni.** { *; }
 -keep class com.facebook.hermes.unicode.** { *; }
 -keep class com.facebook.hermes.intl.** { *; }
+-keepclassmembers class * extends dev.sveltenative.NativeModule {
+  *** __sn*(...);
+  public void nativeObserve(int, boolean);
+}

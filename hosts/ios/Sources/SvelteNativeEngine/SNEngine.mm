@@ -26,6 +26,16 @@ using namespace facebook;
 
 namespace {
 
+class Scratch final : public jsi::MutableBuffer {
+ public:
+  explicit Scratch(size_t size) : bytes_(size) {}
+  size_t size() const override { return bytes_.size(); }
+  uint8_t *data() override { return bytes_.data(); }
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
 class DataBuffer final : public jsi::Buffer {
  public:
   explicit DataBuffer(NSData *data) : data_(data) {}
@@ -267,6 +277,10 @@ static void wakePorts(void *context) {
   PortsWake *_portsWake;
   uint32_t _ports;
   std::unique_ptr<sveltenative::Workers> _workers;
+  SNNativeCall _nativeCall;
+  SNNativeObserve _nativeObserve;
+  void *_nativeContext;
+  std::shared_ptr<Scratch> _scratch;
 }
 
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
@@ -407,6 +421,83 @@ static NSData *_Nullable bodyData(jsi::Runtime &rt, const jsi::Value &value) {
   if (!object.isArrayBuffer(rt)) return nil;
   jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
   return [NSData dataWithBytes:buffer.data(rt) length:buffer.size(rt)];
+}
+
+static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+  switch (value.tag) {
+    case SNValueNumber:
+      return jsi::Value(value.number);
+    case SNValueBool:
+      return jsi::Value(value.number != 0);
+    case SNValueString:
+      return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+    case SNValueBytes: {
+      Scratch *scratch = engine->_scratch.get();
+      if (scratch != nullptr && value.length <= scratch->size()) {
+        if (value.length > 0) memcpy(scratch->data(), value.pointer, value.length);
+        return jsi::Value(static_cast<double>(value.length));
+      }
+      return arrayBuffer(rt, value.pointer, value.length);
+    }
+    case SNValueError: {
+      jsi::Value name = jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+      jsi::Value message =
+          jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength);
+      jsi::Value error = callHost(rt, "nativeError", name, message);
+      throw jsi::JSError(rt, std::move(error));
+    }
+    default:
+      return jsi::Value::undefined();
+  }
+}
+
+static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  constexpr size_t limit = 16;
+  if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
+  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
+  SNValue values[limit];
+  std::vector<std::string> strings;
+  size_t size = count - 1;
+  for (size_t i = 0; i < size; i++) {
+    const jsi::Value &arg = args[i + 1];
+    SNValue &value = values[i];
+    value = SNValue{};
+    if (arg.isNumber()) {
+      value.tag = SNValueNumber;
+      value.number = arg.getNumber();
+    } else if (arg.isBool()) {
+      value.tag = SNValueBool;
+      value.number = arg.getBool() ? 1 : 0;
+    } else if (arg.isString()) {
+      if (strings.empty()) strings.reserve(size);
+      const std::string &text = strings.emplace_back(arg.getString(rt).utf8(rt));
+      value.tag = SNValueString;
+      value.pointer = text.data();
+      value.length = text.size();
+    } else if (arg.isObject()) {
+      jsi::Object object = arg.getObject(rt);
+      if (object.isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+        value.tag = SNValueBytes;
+        value.pointer = buffer.data(rt);
+        value.length = buffer.size(rt);
+      } else {
+        jsi::Value inner = object.getProperty(rt, "buffer");
+        if (inner.isObject() && inner.getObject(rt).isArrayBuffer(rt)) {
+          jsi::ArrayBuffer buffer = inner.getObject(rt).getArrayBuffer(rt);
+          auto offset = static_cast<size_t>(object.getProperty(rt, "byteOffset").asNumber());
+          value.tag = SNValueBytes;
+          value.pointer = buffer.data(rt) + offset;
+          value.length = static_cast<size_t>(object.getProperty(rt, "byteLength").asNumber());
+        }
+      }
+    }
+  }
+  Scratch *scratch = engine->_scratch.get();
+  SNValue result = engine->_nativeCall(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), values, size,
+                                       scratch == nullptr ? nullptr : scratch->data(),
+                                       scratch == nullptr ? 0 : scratch->size());
+  return nativeResult(engine, rt, result);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -675,6 +766,30 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                surface:surface];
     return jsi::Value::undefined();
   });
+  SNEngine *__unsafe_unretained unretained = self;
+  host.setProperty(rt, "nativeCall",
+                   function("nativeCall", 1, [unretained](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                                                           size_t count) { return nativeCall(unretained, rt, args, count); }));
+  method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
+    return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
+  });
+  method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    NSString *name = string(rt, args[0]);
+    double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
+    if (base >= 0) return jsi::Value(base);
+    std::string text = name.UTF8String;
+    std::string message = base == -2 ? "the app was built from an older spec of the native module " + text + "; rebuild the app"
+                                     : "this app links no native module named " + text;
+    jsi::Value error = callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotSupportedError"),
+                                jsi::String::createFromUtf8(rt, message));
+    throw jsi::JSError(rt, std::move(error));
+  });
+  method(host, "nativeObserve", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_nativeObserve != nullptr)
+      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool());
+    return jsi::Value::undefined();
+  });
   method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *result = [engine->_delegate engineNative:args[0].asNumber()
                                                   name:string(rt, args[1])
@@ -904,6 +1019,39 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return enter(self, [&](jsi::Runtime &rt) {
     rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
   });
+}
+
+- (void)setNativeCall:(SNNativeCall)call observe:(SNNativeObserve)observe context:(void *)context {
+  _nativeCall = call;
+  _nativeObserve = observe;
+  _nativeContext = context;
+}
+
+- (void)settleNative:(double)call value:(SNValue)value {
+  enter(self, [&](jsi::Runtime &rt) {
+    if (value.tag == SNValueError) {
+      callHost(rt, "nativeSettle", call, false,
+               jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length),
+               jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength));
+      return;
+    }
+    jsi::Value result = value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
+                                                  : nativeResult(self, rt, value);
+    callHost(rt, "nativeSettle", call, true, std::move(result));
+  });
+}
+
+- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+  NSData *out = nil;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data));
+    if (result.isNumber() && _scratch != nullptr) {
+      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+      out = [NSData dataWithBytes:_scratch->data() length:size];
+    }
+  });
+  return out;
 }
 
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {

@@ -318,6 +318,7 @@ class Headless {
       },
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
+      natives: natives.specs,
       web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();

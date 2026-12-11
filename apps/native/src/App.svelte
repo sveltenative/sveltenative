@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Device } from "./native.ts";
+  import Device from "./device.native.ts";
   import Slider from "./Slider.svelte";
 
   const model = Device.model();
