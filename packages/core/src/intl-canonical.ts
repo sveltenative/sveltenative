@@ -3,6 +3,8 @@ const PROVIDER = Symbol.for("@formatjs/intlCanonicalizeLocaleList");
 export type Canonicalize = (locales?: unknown) => Array<string>;
 
 const SHARED: Array<[string, string]> = [
+  ["fat", "ak"],
+  ["jaw", "jv"],
   ["dek", "dek"],
   ["mrd", "mrd"],
   ["nte", "nte"],
@@ -22,6 +24,25 @@ const LIST_ALIASES: Record<string, Array<[string, string]>> = {
     ["tw", "tw"],
   ],
 };
+
+export function withoutListAliases(
+  platform: string,
+  locales: unknown,
+): unknown {
+  const aliases = LIST_ALIASES[platform];
+  if (aliases == null) return locales;
+  if (typeof locales !== "string" && !Array.isArray(locales)) return locales;
+  const entries: Array<unknown> =
+    typeof locales === "string" ? [locales] : locales;
+  const kept = entries.filter((entry) => {
+    if (typeof entry !== "string") return true;
+    const lower = entry.toLowerCase();
+    return aliases.every(
+      ([key]) => !(lower === key || lower.startsWith(`${key}-`)),
+    );
+  });
+  return kept.length === entries.length ? locales : kept;
+}
 
 export function installCanonicalLocales(
   platform: string,
