@@ -1512,7 +1512,8 @@ function getParameter(s: State, pname: number): unknown {
     case C.COMPRESSED_TEXTURE_FORMATS: {
       const count = getInteger(s, C.NUM_COMPRESSED_TEXTURE_FORMATS);
       const out = new Uint32Array(count);
-      host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
+      if (count > 0)
+        host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
       return out;
     }
     case C.DEPTH_TEST: {
