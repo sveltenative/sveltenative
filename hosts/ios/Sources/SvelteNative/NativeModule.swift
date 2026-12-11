@@ -308,7 +308,7 @@ public enum JSONValue: Sendable, Equatable {
 public struct NativeArguments {
   let values: UnsafeBufferPointer<SNValue>
   let scratch: UnsafeRawBufferPointer
-  let modules: NativeModules
+  let modules: NativeModules?
 
   public var reader: NativeReader { NativeReader(scratch, modules: modules) }
 
@@ -361,7 +361,8 @@ public struct NativeArguments {
     _ index: Int, encode: @escaping @Sendable (inout NativeWriter, A) throws -> Void,
     decode: @escaping @Sendable (inout NativeReader) throws -> R
   ) throws -> JSFunction<A, R> {
-    JSFunction(id: try number(index), callbacks: modules.callbacks, encode: encode, decode: decode)
+    guard let modules else { throw DOMError.notSupported("a function can't cross into a worker") }
+    return JSFunction(id: try number(index), callbacks: modules.callbacks, encode: encode, decode: decode)
   }
 
   @MainActor
@@ -372,7 +373,8 @@ public struct NativeArguments {
 
   @MainActor
   public func optionalObject<T: NativeObject>(_ index: Int, _ type: T.Type) throws -> T? {
-    try modules.object(try number(index), type)
+    guard let modules else { throw DOMError.notSupported("a native object can't cross into a worker") }
+    return try modules.object(try number(index), type)
   }
 
   public func unsupported(_ index: Int) throws -> Never {
@@ -678,7 +680,7 @@ extension NativeModule {
 final class NativeModules {
   static var registered: Array<any NativeModule.Type> = [
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
-    FilesHost.self, ShareHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
+    FilesHost.self, ShareHost.self, DeviceHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
     SnMediaViewModule.self,
   ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
@@ -688,18 +690,19 @@ final class NativeModules {
   weak var host: SvelteNativeView?
   private var views: Dictionary<UInt32, UIView> = [:]
   private var instances: Array<any NativeModule> = []
+  private var workerInstances: Array<any NativeWorkerModule> = []
   private var slots: Array<NativeSlot> = []
   private var bases: Dictionary<String, Int> = [:]
   private var tasks: Dictionary<Double, Task<Void, Never>> = [:]
   private var streams: Dictionary<Double, (task: Task<Void, Never>, pulls: AsyncStream<Void>.Continuation)> = [:]
   private var objects: Dictionary<Double, (object: NativeObject, refs: Int)> = [:]
   let callbacks = NativeCallbacks()
-  private let result = ResultStorage()
-  private let errorName = ResultStorage()
+  private let encoder = ResultEncoder()
 
   func attach(_ engine: SNEngine) {
     self.engine = engine
     callbacks.engine = engine
+    SNSetWorkerNatives(workerNatives)
     engine.setNative(
       call: nativeCallEntry, observe: nativeObserveEntry, control: nativeControlEntry,
       context: Unmanaged.passUnretained(self).toOpaque())
@@ -718,20 +721,33 @@ final class NativeModules {
     views = [:]
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
+    for instance in workerInstances { NativeBindings.unbind(instance) }
+    workerInstances = []
     slots = []
     bases = [:]
   }
 
   func bind(_ name: String, hash: String) -> Double {
-    guard let type = Self.registered.first(where: { $0.nativeName == name }) else { return -1 }
+    if let type = Self.registered.first(where: { $0.nativeName == name }) {
+      guard type.nativeHash == hash else { return -2 }
+      if let base = bases[name] { return Double(base) }
+      let instance = type.init()
+      let base = slots.count
+      slots.append(contentsOf: instance.nativeSlots())
+      instances.append(instance)
+      bases[name] = base
+      Self.bindings[ObjectIdentifier(instance)] = (self, base)
+      return Double(base)
+    }
+    guard let type = NativeBindings.workerTypes.first(where: { $0.nativeName == name }) else { return -1 }
     guard type.nativeHash == hash else { return -2 }
     if let base = bases[name] { return Double(base) }
     let instance = type.init()
     let base = slots.count
-    slots.append(contentsOf: instance.nativeSlots())
-    instances.append(instance)
+    slots.append(contentsOf: instance.nativeSlots().map(\.onMain))
+    workerInstances.append(instance)
     bases[name] = base
-    Self.bindings[ObjectIdentifier(instance)] = (self, base)
+    NativeBindings.bind(instance, to: PageSink(self), base: base)
     return Double(base)
   }
 
@@ -741,9 +757,13 @@ final class NativeModules {
   }
 
   func emit(_ id: Int, _ writer: NativeWriter?, object: Double) -> Data? {
+    emit(id, bytes: writer?.bytes, object: object)
+  }
+
+  func emit(_ id: Int, bytes: Array<UInt8>?, object: Double) -> Data? {
     guard let engine else { return nil }
-    guard let writer else { return engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0) }
-    return writer.bytes.withUnsafeBytes {
+    guard let bytes else { return engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0) }
+    return bytes.withUnsafeBytes {
       engine.emitNative(UInt32(id), object: object, bytes: $0.baseAddress, length: $0.count)
     }
   }
@@ -807,43 +827,12 @@ final class NativeModules {
     return typed
   }
 
-  private func failure(_ error: Error) -> SNValue {
-    let error = DOMError(error)
-    let name = errorName.store(error.name.utf8)
-    let message = result.store(error.message.utf8)
-    return SNValue(
-      tag: .error, number: 0, pointer: name, length: error.name.utf8.count, message: message,
-      messageLength: error.message.utf8.count)
-  }
-
-  private func value(_ result: NativeResult) -> SNValue {
-    var out = SNValue(tag: .void, number: 0, pointer: nil, length: 0, message: nil, messageLength: 0)
-    switch result {
-    case .void: break
-    case .number(let number):
-      out.tag = .number
-      out.number = number
-    case .bool(let flag):
-      out.tag = .bool
-      out.number = flag ? 1 : 0
-    case .string(let text):
-      out.tag = .string
-      out.pointer = self.result.store(text.utf8)
-      out.length = text.utf8.count
-    case .bytes(let bytes):
-      out.tag = .bytes
-      out.pointer = self.result.store(bytes)
-      out.length = bytes.count
-    }
-    return out
-  }
-
   func call(_ slot: Int, _ arguments: NativeArguments) -> SNValue {
-    guard slot < slots.count else { return failure(DOMError.notFound("no native slot \(slot)")) }
+    guard slot < slots.count else { return encoder.failure(DOMError.notFound("no native slot \(slot)")) }
     do {
       switch slots[slot] {
       case .sync(let body):
-        return value(try body(arguments))
+        return encoder.value(try body(arguments))
       case .async(let body):
         let call = try arguments.number(0)
         let work = try body(arguments)
@@ -857,7 +846,7 @@ final class NativeModules {
           guard let self, self.tasks.removeValue(forKey: call) != nil else { return }
           self.settle(call, outcome)
         }
-        return value(.void)
+        return encoder.value(.void)
       case .stream(let body):
         let id = try arguments.number(0)
         let stream = try body(arguments)
@@ -866,20 +855,20 @@ final class NativeModules {
           await stream.run(pulls) { event in self?.deliver(id, event) }
         }
         streams[id] = (task, pull)
-        return value(.void)
+        return encoder.value(.void)
       case .event:
-        return failure(DOMError.notSupported("slot \(slot) is an event"))
+        return encoder.failure(DOMError.notSupported("slot \(slot) is an event"))
       }
     } catch {
-      return failure(error)
+      return encoder.failure(error)
     }
   }
 
   private func settle(_ call: Double, _ outcome: Result<NativeResult, Error>) {
     guard let engine else { return }
     switch outcome {
-    case .success(let result): engine.settleNative(call, value: value(result))
-    case .failure(let error): engine.settleNative(call, value: failure(error))
+    case .success(let result): engine.settleNative(call, value: encoder.value(result))
+    case .failure(let error): engine.settleNative(call, value: encoder.failure(error))
     }
   }
 
@@ -887,13 +876,13 @@ final class NativeModules {
     guard let engine, streams[id] != nil else { return }
     switch event {
     case .chunk(let result):
-      engine.streamNative(id, state: 0, value: value(result))
+      engine.streamNative(id, state: 0, value: encoder.value(result))
     case .done:
       streams[id] = nil
-      engine.streamNative(id, state: 1, value: value(.void))
+      engine.streamNative(id, state: 1, value: encoder.value(.void))
     case .failed(let error):
       streams[id] = nil
-      engine.streamNative(id, state: 2, value: failure(error))
+      engine.streamNative(id, state: 2, value: encoder.failure(error))
     }
   }
 
@@ -923,6 +912,42 @@ final class NativeModules {
     } else if let found = objects[object]?.object {
       body(active, found)
     }
+  }
+}
+
+final class ResultEncoder {
+  private let result = ResultStorage()
+  private let errorName = ResultStorage()
+
+  func failure(_ error: Error) -> SNValue {
+    let error = DOMError(error)
+    let name = errorName.store(error.name.utf8)
+    let message = result.store(error.message.utf8)
+    return SNValue(
+      tag: .error, number: 0, pointer: name, length: error.name.utf8.count, message: message,
+      messageLength: error.message.utf8.count)
+  }
+
+  func value(_ value: NativeResult) -> SNValue {
+    var out = SNValue(tag: .void, number: 0, pointer: nil, length: 0, message: nil, messageLength: 0)
+    switch value {
+    case .void: break
+    case .number(let number):
+      out.tag = .number
+      out.number = number
+    case .bool(let flag):
+      out.tag = .bool
+      out.number = flag ? 1 : 0
+    case .string(let text):
+      out.tag = .string
+      out.pointer = result.store(text.utf8)
+      out.length = text.utf8.count
+    case .bytes(let bytes):
+      out.tag = .bytes
+      out.pointer = result.store(bytes)
+      out.length = bytes.count
+    }
+    return out
   }
 }
 

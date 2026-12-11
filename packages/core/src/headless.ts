@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type {
   HeadlessNativeTools,
@@ -307,6 +308,7 @@ class Headless {
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
+  readonly device: HeadlessDevice;
 
   constructor(
     component: Component,
@@ -423,6 +425,7 @@ class Headless {
     });
     this.host = host;
     this.internal = { core: this.core, natives, web, workers };
+    this.device = web.device;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -883,6 +886,11 @@ class Headless {
     }
   }
 
+  setHidden(isHidden: boolean): void {
+    this.host.visibility?.(isHidden);
+    this.settle();
+  }
+
   setOnline(isOnline: boolean): void {
     this.settle();
     this.internal.web.isOnline = isOnline;
@@ -1083,6 +1091,11 @@ export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
 export { HeadlessData } from "./headless-data.ts";
+export type {
+  HeadlessBattery,
+  HeadlessDevice,
+  HeadlessNetwork,
+} from "./headless-device.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
 export type {
   HeadlessCall,

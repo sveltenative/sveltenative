@@ -67,6 +67,7 @@ When you call a method on the harness that `render` returns, the app settles bef
 ```ts
 export interface Headless {
   readonly permissions: HeadlessPermissions;
+  readonly device: HeadlessDevice;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -116,6 +117,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
   editor(): {
@@ -319,6 +321,23 @@ export type HeadlessAXNode = {
 
 <!-- end generated -->
 
+### HeadlessBattery
+
+The battery reading that `app.device` reports to `navigator.getBattery()`.
+
+<!-- generated: headless-HeadlessBattery -->
+
+```ts
+export type HeadlessBattery = {
+  charging: boolean;
+  chargingTime: number;
+  dischargingTime: number;
+  level: number;
+};
+```
+
+<!-- end generated -->
+
 ### HeadlessCall
 
 An entry of `natives.log`: a call from the app to a native module or view.
@@ -345,6 +364,27 @@ Holds the IndexedDB databases and Cache Storage that the `data` option backs. To
 export class HeadlessData {
   constructor(path?: string);
   close(): void;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessDevice
+
+`app.device` stands in for the device in a headless test. It records vibration patterns, whether a wake lock keeps the screen on, and the orientation lock. It also changes the battery and network readings the app sees.
+
+<!-- generated: headless-HeadlessDevice -->
+
+```ts
+export interface HeadlessDevice {
+  readonly vibrations: Array<Array<number>>;
+  isAwake;
+  locked: string | null;
+  battery: HeadlessBattery;
+  network: HeadlessNetwork;
+  setBattery(changes: Partial<HeadlessBattery>): void;
+  setNetwork(changes: Partial<HeadlessNetwork>): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
 
@@ -403,6 +443,24 @@ export type HeadlessMenuEntry =
       icon?: number;
       children: Array<HeadlessMenuEntry>;
     };
+```
+
+<!-- end generated -->
+
+### HeadlessNetwork
+
+The raw network reading that `app.device` gives `navigator.connection`, which rounds `rtt` and `downlink` the way Chromium does.
+
+<!-- generated: headless-HeadlessNetwork -->
+
+```ts
+export type HeadlessNetwork = {
+  type: string;
+  rtt: number;
+  downlink: number;
+  downlinkMax: number;
+  saveData: boolean;
+};
 ```
 
 <!-- end generated -->

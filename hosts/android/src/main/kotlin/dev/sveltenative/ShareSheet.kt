@@ -61,7 +61,7 @@ internal class ShareSheet(private val context: Context, private val finished: (I
   private fun finish(id: Int, done: Boolean) {
     val current = active?.takeIf { it.id == id } ?: return
     active = null
-    runCatching { context.unregisterReceiver(current.receiver) }
+    val _ = runCatching { context.unregisterReceiver(current.receiver) }
     handler.post { current.launcher.unregister() }
     finished(id, done)
   }

@@ -29,7 +29,7 @@ public final class SvelteNativeSceneDelegate: UIResponder, UIWindowSceneDelegate
   }
 }
 
-public final class SvelteNativeViewController: UIViewController {
+public final class SvelteNativeViewController: SvelteNativeHostController {
   private let files: URL
   private let origin: URL
   private let server: URL?

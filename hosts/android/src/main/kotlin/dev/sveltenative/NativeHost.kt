@@ -14,7 +14,7 @@ import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.nio.ByteBuffer
 
-internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
+internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) : NativeSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(11)
@@ -38,10 +38,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
 
-  fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
+  override fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
     deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
 
-  fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
+  override fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
     deliverSpec(stream, state, result, name, message, true)
 
   private fun deliverSpec(target: Double, state: Int, result: NativeResult?, name: String, message: String, isStream: Boolean) {
@@ -55,12 +55,12 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
-  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
+  override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
     if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
 
-  fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
+  override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
-  fun releaseSpec(id: Double) {
+  override fun releaseSpec(id: Double) {
     if (handle != 0L) nativeReleaseSpec(handle, id)
   }
 
@@ -77,6 +77,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
+
+  fun workerNatives(link: Long): WorkerNatives = WorkerNatives(view, link)
 
   fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
 
@@ -330,7 +332,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   }
 
   fun openURL(url: String) {
-    runCatching {
+    val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }

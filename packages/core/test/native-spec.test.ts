@@ -34,6 +34,10 @@ function view(body: string): ReturnType<typeof parseSpec> {
   );
 }
 
+function worker(body: string, options = ""): string {
+  return `export interface A { ${body} }\nexport default defineModule<A>("A", { workers: true${options} });`;
+}
+
 function spec(body: string): string {
   return `export interface A { ${body} }\nexport default defineModule<A>("A", {});`;
 }
@@ -44,6 +48,7 @@ describe("the generators", () => {
     "device.native.ts",
     "deck.native.ts",
     "contacts.native.ts",
+    "hasher.native.ts",
   ]) {
     const base = name.replace(".native.ts", "");
     it(`matches the golden files for ${name}`, async () => {
@@ -112,6 +117,36 @@ describe("the generators", () => {
         `export interface A { /** @requires camera */ snap(): void; }\nexport default defineModule<A>("A", { permissions: { camera: "Take photos" } });`,
       ),
     ).toThrow("snap requires camera, so it must return a Promise");
+  });
+
+  it("rejects what a worker-enabled spec can't carry", () => {
+    expect(() =>
+      parseSpec(
+        "inline.native.ts",
+        worker("watch(each: (value: number) => void): void;"),
+      ),
+    ).toThrow(
+      "A.watch uses a function, which a spec with workers: true can't use",
+    );
+    expect(() =>
+      parseSpec(
+        "inline.native.ts",
+        worker("read(): ReadableStream<Uint8Array>;"),
+      ),
+    ).toThrow(
+      "A.read uses a ReadableStream, which a spec with workers: true can't use",
+    );
+    expect(() =>
+      parseSpec(
+        "inline.native.ts",
+        worker(
+          "/** @requires camera */ snap(): Promise<void>;",
+          `, permissions: { camera: "Take photos" }`,
+        ),
+      ),
+    ).toThrow(
+      "A declares permissions, and a spec with workers: true can't declare permissions",
+    );
   });
 
   it("leaves the web implementation out of a release build for devices", () => {

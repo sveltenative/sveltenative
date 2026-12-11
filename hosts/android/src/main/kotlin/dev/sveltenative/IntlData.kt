@@ -72,7 +72,9 @@ internal object IntlData {
     }
     val isCached = kind in cached
     val file = cacheFile(context, kind, tag, request)
-    if (isCached && file.exists()) runCatching { return file.readText() }
+    if (isCached && file.exists()) {
+      val _ = runCatching { return file.readText() }
+    }
     val requested = ULocale.forLanguageTag(tag)
     if (requested.language.isEmpty() || requested.language !in languages) return ""
     val text = if (kind in IntlFacts.KINDS) {
@@ -86,13 +88,15 @@ internal object IntlData {
         else -> null
       }?.toString() ?: return ""
     }
-    if (isCached) runCatching {
-      val directory = file.parentFile
-      if (directory != null && !directory.exists()) directory.parentFile?.deleteRecursively()
-      directory?.mkdirs()
-      val partial = File(file.path + ".tmp")
-      partial.writeText(text)
-      partial.renameTo(file)
+    if (isCached) {
+      val _ = runCatching {
+        val directory = file.parentFile
+        if (directory != null && !directory.exists()) directory.parentFile?.deleteRecursively()
+        directory?.mkdirs()
+        val partial = File(file.path + ".tmp")
+        partial.writeText(text)
+        partial.renameTo(file)
+      }
     }
     return text
   }

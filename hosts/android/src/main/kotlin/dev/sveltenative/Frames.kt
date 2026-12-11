@@ -82,7 +82,7 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
       val method = request.method
       if (method != "GET" && method != "HEAD") return null
       val asset = files?.asset(request.url.toString()) ?: return null
-      val type = files?.type(asset) ?: return null
+      val type = files.type(asset)
       val body = if (method == "HEAD") ByteArrayInputStream(ByteArray(0)) else context.assets.open(asset)
       return WebResourceResponse(type, null, 200, "OK", mapOf("Content-Type" to type), body)
     }

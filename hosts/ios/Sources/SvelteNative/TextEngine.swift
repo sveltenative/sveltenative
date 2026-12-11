@@ -208,35 +208,64 @@ final class TextEngine {
     return (run(false), run(true))
   }
 
-  private func synthesizeCaps(_ string: NSMutableAttributedString, style: TextStyle) {
-    guard let plan = Self.plan(style.caps, style.capsSynthesis, support(font(for: style))) else { return }
-    var runs: Array<(NSRange, Bool)> = []
-    var offset = 0
-    var same: Bool?
-    for scalar in string.string.unicodeScalars {
-      if scalar.properties.canonicalCombiningClass == .notReordered || same == nil {
-        same = !scalar.properties.changesWhenUppercased
-      }
-      let length = scalar.utf16.count
-      if let last = runs.last, last.1 == same {
-        runs[runs.count - 1].0.length += length
-      } else {
-        runs.append((NSRange(location: offset, length: length), same ?? true))
-      }
-      offset += length
+  private func synthesizeCaps(_ string: NSMutableAttributedString, style: TextStyle) -> Array<(Int, Int)> {
+    let primary = font(for: style)
+    var spans: Array<(NSRange, CTFont)> = []
+    string.enumerateAttribute(.font, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+      spans.append((range, value.map { $0 as! CTFont } ?? primary))
     }
-    for (range, same) in runs {
-      let run = same ? plan.1 : plan.0
-      var derived = style
-      derived.caps = run.caps
-      derived.capsSynthesis = false
-      if run.synthetic { derived.size = (style.size * scale * 0.7).rounded() / scale }
-      string.addAttribute(.font, value: font(for: derived), range: range)
-      guard run.upper || run.lower else { continue }
-      let part = (string.string as NSString).substring(with: range)
-      let mapped = run.upper ? part.uppercased() : part.lowercased()
-      if mapped.utf16.count == range.length { string.replaceCharacters(in: range, with: mapped) }
+    let locale = Locale(identifier: style.language)
+    var insertions: Array<(Int, Int)> = []
+    for (span, face) in spans.reversed() {
+      guard let plan = Self.plan(style.caps, style.capsSynthesis, support(face)) else { continue }
+      var runs: Array<(NSRange, Bool)> = []
+      var offset = span.location
+      var same: Bool?
+      for scalar in (string.string as NSString).substring(with: span).unicodeScalars {
+        if scalar.properties.canonicalCombiningClass == .notReordered || same == nil {
+          same = !scalar.properties.changesWhenUppercased
+        }
+        let length = scalar.utf16.count
+        if let last = runs.last, last.1 == same {
+          runs[runs.count - 1].0.length += length
+        } else {
+          runs.append((NSRange(location: offset, length: length), same ?? true))
+        }
+        offset += length
+      }
+      for (range, same) in runs.reversed() {
+        let run = same ? plan.1 : plan.0
+        var derived = style
+        derived.caps = run.caps
+        derived.capsSynthesis = false
+        if run.synthetic { derived.size = (style.size * scale * 0.7).rounded() / scale }
+        string.addAttribute(.font, value: face == primary ? font(for: derived) : derive(face, derived), range: range)
+        guard run.upper || run.lower else { continue }
+        let part = (string.string as NSString).substring(with: range)
+        let whole = run.upper ? part.uppercased(with: locale) : part.lowercased(with: locale)
+        if whole.utf16.count == range.length {
+          string.replaceCharacters(in: range, with: whole)
+          continue
+        }
+        var mapped = ""
+        var at = range.location
+        for scalar in part.unicodeScalars {
+          let one = String(scalar)
+          let changed = run.upper ? one.uppercased(with: locale) : one.lowercased(with: locale)
+          at += one.utf16.count
+          if changed.utf16.count != one.utf16.count { insertions.append((at, changed.utf16.count - one.utf16.count)) }
+          mapped += changed
+        }
+        string.replaceCharacters(in: range, with: mapped)
+      }
     }
+    return insertions
+  }
+
+  private func derive(_ face: CTFont, _ style: TextStyle) -> CTFont {
+    var matrix = CTFontGetMatrix(face)
+    let descriptor = UIFontDescriptor(fontAttributes: [.featureSettings: Self.features(style, family: "")])
+    return CTFontCreateCopyWithAttributes(face, style.size, &matrix, descriptor as CTFontDescriptor)
   }
 
   func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {
@@ -262,8 +291,8 @@ final class TextEngine {
     let presented = textPresentation(text, style.presentation)
     let string = NSMutableAttributedString(
       string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
-    if style.caps != 0, style.caps != 6 { synthesizeCaps(string, style: style) }
     if !faces.isEmpty { fallBack(string, style: style) }
+    let insertions = style.caps != 0 && style.caps != 6 ? synthesizeCaps(string, style: style) : []
     if presented.utf8.contains(where: { $0 >= 0x80 }) { repair(string, style: style) }
     if wordSpacing != 0 {
       let characters = string.string as NSString
@@ -276,8 +305,11 @@ final class TextEngine {
     if !gaps.isEmpty, presented.utf16.count == text.utf16.count {
       let characters = string.string as NSString
       let shift = rtl ? 1 : 0
-      for (offset, gap) in gaps where offset > 0 && offset + shift <= characters.length {
-        let range = characters.rangeOfComposedCharacterSequence(at: offset + shift - 1)
+      for (offset, gap) in gaps where offset > 0 {
+        var at = offset + shift
+        for (end, extra) in insertions where end <= offset + shift { at += extra }
+        guard at <= characters.length else { continue }
+        let range = characters.rangeOfComposedCharacterSequence(at: at - 1)
         string.addAttribute(.kern, value: style.letterSpacing + gap, range: range)
       }
     }
