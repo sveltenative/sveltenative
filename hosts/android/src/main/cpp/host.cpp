@@ -1767,7 +1767,7 @@ struct Host {
     };
     bridge.setProperty(rt, "scrollTo", byOffset("scrollTo", &scrollTo));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
-    bridge.setProperty(rt, "type", hostFunction("type", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[1].asString(rt).utf16(rt));
       jsi::Array steps = count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)
