@@ -858,7 +858,12 @@ final class NodeView: UIView {
   }
 
   private static func masked(_ mask: (image: CGImage, rect: CGRect), by path: CGPath) -> CGImage? {
-    let (width, height) = (mask.image.width, mask.image.height)
+    let density = max(
+      CGFloat(mask.image.width) / mask.rect.width, CGFloat(mask.image.height) / mask.rect.height)
+    let (width, height) = (
+      max(mask.image.width, Int((mask.rect.width * density).rounded(.up))),
+      max(mask.image.height, Int((mask.rect.height * density).rounded(.up)))
+    )
     guard
       let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
