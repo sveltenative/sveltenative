@@ -1,6 +1,7 @@
 /build/
 /.gradle/
-/.cxx/
+.cxx/
 /.kotlin/
 /local.properties
 /maven/
+/hermes/

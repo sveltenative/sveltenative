@@ -25,6 +25,7 @@ const HTML_PIXELS = new Set([
   "FontVariants",
   "MaskCompositeLegacy",
   "MaskHtml",
+  "MulticolPaint",
   "TextDecorationPaint",
   "TextEmphasisPaint",
   "TextStroke",

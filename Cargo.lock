@@ -1227,6 +1227,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sveltenative-gl"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
+name = "sveltenative-gpu-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "sveltenative-gl",
+]
+
+[[package]]
 name = "sveltenative-node"
 version = "0.0.0"
 dependencies = [

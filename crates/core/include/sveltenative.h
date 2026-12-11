@@ -86,6 +86,8 @@ typedef struct {
   bool hover;
   bool coarse_pointer;
   bool reduced_motion;
+  bool more_contrast;
+  bool reduced_transparency;
   float safe_area[4];
   float scale;
 } SnEnv;

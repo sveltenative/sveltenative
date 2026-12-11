@@ -461,10 +461,10 @@ function records(spec: Spec): Array<string> {
       .map((field) => `    self.${name(field.name)} = ${name(field.name)}`)
       .join("\n");
     const reads = record.fields
-      .map((field) => `    ${name(field.name)} = try ${read(field.type)}`)
+      .map((field) => `    self.${name(field.name)} = try ${read(field.type)}`)
       .join("\n");
     const writes = record.fields
-      .map((field) => `    ${write(field.type, name(field.name))}`)
+      .map((field) => `    ${write(field.type, `self.${name(field.name)}`)}`)
       .join("\n");
     out.push(
       `${comment(record.doc)}struct ${record.name}: Sendable, Equatable {\n${fields}${fields === "" ? "" : "\n\n"}  init(${params}) {\n${assigns}\n  }\n}`,

@@ -14,13 +14,13 @@ struct StoreEstimate: Sendable, Equatable {
 
 extension StoreEstimate: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    usage = try r.f64()
-    quota = try r.f64()
+    self.usage = try r.f64()
+    self.quota = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(usage)
-    w.f64(quota)
+    w.f64(self.usage)
+    w.f64(self.quota)
   }
 }
 

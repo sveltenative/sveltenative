@@ -365,7 +365,10 @@ public abstract class NativeObject {
       object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(target: View) {
           target.removeOnAttachStateChangeListener(this)
-          target.post(attached)
+          target.post {
+            root.embed(node)
+            attached()
+          }
         }
 
         override fun onViewDetachedFromWindow(target: View) = Unit
@@ -486,6 +489,7 @@ internal class NativeModules(
         "sn.files" to ::FilesHost,
         "sn.share" to ::ShareHost,
         "sn.device" to ::DeviceHost,
+        "sn.sensors" to ::SensorsHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,

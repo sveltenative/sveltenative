@@ -422,6 +422,10 @@ function listenersOf(target: object): Map<string, Array<Listener>> {
   return map;
 }
 
+export function hasListeners(target: object, type: string): boolean {
+  return (registry.get(target)?.get(type)?.length ?? 0) > 0;
+}
+
 export function report(error: unknown): void {
   const handler: unknown = Reflect.get(globalThis, "reportError");
   if (typeof handler === "function") {

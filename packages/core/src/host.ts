@@ -2,6 +2,7 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
+import type { GLHost } from "./web/parts/webgl/context.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -68,6 +69,7 @@ export type Host = Backend & {
     bytes: Uint8Array,
     isFinal: boolean,
   ) => ArrayBuffer;
+  gl?: () => GLHost | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,

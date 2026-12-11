@@ -36,6 +36,7 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
   return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
+                                                 .withEnableTDZ(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
 }
@@ -403,6 +404,7 @@ class Worker {
 
   struct Timer {
     std::shared_ptr<facebook::jsi::Function> callback;
+    std::shared_ptr<std::vector<facebook::jsi::Value>> args;
     double interval;
     bool repeats;
     Clock::time_point due;
@@ -555,7 +557,9 @@ class Worker {
         if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt)) return jsi::Value::undefined();
         double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
         uint32_t timerId = ++nextTimer_;
-        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), delay,
+        auto rest = std::make_shared<std::vector<jsi::Value>>();
+        for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), rest, delay,
                                        repeats, Clock::now() + std::chrono::microseconds(static_cast<int64_t>(delay * 1000))});
         return jsi::Value(static_cast<double>(timerId));
       };
@@ -564,8 +568,8 @@ class Worker {
       if (count >= 1) timers_.erase(detail::id(args[0]));
       return jsi::Value::undefined();
     };
-    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 2, timer(false)));
-    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 2, timer(true)));
+    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 1, timer(false)));
+    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 1, timer(true)));
     global.setProperty(rt, "clearTimeout", detail::function(rt, "clearTimeout", 1, clear));
     global.setProperty(rt, "clearInterval", detail::function(rt, "clearInterval", 1, clear));
 
@@ -672,12 +676,13 @@ class Worker {
       auto found = timers_.find(timerId);
       if (found == timers_.end()) continue;
       std::shared_ptr<facebook::jsi::Function> callback = found->second.callback;
+      std::shared_ptr<std::vector<facebook::jsi::Value>> args = found->second.args;
       if (found->second.repeats)
         found->second.due = Clock::now() + std::chrono::microseconds(
                                                static_cast<int64_t>(std::max(found->second.interval, 4.0) * 1000));
       else
         timers_.erase(found);
-      call(rt, [&] { callback->call(rt); });
+      call(rt, [&] { callback->call(rt, static_cast<const facebook::jsi::Value *>(args->data()), args->size()); });
     }
   }
 

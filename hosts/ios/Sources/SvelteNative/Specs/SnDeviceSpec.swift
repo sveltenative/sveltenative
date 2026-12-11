@@ -14,13 +14,13 @@ struct OrientationReading: Sendable, Equatable {
 
 extension OrientationReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    angle = try r.f64()
+    self.type = try r.string()
+    self.angle = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.f64(angle)
+    w.string(self.type)
+    w.f64(self.angle)
   }
 }
 
@@ -40,17 +40,17 @@ struct BatteryReading: Sendable, Equatable {
 
 extension BatteryReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    charging = try r.bool()
-    chargingTime = try r.f64()
-    dischargingTime = try r.f64()
-    level = try r.f64()
+    self.charging = try r.bool()
+    self.chargingTime = try r.f64()
+    self.dischargingTime = try r.f64()
+    self.level = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.bool(charging)
-    w.f64(chargingTime)
-    w.f64(dischargingTime)
-    w.f64(level)
+    w.bool(self.charging)
+    w.f64(self.chargingTime)
+    w.f64(self.dischargingTime)
+    w.f64(self.level)
   }
 }
 
@@ -72,19 +72,19 @@ struct NetworkReading: Sendable, Equatable {
 
 extension NetworkReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    rtt = try r.f64()
-    downlink = try r.f64()
-    downlinkMax = try r.f64()
-    saveData = try r.bool()
+    self.type = try r.string()
+    self.rtt = try r.f64()
+    self.downlink = try r.f64()
+    self.downlinkMax = try r.f64()
+    self.saveData = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.f64(rtt)
-    w.f64(downlink)
-    w.f64(downlinkMax)
-    w.bool(saveData)
+    w.string(self.type)
+    w.f64(self.rtt)
+    w.f64(self.downlink)
+    w.f64(self.downlinkMax)
+    w.bool(self.saveData)
   }
 }
 
@@ -102,13 +102,14 @@ protocol SnDeviceSpec: NativeModule {
   func unlockOrientation() throws
   func battery() throws -> BatteryReading
   func network() throws -> NetworkReading
+  func setBadge(count: Double?) throws
   func observe(_ member: SnDeviceObservable, active: Bool)
 }
 
 extension SnDeviceSpec {
   static var nativeName: String { "sn.device" }
 
-  static var nativeHash: String { "79634d10f7fc32ea" }
+  static var nativeHash: String { "150f47a701dea2a6" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -152,6 +153,12 @@ extension SnDeviceSpec {
       try value.write(to: &w)
       return .bytes(w.bytes)
     },
+    .sync { a in
+      var r = a.reader
+      let p0 = try r.optional { (r: inout NativeReader) throws in try r.f64() }
+      try self.setBadge(count: p0)
+      return .void
+    },
     .event { active, _ in self.observe(.batteryChanged, active: active) },
     .event { active, _ in self.observe(.networkChanged, active: active) },
     ]
@@ -167,7 +174,7 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(7, w)
+    nativeEmit(8, w)
   }
 
   func emitNetworkChanged(_ detail: NetworkReading) {
@@ -178,6 +185,6 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativeEmit(9, w)
   }
 }

@@ -29,6 +29,7 @@ export interface DeviceHost {
   unlockOrientation(): void;
   battery(): BatteryReading;
   network(): NetworkReading;
+  setBadge(count: number | null): void;
   batteryChanged: Event<BatteryReading>;
   networkChanged: Event<NetworkReading>;
 }

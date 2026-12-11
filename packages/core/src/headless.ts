@@ -11,6 +11,7 @@ import type {
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
@@ -27,6 +28,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import { headlessGL } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -160,6 +162,8 @@ export type HeadlessViewport = {
   dark?: boolean;
   safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
+  moreContrast?: boolean;
+  reducedTransparency?: boolean;
   scale?: number;
 };
 const PHONE: HeadlessViewport = { width: 390, height: 844 };
@@ -309,6 +313,7 @@ class Headless {
   private readonly host: Host;
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
   readonly device: HeadlessDevice;
+  readonly sensors: HeadlessSensors;
 
   constructor(
     component: Component,
@@ -408,6 +413,7 @@ class Headless {
         web.cancel(id);
       },
       canvas: canvasRun,
+      gl: headlessGL,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -426,6 +432,7 @@ class Headless {
     this.host = host;
     this.internal = { core: this.core, natives, web, workers };
     this.device = web.device;
+    this.sensors = web.sensors;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -1106,4 +1113,8 @@ export type {
   HeadlessViewContext,
 } from "./headless-natives.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type {
+  HeadlessSensorKind,
+  HeadlessSensors,
+} from "./headless-sensors.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";

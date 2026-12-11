@@ -94,6 +94,10 @@ export function run(command: string, args: Array<string>, cwd: string): void {
   if (status !== 0) throw new Error(`${command} exited with ${status}`);
 }
 
+export function installHermes(checkout: string): void {
+  run(process.execPath, ["scripts/hermes.ts", "install"], checkout);
+}
+
 export function write(file: string, text: string | Uint8Array): void {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);

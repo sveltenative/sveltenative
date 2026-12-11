@@ -477,6 +477,11 @@ pub fn is_shorthand(name: &str) -> bool {
         || matches!(
             name,
             "text-decoration"
+                | "column-rule"
+                | "columns"
+                | "-webkit-column-break-before"
+                | "-webkit-column-break-after"
+                | "-webkit-column-break-inside"
                 | "text-emphasis"
                 | "-webkit-text-stroke"
                 | "text-box"
@@ -645,6 +650,42 @@ pub fn shorthand(
     }
     match name {
         "word-wrap" => get("overflow-wrap"),
+        "column-rule" => {
+            let values = read(&[
+                "column-rule-width",
+                "column-rule-style",
+                "column-rule-color",
+            ])?;
+            Some(if values[1] == "none" {
+                format!("{} {}", values[0], values[2])
+            } else {
+                values.join(" ")
+            })
+        }
+        "columns" => {
+            let values = read(&["column-width", "column-count", "column-height"])?;
+            let main: Vec<&str> = values[..2]
+                .iter()
+                .map(String::as_str)
+                .filter(|value| *value != "auto")
+                .collect();
+            let main = if main.is_empty() {
+                "auto".to_owned()
+            } else {
+                main.join(" ")
+            };
+            Some(if values[2] == "auto" {
+                main
+            } else {
+                format!("{main} / {}", values[2])
+            })
+        }
+        "-webkit-column-break-before"
+        | "-webkit-column-break-after"
+        | "-webkit-column-break-inside" => {
+            let longhand = name.strip_prefix("-webkit-column-")?;
+            Some(crate::multicol::legacy_value(&get(longhand)?).to_owned())
+        }
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))

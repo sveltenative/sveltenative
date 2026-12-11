@@ -13,6 +13,7 @@ import {
   DEV_APP,
   escapeXml,
   host,
+  installHermes,
   lockHost,
   run,
   stage,
@@ -42,15 +43,15 @@ function kotlinPath(file: string): string {
 }
 
 function settings(shell: Shell, android: Host): string {
-  const local =
-    android.checkout == null
-      ? `\n    maven { url = uri(${JSON.stringify(pathToFileURL(path.join(android.directory, "maven")).href)}) }`
-      : "";
+  const maven = (folder: string): string =>
+    `maven { url = uri(${JSON.stringify(pathToFileURL(path.join(android.directory, folder)).href)}) }`;
+  const local = android.checkout == null ? `\n    ${maven("maven")}` : "";
   const included =
     android.checkout == null
       ? ""
       : `includeBuild(${kotlinPath(android.directory)})\n`;
-  return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
+  const hermes = `exclusiveContent {\n      forRepository { ${maven(android.checkout == null ? "maven" : "hermes")} }\n      filter { includeGroup("com.facebook.hermes") }\n    }`;
+  return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    ${hermes}\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
 }
 
 const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
@@ -224,7 +225,15 @@ function appBuild(
     linked.android.compose === true
       ? "\n  buildFeatures {\n    compose = true\n  }\n"
       : "";
+  const units = new Set(
+    linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+  );
   const dependencies = project.gradle.dependencies
+    .map((item) =>
+      units.has(item) && android.checkout == null
+        ? `${item}:${android.version}`
+        : item,
+    )
     .map((item) => `\n  implementation(${JSON.stringify(item)})`)
     .join("");
   const proguard = project.gradle.proguard
@@ -271,6 +280,7 @@ function resources(shell: Shell): Record<string, string> {
 }
 
 function generate(shell: Shell, android: Host, project: string): void {
+  if (android.checkout != null) installHermes(android.checkout);
   const properties = readFileSync(
     path.join(android.directory, "gradle.properties"),
     "utf8",

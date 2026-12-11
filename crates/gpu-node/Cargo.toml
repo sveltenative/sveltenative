@@ -1,0 +1,17 @@
+[package]
+name = "sveltenative-gpu-node"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = "3"
+napi-derive = "3"
+sveltenative-gl = { path = "../gl" }
+
+[build-dependencies]
+napi-build = "2"

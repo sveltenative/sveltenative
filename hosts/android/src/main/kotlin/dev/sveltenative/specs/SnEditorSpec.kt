@@ -23,11 +23,11 @@ internal data class EditorTraits(
   val spellcheck: String? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.optional(inputmode) { x1 -> this.string(x1) }
-    w.optional(enterkeyhint) { x1 -> this.string(x1) }
-    w.optional(autocapitalize) { x1 -> this.string(x1) }
-    w.optional(autocorrect) { x1 -> this.string(x1) }
-    w.optional(spellcheck) { x1 -> this.string(x1) }
+    w.optional(this.inputmode) { x1 -> this.string(x1) }
+    w.optional(this.enterkeyhint) { x1 -> this.string(x1) }
+    w.optional(this.autocapitalize) { x1 -> this.string(x1) }
+    w.optional(this.autocorrect) { x1 -> this.string(x1) }
+    w.optional(this.spellcheck) { x1 -> this.string(x1) }
   }
 
   companion object {
@@ -42,10 +42,10 @@ internal data class EditorState(
   val composition: List<Double>? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(text)
-    w.f64(start)
-    w.f64(end)
-    w.optional(composition) { x1 -> this.array(x1) { x2 -> this.f64(x2) } }
+    w.string(this.text)
+    w.f64(this.start)
+    w.f64(this.end)
+    w.optional(this.composition) { x1 -> this.array(x1) { x2 -> this.f64(x2) } }
   }
 
   companion object {
@@ -59,9 +59,9 @@ internal data class EditorInput(
   val marked: List<String>,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.optional(key) { x1 -> this.string(x1) }
-    w.string(text)
-    w.array(marked) { x1 -> this.string(x1) }
+    w.optional(this.key) { x1 -> this.string(x1) }
+    w.string(this.text)
+    w.array(this.marked) { x1 -> this.string(x1) }
   }
 
   companion object {
@@ -83,17 +83,17 @@ internal data class HighlightPiece(
   val text: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(x)
-    w.f64(y)
-    w.f64(width)
-    w.f64(height)
-    w.optional(background) { x1 -> this.string(x1) }
-    w.optional(color) { x1 -> this.string(x1) }
-    w.f64(fragment)
-    w.f64(left)
-    w.f64(top)
-    w.f64(baseline)
-    w.string(text)
+    w.f64(this.x)
+    w.f64(this.y)
+    w.f64(this.width)
+    w.f64(this.height)
+    w.optional(this.background) { x1 -> this.string(x1) }
+    w.optional(this.color) { x1 -> this.string(x1) }
+    w.f64(this.fragment)
+    w.f64(this.left)
+    w.f64(this.top)
+    w.f64(this.baseline)
+    w.string(this.text)
   }
 
   companion object {
@@ -106,8 +106,8 @@ internal data class SelectionCaret(
   val color: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.array(rect) { x1 -> this.f64(x1) }
-    w.string(color)
+    w.array(this.rect) { x1 -> this.f64(x1) }
+    w.string(this.color)
   }
 
   companion object {
@@ -123,11 +123,11 @@ internal data class SelectionView(
   val caret: SelectionCaret? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.array(pieces) { x1 -> x1.write(this) }
-    w.optional(handles) { x1 -> this.array(x1) { x2 -> this.array(x2) { x3 -> this.f64(x3) } } }
-    w.optional(menu) { x1 -> this.array(x1) { x2 -> this.string(x2) } }
-    w.string(text)
-    w.optional(caret) { x1 -> x1.write(this) }
+    w.array(this.pieces) { x1 -> x1.write(this) }
+    w.optional(this.handles) { x1 -> this.array(x1) { x2 -> this.array(x2) { x3 -> this.f64(x3) } } }
+    w.optional(this.menu) { x1 -> this.array(x1) { x2 -> this.string(x2) } }
+    w.string(this.text)
+    w.optional(this.caret) { x1 -> x1.write(this) }
   }
 
   companion object {
@@ -141,9 +141,9 @@ internal data class Marked(
   val end: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(text)
-    w.f64(start)
-    w.f64(end)
+    w.string(this.text)
+    w.f64(this.start)
+    w.f64(this.end)
   }
 
   companion object {
@@ -156,8 +156,8 @@ internal data class EditHistory(
   val redo: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.bool(undo)
-    w.bool(redo)
+    w.bool(this.undo)
+    w.bool(this.redo)
   }
 
   companion object {
@@ -170,8 +170,8 @@ internal data class TextRange(
   val end: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(start)
-    w.f64(end)
+    w.f64(this.start)
+    w.f64(this.end)
   }
 
   companion object {
@@ -184,8 +184,8 @@ internal data class KeyPress(
   val shift: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(key)
-    w.bool(shift)
+    w.string(this.key)
+    w.bool(this.shift)
   }
 
   companion object {
@@ -198,8 +198,8 @@ internal data class Surrounding(
   val after: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(before)
-    w.f64(after)
+    w.f64(this.before)
+    w.f64(this.after)
   }
 
   companion object {
@@ -213,9 +213,9 @@ internal data class Replacement(
   val text: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(start)
-    w.f64(end)
-    w.string(text)
+    w.f64(this.start)
+    w.f64(this.end)
+    w.string(this.text)
   }
 
   companion object {
@@ -228,8 +228,8 @@ internal data class EditPoint(
   val y: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(x)
-    w.f64(y)
+    w.f64(this.x)
+    w.f64(this.y)
   }
 
   companion object {
@@ -243,9 +243,9 @@ internal data class Press(
   val claimed: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(x)
-    w.f64(y)
-    w.bool(claimed)
+    w.f64(this.x)
+    w.f64(this.y)
+    w.bool(this.claimed)
   }
 
   companion object {
@@ -260,10 +260,10 @@ internal data class HandleDrag(
   val phase: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(handle)
-    w.f64(x)
-    w.f64(y)
-    w.string(phase)
+    w.string(this.handle)
+    w.f64(this.x)
+    w.f64(this.y)
+    w.string(this.phase)
   }
 
   companion object {

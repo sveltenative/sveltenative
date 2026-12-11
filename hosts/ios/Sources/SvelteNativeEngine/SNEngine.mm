@@ -9,6 +9,7 @@
 #import <os/log.h>
 
 #include <SvelteNativeCore/sveltenative.h>
+#include <SvelteNativeCore/sveltenative_units.hpp>
 #include <SvelteNativeCore/sveltenative_workers.hpp>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
@@ -42,6 +43,7 @@ class DataBuffer final : public jsi::Buffer {
 
 struct Timer {
   std::shared_ptr<jsi::Function> callback;
+  std::shared_ptr<std::vector<jsi::Value>> args;
   double interval;
   bool repeats;
 };
@@ -931,6 +933,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
+  sveltenative::installUnit(rt, host, "gl", "@rpath/SvelteNativeGL.framework/SvelteNativeGL");
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
@@ -944,7 +947,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return [repeats](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
       uint32_t id = ++engine->_nextTimer;
       double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
-      engine->_timers.emplace(id, Timer{std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt)), delay, repeats});
+      auto rest = std::make_shared<std::vector<jsi::Value>>();
+      for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+      engine->_timers.emplace(id, Timer{std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt)), rest, delay, repeats});
       [engine schedule:id after:delay];
       return jsi::Value(static_cast<double>(id));
     };
@@ -1007,7 +1012,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if (found == _timers.end()) return;
   Timer timer = found->second;
   if (!timer.repeats) _timers.erase(found);
-  enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt); });
+  enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt, static_cast<const jsi::Value *>(timer.args->data()), timer.args->size()); });
   if (timer.repeats && _timers.contains(id)) [self schedule:id after:std::max(timer.interval, 4.0)];
 }
 

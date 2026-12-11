@@ -107,6 +107,7 @@ import {
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
 import { installRenderTiming, runScript, urlChanged } from "#web/rendering";
+import { installSensors, sensorsVisibility } from "#web/sensors";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import Storage from "#web/storage.native";
@@ -141,7 +142,7 @@ import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
-import { windowTarget } from "./window-target.ts";
+import { watchWindowListeners, windowTarget } from "./window-target.ts";
 import { xmlGlobals } from "./xml.ts";
 
 type Entry = {
@@ -175,7 +176,7 @@ function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
 }
 
-function fireOnWindow(event: Event): void {
+export function fireOnWindow(event: Event): void {
   trust(event);
   dispatch(windowTarget, event);
 }
@@ -1288,6 +1289,7 @@ export function installWindow(): void {
     ...installStyleMaps((element) => getComputedStyle(element)),
     ...installSvg(),
     ...deviceInterfaces(),
+    ...installSensors(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1302,6 +1304,7 @@ export function installWindow(): void {
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
+    sensorsVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";

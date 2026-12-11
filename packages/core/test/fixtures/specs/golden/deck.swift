@@ -13,11 +13,11 @@ struct Shelf: Sendable, Equatable {
 
 extension Shelf: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    sessions = try r.array { (r: inout NativeReader) throws in try r.object(Session.self) }
+    self.sessions = try r.array { (r: inout NativeReader) throws in try r.object(Session.self) }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.array(sessions) { (w: inout NativeWriter, x) throws in try w.object(x) }
+    try w.array(self.sessions) { (w: inout NativeWriter, x) throws in try w.object(x) }
   }
 }
 

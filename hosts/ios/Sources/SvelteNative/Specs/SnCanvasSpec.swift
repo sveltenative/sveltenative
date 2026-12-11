@@ -22,19 +22,19 @@ struct SnCanvasProps: Sendable, Equatable {
 
 extension SnCanvasProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    canvas = try r.int()
-    live = try r.bool()
-    fit = try r.string()
-    position = try r.array { (r: inout NativeReader) throws in try r.f64() }
-    rendering = try r.string()
+    self.canvas = try r.int()
+    self.live = try r.bool()
+    self.fit = try r.string()
+    self.position = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.rendering = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.int(canvas)
-    w.bool(live)
-    w.string(fit)
-    try w.array(position) { (w: inout NativeWriter, x) throws in w.f64(x) }
-    w.string(rendering)
+    try w.int(self.canvas)
+    w.bool(self.live)
+    w.string(self.fit)
+    try w.array(self.position) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.string(self.rendering)
   }
 }
 
@@ -50,13 +50,13 @@ struct SnCanvasSize: Sendable, Equatable {
 
 extension SnCanvasSize: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 

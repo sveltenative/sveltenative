@@ -203,3 +203,25 @@ it("rounds the network estimates and fires change then typechange", async () => 
   ]);
   await app.destroy();
 });
+
+it("sets and clears the app badge with Chromium's conversions", async () => {
+  const app = render(Counter);
+  await navigator.setAppBadge(3);
+  expect(app.device.badge).toBe(3);
+  await navigator.setAppBadge();
+  expect(app.device.badge).toBe("flag");
+  await callNavigator("setAppBadge", [7.9]);
+  expect(app.device.badge).toBe(7);
+  await navigator.clearAppBadge();
+  expect(app.device.badge).toBe(0);
+  await callNavigator("setAppBadge", [null]);
+  expect(app.device.badge).toBe(0);
+  await expect(callNavigator("setAppBadge", [-1])).rejects.toThrow(
+    "Failed to execute 'setAppBadge' on 'Navigator': Value is outside the 'unsigned long long' value range.",
+  );
+  await expect(callNavigator("setAppBadge", [NaN])).rejects.toThrow(
+    "Value is not of type 'unsigned long long'.",
+  );
+  expect(app.device.badge).toBe(0);
+  await app.destroy();
+});

@@ -68,6 +68,7 @@ When you call a method on the harness that `render` returns, the app settles bef
 export interface Headless {
   readonly permissions: HeadlessPermissions;
   readonly device: HeadlessDevice;
+  readonly sensors: HeadlessSensors;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -371,7 +372,7 @@ export class HeadlessData {
 
 ### HeadlessDevice
 
-`app.device` stands in for the device in a headless test. It records vibration patterns, whether a wake lock keeps the screen on, and the orientation lock. It also changes the battery and network readings the app sees.
+`app.device` stands in for the device in a headless test. It records vibration patterns, whether a wake lock keeps the screen on, the orientation lock, and the app badge (a count, or `"flag"` after `setAppBadge()` with no number). It also changes the battery and network readings the app sees.
 
 <!-- generated: headless-HeadlessDevice -->
 
@@ -380,6 +381,7 @@ export interface HeadlessDevice {
   readonly vibrations: Array<Array<number>>;
   isAwake;
   locked: string | null;
+  badge: number | "flag";
   battery: HeadlessBattery;
   network: HeadlessNetwork;
   setBattery(changes: Partial<HeadlessBattery>): void;
@@ -553,6 +555,50 @@ export type HeadlessRect = {
 
 <!-- end generated -->
 
+### HeadlessSensorKind
+
+A motion sensor that `app.sensors` can stand in for.
+
+<!-- generated: headless-HeadlessSensorKind -->
+
+```ts
+export type HeadlessSensorKind =
+  | "accelerometer"
+  | "linear-acceleration"
+  | "gravity"
+  | "gyroscope"
+  | "absolute-orientation"
+  | "relative-orientation";
+```
+
+<!-- end generated -->
+
+### HeadlessSensors
+
+`app.sensors` stands in for the motion sensors in a headless test, and a sensor is available only after you add its kind to `available`. `running` maps each sensor that the app started to the frequency it asked for. `sample(kind, values)` sends a reading from a running sensor. The reading is `[x, y, z]` (acceleration in m/s² or rotation in rad/s) or `[x, y, z, w]` (an orientation quaternion).
+
+<!-- generated: headless-HeadlessSensors -->
+
+```ts
+export interface HeadlessSensors {
+  readonly available;
+  readonly running;
+  sample(
+    kind:
+      | "accelerometer"
+      | "linear-acceleration"
+      | "gravity"
+      | "gyroscope"
+      | "absolute-orientation"
+      | "relative-orientation",
+    values: Array<number>,
+  ): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessStub
 
 Functions that answer calls to a native module or view (by function name), and classes that stand in for a module's native classes (by class name).
@@ -618,7 +664,7 @@ export type HeadlessViewContext = {
 
 ### HeadlessViewport
 
-The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
+The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, increased contrast (`moreContrast`), reduced transparency, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
 
 <!-- generated: headless-HeadlessViewport -->
 
@@ -630,6 +676,8 @@ export type HeadlessViewport = {
   dark?: boolean;
   safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
+  moreContrast?: boolean;
+  reducedTransparency?: boolean;
   scale?: number;
 };
 ```
