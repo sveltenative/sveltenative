@@ -205,6 +205,9 @@ pub struct SnTextPaint {
     pub mark_color: SnColor,
     pub mark_size: f32,
     pub mark_y: f32,
+    pub gaps: *const u32,
+    pub gap_count: usize,
+    pub gap: f32,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -1196,7 +1199,11 @@ pub(crate) fn corner_radii(
 }
 
 fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64) {
-    if !crate::decoration::is_decorated(style) {
+    let spaced = core
+        .rendered()
+        .get(position)
+        .is_some_and(|node| matches!(&node.paint, Paint::Text { gaps, .. } if !gaps.is_empty()));
+    if !spaced && !crate::decoration::is_decorated(style) {
         return (0, 0);
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2295,6 +2302,7 @@ pub(crate) struct TextBuffers {
     lines: Vec<SnTextLine>,
     shadows: Vec<SnShadow>,
     mark: String,
+    gaps: Vec<u32>,
 }
 
 /// # Safety
@@ -2315,6 +2323,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             mark_color: Rgba::TRANSPARENT,
             mark_size: 0.0,
             mark_y: 0.0,
+            gaps: Vec::new(),
+            gap: 0.0,
         });
     text.lines = paint
         .lines
@@ -2347,6 +2357,19 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         })
         .collect();
     text.mark = paint.mark.unwrap_or_default();
+    text.gaps.clear();
+    if let Some(Paint::Text { text: content, .. }) = core
+        .render_position(id)
+        .and_then(|position| core.rendered().get(position))
+        .map(|node| &node.paint)
+    {
+        text.gaps.extend(
+            paint
+                .gaps
+                .iter()
+                .map(|&at| content[..at as usize].encode_utf16().count() as u32),
+        );
+    }
     SnTextPaint {
         lines: text.lines.as_ptr(),
         line_count: text.lines.len(),
@@ -2356,6 +2379,9 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         mark_color: paint.mark_color.into(),
         mark_size: paint.mark_size,
         mark_y: paint.mark_y,
+        gaps: text.gaps.as_ptr(),
+        gap_count: text.gaps.len(),
+        gap: paint.gap,
     }
 }
 
