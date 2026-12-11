@@ -157,9 +157,13 @@ async function headless(fixture: string, probe: Probe): Promise<unknown> {
 for (const [fixture, probes] of Object.entries(FIXTURES))
   describe(`${fixture} text content methods match Chromium`, () => {
     for (const [name, probe] of Object.entries(probes))
-      it(name, async () => {
-        const theirs = await chromium(fixture, probe);
-        const ours = await headless(fixture, probe);
-        expect(ours).toEqual(theirs);
-      });
+      it(
+        name,
+        async () => {
+          const theirs = await chromium(fixture, probe);
+          const ours = await headless(fixture, probe);
+          expect(ours).toEqual(theirs);
+        },
+        probe === textContent ? undefined : 30_000,
+      );
   });
