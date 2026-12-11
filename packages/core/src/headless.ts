@@ -273,7 +273,7 @@ class Headless {
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
-      matches: (id, selector) => this.core.matches(id, selector),
+      matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),

@@ -1779,13 +1779,19 @@ pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: 
 }
 
 /// # Safety
-/// `core` must be live and `selector` valid. Returns 1 when `id` matches, 0 when it does not,
-/// and -1 when the selector does not parse or `id` is unknown.
+/// `core` must be live and `selector` valid. Returns 1 when `id` matches with `scope` as the
+/// `:scope` element, 0 when it does not, and -1 when the selector does not parse or a node is
+/// unknown.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_matches(core: *mut SnCore, id: u32, selector: SnStr) -> i32 {
+pub unsafe extern "C" fn sn_core_matches(
+    core: *mut SnCore,
+    id: u32,
+    selector: SnStr,
+    scope: u32,
+) -> i32 {
     let core = unsafe { &*core };
     let selector = unsafe { selector.to_string() };
-    match core.core.matches(id, &selector) {
+    match core.core.matches(id, &selector, scope) {
         Some(true) => 1,
         Some(false) => 0,
         None => -1,

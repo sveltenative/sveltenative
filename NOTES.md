@@ -817,5 +817,5 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A long press that opens a Tier 2 context menu fires no `contextmenu` event, because the host claims the press and the renderer skips the event.
 - `scrollTo`, `scroll`, `scrollBy`, and `scrollIntoView` ignore `behavior: "smooth"` and jump (`scroll-behavior` isn't supported).
 - SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
-- `:scope` in an element's `querySelector`, `querySelectorAll`, `matches`, and `closest` matches only the root element, because the core never sets the selectors crate's `scope_element`. `:root` doesn't match the root of a document that isn't the main one.
+- `:root` doesn't match the root of a document that isn't the main one.
 - Documents other than the main one ignore their own `<base>` and report no `links`. `cloneNode` on them returns a `DocumentFragment`, and setting `innerHTML` in an XML document parses HTML instead of XML.

@@ -1269,8 +1269,8 @@ struct Host {
     return out;
   }
 
-  jsi::Value matches(uint32_t id, const std::string& selector) {
-    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
+  jsi::Value matches(uint32_t id, const std::string& selector, uint32_t scope) {
+    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()}, scope);
     if (result < 0) return jsi::Value::null();
     return jsi::Value(result == 1);
   }
@@ -1447,8 +1447,8 @@ struct Host {
     bridge.setProperty(rt, "computed", hostFunction("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
-    bridge.setProperty(rt, "matches", hostFunction("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
+    bridge.setProperty(rt, "matches", hostFunction("matches", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt), static_cast<uint32_t>(args[2].asNumber()));
     }));
     bridge.setProperty(rt, "query", hostFunction("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return query(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));

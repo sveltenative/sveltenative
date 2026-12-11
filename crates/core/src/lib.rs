@@ -4363,9 +4363,10 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
-    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+    pub fn matches(&self, id: NodeId, selector: &str, scope: NodeId) -> Option<bool> {
         self.tree.get(id)?;
-        select::matches(&self.tree, id, selector)
+        self.tree.get(scope)?;
+        select::matches(&self.tree, id, selector, scope)
     }
 
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<std::borrow::Cow<'_, str>> {

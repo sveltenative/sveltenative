@@ -875,10 +875,16 @@ fn scope_host(tree: &Tree, scope: NodeId) -> Option<El<'_>> {
         .map(|host| El::new(tree, host))
 }
 
-pub fn matches(tree: &Tree, id: NodeId, selector: &str) -> Option<bool> {
+fn scope_element(tree: &Tree, scope: NodeId) -> Option<OpaqueElement> {
+    matches!(tree.node(scope).kind, crate::tree::Kind::Element(_))
+        .then(|| OpaqueElement::new(tree.node(scope)))
+}
+
+pub fn matches(tree: &Tree, id: NodeId, selector: &str, scope: NodeId) -> Option<bool> {
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
     let mut context = matching_context(&mut caches);
+    context.scope_element = scope_element(tree, scope);
     Some(context.with_shadow_host(scope_host(tree, id), |context| {
         matches_selector_list(&list, El::new(tree, id), context)
     }))
@@ -888,6 +894,7 @@ pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> 
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
     let mut context = matching_context(&mut caches);
+    context.scope_element = scope_element(tree, scope);
     let host = scope_host(tree, scope);
     let mut found = Vec::new();
     let mut stack: Vec<NodeId> = tree.dom_element_children(scope).collect();
