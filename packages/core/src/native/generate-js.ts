@@ -388,9 +388,13 @@ export function descriptor(
     spec.classes.length === 0
       ? ""
       : `, define: (k$, v$) => { switch (k$) { ${spec.classes.map((item) => `case ${JSON.stringify(item.name)}: ${item.name} = v$; break;`).join(" ")} } }`;
+  const external =
+    spec.externals.length === 0
+      ? ""
+      : `, external: { ${spec.externals.map((item) => `${JSON.stringify(item.name)}: () => ext$${item.name}`).join(", ")} }`;
   return {
     prelude: types(spec).join("\n"),
-    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
+    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}${external}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
   };
 }
 
@@ -402,7 +406,12 @@ export function transformSpec(
 ): string {
   const { prelude, value } = descriptor(spec, isDev);
   const { web } = spec.call;
-  let imports = "";
+  let imports = spec.externals
+    .map(
+      (item) =>
+        `import { ${item.name} as ext$${item.name} } from ${JSON.stringify(item.source)};\n`,
+    )
+    .join("");
   let call = code.slice(spec.call.start, spec.call.end);
   if (web != null) {
     const start = web.start - spec.call.start;
@@ -413,7 +422,7 @@ export function transformSpec(
     if (environment === "web")
       if (target == null) replacement = source;
       else {
-        imports = `import * as web$ from ${target};\n`;
+        imports += `import * as web$ from ${target};\n`;
         replacement = "web$";
       }
     call = call.slice(0, start) + replacement + call.slice(end);

@@ -32,7 +32,11 @@ function spec(body: string): string {
 }
 
 describe("the generators", () => {
-  for (const name of ["kitchen.native.ts", "device.native.ts"]) {
+  for (const name of [
+    "kitchen.native.ts",
+    "device.native.ts",
+    "deck.native.ts",
+  ]) {
     const base = name.replace(".native.ts", "");
     it(`matches the golden files for ${name}`, async () => {
       const spec = load(name);
@@ -118,6 +122,37 @@ describe("the generators", () => {
         `${session}export interface P { s: S; all: Array<S> }\n${spec("f(s?: S, p?: P): S | null; g(): Promise<Record<string, S>>; readonly s: S; e: Event<P>")}`,
       )?.classes.map((each) => each.name),
     ).toEqual(["S"]);
+  });
+
+  it("takes classes from another spec through its import", () => {
+    const deck = load("deck.native.ts");
+    expect(deck.classes).toEqual([]);
+    expect(deck.externals).toEqual([
+      {
+        name: "Session",
+        module: "Kitchen",
+        hash: load("kitchen.native.ts").hash,
+        source: "./kitchen.native.ts",
+      },
+    ]);
+    const code = readFileSync(path.join(fixtures, "deck.native.ts"), "utf8");
+    const edited = code.replace("./kitchen.native.ts", "./device.native.ts");
+    expect(() =>
+      parseSpec(path.join(fixtures, "deck.native.ts"), edited),
+    ).toThrow(/declares no native class Session/);
+    const kitchen = readFileSync(
+      path.join(fixtures, "kitchen.native.ts"),
+      "utf8",
+    );
+    const changed = parseSpec(
+      path.join(fixtures, "deck.native.ts"),
+      code,
+      (file) =>
+        file.endsWith("kitchen.native.ts")
+          ? kitchen.replace("rate: number;", "rate: Int;")
+          : readFileSync(file, "utf8"),
+    );
+    expect(changed?.hash).not.toBe(deck.hash);
   });
 
   it("leaves files without a definition alone", () => {

@@ -20,6 +20,10 @@ public enum NativeSlot {
   case event(@MainActor (Bool, NativeObject?) -> Void)
 }
 
+public protocol NativeClass {
+  static var nativeModuleName: String { get }
+}
+
 @MainActor
 open class NativeObject: Equatable {
   var nativeHandle = 0.0
@@ -39,7 +43,7 @@ open class NativeObject: Equatable {
   }
 
   public func nativeWriter() -> NativeWriter {
-    NativeWriter(owner: nativeOwner, base: nativeBase)
+    NativeWriter(owner: nativeOwner)
   }
 
   public func nativeFailed(_ error: Error) {
@@ -490,24 +494,20 @@ public struct NativeReader {
 public struct NativeWriter {
   public private(set) var bytes: Array<UInt8> = []
   private let owner: NativeModules?
-  private let base: Int
 
   public init() {
     owner = nil
-    base = 0
   }
 
-  init(owner: NativeModules?, base: Int) {
+  init(owner: NativeModules?) {
     self.owner = owner
-    self.base = base
   }
 
   public mutating func object(_ value: NativeObject) throws {
     guard Thread.isMainThread, let owner else {
       throw DOMError.invalidState("a native object can only cross on the main thread during a module call")
     }
-    let base = base
-    f64(try MainActor.assumeIsolated { try owner.send(value, base: base) })
+    f64(try MainActor.assumeIsolated { try owner.send(value) })
   }
 
   public mutating func u8(_ value: UInt8) {
@@ -627,8 +627,7 @@ extension NativeModule {
   }
 
   public func nativeWriter() -> NativeWriter {
-    let binding = NativeModules.bindings[ObjectIdentifier(self)]
-    return NativeWriter(owner: binding?.owner, base: binding?.base ?? 0)
+    NativeWriter(owner: NativeModules.bindings[ObjectIdentifier(self)]?.owner)
   }
 
   public func nativeSend(_ object: NativeObject?) throws -> Double {
@@ -636,7 +635,7 @@ extension NativeModule {
     guard let binding = NativeModules.bindings[ObjectIdentifier(self)] else {
       throw DOMError.invalidState("\(Self.nativeName) is not attached to an app")
     }
-    return try binding.owner.send(object, base: binding.base)
+    return try binding.owner.send(object)
   }
 
   public func nativeFailed(_ error: Error) {
@@ -714,8 +713,16 @@ final class NativeModules {
     }
   }
 
-  func send(_ object: NativeObject, base: Int) throws -> Double {
+  private func base(of object: NativeObject) throws -> Int {
+    guard let name = (type(of: object) as? any NativeClass.Type)?.nativeModuleName,
+      let module = Self.registered.first(where: { $0.nativeName == name })
+    else { throw DOMError.notSupported("\(type(of: object)) belongs to no linked module") }
+    return Int(bind(name, hash: module.nativeHash))
+  }
+
+  func send(_ object: NativeObject) throws -> Double {
     if object.nativeHandle == 0 {
+      let base = try base(of: object)
       Self.nextObject += 1
       object.nativeHandle = Self.nextObject
       object.nativeBase = base

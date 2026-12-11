@@ -166,12 +166,12 @@ public class NativeReader internal constructor(private val buffer: ByteBuffer, p
   public fun unsupported(): Nothing = throw DOMException.notSupported("this release can't pass that type")
 }
 
-public class NativeWriter internal constructor(private val owner: NativeModules?, private val base: Int) {
-  public constructor() : this(null, 0)
+public class NativeWriter internal constructor(private val owner: NativeModules?) {
+  public constructor() : this(null)
 
   public fun obj(value: NativeObject) {
     val modules = owner ?: throw DOMException.invalidState("a native object can only cross during a module call")
-    f64(modules.send(value, base))
+    f64(modules.send(value))
   }
 
   private var buffer: ByteBuffer = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
@@ -328,6 +328,8 @@ public abstract class NativeObject {
   internal var nativeBase = 0
   internal var nativeOwner: NativeModules? = null
 
+  public abstract val nativeModuleName: String
+
   public open val nativeSize: Long
     get() = 0
 
@@ -337,7 +339,7 @@ public abstract class NativeObject {
     nativeOwner?.emit(nativeBase + slot, writer?.bytes(), nativeHandle)
   }
 
-  protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner, nativeBase)
+  protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner)
 
   protected fun nativeFailed(error: Throwable) {
     Log.e(TAG, "${javaClass.simpleName} failed to encode an event", error)
@@ -362,7 +364,7 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   protected fun nativeSend(value: NativeObject?): Double {
     if (value == null) return 0.0
     val owner = modules ?: throw DOMException.invalidState("$nativeName is not attached to an app")
-    return owner.send(value, base)
+    return owner.send(value)
   }
 
   protected inline fun <reified T : NativeObject> nativeObject(handle: Double): T? = nativeFind(handle) as T?
@@ -380,7 +382,7 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   protected fun nativeReader(): NativeReader =
     NativeReader(modules?.scratch ?: throw DOMException.invalidState("$nativeName has no arguments buffer"), modules)
 
-  protected fun nativeWriter(): NativeWriter = NativeWriter(modules, base)
+  protected fun nativeWriter(): NativeWriter = NativeWriter(modules)
 
   protected fun nativeEmit(slot: Int, writer: NativeWriter?) {
     modules?.emit(base + slot, writer?.bytes(), 0.0)
@@ -420,23 +422,25 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   var generation = 0
     private set
 
-  fun bind(name: String, hash: String): Int {
-    modules[name]?.let { return if (it.nativeHash == hash) it.base else -2 }
+  fun bind(name: String, hash: String?): Int = synchronized(modules) {
+    modules[name]?.let { return if (hash == null || it.nativeHash == hash) it.base else -2 }
     val module = registered[name]?.invoke() ?: return -1
-    if (module.nativeHash != hash) return -2
+    if (hash != null && module.nativeHash != hash) return -2
     module.modules = this
     module.base = next
     next += module.nativeSignatures.size
     modules[name] = module
-    return module.base
+    module.base
   }
 
   fun moduleOf(name: String): NativeModule? = modules[name]
 
   fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
 
-  fun send(value: NativeObject, base: Int): Double = synchronized(objects) {
+  fun send(value: NativeObject): Double = synchronized(objects) {
     if (value.nativeHandle == 0.0) {
+      val base = bind(value.nativeModuleName, null)
+      if (base < 0) throw DOMException.notSupported("${value.javaClass.simpleName} belongs to no linked module")
       value.nativeHandle = nextObject.incrementAndGet().toDouble()
       value.nativeBase = base
       value.nativeOwner = this

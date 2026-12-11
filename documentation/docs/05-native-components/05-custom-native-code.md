@@ -267,6 +267,8 @@ Because the spec file exports the class, app code imports it next to the module 
 
 A class follows the same rules as a module for its methods, properties, `Observed` values, and events, and `on` listens to the events of one object. Extending `NativeObject` gives the class its typed `on`. Objects also work in a module's methods, as in `Device.same(recorder)`, and inside the records and arrays they take and return, as in `Device.tracks(): Array<Recorder>`. When native code passes back an object that JavaScript already holds, JavaScript gets that same object, so that `===` works.
 
+A spec can use a class declared in another spec by importing its type, as in `import type { Recorder } from "./device.native.ts"`. The importing spec's own methods can then take and return `Recorder` objects. The Swift and Kotlin code of both modules sees the same native instances. If the spec that declares the class changes, the build regenerates every spec that imports it.
+
 `close()` releases the native object at once, after which calling the object throws an `InvalidStateError`. The garbage collector releases an object that nobody closed. In development, when a class declares `close()`, the first object of that class that the garbage collector releases logs where it was created.
 
 On iOS, a class with the same name implements the generated protocol and extends `NativeObject`. Swift frees it in `deinit` once neither JavaScript nor native code holds it. Override `nativeSize` with an estimate of the memory an object holds, so that the garbage collector frees large objects sooner:
@@ -622,6 +624,8 @@ it("binds the slider and reads the battery", async () => {
 `app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
+
+`app.natives.emit` and `app.natives.isObserved` also accept a native object, or the stub instance behind it, as in `app.natives.emit(recorder, "clipped", -3)`. Emitting the name of an `Observed` property tells the app that the object's value changed.
 
 ## Accessibility
 

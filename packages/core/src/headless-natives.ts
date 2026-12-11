@@ -5,6 +5,11 @@ import type { HeadlessNatives as SpecNatives } from "./native/types.ts";
 import { FRAME_VIEW } from "./dom/frame-wire.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia, MEDIA_VIEW } from "./headless-media.ts";
+import {
+  emitToObject,
+  isObjectObserved,
+  nativeObjectOf,
+} from "./native/objects.ts";
 
 type Props = Record<string, unknown>;
 
@@ -47,11 +52,11 @@ export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
   view: (name: string) => HeadlessView;
   emit: (
-    target: string | HeadlessView,
+    target: string | HeadlessView | object,
     type: string,
-    detail?: Record<string, unknown>,
+    detail?: unknown,
   ) => unknown;
-  isObserved: (name: string, event: string) => boolean;
+  isObserved: (target: string | object, event: string) => boolean;
   resize: (view: HeadlessView, width: number, height: number) => void;
   frame: (target: Element) => HeadlessFrame;
 };
@@ -451,23 +456,29 @@ export class HeadlessNatives implements HeadlessNativeTools {
     this.send(this.handleOfView(view), SIZE, { width, height });
   }
 
-  isObserved(name: string, event: string): boolean {
-    return this.observed.get(name)?.has(event) === true;
+  isObserved(target: string | object, event: string): boolean {
+    if (typeof target === "string")
+      return this.observed.get(target)?.has(event) === true;
+    const object = nativeObjectOf(target);
+    if (object == null) throw new TypeError("expected a native object");
+    return isObjectObserved(object, event);
   }
 
   emit(
-    target: string | HeadlessView,
+    target: string | HeadlessView | object,
     type: string,
-    detail: Props = {},
+    detail: unknown = {},
   ): unknown {
+    const object = nativeObjectOf(target);
+    if (object != null) return emitToObject(object, type, detail) ?? null;
     if (typeof target === "string") {
       const emit = this.emitters.get(target);
       if (emit == null)
         throw new Error(`nothing uses the native module ${target}`);
       return emit(type, detail) ?? null;
     }
-    const handle = this.handleOfView(target);
-    const result = this.send(handle, type, detail);
+    const handle = this.handleOfView(target as HeadlessView);
+    const result = this.send(handle, type, detail as Props);
     return result === "" ? null : (JSON.parse(result) as unknown);
   }
 

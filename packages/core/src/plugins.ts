@@ -549,6 +549,13 @@ function nativeSpecs(): Plugin {
       if (!file.endsWith(".native.ts")) return null;
       const spec = parseSpec(file, code);
       if (spec == null) return null;
+      for (const { source } of spec.externals)
+        this.addWatchFile(
+          path.resolve(
+            path.dirname(file),
+            source.endsWith(".ts") ? source : `${source}.ts`,
+          ),
+        );
       const isWeb = this.environment.name !== NATIVE && !isTest;
       return {
         code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),

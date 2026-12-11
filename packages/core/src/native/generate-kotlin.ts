@@ -684,7 +684,7 @@ export function generateKotlin(
     );
     if (declared.observable != null) parts.push(declared.observable);
     parts.push(
-      `${comment(owner.doc)}abstract class ${owner.name}Spec : NativeObject() {\n${declared.body.join("\n\n")}\n}`,
+      `${comment(owner.doc)}abstract class ${owner.name}Spec : NativeObject() {\n${[`  final override val nativeModuleName: String = ${JSON.stringify(spec.name)}`, ...declared.body].join("\n\n")}\n}`,
     );
   }
   return `${parts.join("\n\n")}\n`;
