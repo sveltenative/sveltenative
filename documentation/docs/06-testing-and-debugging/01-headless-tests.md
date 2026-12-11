@@ -112,6 +112,7 @@ const app = render(App, {
 });
 ```
 
+- `url` is the address of the page the app starts on (`about:blank` by default), which `location` reports and relative URLs resolve against
 - `viewport` sets the size in `px` (390 by 844 by default), and optionally the text size (`fontScale`), dark mode, reduced motion, and the safe-area insets
 - `profile` picks the phone browser that platform-shaped behavior follows (editing, selection, form controls such as date inputs, and the keyboard): `"android"`, the default, for Chrome on Android, or `"ios"` for Safari on iOS
 - `localStorage` is the storage behind `localStorage`, which lets you start a test with saved data and read what the app wrote

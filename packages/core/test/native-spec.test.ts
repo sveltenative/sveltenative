@@ -43,6 +43,7 @@ describe("the generators", () => {
     "kitchen.native.ts",
     "device.native.ts",
     "deck.native.ts",
+    "contacts.native.ts",
   ]) {
     const base = name.replace(".native.ts", "");
     it(`matches the golden files for ${name}`, async () => {
@@ -94,6 +95,23 @@ describe("the generators", () => {
     await expect(viewComponent(spec)).toMatchFileSnapshot(
       golden$("gauge.view.svelte"),
     );
+  });
+
+  it("rejects a requirement that the spec doesn't declare or that runs synchronously", () => {
+    expect(() =>
+      parseSpec(
+        "inline.native.ts",
+        spec("/** @requires camera */ snap(): Promise<void>;"),
+      ),
+    ).toThrow(
+      "snap requires camera, which the spec doesn't declare in permissions",
+    );
+    expect(() =>
+      parseSpec(
+        "inline.native.ts",
+        `export interface A { /** @requires camera */ snap(): void; }\nexport default defineModule<A>("A", { permissions: { camera: "Take photos" } });`,
+      ),
+    ).toThrow("snap requires camera, so it must return a Promise");
   });
 
   it("leaves the web implementation out of a release build for devices", () => {

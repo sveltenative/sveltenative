@@ -1,3 +1,4 @@
+import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
@@ -194,6 +195,7 @@ export type Host = Backend & {
   nativeRelease?: (callback: number) => void;
   nativeError?: (name: string, message: string) => Error;
   natives?: HeadlessNatives;
+  permissions?: PermissionControls;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   text?: (request: string) => string;

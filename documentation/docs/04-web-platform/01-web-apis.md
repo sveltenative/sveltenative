@@ -198,6 +198,12 @@ IndexedDB and the Cache API belong to the app's origin. They survive app restart
 
 There's no `storage` event on native.
 
+## Permissions
+
+`navigator.permissions.query()` follows Chrome on Android. It takes the same names and rejects the same descriptors with the same errors. Each call returns a new `PermissionStatus`, with Chrome's internal names (`video_capture` for `camera`, for example). The status fires `change` when the state changes, including when the app comes back to the foreground after the user changed the permission in Settings. Names that the app's native modules declare work too.
+
+Until the APIs behind them arrive, `geolocation`, `camera`, `microphone`, and `notifications` answer `denied`. Because the system doesn't evict an app's data, `persistent-storage` answers `granted`. The other names answer `prompt`, as they do on a new site in Chrome.
+
 ## `Intl`
 
 Hermes ships only part of `Intl`. On iOS it has `NumberFormat`, `DateTimeFormat`, `Collator`, and `getCanonicalLocales`, but not `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, or `supportedValuesOf`. Its `NumberFormat` also ignores options like `notation` and has no `formatToParts`. Plenty of libraries reach for these at startup, such as i18n runtimes that construct `Intl.Locale` and date libraries that call `formatToParts`.

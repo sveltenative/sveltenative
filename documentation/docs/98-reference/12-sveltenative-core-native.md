@@ -11,6 +11,9 @@ import {
   defineModule,
   defineView,
   NativeObject,
+  openPermissionSettings,
+  permissionDetails,
+  requestPermission,
 } from "@sveltenative/core/native";
 ```
 
@@ -61,6 +64,45 @@ export class NativeObject {
       : never,
   ): () => void;
 }
+```
+
+<!-- end generated -->
+
+## openPermissionSettings
+
+Opens the app's page in the system settings, where the user can change a permission they refused. On the web, it rejects with a `NotSupportedError`.
+
+<!-- generated: native-openPermissionSettings -->
+
+```ts
+export function openPermissionSettings(): Promise<void>;
+```
+
+<!-- end generated -->
+
+## permissionDetails
+
+Returns a permission's state together with what the platform tells beyond it: whether the app can still ask (`canAsk`), and whether the grant is limited, provisional, precise, or covers the background. On the web, only `state` and `canAsk` come from the browser.
+
+<!-- generated: native-permissionDetails -->
+
+```ts
+export function permissionDetails(name: string): Promise<PermissionDetails>;
+```
+
+<!-- end generated -->
+
+## requestPermission
+
+Asks the user for a permission, without calling the API that needs it, and returns the new state. If the permission isn't `prompt`, it returns the state without asking.
+
+<!-- generated: native-requestPermission -->
+
+```ts
+export function requestPermission(
+  name: string,
+  options?: Record<string, unknown>,
+): Promise<PermissionState>;
 ```
 
 <!-- end generated -->
@@ -127,6 +169,7 @@ What you pass to `defineModule` (`web` loads the module's web implementation).
 
 ```ts
 export type ModuleOptions<Spec> = {
+  permissions?: Record<string, string>;
   web?: () => Promise<{ default: WebModule<Spec> }>;
 };
 ```
@@ -197,6 +240,37 @@ Declares a property in a spec that the native side reports whenever its value ch
 
 ```ts
 export type Observed<Value> = Value & { readonly [OBSERVED]: Value };
+```
+
+<!-- end generated -->
+
+### PermissionDetails
+
+What `permissionDetails` returns.
+
+<!-- generated: native-PermissionDetails -->
+
+```ts
+export type PermissionDetails = {
+  state: PermissionState;
+  canAsk: boolean;
+  limited: boolean;
+  provisional: boolean;
+  precise: boolean;
+  background: boolean;
+};
+```
+
+<!-- end generated -->
+
+### PermissionState
+
+The state of a permission, as `PermissionStatus.state` reports it.
+
+<!-- generated: native-PermissionState -->
+
+```ts
+export type PermissionState = "granted" | "denied" | "prompt";
 ```
 
 <!-- end generated -->
@@ -320,6 +394,8 @@ export type WebModule<Spec> = {
           : never;
     }[keyof Spec]
   ) => () => void;
+  permissionState?: (name: string) => Promise<PermissionState>;
+  requestPermission?: (name: string) => Promise<PermissionState>;
 };
 ```
 

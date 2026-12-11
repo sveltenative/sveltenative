@@ -77,6 +77,7 @@ function stubbed(): Rendered {
             type: "text/plain",
           }),
       },
+      Contacts: { count: async () => 12 },
       Lab: {
         spawn: (label: string) => new Probe(label),
         weigh: (probes: Array<{ hits: number }>) => {
@@ -292,5 +293,28 @@ it("runs the web implementations when the test gives no stubs", async () => {
   expect(app.text(byClass(app, "stamped"))).toBe(
     "Stamped text/plain a.txt|5|text/plain|1000|example.com",
   );
+  await app.destroy();
+});
+
+it("asks for contacts before counting them and follows the answer", async () => {
+  const app = stubbed();
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe("People idle, contacts prompt");
+  app.tap(app.byText("People"));
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe(
+    "People NotAllowedError, contacts prompt",
+  );
+  expect(app.permissions.prompted).toEqual(["contacts"]);
+  app.permissions.set("contacts", "granted");
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe(
+    "People NotAllowedError, contacts granted",
+  );
+  app.tap(app.byText("People"));
+  await settled(app);
+  expect(app.text(byClass(app, "people"))).toBe("People 12, contacts granted");
+  app.tap(app.byText("Settings"));
+  expect(app.permissions.settingsOpened).toBe(1);
   await app.destroy();
 });

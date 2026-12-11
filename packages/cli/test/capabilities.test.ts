@@ -142,3 +142,14 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
   );
 }, 60_000);
+
+it("writes a spec's purpose strings under the keys its package names, letting the app override them", async () => {
+  const { info } = declarations(await build("declared"));
+  expect(info).toContain(
+    '"NSContactsUsageDescription":"Invite people from your address book"',
+  );
+  expect(info).toContain(
+    '"NSCalendarsFullAccessUsageDescription":"Plan your week"',
+  );
+  expect(info).not.toContain("purposes");
+}, 60_000);

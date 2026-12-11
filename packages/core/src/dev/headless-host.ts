@@ -12,6 +12,7 @@ import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
+import { HeadlessPermissions } from "#headless-permissions";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
@@ -229,6 +230,7 @@ export class HeadlessHost {
         return result;
       },
       natives: natives.specs,
+      permissions: new HeadlessPermissions(),
       animations: (request) => {
         const result = core.animations(request);
         this.wake(core, host);
