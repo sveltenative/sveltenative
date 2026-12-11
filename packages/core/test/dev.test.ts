@@ -69,6 +69,21 @@ const server = await createServer({
 });
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? "";
+const reloads: Array<unknown> = [];
+const nativeHot = server.environments.native?.hot;
+if (nativeHot != null) {
+  const send: unknown = Reflect.get(nativeHot, "send");
+  Reflect.set(nativeHot, "send", (...args: Array<unknown>) => {
+    const [payload] = args;
+    if (
+      typeof payload === "object" &&
+      payload != null &&
+      Reflect.get(payload, "type") === "full-reload"
+    )
+      reloads.push(payload);
+    if (typeof send === "function") Reflect.apply(send, nativeHot, args);
+  });
+}
 const controller = await Controller.connect(url);
 const device = new HeadlessHost(url);
 const second = new HeadlessHost(url, { name: "second" });
@@ -102,6 +117,10 @@ afterAll(async () => {
   controller.close();
   await server.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+it("finds every dependency before the first load", () => {
+  expect(reloads).toEqual([]);
 });
 
 it("drives the app over the hub", async () => {

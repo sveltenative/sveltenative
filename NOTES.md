@@ -14,6 +14,24 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The oracle leaves out platform-shaped elements by name (`PLATFORM_SHAPED`) and checks them against the captures instead.
 - Prior art checked: Playwright's device descriptors and `connectOverCDP`, Blink's `editingBehavior` and touch selection settings, Chrome's `chrome-command-line` file on Android, and `simctl openurl`.
 
+### 2026-12-10: one dependency scan for the native dev environment
+
+- The native environment's `optimizeDeps.entries` used to be empty, so Vite scanned nothing at startup. Devices then found the facade's and the app's dependencies as they requested modules. Each new batch made Vite optimize again and reload every device. On a cold start of `apps/lab` in the headless host, 17 dependencies arrived in three batches: first `fake-indexeddb`, `eventsource`, `web-streams-polyfill`, and five `core-js` modules, then `parse5`, `@acemir/cssom`, `observable-polyfill`, and `xpath`, and last `signature_pad` and `chart.js`. There were two full reloads.
+- The entries are now the app's entry plus the four facade files that a device loads first (the globals, the driver, `dom/html-element.ts`, and `dom/index.ts`). The scanner follows their relative imports and finds all 17 dependencies in about 50 ms, before a device connects, with no reloads. The first render of `apps/lab` on a cold cache took 6.6 to 9.6 s before (8.3 s median of three runs) and 5.3 to 6.9 s after (5.9 s median). `dev.test.ts` checks that a cold start sends no full reload.
+- `holdUntilCrawlEnd` (on by default) doesn't help here, because the crawl ends before any device requests a module. `noDiscovery` with a fixed `include` would need a list of every facade dependency, which we would have to keep current by hand.
+- We kept the facade and Svelte out of prebundling. The dev client loads the facade's globals, driver, and DOM by `/@fs` paths. The app reaches the same modules through `@sveltenative/core`. A prebundled copy would be a second instance of the renderer and its state.
+- Prior art checked: Vite's dependency optimizer (`entries`, `include`, `holdUntilCrawlEnd`, and `noDiscovery`) and its scanner's handling of excluded packages.
+
+### 2026-12-10: execCommand
+
+- `document.execCommand()` edits the focused text field (in `renderer.ts`) or the focused `contenteditable` element (in `dom/editing.ts`). It fires only `input`, with Chromium's `inputType` and `data`, except for `transpose`, which also fires a cancelable `beforeinput`. In a text field, `insertHTML` inserts the markup's text, and `insertLineBreak` and `insertParagraph` do nothing in an `<input>`.
+- In `contenteditable`, the commands follow what Chromium produces for simple markup. A new paragraph splits the block at the caret, or wraps the rest of a bare text run in a `<div>`. Deleting across blocks merges them. Inline styles wrap each selected text node in `<b>`, `<i>`, `<u>`, `<strike>`, `<sub>`, or `<sup>`, and when the whole selection already has the style, they split the styling element. A trailing space becomes a no-break space.
+- An element with `contenteditable` that isn't inside another editable element is now focusable, as in Chromium.
+- We hit two facade bugs along the way. `Range.deleteContents()` replaced a text node's whole data, so live ranges in it moved to offset 0. The HTML serializer didn't escape U+00A0 as `&nbsp;`.
+- `editing.test.ts` compares 39 `contenteditable` cases and 80 text field cases with Chromium on a phone (the resulting markup and selection, the return value, and the events).
+- We didn't adopt the editing spec's reference implementation (`editing/include/implementation.js` in WPT, 95 KB minified). Its output differs from Chromium's in most of the WPT editing cases, for example the `<b><span>` nesting and where the caret ends up.
+- Prior art checked: the WPT editing tests and reference implementation, Blink's `EditorCommand` and `InputEvent` types, and the Input Events spec.
+
 ### 2026-12-10: navigator identity follows each phone browser
 
 - `navigator.userAgent`, `appVersion`, `platform`, `vendor`, `appCodeName`, `appName`, `product`, `productSub`, and `vendorSub` now report what Chrome on Android and Safari on iOS report, in the window and in workers. They used to report `Mozilla/5.0 (ios) SvelteNative` and the platform's name. Because the user agent ends with ` SvelteNative/<version>`, `appVersion` and the `User-Agent` header that `fetch` sends end with it too.
@@ -866,6 +884,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 - Because the facade's `document.execCommand` ignores its value argument, `insertText` can't insert the given text.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
+- `execCommand` returns `false` for `undo`, `redo`, `formatBlock`, the list commands, `indent`, `outdent`, the `justify*` commands, the color and font commands, and `removeFormat`, which Chromium supports. A style command on a collapsed selection doesn't set a typing style. `insertHTML` keeps block elements instead of flattening them.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
