@@ -183,10 +183,14 @@ export function passwordEncodeCallback(input: string): string {
 
 export function hostnameEncodeCallback(input: string): string {
   if (input === "") return input;
-  if (/[\t\n\r #%/:<>?@[\]^\\|]/.test(input))
-    throw new TypeError(`Invalid hostname '${input}'`);
+  const stripped = input.replaceAll(/[\t\n\r]/g, "");
+  const end = stripped.search(/[/?#\\]/);
+  const value = end === -1 ? stripped : stripped.slice(0, end);
+  if (value === "") return value;
+  if (/[ #%/:<>?@[\]^\\|]/.test(value))
+    throw new TypeError(`Invalid hostname '${value}'`);
   const url = exampleURL();
-  url.hostname = input;
+  url.hostname = value;
   return url.hostname;
 }
 
