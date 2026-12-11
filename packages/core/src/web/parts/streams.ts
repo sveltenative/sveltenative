@@ -7,7 +7,13 @@ export {
   CountQueuingStrategy,
   ReadableByteStreamController,
   ReadableStream,
+  ReadableStreamBYOBReader,
+  ReadableStreamBYOBRequest,
+  ReadableStreamDefaultController,
   ReadableStreamDefaultReader,
   TransformStream,
+  TransformStreamDefaultController,
   WritableStream,
+  WritableStreamDefaultController,
+  WritableStreamDefaultWriter,
 } from "web-streams-polyfill";

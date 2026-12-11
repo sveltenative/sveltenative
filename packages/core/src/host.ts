@@ -62,6 +62,12 @@ export type Host = Backend & {
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   subtle?: SubtleBackend;
+  codec?: (format: number, isDecoder: boolean) => object;
+  codecPush?: (
+    codec: object,
+    bytes: Uint8Array,
+    isFinal: boolean,
+  ) => ArrayBuffer;
   canvas?: (
     commands: ArrayBuffer,
     count: number,

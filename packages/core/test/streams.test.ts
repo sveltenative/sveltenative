@@ -1,6 +1,13 @@
+import { Buffer } from "node:buffer";
 import { expect, it } from "vitest";
 import { ReadableStream, WritableStream } from "web-streams-polyfill";
-import { TextDecoderStream, TextEncoderStream } from "#web/streams";
+import { codec, codecPush } from "#headless-codec";
+import {
+  CompressionStream,
+  DecompressionStream,
+  TextDecoderStream,
+  TextEncoderStream,
+} from "#web/streams";
 
 type Pair<I, O> = {
   writable: {
@@ -34,8 +41,14 @@ async function run<I, O>(
   const [written, read] = await Promise.allSettled([writing, reading]);
   if (written.status === "rejected" || read.status === "rejected") {
     const reason: unknown =
-      written.status === "rejected" ? written.reason : undefined;
-    return reason instanceof TypeError ? "TypeError" : "error";
+      read.status === "rejected"
+        ? read.reason
+        : written.status === "rejected"
+          ? written.reason
+          : undefined;
+    return reason instanceof TypeError
+      ? `TypeError: ${reason.message}`
+      : "error";
   }
   return out;
 }
@@ -121,4 +134,71 @@ it("pipes NDJSON through transform and writable streams", async () => {
     }),
   );
   expect(lines).toEqual([{ a: 1 }, { b: 2 }]);
+});
+
+async function coded(
+  stream: CompressionStream | DecompressionStream,
+  chunks: Array<Uint8Array<ArrayBuffer>>,
+): Promise<Array<Array<number>> | string> {
+  return numbers(await run<BufferSource, Uint8Array>(stream, chunks));
+}
+
+it("compresses and decompresses like Chromium", async () => {
+  Object.assign(globalThis, { __sveltenative: { codec, codecPush } });
+  const hello = new TextEncoder().encode("hello");
+  expect(await coded(new CompressionStream("gzip"), [hello])).toEqual([
+    [31, 139, 8, 0, 0, 0, 0, 0, 0, 19],
+    [203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0],
+  ]);
+  expect(await coded(new CompressionStream("deflate"), [hello])).toEqual([
+    [120, 156],
+    [203, 72, 205, 201, 201, 7, 0, 6, 44, 2, 21],
+  ]);
+  expect(await coded(new CompressionStream("gzip"), [])).toEqual([
+    [31, 139, 8, 0, 0, 0, 0, 0, 0, 19, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  ]);
+  expect(await coded(new DecompressionStream("gzip"), [bytes(1, 2, 3)])).toBe(
+    "TypeError: The compressed data was not valid: incorrect header check.",
+  );
+  expect(
+    await coded(new DecompressionStream("deflate"), [bytes(120, 156, 203, 72)]),
+  ).toBe("TypeError: Compressed input was truncated.");
+  expect(
+    await coded(new DecompressionStream("deflate-raw"), [bytes(3, 0, 9)]),
+  ).toBe("TypeError: Junk found after end of compressed data.");
+  expect(
+    await coded(new DecompressionStream("gzip"), [
+      bytes(31, 139),
+      bytes(8, 0, 0, 0, 0, 0, 0, 3, 203, 72, 205, 201, 201, 7, 0),
+      bytes(134, 166, 16, 54, 5, 0, 0, 0),
+    ]),
+  ).toEqual([[104, 101, 108, 108, 111]]);
+  const text = new TextEncoder().encode("streams ".repeat(10_000));
+  for (const format of ["gzip", "deflate", "deflate-raw"] as const) {
+    const platform = await run<BufferSource, Uint8Array>(
+      new globalThis.CompressionStream(format),
+      [text],
+    );
+    if (typeof platform === "string") throw new TypeError(platform);
+    const out = await run<BufferSource, Uint8Array>(
+      new DecompressionStream(format),
+      platform.map((chunk) => new Uint8Array(chunk)),
+    );
+    if (typeof out === "string") throw new TypeError(out);
+    expect(out.map((chunk) => chunk.byteLength)).toEqual([65_536, 14_464]);
+    expect(new TextDecoder().decode(Buffer.concat(out))).toBe(
+      "streams ".repeat(10_000),
+    );
+  }
+  expect(() => new CompressionStream("brotli" as CompressionFormat)).toThrow(
+    "Failed to construct 'CompressionStream': Unsupported compression format: 'brotli'",
+  );
+  const stream = new CompressionStream("gzip");
+  const writer: WritableStreamDefaultWriter<unknown> =
+    stream.writable.getWriter();
+  const reading = stream.readable.getReader().read();
+  await expect(writer.write("text")).rejects.toThrow(
+    "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
+  );
+  await expect(reading).rejects.toThrow(TypeError);
 });

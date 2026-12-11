@@ -3687,3 +3687,61 @@ pub unsafe extern "C" fn sn_path_close(sink: *mut SnPathSink) {
         sink.builder.close();
     }
 }
+
+pub struct SnCodec(crate::codec::Codec, &'static str);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_codec_new(format: u32, decompress: bool) -> *mut SnCodec {
+    let format = match format {
+        0 => crate::codec::Format::Gzip,
+        1 => crate::codec::Format::Deflate,
+        _ => crate::codec::Format::DeflateRaw,
+    };
+    let codec = crate::codec::Codec::new(format, decompress);
+    Box::into_raw(Box::new(SnCodec(codec, "")))
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`, and `input` points to `length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_push(
+    codec: *mut SnCodec,
+    input: *const u8,
+    length: usize,
+    finish: bool,
+) -> usize {
+    let codec = unsafe { &mut *codec };
+    let input = if length == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(input, length) }
+    };
+    match codec.0.push(input, finish) {
+        Ok(()) => codec.0.output.len(),
+        Err(error) => {
+            codec.1 = error.0;
+            usize::MAX
+        }
+    }
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`; the bytes stay valid until the next push.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_output(codec: *const SnCodec) -> *const u8 {
+    unsafe { &*codec }.0.output.as_ptr()
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_error(codec: *const SnCodec) -> SnStr {
+    SnStr::of(unsafe { &*codec }.1)
+}
+
+/// # Safety
+/// `codec` comes from `sn_codec_new` and isn't used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_codec_free(codec: *mut SnCodec) {
+    drop(unsafe { Box::from_raw(codec) });
+}
