@@ -1,3 +1,4 @@
+import CoreText
 import SvelteNativeCore
 import UIKit
 
@@ -16,6 +17,7 @@ struct FieldConfig: Equatable {
   var color: UIColor
   var align: NSTextAlignment
   var kern: CGFloat
+  var language: String
   var caret: UIColor
   var placeholder: String
   var placeholderColor: UIColor
@@ -45,6 +47,7 @@ struct FieldConfig: Equatable {
     color = UIColor(snColor: node.color)
     align = [.natural, .center, .right, .justified][Int(min(node.textAlign, 3))]
     kern = node.textStyle.letterSpacing
+    language = node.textStyle.language
     caret = UIColor(snColor: node.caretColor)
     placeholder = attribute("placeholder").map { isArea ? $0 : $0.replacingOccurrences(of: "\n", with: "") } ?? ""
     placeholderColor = UIColor(snColor: node.placeholderColor)
@@ -120,11 +123,16 @@ struct FieldConfig: Equatable {
   }
 
   var attributes: Dictionary<NSAttributedString.Key, Any> {
-    [.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: paragraph]
+    localized([.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: paragraph])
   }
 
   var placeholderAttributes: Dictionary<NSAttributedString.Key, Any> {
-    [.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph]
+    localized([.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph])
+  }
+
+  private func localized(_ attributes: Dictionary<NSAttributedString.Key, Any>) -> Dictionary<NSAttributedString.Key, Any> {
+    guard !language.isEmpty else { return attributes }
+    return attributes.merging([NSAttributedString.Key(kCTLanguageAttributeName as String): language]) { $1 }
   }
 
   func keyboardDiffers(from other: FieldConfig?) -> Bool {
