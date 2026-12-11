@@ -870,7 +870,10 @@ function native(
           ...(kit == null && { client: { build: { outDir: "dist/web" } } }),
           [NATIVE]: {
             consumer: kit == null ? "server" : "client",
-            resolve: { conditions: NATIVE_CONDITIONS, noExternal: true },
+            resolve: {
+              conditions: NATIVE_CONDITIONS,
+              ...(kit == null && { noExternal: true }),
+            },
             optimizeDeps:
               env.command === "serve"
                 ? {

@@ -1046,7 +1046,7 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 ### 2026-12-09: Web Share and the clipboard
 
 - `navigator.share` and `navigator.canShare` take `title`, `text`, and `url`, and the url resolves against the page the way Chromium does it. A share with no fields, a bad url, or `files` rejects with a `TypeError`, and a second share while one is open rejects with an `InvalidStateError`. Neither checks for user activation.
-- iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser reports nothing back without an `IntentSender`, so the promise resolves once it opens.
+- iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser gets an `IntentSender` and then waits for a result, as Chrome's ShareHelper does. The promise resolves when the sender reports the chosen target, and rejects with an `AbortError` when the chooser closes without one (the back key, or `drive dismiss`, which brings the app's activity back to the top the way Chrome's cleanup intent does).
 - Because `navigator.share` exists only when the host implements `share`, and `navigator.clipboard` only when the host has the web channel, feature detection works on the headless host too.
 - Prior art checked: the Web Share and Clipboard API specs, React Native's `Share` module (UIActivityViewController, and `ACTION_SEND` through a chooser), and Expo's `expo-clipboard`.
 
@@ -1258,6 +1258,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
 - Runtime error messages come from Hermes (`Property 'b' doesn't exist` where V8 says `b is not defined`), and Hermes accepts `({ ...a, } = b)`, which V8 rejects.
+- On Android, `Intl.NumberFormat` with `currencyDisplay: "name"` in `tr` prints `2,00 Euro`, while Chrome prints `€2,00 Euro`. Chrome's ICU4C fills in the currency pattern's symbol for the long-name format, while Android's ICU4J throws an `AssertionError` on that same format, so the host falls back to the plain `{0} {1}` pattern.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
@@ -1267,7 +1268,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
-- Cloudflare Turnstile hasn't been tried on native since shadow roots landed. It puts its iframe in a closed shadow root and counts the page's style sheets before answering the frame.
+- Cloudflare Turnstile passes with its test keys on Android (the lab's Frames section). With a production site key, the Android dev app on the API 37 emulator crashes on the RenderThread (a null `SkSurface` in `GLFunctorDrawable::onDraw`) when the widget's frame first draws. Plain, zero-size, hidden, WebGL, WebGPU, `OffscreenCanvas`, and remote frames don't crash. Since those frames don't crash, the trigger is in the live challenge, possibly the emulator's missing GPU render node. It hasn't been tried on a phone.
 - On Android, `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, finger taps and typing into the web view, `evaluate`, `containerTitle`, and `shouldInterceptRequest` haven't been checked on an emulator.
 - The iOS iframe follow-ups compile but haven't run on a simulator: the `sveltenative:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
 - Because only debug builds compile in `SNTouches`, `drive tap` on an iframe falls back to the core's hit test in a release `--driver` build on iOS, so in-frame controls can be tapped only in debug builds.
@@ -1281,7 +1282,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - SvelteKit's router handling of GET forms is untested on native.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
-- In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Android ticks every animation on the main thread, because it has no public RenderThread animator for a view's transform or opacity.
