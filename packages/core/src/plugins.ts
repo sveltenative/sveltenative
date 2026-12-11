@@ -1054,7 +1054,6 @@ export function nativePlugins({
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
-    isRuntimeNeeded: false,
     serve: (file) => file,
   };
   const nativeSvelte = svelte({

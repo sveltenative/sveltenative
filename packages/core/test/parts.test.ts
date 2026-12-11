@@ -27,12 +27,7 @@ async function emitted(): Promise<Map<string, string>> {
   await plugin.generateBundle.call({ emitFile });
   await emitWorkers(
     { emitFile },
-    {
-      workers: new Set(),
-      assets: new Map(),
-      isRuntimeNeeded: true,
-      serve: (file) => file,
-    },
+    { workers: new Set(), assets: new Map(), serve: (file) => file },
   );
   return files;
 }
