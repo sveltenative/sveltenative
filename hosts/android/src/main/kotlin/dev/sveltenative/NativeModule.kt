@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.Keep
 import java.nio.ByteBuffer
@@ -9,9 +10,14 @@ import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "SvelteNative"
 
@@ -245,6 +251,34 @@ public class NativeWriter {
   public fun unsupported(): Nothing = throw DOMException.notSupported("this release can't pass that type")
 }
 
+public class JSFunction<A, R> internal constructor(
+  private val id: Double,
+  private val modules: NativeModules,
+  private val generation: Int,
+  private val encode: NativeWriter.(A) -> Unit,
+  private val decode: NativeReader.() -> R,
+) {
+  public fun callSync(argument: A): R {
+    if (Looper.myLooper() != Looper.getMainLooper()) throw DOMException.invalidState("callSync runs only on the main thread")
+    if (modules.generation != generation) throw DOMException.invalidState("the app reloaded, so this callback is gone")
+    val writer = NativeWriter()
+    writer.encode(argument)
+    val bytes = writer.bytes()
+    val answer = modules.invoke(id, if (bytes.isEmpty()) null else bytes) ?: throw DOMException.invalidState("the callback didn't run")
+    val reader = NativeReader(ByteBuffer.wrap(answer))
+    if (reader.u8() != 0) throw DOMException(reader.string(), reader.string())
+    return reader.decode()
+  }
+
+  public suspend operator fun invoke(argument: A): R = withContext(Dispatchers.Main.immediate) { callSync(argument) }
+
+  protected fun finalize() {
+    modules.release(id, generation)
+  }
+}
+
+public suspend operator fun <R> JSFunction<Unit, R>.invoke(): R = invoke(Unit)
+
 public abstract class NativeModule(public val nativeName: String, public val nativeHash: String) {
   internal var modules: NativeModules? = null
   internal var base = 0
@@ -271,20 +305,33 @@ public abstract class NativeModule(public val nativeName: String, public val nat
     modules?.launch(call, body)
   }
 
+  protected fun <T> nativeStream(call: Double, flow: Flow<T>, latest: Boolean, encode: (T) -> NativeResult) {
+    modules?.stream(call, flow.map { encode(it) }, latest)
+  }
+
+  protected fun <A, R> nativeCallback(id: Double, encode: NativeWriter.(A) -> Unit, decode: NativeReader.() -> R): JSFunction<A, R> {
+    val owner = modules ?: throw DOMException.invalidState("$nativeName is not attached to an app")
+    return JSFunction(id, owner, owner.generation, encode, decode)
+  }
+
   protected fun nativeFailed(error: Throwable) {
     Log.e(TAG, "$nativeName failed to encode an event", error)
   }
 }
 
-internal class NativeModules(val view: SvelteNativeView, private val settle: (Double, Boolean, NativeResult?, String, String) -> Unit, private val emit: (Int, ByteArray?) -> ByteArray?) {
+internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
   companion object {
     val registered = LinkedHashMap<String, () -> NativeModule>()
   }
 
-  private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val modules = HashMap<String, NativeModule>()
+  private val jobs = HashMap<Double, Job>()
+  private val streams = HashMap<Double, Channel<NativeResult>>()
   private var next = 0
   var scratch: ByteBuffer? = null
+  var generation = 0
+    private set
 
   fun bind(name: String, hash: String): Int {
     modules[name]?.let { return if (it.nativeHash == hash) it.base else -2 }
@@ -299,23 +346,76 @@ internal class NativeModules(val view: SvelteNativeView, private val settle: (Do
 
   fun moduleOf(name: String): NativeModule? = modules[name]
 
-  fun emit(id: Int, data: ByteArray?): ByteArray? = emit.invoke(id, data)
+  fun emit(id: Int, data: ByteArray?): ByteArray? = host.emitSpec(id, data)
+
+  fun invoke(id: Double, data: ByteArray?): ByteArray? = host.invokeSpec(id, data)
+
+  fun release(id: Double, generation: Int) {
+    view.post { if (generation == this.generation) host.releaseSpec(id) }
+  }
 
   fun launch(call: Double, body: suspend () -> NativeResult) {
-    scope.launch {
+    jobs[call] = scope.launch {
       val outcome = runCatching { body() }
-      outcome.fold(
-        { settle(call, true, it, "", "") },
-        { settle(call, false, null, DOMException.nameOf(it), DOMException.messageOf(it)) },
-      )
+      withContext(Dispatchers.Main.immediate) {
+        if (jobs.remove(call) == null) return@withContext
+        outcome.fold(
+          { host.settleSpec(call, true, it, "", "") },
+          { host.settleSpec(call, false, null, DOMException.nameOf(it), DOMException.messageOf(it)) },
+        )
+      }
     }
+  }
+
+  fun stream(id: Double, flow: Flow<NativeResult>, latest: Boolean) {
+    val channel = Channel<NativeResult>(if (latest) Channel.CONFLATED else Channel.RENDEZVOUS)
+    val job = scope.launch {
+      try {
+        flow.collect { channel.send(it) }
+        channel.close()
+      } catch (error: Throwable) {
+        channel.close(error)
+      }
+    }
+    streams[id] = channel
+    jobs[id] = job
+  }
+
+  private fun pull(id: Double) {
+    val channel = streams[id] ?: return
+    scope.launch(Dispatchers.Main.immediate) {
+      val result = channel.receiveCatching()
+      if (streams[id] !== channel) return@launch
+      val value = result.getOrNull()
+      if (value != null) {
+        host.streamSpec(id, 0, value, "", "")
+        return@launch
+      }
+      streams.remove(id)
+      jobs.remove(id)
+      val error = result.exceptionOrNull()
+      if (error == null) host.streamSpec(id, 1, null, "", "")
+      else host.streamSpec(id, 2, null, DOMException.nameOf(error), DOMException.messageOf(error))
+    }
+  }
+
+  fun control(target: Double, op: Int) {
+    if (op == 1) {
+      pull(target)
+      return
+    }
+    streams.remove(target)?.cancel()
+    jobs.remove(target)?.cancel()
   }
 
   fun reset() {
     scope.cancel()
-    scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     for (module in modules.values) module.modules = null
     modules.clear()
+    jobs.clear()
+    streams.clear()
+    generation += 1
     next = 0
     scratch = null
   }

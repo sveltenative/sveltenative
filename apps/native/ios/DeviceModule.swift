@@ -4,6 +4,8 @@ import UIKit
 final class DeviceModule: DeviceSpec {
   private var timer: Timer?
   private var count = 0
+  private var tapCount = 0
+  private var producing = 0
 
   func haptic(style: ImpactStyle) {
     let strength: UIImpactFeedbackGenerator.FeedbackStyle =
@@ -13,18 +15,55 @@ final class DeviceModule: DeviceSpec {
       case .light: .light
       }
     UIImpactFeedbackGenerator(style: strength).impactOccurred()
+    tapCount += 1
+    tapsDidChange()
   }
 
   func model() -> String {
     UIDevice.current.model
   }
 
-  func battery() async -> Double {
+  @MainActor func battery() async -> Double {
     UIDevice.current.isBatteryMonitoringEnabled = true
     return Double(max(0, UIDevice.current.batteryLevel))
   }
 
+  var taps: Int {
+    tapCount
+  }
+
+  func count(interval: Double) -> AsyncThrowingStream<Int, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task { @MainActor in
+        self.producing += 1
+        defer { self.producing -= 1 }
+        var value = 0
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(interval))
+          value += 1
+          if case .terminated = continuation.yield(value) { break }
+        }
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  func producers() -> Int {
+    producing
+  }
+
+  func wait(ms: Double) async throws {
+    try await Task.sleep(for: .milliseconds(ms))
+  }
+
+  func steps(total: Int, step: JSFunction<Int, Int>) async throws -> Int {
+    var sum = 0
+    for index in 0..<total { sum += try await step(index + 1) }
+    return sum
+  }
+
   func observe(_ member: DeviceObservable, active: Bool) {
+    guard member == .tick else { return }
     timer?.invalidate()
     timer = nil
     guard active else { return }

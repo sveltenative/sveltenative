@@ -633,6 +633,7 @@ struct Host {
   jmethodID nativeErrorName;
   jmethodID nativeErrorMessage;
   jmethodID nativeObserve;
+  jmethodID nativeControl;
   struct NativeSlot {
     jobject module = nullptr;
     jmethodID method = nullptr;
@@ -1630,6 +1631,12 @@ struct Host {
       if (e->ExceptionCheck()) throwNative(rt, e);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "nativeControl", hostFunction("nativeControl", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, nativeControl, static_cast<jdouble>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
+      if (e->ExceptionCheck()) throwNative(rt, e);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "native", hostFunction("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring name = javaString(e, args[1].asString(rt).utf16(rt));
@@ -2098,13 +2105,16 @@ struct Host {
     return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(copy))));
   }
 
-  void settleNative(double call, bool ok, int kind, double number, const std::u16string& text, const std::u16string& message,
-                    std::optional<std::vector<uint8_t>> bytes) {
+  void deliverNative(bool isStream, double target, int state, int kind, double number, const std::u16string& text,
+                     const std::u16string& message, std::optional<std::vector<uint8_t>> bytes) {
     enter([&] {
       jsi::Runtime& rt = *runtime;
-      if (!ok) {
-        callBridge("nativeSettle", call, false, jsi::String::createFromUtf16(rt, text.data(), text.size()),
-                   jsi::String::createFromUtf16(rt, message.data(), message.size()));
+      const char* entry = isStream ? "nativeStream" : "nativeSettle";
+      if (state == 2) {
+        jsi::Value name = jsi::String::createFromUtf16(rt, text.data(), text.size());
+        jsi::Value detail = jsi::String::createFromUtf16(rt, message.data(), message.size());
+        if (isStream) callBridge(entry, target, 2, std::move(name), std::move(detail));
+        else callBridge(entry, target, false, std::move(name), std::move(detail));
         return;
       }
       jsi::Value value = jsi::Value::undefined();
@@ -2112,8 +2122,28 @@ struct Host {
       if (kind == 2) value = jsi::Value(number != 0);
       if (kind == 3) value = jsi::String::createFromUtf16(rt, text.data(), text.size());
       if (kind == 4 && bytes) value = jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*bytes))));
-      callBridge("nativeSettle", call, true, std::move(value));
+      if (isStream) callBridge(entry, target, state, std::move(value));
+      else callBridge(entry, target, true, std::move(value));
     });
+  }
+
+  std::optional<std::vector<uint8_t>> invokeNative(double id, std::optional<std::vector<uint8_t>> data) {
+    std::optional<std::vector<uint8_t>> out;
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      jsi::Value buffer = data ? jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*data))))
+                               : jsi::Value::null();
+      jsi::Value result = callBridge("nativeInvoke", id, std::move(buffer));
+      if (result.isNumber() && scratch != nullptr) {
+        size_t length = std::min(static_cast<size_t>(result.getNumber()), scratch->size());
+        out.emplace(scratch->data(), scratch->data() + length);
+      }
+    });
+    return out;
+  }
+
+  void releaseNative(double id) {
+    enter([&] { callBridge("nativeRelease", id); });
   }
 
   std::optional<std::vector<uint8_t>> emitNative(int32_t id, std::optional<std::vector<uint8_t>> data) {
@@ -2411,6 +2441,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->nativeScratch = env->GetMethodID(type, "nativeScratch", "(Ljava/nio/ByteBuffer;)V");
   host->nativeErrorName = env->GetMethodID(type, "nativeErrorName", "(Ljava/lang/Throwable;)Ljava/lang/String;");
   host->nativeErrorMessage = env->GetMethodID(type, "nativeErrorMessage", "(Ljava/lang/Throwable;)Ljava/lang/String;");
+  host->nativeControl = env->GetMethodID(type, "nativeControl", "(DI)V");
   env->DeleteLocalRef(type);
   jclass moduleType = env->FindClass("dev/sveltenative/NativeModule");
   host->nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZ)V");
@@ -2867,30 +2898,43 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSurface(JNIEnv* en
   from(handle)->surface(static_cast<uint32_t>(id), width, insets == nullptr ? nullptr : values);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSettleSpec(JNIEnv* env, jobject, jlong handle, jdouble call,
-                                                                         jboolean ok, jint kind, jdouble number, jstring text,
-                                                                         jstring message, jbyteArray data) {
+static std::optional<std::vector<uint8_t>> byteVector(JNIEnv* env, jbyteArray data) {
   std::optional<std::vector<uint8_t>> bytes;
   if (data != nullptr) {
     bytes.emplace(static_cast<size_t>(env->GetArrayLength(data)));
     env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes->size()), reinterpret_cast<jbyte*>(bytes->data()));
   }
-  from(handle)->settleNative(call, ok == JNI_TRUE, kind, number, text == nullptr ? std::u16string() : nativeString(env, text),
-                             message == nullptr ? std::u16string() : nativeString(env, message), std::move(bytes));
+  return bytes;
+}
+
+static jbyteArray javaBytes(JNIEnv* env, const std::optional<std::vector<uint8_t>>& bytes) {
+  if (!bytes) return nullptr;
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes->size()));
+  env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes->size()), reinterpret_cast<const jbyte*>(bytes->data()));
+  return out;
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDeliverSpec(JNIEnv* env, jobject, jlong handle,
+                                                                          jboolean isStream, jdouble target, jint state,
+                                                                          jint kind, jdouble number, jstring text,
+                                                                          jstring message, jbyteArray data) {
+  from(handle)->deliverNative(isStream == JNI_TRUE, target, state, kind, number,
+                              text == nullptr ? std::u16string() : nativeString(env, text),
+                              message == nullptr ? std::u16string() : nativeString(env, message), byteVector(env, data));
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeInvokeSpec(JNIEnv* env, jobject, jlong handle,
+                                                                               jdouble id, jbyteArray data) {
+  return javaBytes(env, from(handle)->invokeNative(id, byteVector(env, data)));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReleaseSpec(JNIEnv*, jobject, jlong handle, jdouble id) {
+  from(handle)->releaseNative(id);
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data) {
-  std::optional<std::vector<uint8_t>> bytes;
-  if (data != nullptr) {
-    bytes.emplace(static_cast<size_t>(env->GetArrayLength(data)));
-    env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes->size()), reinterpret_cast<jbyte*>(bytes->data()));
-  }
-  auto answer = from(handle)->emitNative(id, std::move(bytes));
-  if (!answer) return nullptr;
-  jbyteArray out = env->NewByteArray(static_cast<jsize>(answer->size()));
-  env->SetByteArrayRegion(out, 0, static_cast<jsize>(answer->size()), reinterpret_cast<const jbyte*>(answer->data()));
-  return out;
+  return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data)));
 }
 
 JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,

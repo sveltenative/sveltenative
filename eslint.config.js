@@ -205,6 +205,7 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
     ],
     rules: { "no-restricted-imports": "off" },

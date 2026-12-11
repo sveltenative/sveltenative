@@ -97,6 +97,7 @@ extension Shape: NativeRecord {
 }
 
 public enum KitchenObservable: Sendable {
+  case level
   case moved
   case ready
 }
@@ -114,20 +115,29 @@ public protocol KitchenSpec: NativeModule {
   func lookup(table: [String: Double], key: String?) throws -> Double?
   func bytes(data: Data) throws -> Data
   func echo(value: JSONValue) throws -> JSONValue
-  func load(url: String) async throws -> [Point]
-  func pause(ms: Double) async throws
+  @concurrent func load(url: String) async throws -> [Point]
+  @concurrent func pause(ms: Double) async throws
+  func ticks(interval: Double) throws -> AsyncThrowingStream<Int, Error>
+  func headings() throws -> AsyncThrowingStream<Point, Error>
+  func each(items: [String], isKept: JSFunction<String, Bool>) throws -> Int
+  @concurrent func ping(done: JSFunction<Void, Void>) async throws
   func big(value: Int64) throws -> Int64
   var version: String { get }
   var volume: Double { get set }
+  var level: Double { get }
   func observe(_ member: KitchenObservable, active: Bool)
 }
 
 extension KitchenSpec {
   public static var nativeName: String { "Kitchen" }
 
-  public static var nativeHash: String { "8df7c96a34223738" }
+  public static var nativeHash: String { "2f5b688380b5be10" }
 
   public func observe(_ member: KitchenObservable, active: Bool) {}
+
+  public func levelDidChange() {
+    nativeEmit(20, nil)
+  }
 
   public func emitMoved(_ detail: Point) {
     var w = NativeWriter()
@@ -137,11 +147,11 @@ extension KitchenSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(15, w)
+    nativeEmit(21, w)
   }
 
   public func emitReady() {
-    nativeEmit(16, nil)
+    nativeEmit(22, nil)
   }
 
   public func nativeSlots() -> [NativeSlot] {
@@ -216,6 +226,33 @@ extension KitchenSpec {
         return .void
       }
     },
+    .stream { a in
+      let p0 = try a.number(1)
+      return NativeStream(try self.ticks(interval: p0), latest: false) { item in
+        return .number(Double(item))
+      }
+    },
+    .stream { a in
+      return NativeStream(try self.headings(), latest: true) { item in
+        let value = item
+        var w = NativeWriter()
+        try value.write(to: &w)
+        return .bytes(w.bytes)
+      }
+    },
+    .sync { a in
+      var r = a.reader
+      let p0 = try r.array { (r: inout NativeReader) throws in try r.string() }
+      let p1 = try a.callback(0, encode: { (w: inout NativeWriter, x) throws in w.string(x) }, decode: { (r: inout NativeReader) throws in try r.bool() })
+      return .number(Double(try self.each(items: p0, isKept: p1)))
+    },
+    .async { a in
+      let p0 = try a.callback(1, encode: { _, _ in }, decode: { _ in })
+      return {
+        try await self.ping(done: p0)
+        return .void
+      }
+    },
     .sync { a in
       var r = a.reader
       let p0 = try r.i64()
@@ -234,6 +271,10 @@ extension KitchenSpec {
       self.volume = try a.number(0)
       return .void
     },
+    .sync { _ in
+      return .number(self.level)
+    },
+    .event { active in self.observe(.level, active: active) },
     .event { active in self.observe(.moved, active: active) },
     .event { active in self.observe(.ready, active: active) },
     ]

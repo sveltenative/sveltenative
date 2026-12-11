@@ -3,6 +3,7 @@ package dev.sveltenative.specs
 
 import androidx.annotation.Keep
 import dev.sveltenative.DOMException
+import dev.sveltenative.JSFunction
 import dev.sveltenative.JSONValue
 import dev.sveltenative.NativeModule
 import dev.sveltenative.NativeReader
@@ -10,6 +11,7 @@ import dev.sveltenative.NativeRecord
 import dev.sveltenative.NativeResult
 import dev.sveltenative.NativeWriter
 import dev.sveltenative.nativeEnum
+import kotlinx.coroutines.flow.Flow
 
 enum class ImpactStyle(val value: String) {
   Light("light"),

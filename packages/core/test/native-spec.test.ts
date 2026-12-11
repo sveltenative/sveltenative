@@ -26,6 +26,10 @@ function parse(code: string): ReturnType<typeof parseSpec> {
   );
 }
 
+function spec(body: string): string {
+  return `export interface A { ${body} }\nexport default defineModule<A>("A", {});`;
+}
+
 describe("the generators", () => {
   for (const name of ["kitchen.native.ts", "device.native.ts"]) {
     const base = name.replace(".native.ts", "");
@@ -77,6 +81,30 @@ describe("the generators", () => {
         `export interface A { f(x: Missing): void }\nexport default defineModule<A>("A", {});`,
       ),
     ).toThrow(/Missing/);
+  });
+
+  it("allows signals, functions, and streams only where they can cross", () => {
+    expect(() => parse(spec("f(signal: AbortSignal): void"))).toThrow(
+      /must return a Promise or a ReadableStream/,
+    );
+    expect(() => parse(spec("f(): Promise<ReadableStream<number>>"))).toThrow(
+      /a function's|must not be async|which only/,
+    );
+    expect(() => parse(spec("readonly x: ReadableStream<number>"))).toThrow(
+      /which only a method's parameters or result can use/,
+    );
+    expect(() =>
+      parse(spec("f(cb: (a: number, b: number) => void): void")),
+    ).toThrow(/pass one record instead/);
+    expect(() => parse(spec("f(cb?: () => void): void"))).toThrow(
+      /make it required/,
+    );
+    expect(() =>
+      parse(spec("f(a: AbortSignal, b: AbortSignal): Promise<void>")),
+    ).toThrow(/more than one AbortSignal/);
+    expect(() => parse(spec("f(cb: () => () => void): void"))).toThrow(
+      /which only/,
+    );
   });
 
   it("leaves files without a definition alone", () => {

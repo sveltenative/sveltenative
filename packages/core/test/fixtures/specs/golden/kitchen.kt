@@ -3,6 +3,7 @@ package dev.sveltenative.specs
 
 import androidx.annotation.Keep
 import dev.sveltenative.DOMException
+import dev.sveltenative.JSFunction
 import dev.sveltenative.JSONValue
 import dev.sveltenative.NativeModule
 import dev.sveltenative.NativeReader
@@ -10,6 +11,7 @@ import dev.sveltenative.NativeRecord
 import dev.sveltenative.NativeResult
 import dev.sveltenative.NativeWriter
 import dev.sveltenative.nativeEnum
+import kotlinx.coroutines.flow.Flow
 
 enum class Mode(val value: String) {
   Fast("fast"),
@@ -79,12 +81,13 @@ sealed interface Shape : NativeRecord {
 }
 
 enum class KitchenObservable {
+  Level,
   Moved,
   Ready,
 }
 
 /** Exercises every type the generators handle. */
-abstract class KitchenSpec : NativeModule("Kitchen", "8df7c96a34223738") {
+abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
   /** Adds two numbers. */
   abstract fun add(a: Double, b: Double): Double
 
@@ -108,13 +111,27 @@ abstract class KitchenSpec : NativeModule("Kitchen", "8df7c96a34223738") {
 
   abstract suspend fun pause(ms: Double)
 
+  abstract fun ticks(interval: Double): Flow<Int>
+
+  abstract fun headings(): Flow<Point>
+
+  abstract fun each(items: List<String>, isKept: JSFunction<String, Boolean>): Int
+
+  abstract suspend fun ping(done: JSFunction<Unit, Unit>)
+
   abstract fun big(value: Long): Long
 
   abstract val version: String
 
   abstract var volume: Double
 
+  abstract val level: Double
+
   open fun observe(member: KitchenObservable, active: Boolean) {}
+
+  fun levelDidChange() {
+    nativeEmit(20, null)
+  }
 
   fun emitMoved(detail: Point) {
     val w = NativeWriter()
@@ -124,19 +141,20 @@ abstract class KitchenSpec : NativeModule("Kitchen", "8df7c96a34223738") {
       nativeFailed(error)
       return
     }
-    nativeEmit(15, w)
+    nativeEmit(21, w)
   }
 
   fun emitReady() {
-    nativeEmit(16, null)
+    nativeEmit(22, null)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("(DD)D", "()I", "()I", "(IZ)V", "()D", "()[B", "()[B", "([B)[B", "()[B", "(DLjava/lang/String;)V", "(DD)V", "()[B", "()Ljava/lang/String;", "()D", "(D)V", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("(DD)D", "()I", "()I", "(IZ)V", "()D", "()[B", "()[B", "([B)[B", "()[B", "(DLjava/lang/String;)V", "(DD)V", "(DD)V", "(D)V", "(D)I", "(DD)V", "()[B", "()Ljava/lang/String;", "()D", "(D)V", "()D", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean) {
     when (slot) {
-      15 -> observe(KitchenObservable.Moved, active)
-      16 -> observe(KitchenObservable.Ready, active)
+      20 -> observe(KitchenObservable.Level, active)
+      21 -> observe(KitchenObservable.Moved, active)
+      22 -> observe(KitchenObservable.Ready, active)
     }
   }
 
@@ -225,7 +243,39 @@ abstract class KitchenSpec : NativeModule("Kitchen", "8df7c96a34223738") {
   }
 
   @Keep
-  protected fun __sn11(): ByteArray {
+  protected fun __sn11(call: Double, a0: Double) {
+    nativeStream(call, ticks(a0), false) { item ->
+      NativeResult.Number(item.toDouble())
+    }
+  }
+
+  @Keep
+  protected fun __sn12(call: Double) {
+    nativeStream(call, headings(), true) { item ->
+      val value = item
+      val w = NativeWriter()
+      value.write(w)
+      NativeResult.Bytes(w.bytes())
+    }
+  }
+
+  @Keep
+  protected fun __sn13(a1: Double): Int {
+    val r = nativeReader()
+    val a0 = r.array { this.string() }
+    return each(a0, nativeCallback<String, Boolean>(a1, { x -> this.string(x) }, { this.bool() }))
+  }
+
+  @Keep
+  protected fun __sn14(call: Double, a0: Double) {
+    nativeLaunch(call) {
+      ping(nativeCallback<Unit, Unit>(a0, {}, {}))
+      NativeResult.Void
+    }
+  }
+
+  @Keep
+  protected fun __sn15(): ByteArray {
     val r = nativeReader()
     val a0 = r.i64()
     val value = big(a0)
@@ -235,17 +285,22 @@ abstract class KitchenSpec : NativeModule("Kitchen", "8df7c96a34223738") {
   }
 
   @Keep
-  protected fun __sn12(): String {
+  protected fun __sn16(): String {
     return version
   }
 
   @Keep
-  protected fun __sn13(): Double {
+  protected fun __sn17(): Double {
     return volume
   }
 
   @Keep
-  protected fun __sn14(value: Double) {
+  protected fun __sn18(value: Double) {
     volume = value
+  }
+
+  @Keep
+  protected fun __sn19(): Double {
+    return level
   }
 }

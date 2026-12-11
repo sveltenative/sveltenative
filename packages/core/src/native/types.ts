@@ -1,6 +1,8 @@
 import type { Reader, Writer } from "./wire.ts";
 
 declare const EVENT: unique symbol;
+declare const OBSERVED: unique symbol;
+declare const LATEST: unique symbol;
 
 export type Int = number;
 
@@ -8,10 +10,20 @@ export type Event<Detail, Result = void> = {
   readonly [EVENT]: (detail: Detail) => Result;
 };
 
+export type Observed<Value> = { readonly [OBSERVED]: Value };
+
+export type Latest<Item> = { readonly [LATEST]: Item };
+
 export type NativeModule<Spec> = {
   [
     Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
-  ]: Spec[Key];
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
 } & {
   readonly supported: boolean;
   on: <Name extends keyof Spec & string>(
@@ -25,13 +37,21 @@ export type NativeModule<Spec> = {
 export type WebModule<Spec> = {
   [
     Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
-  ]: Spec[Key];
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
 } & {
   observe?: (
     ...args: {
       [Key in keyof Spec]: Spec[Key] extends Event<infer Detail, infer Result>
         ? [type: Key, emit: (detail: Detail) => Result]
-        : never;
+        : Spec[Key] extends Observed<unknown>
+          ? [type: Key, changed: () => void]
+          : never;
     }[keyof Spec]
   ) => () => void;
 };
@@ -62,9 +82,18 @@ export type Binding = {
   async: (
     start: (call: number) => void,
     settle: ((value: unknown) => unknown) | null,
+    signal?: unknown,
   ) => Promise<unknown>;
-  signal: (signal: unknown) => number;
-  callback: (callback: unknown) => number;
+  stream: (
+    start: (stream: number) => void,
+    decode: ((value: unknown) => unknown) | null,
+    signal?: unknown,
+  ) => ReadableStream;
+  callback: (
+    callback: unknown,
+    decode: ((reader: Reader) => unknown) | null,
+    encode: ((writer: Writer, value: unknown) => void) | null,
+  ) => number;
 };
 
 export type NativeCalls = {
@@ -84,6 +113,7 @@ export type SlotDescriptor =
         id: number,
       ) => (...args: Array<never>) => unknown;
     }
+  | { k: "o"; name: string }
   | {
       k: "g" | "s";
       name: string;

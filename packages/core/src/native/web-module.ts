@@ -1,3 +1,4 @@
+import { createSubscriber } from "svelte/reactivity";
 import type { Descriptor, ModuleOptions, NativeModule } from "./types.ts";
 
 type Loaded = Record<string, unknown> & {
@@ -64,8 +65,28 @@ export function defineModule<Spec>(
   });
   const slots = descriptor?.slots ?? [];
   for (const slot of slots) {
-    if (slot.k === "e" || slot.k === "s" || Object.hasOwn(target, slot.name))
+    if (
+      slot.k === "e" ||
+      slot.k === "s" ||
+      slot.k === "o" ||
+      Object.hasOwn(target, slot.name)
+    )
       continue;
+    if (slot.k === "g" && slot.observed) {
+      const subscribe = createSubscriber(
+        (update) => implementation?.observe?.(slot.name, update) ?? undefined,
+      );
+      Object.defineProperty(target, slot.name, {
+        enumerable: true,
+        get: () => {
+          subscribe();
+          if (implementation == null || !Reflect.has(implementation, slot.name))
+            throw missing(slot.name);
+          return implementation[slot.name];
+        },
+      });
+      continue;
+    }
     const isAsync = slot.k === "f" && slot.async;
     Object.defineProperty(target, slot.name, {
       enumerable: true,

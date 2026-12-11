@@ -90,6 +90,18 @@ export type Int = number;
 
 <!-- end generated -->
 
+### Latest
+
+Wraps the item type of a stream that keeps only the newest value when the reader falls behind (as in `ReadableStream<Latest<T>>`).
+
+<!-- generated: native-Latest -->
+
+```ts
+export type Latest<Item> = { readonly [LATEST]: Item };
+```
+
+<!-- end generated -->
+
 ### ModuleOptions
 
 What you pass to `defineModule` (`web` loads the module's web implementation).
@@ -157,7 +169,13 @@ The module that `defineModule` returns, with the spec's functions, `supported` t
 export type NativeModule<Spec> = {
   [
     Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
-  ]: Spec[Key];
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
 } & {
   readonly supported: boolean;
   on: <Name extends keyof Spec & string>(
@@ -248,6 +266,18 @@ export type NativeViewRef<Methods extends NativeFunctions> = Methods;
 
 <!-- end generated -->
 
+### Observed
+
+Declares a property in a spec that the native side reports whenever its value changes, so that reading it in a template or in `$derived` stays current.
+
+<!-- generated: native-Observed -->
+
+```ts
+export type Observed<Value> = { readonly [OBSERVED]: Value };
+```
+
+<!-- end generated -->
+
 ### WebModule
 
 The web implementation of a module, with the spec's functions. Its `observe` starts an event and returns a function that stops it.
@@ -258,13 +288,21 @@ The web implementation of a module, with the spec's functions. Its `observe` sta
 export type WebModule<Spec> = {
   [
     Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
-  ]: Spec[Key];
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
 } & {
   observe?: (
     ...args: {
       [Key in keyof Spec]: Spec[Key] extends Event<infer Detail, infer Result>
         ? [type: Key, emit: (detail: Detail) => Result]
-        : never;
+        : Spec[Key] extends Observed<unknown>
+          ? [type: Key, changed: () => void]
+          : never;
     }[keyof Spec]
   ) => () => void;
 };

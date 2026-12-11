@@ -6,7 +6,7 @@ import UIKit
 private let log = Logger(subsystem: "dev.sveltenative", category: "native")
 
 @MainActor
-public protocol NativeModule: AnyObject {
+public protocol NativeModule: AnyObject, Sendable {
   init()
   static var nativeName: String { get }
   static var nativeHash: String { get }
@@ -16,7 +16,126 @@ public protocol NativeModule: AnyObject {
 public enum NativeSlot {
   case sync(@MainActor (NativeArguments) throws -> NativeResult)
   case async(@MainActor (NativeArguments) throws -> @MainActor () async throws -> NativeResult)
+  case stream(@MainActor (NativeArguments) throws -> NativeStream)
   case event(@MainActor (Bool) -> Void)
+}
+
+enum NativeStreamEvent {
+  case chunk(NativeResult)
+  case done
+  case failed(Error)
+}
+
+public struct NativeStream {
+  let run: @MainActor (AsyncStream<Void>, @escaping @MainActor (NativeStreamEvent) -> Void) async -> Void
+
+  @MainActor
+  public init<T: Sendable>(
+    _ source: AsyncThrowingStream<T, Error>, latest: Bool, encode: @escaping @MainActor (T) throws -> NativeResult
+  ) {
+    run = { pulls, send in
+      var iterator = (latest ? conflated(source) : source).makeAsyncIterator()
+      for await _ in pulls {
+        do {
+          guard let item = try await iterator.next(isolation: #isolation) else {
+            if !Task.isCancelled { send(.done) }
+            return
+          }
+          send(.chunk(try encode(item)))
+        } catch {
+          if !Task.isCancelled { send(.failed(error)) }
+          return
+        }
+      }
+      _ = try? await iterator.next(isolation: #isolation)
+    }
+  }
+}
+
+@MainActor
+private func conflated<T: Sendable>(_ source: AsyncThrowingStream<T, Error>) -> AsyncThrowingStream<T, Error> {
+  let (output, input) = AsyncThrowingStream<T, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+  let task = Task { @MainActor in
+    do {
+      for try await item in source { input.yield(item) }
+      input.finish()
+    } catch {
+      input.finish(throwing: error)
+    }
+  }
+  input.onTermination = { _ in task.cancel() }
+  return output
+}
+
+final class NativeCallbacks: @unchecked Sendable {
+  @MainActor weak var engine: SNEngine?
+  @MainActor var generation = 0
+
+  @MainActor func release(_ id: Double, generation: Int) {
+    guard generation == self.generation else { return }
+    engine?.releaseNative(id)
+  }
+}
+
+public final class JSFunction<Argument: Sendable, Result: Sendable>: Sendable {
+  private let id: Double
+  private let generation: Int
+  private let callbacks: NativeCallbacks
+  private let encode: @Sendable (inout NativeWriter, Argument) throws -> Void
+  private let decode: @Sendable (inout NativeReader) throws -> Result
+
+  @MainActor
+  init(
+    id: Double, callbacks: NativeCallbacks, encode: @escaping @Sendable (inout NativeWriter, Argument) throws -> Void,
+    decode: @escaping @Sendable (inout NativeReader) throws -> Result
+  ) {
+    self.id = id
+    self.generation = callbacks.generation
+    self.callbacks = callbacks
+    self.encode = encode
+    self.decode = decode
+  }
+
+  @MainActor
+  public func callSync(_ argument: Argument) throws -> Result {
+    guard let engine = callbacks.engine, callbacks.generation == generation else {
+      throw DOMError.invalidState("the app reloaded, so this callback is gone")
+    }
+    var writer = NativeWriter()
+    try encode(&writer, argument)
+    let data =
+      writer.bytes.isEmpty
+      ? engine.invokeNative(id, bytes: nil, length: 0)
+      : writer.bytes.withUnsafeBytes { engine.invokeNative(id, bytes: $0.baseAddress, length: $0.count) }
+    guard let data else { throw DOMError.invalidState("the callback didn't run") }
+    return try data.withUnsafeBytes { raw in
+      var reader = NativeReader(raw)
+      if try reader.u8() != 0 { throw DOMError.named(try reader.string(), try reader.string()) }
+      return try decode(&reader)
+    }
+  }
+
+  public func callAsFunction(_ argument: Argument) async throws -> Result {
+    try await MainActor.run { try self.callSync(argument) }
+  }
+
+  deinit {
+    let id = id
+    let generation = generation
+    let callbacks = callbacks
+    Task { @MainActor in callbacks.release(id, generation: generation) }
+  }
+}
+
+extension JSFunction where Argument == Void {
+  @MainActor
+  public func callSync() throws -> Result {
+    try callSync(())
+  }
+
+  public func callAsFunction() async throws -> Result {
+    try await callAsFunction(())
+  }
 }
 
 public enum NativeResult: Sendable {
@@ -38,6 +157,21 @@ public enum DOMError: Error, Sendable {
   case data(String)
   case security(String)
   case operation(String)
+
+  static func named(_ name: String, _ message: String) -> DOMError {
+    switch name {
+    case "NotAllowedError": .notAllowed(message)
+    case "NotFoundError": .notFound(message)
+    case "NotSupportedError": .notSupported(message)
+    case "InvalidStateError": .invalidState(message)
+    case "AbortError": .abort(message)
+    case "NetworkError": .network(message)
+    case "TimeoutError": .timeout(message)
+    case "DataError": .data(message)
+    case "SecurityError": .security(message)
+    default: .operation(message)
+    }
+  }
 
   init(_ error: Error) {
     switch error {
@@ -107,6 +241,7 @@ public enum JSONValue: Sendable, Equatable {
 public struct NativeArguments {
   let values: UnsafeBufferPointer<SNValue>
   let scratch: UnsafeRawBufferPointer
+  let callbacks: NativeCallbacks
 
   public var reader: NativeReader { NativeReader(scratch) }
 
@@ -146,6 +281,14 @@ public struct NativeArguments {
 
   public func enumeration<T: NativeEnum>(_ index: Int, _ type: T.Type) throws -> T {
     try T(nativeIndex: try int(index))
+  }
+
+  @MainActor
+  public func callback<A: Sendable, R: Sendable>(
+    _ index: Int, encode: @escaping @Sendable (inout NativeWriter, A) throws -> Void,
+    decode: @escaping @Sendable (inout NativeReader) throws -> R
+  ) throws -> JSFunction<A, R> {
+    JSFunction(id: try number(index), callbacks: callbacks, encode: encode, decode: decode)
   }
 
   public func unsupported(_ index: Int) throws -> Never {
@@ -387,17 +530,28 @@ final class NativeModules {
   private var slots: Array<NativeSlot> = []
   private var bases: Dictionary<String, Int> = [:]
   private var tasks: Dictionary<Double, Task<Void, Never>> = [:]
+  private var streams: Dictionary<Double, (task: Task<Void, Never>, pulls: AsyncStream<Void>.Continuation)> = [:]
+  let callbacks = NativeCallbacks()
   private let result = ResultStorage()
   private let errorName = ResultStorage()
 
   func attach(_ engine: SNEngine) {
     self.engine = engine
-    engine.setNative(call: nativeCallEntry, observe: nativeObserveEntry, context: Unmanaged.passUnretained(self).toOpaque())
+    callbacks.engine = engine
+    engine.setNative(
+      call: nativeCallEntry, observe: nativeObserveEntry, control: nativeControlEntry,
+      context: Unmanaged.passUnretained(self).toOpaque())
   }
 
   func reset() {
     for task in tasks.values { task.cancel() }
     tasks = [:]
+    for stream in streams.values {
+      stream.pulls.finish()
+      stream.task.cancel()
+    }
+    streams = [:]
+    callbacks.generation += 1
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     slots = []
@@ -478,6 +632,15 @@ final class NativeModules {
           self.settle(call, outcome)
         }
         return value(.void)
+      case .stream(let body):
+        let id = try arguments.number(0)
+        let stream = try body(arguments)
+        let (pulls, pull) = AsyncStream<Void>.makeStream()
+        let task = Task { @MainActor [weak self] in
+          await stream.run(pulls) { event in self?.deliver(id, event) }
+        }
+        streams[id] = (task, pull)
+        return value(.void)
       case .event:
         return failure(DOMError.notSupported("slot \(slot) is an event"))
       }
@@ -492,6 +655,32 @@ final class NativeModules {
     case .success(let result): engine.settleNative(call, value: value(result))
     case .failure(let error): engine.settleNative(call, value: failure(error))
     }
+  }
+
+  private func deliver(_ id: Double, _ event: NativeStreamEvent) {
+    guard let engine, streams[id] != nil else { return }
+    switch event {
+    case .chunk(let result):
+      engine.streamNative(id, state: 0, value: value(result))
+    case .done:
+      streams[id] = nil
+      engine.streamNative(id, state: 1, value: value(.void))
+    case .failed(let error):
+      streams[id] = nil
+      engine.streamNative(id, state: 2, value: failure(error))
+    }
+  }
+
+  func control(_ target: Double, op: Int32) {
+    if op == 1 {
+      streams[target]?.pulls.yield(())
+      return
+    }
+    if let stream = streams.removeValue(forKey: target) {
+      stream.pulls.finish()
+      stream.task.cancel()
+    }
+    tasks.removeValue(forKey: target)?.cancel()
   }
 
   func observe(_ slot: Int, active: Bool) {
@@ -521,12 +710,23 @@ private final class ResultStorage {
 
 extension SNValue: @unchecked @retroactive Sendable {}
 
-private func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
+private func onMain<T: Sendable>(_ fallback: @autoclosure () -> T, _ body: @MainActor () -> T) -> T {
+  guard pthread_main_np() != 0 else { return fallback() }
   #if DEBUG
-    MainActor.assumeIsolated(body)
+    return MainActor.assumeIsolated(body)
   #else
-    withoutActuallyEscaping(body) { unsafeBitCast($0, to: (() -> T).self)() }
+    return withoutActuallyEscaping(body) { unsafeBitCast($0, to: (() -> T).self)() }
   #endif
+}
+
+private let offMainName: StaticString = "InvalidStateError"
+private let offMainMessage: StaticString = "native modules run on the main thread, and this call came from another thread"
+
+private var offMain: SNValue {
+  SNValue(
+    tag: .error, number: 0, pointer: UnsafeRawPointer(offMainName.utf8Start),
+    length: offMainName.utf8CodeUnitCount, message: UnsafeRawPointer(offMainMessage.utf8Start),
+    messageLength: offMainMessage.utf8CodeUnitCount)
 }
 
 private func nativeCallEntry(
@@ -536,16 +736,23 @@ private func nativeCallEntry(
   nonisolated(unsafe) let context = context
   nonisolated(unsafe) let values = UnsafeBufferPointer(start: args, count: count)
   nonisolated(unsafe) let bytes = UnsafeRawBufferPointer(start: scratch, count: scratchLength)
-  return onMain {
+  return onMain(offMain) {
     let modules = Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue()
-    return modules.call(Int(slot), NativeArguments(values: values, scratch: bytes))
+    return modules.call(Int(slot), NativeArguments(values: values, scratch: bytes, callbacks: modules.callbacks))
   }
 }
 
 private func nativeObserveEntry(context: UnsafeMutableRawPointer, slot: UInt32, active: Bool) {
   nonisolated(unsafe) let context = context
-  onMain {
+  onMain(()) {
     Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().observe(Int(slot), active: active)
+  }
+}
+
+private func nativeControlEntry(context: UnsafeMutableRawPointer, target: Double, op: Int32) {
+  nonisolated(unsafe) let context = context
+  onMain(()) {
+    Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().control(target, op: op)
   }
 }
 

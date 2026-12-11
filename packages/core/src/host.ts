@@ -180,6 +180,15 @@ export type Host = Backend & {
     message?: string,
   ) => void;
   nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
+  nativeControl?: (id: number, op: number) => void;
+  nativeStream?: (
+    stream: number,
+    state: number,
+    value: unknown,
+    message?: string,
+  ) => void;
+  nativeInvoke?: (callback: number, data: ArrayBuffer | null) => number;
+  nativeRelease?: (callback: number) => void;
   nativeError?: (name: string, message: string) => Error;
   natives?: HeadlessNatives;
   setEnv?: (env: HostEnv) => void;
