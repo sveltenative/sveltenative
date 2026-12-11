@@ -312,6 +312,66 @@ fn booleans(api: &Api, name: u32) -> [u8; 4] {
     value
 }
 
+#[cfg(target_os = "android")]
+pub(crate) fn prime_read(ctx: u32, api: &Api) {
+    const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+    const SCISSOR_BOX: u32 = 0x0C10;
+    let es3 = CONTEXTS.with_borrow(|contexts| contexts.get(&ctx).is_some_and(|c| c.version >= 2));
+    let (read_target, read_binding) = if es3 {
+        (READ_FRAMEBUFFER, READ_FRAMEBUFFER_BINDING)
+    } else {
+        (FRAMEBUFFER, FRAMEBUFFER_BINDING)
+    };
+    let read = integer(api, read_binding);
+    unsafe {
+        if read == 0 || (api.check_framebuffer_status)(read_target) != FRAMEBUFFER_COMPLETE {
+            return;
+        }
+        let draw = integer(
+            api,
+            if es3 {
+                DRAW_FRAMEBUFFER_BINDING
+            } else {
+                FRAMEBUFFER_BINDING
+            },
+        );
+        let scissor = (api.is_enabled)(SCISSOR_TEST);
+        let mut rect = [0i32; 4];
+        let mut length = 0i32;
+        (api.get_integerv_robust_angle)(
+            SCISSOR_BOX,
+            4,
+            (&raw mut length).cast(),
+            rect.as_mut_ptr().cast(),
+        );
+        let depth_mask = booleans(api, DEPTH_WRITEMASK);
+        let front = integer(api, STENCIL_WRITEMASK);
+        let back = integer(api, STENCIL_BACK_WRITEMASK);
+        if es3 && draw != read {
+            (api.bind_framebuffer)(DRAW_FRAMEBUFFER, read as u32);
+        }
+        (api.enable)(SCISSOR_TEST);
+        (api.scissor)(0, 0, 0, 0);
+        (api.depth_mask)(1);
+        (api.stencil_mask_separate)(FRONT, u32::MAX);
+        (api.stencil_mask_separate)(BACK, u32::MAX);
+        (api.clear)(DEPTH_BUFFER_BIT | STENCIL_BUFFER_BIT);
+        (api.depth_mask)(depth_mask[0]);
+        (api.stencil_mask_separate)(FRONT, front as u32);
+        (api.stencil_mask_separate)(BACK, back as u32);
+        (api.scissor)(rect[0], rect[1], rect[2], rect[3]);
+        if scissor == 0 {
+            (api.disable)(SCISSOR_TEST);
+        }
+        if es3 && draw != read {
+            (api.bind_framebuffer)(DRAW_FRAMEBUFFER, draw as u32);
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn prime_read(_: u32, _: &Api) {}
+
 struct Saved {
     read: i32,
     draw: i32,
@@ -677,6 +737,7 @@ pub fn read(id: u32, out: &mut [u8]) -> bool {
         } else {
             (api.bind_framebuffer)(FRAMEBUFFER, framebuffer);
         }
+        prime_read(id, api);
         let mut length = 0i32;
         let mut columns = 0i32;
         let mut rows = 0i32;

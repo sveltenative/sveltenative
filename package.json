@@ -18,6 +18,7 @@
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "gpu:angle": "node scripts/heavy.ts node scripts/gpu/build-angle.ts",
+    "gpu:dawn": "node scripts/heavy.ts --mem=10000 node scripts/gpu/build-dawn.ts",
     "gpu:generate": "node scripts/gpu/generate-gl.ts",
     "gpu:khronos": "node scripts/heavy.ts --mem=12000 node scripts/gpu/khronos.ts",
     "hermes": "node scripts/heavy.ts --mem=8000 node scripts/hermes.ts",
