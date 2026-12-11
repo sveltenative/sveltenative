@@ -5,6 +5,7 @@ import {
   caretPoint,
   computedOf,
   document,
+  editControl,
   flush,
   highlightPieces,
   highlightStyle,
@@ -31,6 +32,8 @@ import {
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
+import { isContentEditable } from "./document-members.ts";
+import { editContent } from "./editing.ts";
 import {
   Range,
   selectByUser,
@@ -744,7 +747,14 @@ export function installTextSelection(): void {
     queueRender();
   };
   textHooks.tap = tapText;
-  textHooks.command = (command) => {
+  textHooks.command = (command, value) => {
+    const active = document.activeElement;
+    if (isTextControl(active))
+      return editControl(active, command, value) ?? false;
+    if (isContentEditable(active)) {
+      const edited = editContent(active, command, value, didCopy);
+      if (edited != null) return edited;
+    }
     if (command === "copy") return didCopy();
     if (command !== "selectall") return false;
     selectAllText(false);
