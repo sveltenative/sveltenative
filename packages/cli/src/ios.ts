@@ -100,6 +100,7 @@ function catalog(shell: Shell, project: string): void {
 
 function registration(
   specs: Array<{ type: string; workers: boolean }>,
+  units: Array<string>,
 ): string {
   const calls = [
     ["registerNativeModules", specs.filter((spec) => !spec.workers)],
@@ -112,7 +113,10 @@ function registration(
         `\n  ${call}(${group.map((spec) => `${spec.type}.self`).join(", ")})`,
     )
     .join("");
-  return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}${body === "" ? "" : "\n"}}\n`;
+  const imports = units.map((unit) => `import ${unit}\n`).join("");
+  const registered =
+    units.map((unit) => `\n  register${unit}()`).join("") + body;
+  return `import SvelteNative\n${imports}\n@MainActor\nfunc registerAppModules() {${registered}${registered === "" ? "" : "\n"}}\n`;
 }
 
 function packageName(url: string): string {
@@ -453,7 +457,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   rmSync(specDirectory, { recursive: true, force: true });
   for (const spec of specs)
     write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(specs));
+  write(modules, registration(specs, linked.units.modules));
   write(
     path.join(generated, "PrivacyInfo.xcprivacy"),
     plist(privacyManifest(linked.ios.privacy)),

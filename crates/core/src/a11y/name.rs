@@ -140,7 +140,7 @@ impl<'a> Names<'a> {
         }
         self.core
             .style(id)
-            .is_none_or(|style| style.display == Display::None || !style.visible)
+            .is_none_or(|style| style.display == Display::None || !style.shown())
     }
 
     pub fn is_hidden_deep(&self, id: NodeId) -> bool {
@@ -361,7 +361,7 @@ impl<'a> Names<'a> {
         let hidden = !hidden_ok
             && parent
                 .and_then(|parent| self.core.style(parent))
-                .is_some_and(|style| !style.visible);
+                .is_some_and(|style| !style.shown());
         if hidden {
             return String::new();
         }

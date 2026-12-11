@@ -102,4 +102,12 @@ mount(component, { target: document.body });
 await Promise.allSettled(
   [...document.images].map(async (image) => image.decode()),
 );
+if (
+  [...document.querySelectorAll("*")].some(
+    (element) => getComputedStyle(element).contentVisibility === "auto",
+  )
+)
+  await new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  );
 document.body.dataset.ready = "";

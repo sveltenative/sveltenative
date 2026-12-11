@@ -2009,6 +2009,21 @@ export class ToggleEvent extends Event {
   }
 }
 
+const visibility = family<{ skipped: boolean }>("skipped");
+
+export class ContentVisibilityAutoStateChangeEvent extends Event {
+  constructor(type: string, init: EventInit & { skipped?: boolean } = {}) {
+    if (arguments.length === 0)
+      throw missingArguments("ContentVisibilityAutoStateChangeEvent", 1, 0);
+    super(type, init);
+    visibility.init(this, { skipped: Boolean(init.skipped) });
+  }
+
+  get skipped(): boolean {
+    return visibility.of(this).skipped;
+  }
+}
+
 const commands = family<{ command: string; source: EventTarget | null }>(
   "command",
 );
