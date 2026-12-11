@@ -125,11 +125,7 @@ pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
         mark_size,
         mark_y,
         gaps: gaps.to_vec(),
-        stroke_width: if text.stroke_keyword {
-            text.stroke_width * scale
-        } else {
-            text.stroke_width
-        },
+        stroke_width: text.stroke_width,
         stroke_color: text.stroke_color.resolve(style.color),
     })
 }

@@ -161,7 +161,6 @@ pub struct Typography {
     pub fill_color: ColorValue,
     pub stroke_color: ColorValue,
     pub stroke_width: f32,
-    pub stroke_keyword: bool,
 }
 
 impl Default for Typography {
@@ -183,7 +182,6 @@ impl Default for Typography {
             fill_color: ColorValue::Current,
             stroke_color: ColorValue::Current,
             stroke_width: 0.0,
-            stroke_keyword: false,
         }
     }
 }
@@ -324,13 +322,7 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
             .map(|color| text.stroke_color = color)
             .is_some(),
         "-webkit-text-stroke-width" => stroke_width(value, units)
-            .map(|width| {
-                text.stroke_width = width;
-                text.stroke_keyword = matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "thin" | "medium" | "thick"
-                );
-            })
+            .map(|width| text.stroke_width = width)
             .is_some(),
         "text-emphasis-position" => {
             let (mut side, mut edge) = (None, None);
@@ -461,9 +453,9 @@ fn emphasis(value: &str) -> Option<Emphasis> {
 
 fn stroke_width(value: &str, units: &Units) -> Option<f32> {
     match value.to_ascii_lowercase().as_str() {
-        "thin" => Some(units.em / 48.0),
-        "medium" => Some(units.em * 3.0 / 48.0),
-        "thick" => Some(units.em * 5.0 / 48.0),
+        "thin" => Some(units.em * crate::device::scale() / 48.0),
+        "medium" => Some(units.em * crate::device::scale() * 3.0 / 48.0),
+        "thick" => Some(units.em * crate::device::scale() * 5.0 / 48.0),
         _ => values::length(value, units)
             .filter(|len| len.pct == 0.0 && len.expr == 0 && len.px >= 0.0)
             .map(|len| len.px),
@@ -495,7 +487,6 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
             "-webkit-text-stroke-color" => text.stroke_color = from.stroke_color,
             "-webkit-text-stroke-width" => {
                 text.stroke_width = from.stroke_width;
-                text.stroke_keyword = from.stroke_keyword;
             }
             _ => {}
         }

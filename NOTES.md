@@ -284,7 +284,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-11: -webkit-text-stroke and -webkit-text-security
 
-- Chrome paints the `thin`, `medium`, and `thick` stroke widths at the device scale times their computed value, while lengths paint at their computed value. The core does the same, so a `thick` stroke at 3x is three times as wide as the equivalent length.
+- Chromium computes the `thin`, `medium`, and `thick` stroke widths as 1, 3, and 5 forty-eighths of the font size times the device scale. `getComputedStyle` reports that computed value, but lengths keep their own value. The core computes, reports, and paints the same width, so a `thick` stroke at 3x is three times as wide as at 1x.
 - `-webkit-text-security` replaces each character after `text-transform` with a disc, circle, or square, as Blink does. The accessibility tree reads the masked text.
 - Android's host now borrows one pixel from the ascent when the descent rounds down, as Blink does on Android.
 
