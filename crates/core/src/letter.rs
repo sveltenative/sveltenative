@@ -230,7 +230,7 @@ impl Core {
             let Some(parent) = self.tree.node(text).parent else {
                 continue;
             };
-            let Some(style) = self.letter_style(block, parent, rem, initial) else {
+            let Some(mut style) = self.letter_style(block, parent, rem, initial) else {
                 self.drop_letter(block);
                 continue;
             };
@@ -257,6 +257,7 @@ impl Core {
             self.styles.ensure(&self.tree, None);
             self.restyle.ensure(&self.tree, 0);
             if self.styles[pseudo].as_ref() != Some(&style) {
+                style.settle_flow();
                 self.changes.styles.push(pseudo);
                 self.styles[pseudo] = Some(style);
                 self.pseudo_changed(pseudo);

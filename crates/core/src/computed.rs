@@ -208,12 +208,6 @@ fn item_alignment(alignment: Option<AlignItems>) -> String {
     )
 }
 
-pub fn flip(name: &str) -> String {
-    name.replace("left", "\0")
-        .replace("right", "left")
-        .replace("\0", "right")
-}
-
 fn overflow(style: &ComputedStyle, axis: usize) -> String {
     let values = [style.overflow_x, style.overflow_y];
     let other = values[1 - axis];
@@ -440,8 +434,14 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
                 .collect(),
         ),
         "border" => (Shape::Same, sides("border-", "")),
-        "border-block" => (Shape::Same, list(&["border-top", "border-bottom"])),
-        "border-inline" => (Shape::Same, list(&["border-left", "border-right"])),
+        "border-block" => (
+            Shape::Same,
+            list(&["border-block-start", "border-block-end"]),
+        ),
+        "border-inline" => (
+            Shape::Same,
+            list(&["border-inline-start", "border-inline-end"]),
+        ),
         _ => {
             let (prefix, suffix) = name.split_once("-block").or(name.split_once("-inline"))?;
             if !matches!(

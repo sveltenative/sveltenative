@@ -238,6 +238,7 @@ const REPORTED_INVALID = 16_384;
 const SELECTED_STATE = 32_768;
 const EXPANDED_STATE = 65_536;
 const DOCUMENT_ROOT_STATE = 131_072;
+const GRANTED_STATE = 262_144;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -348,7 +349,11 @@ export type CustomHooks = {
   formReset: (element: SNElement) => void;
 };
 
-export type FormAssociation = { value: unknown; validity: Validity };
+export type FormAssociation = {
+  value: unknown;
+  state: unknown;
+  validity: Validity;
+};
 
 const custom: { hooks: CustomHooks | null } = { hooks: null };
 
@@ -375,6 +380,13 @@ const dialogs: { hooks: DialogHooks | null; layer: Array<SNElement> } = {
 export function setDialogHooks(hooks: DialogHooks): void {
   dialogs.hooks = hooks;
 }
+
+export const capabilityHooks: {
+  activate: ((element: SNElement, event: MouseEvent) => void) | null;
+  attributeChanged:
+    | ((element: SNElement, name: string, value: string | null) => void)
+    | null;
+} = { activate: null, attributeChanged: null };
 
 export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
@@ -683,8 +695,16 @@ function emitState(element: SNElement): void {
       slots(element).layerState |
       slots(element).selectedState |
       slots(element).expandedState |
-      slots(element).rootState,
+      slots(element).rootState |
+      slots(element).grantedState,
   );
+}
+
+export function setGranted(element: SNElement, isGranted: boolean): void {
+  const state = isGranted ? GRANTED_STATE : 0;
+  if (slots(element).grantedState === state) return;
+  slots(element).grantedState = state;
+  emitState(element);
 }
 
 export function setDefined(element: SNElement, isDefined: boolean): void {
@@ -697,6 +717,7 @@ export function setDefined(element: SNElement, isDefined: boolean): void {
 export function associate(element: SNElement): void {
   slots(element).association ??= {
     value: null,
+    state: null,
     validity: { flags: new Set(), message: "" },
   };
   validated.add(element);
@@ -933,6 +954,7 @@ class ElementSlots extends NodeSlots {
   focusState = 0;
   definedState = 0;
   layerState = 0;
+  grantedState = 0;
   customName: string | null = null;
   association: FormAssociation | null = null;
   validityState = 0;
@@ -6204,6 +6226,19 @@ function handlerAttributeChanged(
     handlerAttributes.changed(element, name, text);
 }
 
+function announceAttribute(
+  element: SNElement,
+  name: string,
+  old: string | null,
+  text: string | null,
+): void {
+  if (old !== text)
+    journal.log?.push({ kind: "attribute", element, name, old, value: text });
+  handlerAttributeChanged(element, name, text);
+  if (old !== text && slots(element).tag === "geolocation")
+    capabilityHooks.attributeChanged?.(element, name, text);
+}
+
 function writeRawAttribute(
   element: SNElement,
   name: string,
@@ -6213,9 +6248,7 @@ function writeRawAttribute(
   const old = slots(element).attributes.get(name) ?? null;
   if (isRecorded && (text != null || old != null))
     queueAttribute(element, name, old);
-  if (old !== text)
-    journal.log?.push({ kind: "attribute", element, name, old, value: text });
-  handlerAttributeChanged(element, name, text);
+  announceAttribute(element, name, old, text);
   if (text == null) {
     if (!slots(element).attributes.has(name)) return;
     slots(element).attributes.delete(name);
@@ -7926,7 +7959,8 @@ function isFocusable(element: SNElement): boolean {
     }
     case "textarea":
     case "select":
-    case "button": {
+    case "button":
+    case "geolocation": {
       return true;
     }
     case "a": {
@@ -8309,6 +8343,9 @@ function hasActivation(element: SNElement): boolean {
     case "summary": {
       return detailsOf(element) != null;
     }
+    case "geolocation": {
+      return capabilityHooks.activate != null;
+    }
     default: {
       return false;
     }
@@ -8444,6 +8481,10 @@ function activateAfterClick(
   }
   if (slots(activator).tag === "summary") {
     detailsOf(activator)?.toggleAttribute("open");
+    return;
+  }
+  if (slots(activator).tag === "geolocation") {
+    capabilityHooks.activate?.(activator, event);
     return;
   }
   if (slots(activator).tag === "label") {
@@ -9847,7 +9888,8 @@ const keyboard: { spaced: SNElement | null } = { spaced: null };
 function keyRole(element: SNElement): string | null {
   if (hasDisabledFlag(element)) return null;
   switch (slots(element).tag) {
-    case "button": {
+    case "button":
+    case "geolocation": {
       return "button";
     }
     case "summary": {

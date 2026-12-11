@@ -199,6 +199,7 @@ extern "C" fn measure(
         underline_position: 0.0,
         underline_thickness: 0.0,
         cap_height: 0.0,
+        used: [0.0, 0.0],
     }
 }
 
@@ -539,6 +540,7 @@ extern "C" fn generational(
         underline_position: 0.0,
         underline_thickness: 0.0,
         cap_height: 0.0,
+        used: [0.0, 0.0],
     }
 }
 
@@ -631,6 +633,7 @@ extern "C" fn reporting(
         underline_position: 0.0,
         underline_thickness: 0.0,
         cap_height: 0.0,
+        used: [0.0, 0.0],
     }
 }
 
@@ -2025,6 +2028,7 @@ impl sveltenative_core::text::TextMeasurer for Proportional {
             underline_position: 0.0,
             underline_thickness: 0.0,
             cap_height: 0.0,
+            used: [0.0, 0.0],
         }
     }
 }
@@ -2230,4 +2234,54 @@ fn read_write_updates_descendants_when_contenteditable_changes() {
     assert_eq!(value(&mut core, child, "margin-left"), "1px");
     set_attr(&mut core, middle, "contenteditable", "false");
     assert_eq!(value(&mut core, child, "margin-left"), "0px");
+}
+
+struct Fallback;
+
+impl sveltenative_core::text::TextMeasurer for Fallback {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let measured = Ahem.measure(text, style);
+        if text.contains('文') {
+            sveltenative_core::text::Measured {
+                used: [style.font_size * 1.25, style.font_size * 0.5],
+                ..measured
+            }
+        } else {
+            measured
+        }
+    }
+}
+
+#[test]
+fn normal_line_height_makes_room_for_fallback_fonts() {
+    let mut b = Builder::new();
+    b.sheet("div { font: 20px/normal Ahem; width: 300px }");
+    let plain = b.element(BODY, "div", &[]);
+    b.text(plain, "ab");
+    let mixed = b.element(BODY, "div", &[]);
+    b.text(mixed, "a文");
+    let fixed = b.element(BODY, "div", &[("style", "line-height: 20px")]);
+    b.text(fixed, "a文");
+    let nested = b.element(BODY, "div", &[("style", "line-height: 20px")]);
+    let span = b.element(nested, "span", &[("style", "line-height: normal")]);
+    b.text(span, "a文");
+    let wrapped = b.element(BODY, "div", &[("style", "width: 40px")]);
+    b.text(wrapped, "ab 文");
+    let mut core = Core::new(Box::new(Fallback));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    let mut height = |id| core.frame(id).map(|frame| frame.height);
+    assert_eq!(height(plain), Some(20.0));
+    assert_eq!(height(mixed), Some(35.0));
+    assert_eq!(height(fixed), Some(20.0));
+    assert_eq!(height(nested), Some(35.0));
+    assert_eq!(height(wrapped), Some(55.0));
 }

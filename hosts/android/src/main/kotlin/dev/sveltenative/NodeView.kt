@@ -109,6 +109,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var relativeY = 0f
   private var boxWidth = 0f
   private var boxHeight = 0f
+  private var orientation = 0
+  private val lineWidth get() = if (orientation in 1..4) boxHeight else boxWidth
+  private val lineBlock get() = if (orientation in 1..4) boxWidth else boxHeight
   var fillColor = 0
     private set
   private val borderWidth = FloatArray(4)
@@ -244,6 +247,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
+    orientation = frame[at + 93]
     flags = frame[at + 6]
     opacity = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -1177,17 +1181,52 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
     val paint = textPaint()
     val density = root.density
-    val key = listOf(decor, text, paint, family, boxWidth, boxHeight, baseline, wordSpacing, flags and RTL, density)
+    val key = listOf(decor, text, paint, family, lineWidth, lineBlock, baseline, wordSpacing, flags and RTL, density)
     if (key == inkKey) return
     inkKey = key
     ink =
       TextLayout(
-        text, root.typesetter, paint, family, fontWeight, flags and ITALIC != 0, boxWidth * density, boxHeight * density, baseline,
+        text, root.typesetter, paint, family, fontWeight, flags and ITALIC != 0, lineWidth * density, lineBlock * density, baseline,
         flags and RTL != 0, wordSpacing * density, density,
       ).ink(decor)
   }
 
   private fun drawText(canvas: Canvas, text: String, tint: Int = color, shadows: Boolean = false) {
+    val density = root.density
+    canvas.save()
+    when (orientation) {
+      1, 3, 4 -> {
+        canvas.translate(boxWidth * density, 0f)
+        canvas.rotate(90f)
+      }
+      2 -> {
+        canvas.translate(0f, boxHeight * density)
+        canvas.rotate(-90f)
+      }
+      5 -> {
+        val natural = textPaint().measureText(text)
+        if (natural > boxWidth * density) canvas.scale(boxWidth * density / natural, 1f)
+      }
+    }
+    drawLine(canvas, text, tint, shadows)
+    canvas.restore()
+  }
+
+  private fun glyphs(canvas: Canvas, text: String, paint: TextPaint, gaps: IntArray, gapSizes: FloatArray) {
+    val density = root.density
+    if (orientation == 3 || orientation == 4) {
+      root.typesetter.drawVertical(
+        canvas, text, paint, family, fontWeight, flags and ITALIC != 0, baseline * density, orientation == 4,
+      )
+      return
+    }
+    root.typesetter.draw(
+      canvas, text, paint, family, fontWeight, flags and ITALIC != 0, lineWidth * density, baseline * density, flags and RTL != 0,
+      wordSpacing * density, gaps, gapSizes,
+    )
+  }
+
+  private fun drawLine(canvas: Canvas, text: String, tint: Int, shadows: Boolean) {
     val ink = ink
     if (shadows && ink != null) {
       val density = root.density
@@ -1204,7 +1243,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private fun drawInk(canvas: Canvas, text: String, ink: TextInk?, glyphColor: Int, shadowColor: Int?, mask: MaskFilter?) {
     val density = root.density
-    val italic = flags and ITALIC != 0
     val lines = ink?.lines.orEmpty()
     fill.maskFilter = mask
     for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)
@@ -1213,20 +1251,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     paint.maskFilter = mask
     val gaps = ink?.decor?.gaps ?: IntArray(0)
     val gapSizes = ink?.decor?.gapSizes?.let { sizes -> FloatArray(sizes.size) { sizes[it] * density } } ?: FloatArray(0)
-    root.typesetter.draw(
-      canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
-      gaps, gapSizes,
-    )
+    glyphs(canvas, text, paint, gaps, gapSizes)
     val stroke = ink?.decor?.strokeWidth ?: 0f
     if (stroke > 0f) {
       paint.style = Paint.Style.STROKE
       paint.strokeWidth = stroke * density
       paint.strokeJoin = Paint.Join.MITER
       paint.color = shadowColor ?: ink?.decor?.strokeColor ?: glyphColor
-      root.typesetter.draw(
-        canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
-        gaps, gapSizes,
-      )
+      glyphs(canvas, text, paint, gaps, gapSizes)
       paint.style = Paint.Style.FILL
       paint.strokeWidth = 0f
     }
@@ -1239,7 +1271,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     for (x in ink.marks) {
       canvas.save()
       canvas.translate(x, 0f)
-      root.typesetter.draw(canvas, ink.decor.mark, marker, family, fontWeight, italic, ink.markWidth, ink.markBaseline, false, 0f)
+      root.typesetter.draw(canvas, ink.decor.mark, marker, family, fontWeight, flags and ITALIC != 0, ink.markWidth, ink.markBaseline, false, 0f)
       canvas.restore()
     }
     marker.maskFilter = null
@@ -1256,7 +1288,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
-    const val STRIDE = 93
+    const val STRIDE = 94
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

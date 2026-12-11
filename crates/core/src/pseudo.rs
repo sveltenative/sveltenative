@@ -201,7 +201,84 @@ impl Counters {
     }
 }
 
+fn boxless_value(style: &ComputedStyle, pseudo: PseudoElement, name: &str) -> Option<String> {
+    if let Some(target) = crate::style::alias(name) {
+        return boxless_value(style, pseudo, target);
+    }
+    if let Some(physical) = crate::style::logical(name) {
+        let mode = crate::layout::writing::Mode::of(style);
+        return boxless_value(
+            style,
+            pseudo,
+            &crate::style::orient(&physical, mode, style.rtl),
+        );
+    }
+    if crate::computed::is_shorthand(name) {
+        return crate::computed::shorthand(name, style, |longhand| {
+            boxless_value(style, pseudo, longhand)
+        });
+    }
+    let value = style.css_value(name).or_else(|| {
+        crate::initial::value(name).map(|value| {
+            if value == "currentcolor" {
+                style.color.to_css()
+            } else {
+                value.to_owned()
+            }
+        })
+    })?;
+    let generated = matches!(pseudo, PseudoElement::Before | PseudoElement::After);
+    Some(if generated && name == "content" && value == "normal" {
+        "none".to_owned()
+    } else {
+        value
+    })
+}
+
 impl Core {
+    pub(crate) fn boxless_pseudo_value(
+        &mut self,
+        id: NodeId,
+        pseudo: &str,
+        name: &str,
+    ) -> Option<String> {
+        let pseudo = match pseudo {
+            "::before" => PseudoElement::Before,
+            "::after" => PseudoElement::After,
+            "::marker" => PseudoElement::Marker,
+            "::backdrop" => PseudoElement::Backdrop,
+            "::first-letter" => PseudoElement::FirstLetter,
+            _ => return None,
+        };
+        let initial = ComputedStyle::initial(&self.env);
+        let parent = self.styles.get(id).and_then(Option::as_ref)?;
+        let rem = self.styles[crate::tree::HTML]
+            .as_ref()
+            .map_or(self.env.medium(), |style| style.font_size);
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            rlh: self.rlh,
+            viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let mut style = self
+            .styler
+            .compute_pseudo(&lookup, id, pseudo, parent, &initial, &self.env)
+            .unwrap_or_else(|| ComputedStyle::inheriting(parent, &initial));
+        if pseudo == PseudoElement::Marker {
+            Rc::make_mut(&mut style.generated).marker =
+                Some(if parent.generated.list_style_inside {
+                    Marker::Inside
+                } else {
+                    Marker::Outside
+                });
+        }
+        boxless_value(&style, pseudo, name)
+    }
+
     fn pseudo_style(
         &mut self,
         id: NodeId,
@@ -225,6 +302,9 @@ impl Core {
         }
         if let Some(input) = element.labeled_input() {
             return self.input_pseudo(id, input, pseudo, initial, rem);
+        }
+        if crate::capability::is_capability(element) {
+            return self.capability_pseudo(id, pseudo, initial, rem);
         }
         if element.is_menu_list() {
             if pseudo != Pseudo::Before {
@@ -337,6 +417,46 @@ impl Core {
         (resolved.display != Display::None).then_some(resolved)
     }
 
+    fn capability_pseudo(
+        &self,
+        id: NodeId,
+        pseudo: Pseudo,
+        initial: &ComputedStyle,
+        rem: f32,
+    ) -> Option<ComputedStyle> {
+        let style = self.styles[id].as_ref()?;
+        let element = self.tree.element(id)?;
+        match pseudo {
+            Pseudo::Before => {
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem,
+                    rlh: self.rlh,
+                    viewport: [self.env.width, self.env.height],
+                    measurer: self.measurer.as_ref(),
+                };
+                let resolved = self.styler.compute_pseudo(
+                    &lookup,
+                    id,
+                    PseudoElement::PermissionIcon,
+                    style,
+                    initial,
+                    &self.env,
+                )?;
+                let icon = crate::capability::icon(resolved, element);
+                (icon.display != Display::None).then_some(icon)
+            }
+            Pseudo::After => Some(crate::capability::text(
+                style,
+                initial,
+                crate::capability::label(element, &style.language),
+            )),
+            Pseudo::Marker | Pseudo::Backdrop => None,
+        }
+    }
+
     fn input_pseudo(
         &self,
         id: NodeId,
@@ -420,7 +540,8 @@ impl Core {
                     self.layout.restructure();
                     self.pseudo_changed(id);
                 }
-                (existing, Some(style)) => {
+                (existing, Some(mut style)) => {
+                    style.settle_flow();
                     let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
                     self.styles.ensure(&self.tree, None);
                     self.restyle.ensure(&self.tree, 0);

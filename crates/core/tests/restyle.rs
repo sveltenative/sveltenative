@@ -377,3 +377,31 @@ fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
     restyled(&mut core);
     assert_eq!(background(&mut core).as_deref(), Some("rgb(255, 0, 0)"));
 }
+
+#[test]
+fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
+    let (mut core, [first, _, child, grandchild, ..]) = family(
+        "@keyframes spin { to { rotate: 1turn } } \
+         @keyframes grow { from { width: var(--w, 1px) } to { width: var(--w, 1px) } } \
+         body > div:first-child { width: var(--w, 1px) } \
+         p { animation: spin 10s infinite } \
+         span { display: block; animation: grow 10s infinite }",
+    );
+    core.tick(16.0);
+    core.update();
+    core.take_stats();
+    set_attribute(
+        &mut core,
+        sveltenative_core::tree::HTML,
+        "style",
+        "--w: 7px",
+    );
+    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
+    assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
+    assert_eq!(core.css_value(child, "--w").as_deref(), Some("7px"));
+    core.tick(1000.0);
+    core.update();
+    assert_eq!(core.css_value(child, "--w").as_deref(), Some("7px"));
+    assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
+}
