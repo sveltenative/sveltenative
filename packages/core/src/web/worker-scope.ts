@@ -1,3 +1,4 @@
+import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
 import { define } from "./common.ts";
 import {
@@ -75,6 +76,13 @@ function reportError(error: unknown): void {
   }
 }
 
+function didRunScript(url: string): boolean {
+  const source = settings.type === "classic" ? native.read?.(url) : null;
+  if (source == null) return native.load?.(url) === true;
+  runClassicScript(source, url);
+  return true;
+}
+
 function importScripts(...urls: Array<unknown>): void {
   const prefix = "Failed to execute 'importScripts' on 'WorkerGlobalScope': ";
   if (settings.type === "module")
@@ -92,7 +100,7 @@ function importScripts(...urls: Array<unknown>): void {
     }
   });
   for (const url of resolved)
-    if (native.load?.(url) !== true)
+    if (!didRunScript(url))
       throw new DOMException(
         `${prefix}The script at '${url}' failed to load.`,
         "NetworkError",
@@ -235,6 +243,8 @@ function network(event: Array<unknown>): void {
 }
 
 setRuntimeURL(settings.runtime);
+if (URL.canParse("script-parser.js", settings.runtime))
+  setParserURL(new URL("script-parser.js", settings.runtime).href);
 native.uncaught = reportError;
 listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
@@ -258,7 +268,7 @@ listen(settings.port, (kind, data, ports) => {
 exposeInterfaces();
 let isLoaded = true;
 try {
-  isLoaded = native.load?.(settings.url) === true;
+  isLoaded = didRunScript(settings.url);
 } catch (error) {
   reportError(error);
 }

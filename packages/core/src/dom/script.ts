@@ -7,6 +7,7 @@ import {
   SNText,
   watchElements,
 } from "#renderer";
+import { runClassicScript } from "#web/classic-script";
 import { dispatch, Event, report, trust } from "#web/events";
 
 const JAVASCRIPT = new Set([
@@ -42,11 +43,10 @@ function fire(element: SNElement, type: string): void {
 }
 
 function evaluate(element: SNElement, source: string, url: string): void {
-  const run = Reflect.get(globalThis, "eval") as (code: string) => unknown;
   const previous = state.current;
   state.current = element.getRootNode() instanceof SNDocument ? element : null;
   try {
-    run(`${source}\n//# sourceURL=${url}`);
+    runClassicScript(source, url);
   } catch (error) {
     report(error);
   } finally {

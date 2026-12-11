@@ -21,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -350,11 +351,15 @@ class Worker {
     }
   }
 
+  std::optional<std::vector<uint8_t>> fetchScript(const std::string &url) {
+    if (url.rfind("blob:", 0) == 0) return detail::blobBytes(url);
+    if (url.rfind("data:", 0) == 0) return detail::dataBytes(url);
+    if (platform_->fetch) return platform_->fetch(url);
+    return std::nullopt;
+  }
+
   bool load(facebook::jsi::Runtime &rt, const std::string &url) {
-    std::optional<std::vector<uint8_t>> bytes;
-    if (url.rfind("blob:", 0) == 0) bytes = detail::blobBytes(url);
-    else if (url.rfind("data:", 0) == 0) bytes = detail::dataBytes(url);
-    else if (platform_->fetch) bytes = platform_->fetch(url);
+    std::optional<std::vector<uint8_t>> bytes = fetchScript(url);
     if (!bytes) return false;
     rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
     return true;
@@ -370,6 +375,13 @@ class Worker {
     host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value(false);
       return jsi::Value(load(rt, args[0].asString(rt).utf8(rt)));
+    }));
+    host.setProperty(rt, "read", detail::hostFunction(rt, "read", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1) return jsi::Value::null();
+      std::optional<std::vector<uint8_t>> bytes = fetchScript(args[0].asString(rt).utf8(rt));
+      auto *root = jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
+      if (!bytes || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
+      return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
     host.setProperty(rt, "close", detail::hostFunction(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
@@ -529,6 +541,20 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     if (!bytes) return jsi::Value(false);
     rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
     return jsi::Value(true);
+  }));
+  host.setProperty(rt, "evaluate", detail::hostFunction(rt, "evaluate", 2, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 2) return jsi::Value::undefined();
+    auto source = std::make_shared<jsi::StringBuffer>(args[0].asString(rt).utf8(rt));
+    try {
+      return rt.evaluateJavaScript(source, args[1].asString(rt).utf8(rt));
+    } catch (const jsi::JSINativeException &error) {
+      std::string message = error.what();
+      static constexpr std::string_view prefix = "Compiling JS failed: ";
+      if (message.rfind(prefix, 0) == 0) message.erase(0, prefix.size());
+      message = message.substr(0, message.find('\n'));
+      jsi::Value syntax = rt.global().getPropertyAsFunction(rt, "SyntaxError").callAsConstructor(rt, jsi::String::createFromUtf8(rt, message));
+      throw jsi::JSError(rt, std::move(syntax));
+    }
   }));
   host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
