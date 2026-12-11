@@ -903,3 +903,60 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn groove_and_double_borders_pick_their_style_in_device_pixels() {
+    let strings = [
+        "div",
+        "style",
+        "border: 1px groove rgb(0 0 255); width: 10px; height: 10px",
+        "border: 1.2px double rgb(0 0 255); width: 10px; height: 10px",
+        "border: 1px double rgb(0 0 255); width: 10px; height: 10px",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 300.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        let mut page = Vec::new();
+        for (id, style) in [(2, 2), (3, 3), (4, 4)] {
+            page.extend([
+                op::CREATE_ELEMENT,
+                id,
+                0,
+                op::SET_ATTR,
+                id,
+                1,
+                style,
+                op::INSERT,
+                1,
+                id,
+                op::NONE,
+            ]);
+        }
+        assert!(apply(core, &page, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let style = |id: u32| {
+            nodes
+                .iter()
+                .find(|node| node.id == id)
+                .expect("sent")
+                .border_style
+        };
+        assert_eq!([style(2), style(3), style(4)], [[4; 4], [3; 4], [0; 4]]);
+        sn_core_free(core);
+    }
+}

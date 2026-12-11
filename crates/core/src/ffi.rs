@@ -872,7 +872,7 @@ fn node_of(
                 light
             }
         };
-        let banded = border(side) >= 2.0;
+        let banded = crate::device::pixels(border(side)) >= 2.0;
         match style.border_style[side] {
             BorderStyle::Inset => (toward(true), toward(true)),
             BorderStyle::Outset => (toward(false), toward(false)),
@@ -946,8 +946,12 @@ fn node_of(
             _ if theme.is_some() => 0,
             BorderStyle::Dashed => 1,
             BorderStyle::Dotted => 2,
-            BorderStyle::Double if border(side) >= 3.0 => 3,
-            BorderStyle::Groove | BorderStyle::Ridge if border(side) >= 2.0 => 4,
+            BorderStyle::Double if crate::device::pixels(border(side)) >= 3.0 => 3,
+            BorderStyle::Groove | BorderStyle::Ridge
+                if crate::device::pixels(border(side)) >= 2.0 =>
+            {
+                4
+            }
             _ => 0,
         }),
         border_radius: if is_text {
@@ -1051,7 +1055,7 @@ fn node_of(
         },
         outline_style: match style.paint.outline_style {
             _ if is_text => 0,
-            6 | 7 if style.paint.outline_width < 2.0 => 2,
+            6 | 7 if crate::device::pixels(style.paint.outline_width) < 2.0 => 2,
             outline => outline,
         },
         outline_color: outline_color.into(),

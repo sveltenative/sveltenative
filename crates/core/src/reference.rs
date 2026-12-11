@@ -387,10 +387,11 @@ impl Painter<'_> {
                 }
                 3 => {
                     let mut builder = PathBuilder::new();
-                    let (outer_third, outer_third_radii) =
-                        inset(outer, radii, w.map(|edge| edge / 3.0));
-                    let (inner_third, inner_third_radii) =
-                        inset(outer, radii, w.map(|edge| edge * 2.0 / 3.0));
+                    let stripe = |part: f32| {
+                        w.map(|edge| (edge * self.scale * part / 3.0).round() / self.scale)
+                    };
+                    let (outer_third, outer_third_radii) = inset(outer, radii, stripe(1.0));
+                    let (inner_third, inner_third_radii) = inset(outer, radii, stripe(2.0));
                     for path in [
                         rounded(outer, radii),
                         rounded(outer_third, outer_third_radii),
@@ -408,8 +409,11 @@ impl Painter<'_> {
                 }
                 style => {
                     self.fill(&whole, &color, FillRule::Winding, matrix);
-                    let (middle, middle_radii) =
-                        inset(outer, radii, w.map(|edge| (edge / 2.0).ceil()));
+                    let (middle, middle_radii) = inset(
+                        outer,
+                        radii,
+                        w.map(|edge| (edge * self.scale / 2.0).ceil() / self.scale),
+                    );
                     if style == 4
                         && node.border_inner_color[side].a > 0.0
                         && let Some(path) = rounded(middle, middle_radii)

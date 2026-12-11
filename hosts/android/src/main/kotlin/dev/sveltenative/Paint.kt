@@ -577,8 +577,8 @@ internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: F
       }
       3 -> {
         val lines = roundedPath(l, t, r, b, outer)
-        lines.op(inset(FloatArray(4) { border[it] / 3f }), Path.Op.DIFFERENCE)
-        val inner = inset(FloatArray(4) { border[it] * 2f / 3f })
+        lines.op(inset(FloatArray(4) { (border[it] / 3f).roundToInt().toFloat() }), Path.Op.DIFFERENCE)
+        val inner = inset(FloatArray(4) { (border[it] * 2f / 3f).roundToInt().toFloat() })
         inner.op(inset(border), Path.Op.DIFFERENCE)
         lines.op(inner, Path.Op.UNION)
         lines.op(trapezoid, Path.Op.INTERSECT)
