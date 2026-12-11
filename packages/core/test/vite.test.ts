@@ -157,8 +157,10 @@ it("stubs Node built-ins in a Kit app's native build, as the web client build do
       ],
       environments: {
         native: {
-          consumer: environment?.consumer,
-          resolve: environment?.resolve,
+          ...(environment?.consumer != null && {
+            consumer: environment.consumer,
+          }),
+          ...(environment?.resolve != null && { resolve: environment.resolve }),
           build: { write: false, rolldownOptions: { input: "builtin-entry" } },
         },
       },
