@@ -32,6 +32,10 @@ const HYPHEN: u8 = 4;
 const AUTO: u8 = 8;
 const PHRASE: u8 = 16;
 const EPSILON: f32 = 1e-3;
+
+fn slack() -> f32 {
+    1.0 / crate::device::units() + EPSILON
+}
 const NO_KEY: u64 = u64::MAX;
 const NO_SOURCE: u32 = u32::MAX;
 
@@ -1447,10 +1451,10 @@ impl Layout<'_> {
                 continue;
             }
             let ended = trial.total() - inline.spacing[k];
-            if chosen.is_none() || ended <= available + EPSILON {
+            if chosen.is_none() || ended <= available + slack() {
                 chosen = Some((k + 1, ended));
             }
-            if ended > available + EPSILON {
+            if ended > available + slack() {
                 break;
             }
         }
@@ -1594,7 +1598,7 @@ impl Layout<'_> {
                 self.text_width(inline, item_index, from, from + location as u32),
             );
             let width = line.total() + hyphen;
-            if width <= available + EPSILON {
+            if width <= available + slack() {
                 chosen = Some((location, width));
                 break;
             }
@@ -1690,7 +1694,7 @@ impl Layout<'_> {
             if kind == ItemKind::Text && piece.flags & WORD != 0 {
                 let mut trial = run;
                 trial.text(key(piece), width);
-                if trial.total() > available + EPSILON {
+                if trial.total() > available + slack() {
                     let allowed =
                         piece.flags & ANYWHERE != 0 || (piece.flags & EMERGENCY != 0 && !intrinsic);
                     if !allowed {
@@ -1709,7 +1713,7 @@ impl Layout<'_> {
                             self.text_width(inline, piece.item, from, bounds[middle - 1]);
                         let mut fit = run;
                         fit.text(key(piece), candidate);
-                        if fit.total() <= available + EPSILON {
+                        if fit.total() <= available + slack() {
                             low = middle;
                         } else {
                             high = middle - 1;
@@ -1982,7 +1986,7 @@ impl Layout<'_> {
                 self.break_lines(inline, atomics, available, indent, false, width);
             if trial_fit.retried
                 || trial.len() > count
-                || trial.iter().any(|line| line.width > available + EPSILON)
+                || trial.iter().any(|line| line.width > available + slack())
             {
                 lower = middle;
             } else {
@@ -2122,9 +2126,9 @@ impl Layout<'_> {
             let squeeze = if intrinsic { 0.0 } else { inline.squeeze(last) };
             let squeezes = segment_content
                 && squeeze > 0.0
-                && segment_width - trailing > available + EPSILON
-                && segment_width - trailing - squeeze <= available + EPSILON;
-            if segment_content && segment_width - trailing > available + EPSILON && !squeezes {
+                && segment_width - trailing > available + slack()
+                && segment_width - trailing - squeeze <= available + slack();
+            if segment_content && segment_width - trailing > available + slack() && !squeezes {
                 if let Some((split, split_width)) = self.hyphenate(
                     inline,
                     atomics,
@@ -2193,7 +2197,7 @@ impl Layout<'_> {
             width = segment_width;
             index = last + 1;
             previous = Some((index, ended, hyphen.is_some()));
-            if content && ended <= available + EPSILON {
+            if content && ended <= available + slack() {
                 good = previous;
             }
             if squeezes {
