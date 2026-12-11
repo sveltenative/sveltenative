@@ -148,6 +148,7 @@ export type HeadlessOptions = {
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => ImageSize;
+  cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
 };
@@ -217,6 +218,10 @@ function memoryStorage(map: Map<string, string>): HostStorage {
 class Headless {
   private readonly instance: Record<string, unknown>;
   private readonly images: (src: string) => LoadedImage;
+  private readonly cssImages:
+    | ((url: string) => Uint8Array | null | undefined)
+    | undefined;
+  private readonly pendingImages = new Set<string>();
   private readonly loaded = new WeakMap<SNElement, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
@@ -233,6 +238,7 @@ class Headless {
       localStorage,
       data,
       images,
+      cssImages,
       modules,
       views,
     }: HeadlessOptions = {},
@@ -240,6 +246,7 @@ class Headless {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
+    this.cssImages = cssImages;
     this.core.setViewport({ ...this.viewport, profile });
     const natives = new HeadlessNatives(this.core, () => this.viewport, {
       modules,
@@ -399,8 +406,21 @@ class Headless {
     hostScrolled(id, left, top);
   }
 
-  private loadImages(): boolean {
+  private loadCssImages(): boolean {
     let hasLoaded = false;
+    for (const url of this.core.wantedImages()) this.pendingImages.add(url);
+    for (const url of this.pendingImages) {
+      const data = this.cssImages?.(url);
+      if (data === undefined) continue;
+      this.pendingImages.delete(url);
+      this.core.setImageData(url, data);
+      hasLoaded = true;
+    }
+    return hasLoaded;
+  }
+
+  private loadImages(): boolean {
+    let hasLoaded = this.loadCssImages();
     for (const element of elements(body)) {
       const isImage =
         slots(element).tag === "img" ||

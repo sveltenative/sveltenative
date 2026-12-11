@@ -2729,10 +2729,14 @@ impl Core {
     }
 
     pub fn set_image(&mut self, url: &str, image: Option<tiny_skia::Pixmap>) {
+        self.set_picture(url, image.map(mask::Picture::Raster));
+    }
+
+    pub fn set_picture(&mut self, url: &str, picture: Option<mask::Picture>) {
         let Some(slot) = self.images.get_mut(url) else {
             return;
         };
-        *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
+        *slot = picture.map(Rc::new);
         for id in self.layout.shape_image(url, slot.clone()) {
             self.layout.invalidate(&self.tree, id);
         }

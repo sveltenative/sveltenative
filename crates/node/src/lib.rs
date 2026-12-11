@@ -286,6 +286,21 @@ impl Core {
     }
 
     #[napi]
+    pub fn wanted_images(&mut self) -> Vec<String> {
+        self.inner
+            .take_wanted_images()
+            .iter()
+            .map(|url| url.to_string())
+            .collect()
+    }
+
+    #[napi]
+    pub fn set_image_data(&mut self, url: String, data: Option<Buffer>) {
+        let picture = data.and_then(|data| sveltenative_core::mask::Picture::decode(&data));
+        self.inner.set_picture(&url, picture);
+    }
+
+    #[napi]
     pub fn fonts(&self) -> String {
         self.inner.fonts_report()
     }
