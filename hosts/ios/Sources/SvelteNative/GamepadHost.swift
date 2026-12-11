@@ -162,6 +162,9 @@ final class GamepadHost: SnGamepadSpec {
 
   private func start() {
     guard observers.isEmpty else { return }
+    #if DEBUG
+      VirtualGamepad.install()
+    #endif
     let center = NotificationCenter.default
     observers = [NSNotification.Name.GCControllerDidConnect, .GCControllerDidDisconnect].map { name in
       center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
