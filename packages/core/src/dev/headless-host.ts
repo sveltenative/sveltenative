@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -12,6 +11,7 @@ import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
+import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
@@ -326,13 +326,8 @@ export class HeadlessHost {
       },
       storage: this.storage,
       cache: this.cache,
-      randomBytes: (length) => {
-        const bytes = randomBytes(length);
-        return bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        );
-      },
+      randomBytes: randomBuffer,
+      subtle,
       scrollTo: (id, x, y) => {
         const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
           core.scroll(id) ?? []

@@ -28,6 +28,16 @@ export type HostStorage = {
   clear: () => void;
 };
 
+export type KeyHandle = { readonly __brand?: "KeyHandle" };
+
+export type SubtleArgument = ArrayBuffer | string | number | KeyHandle;
+
+export type SubtleBackend = (
+  op: string,
+  args: Array<SubtleArgument>,
+  outputs?: Array<number>,
+) => Array<ArrayBuffer | KeyHandle>;
+
 export type Host = Backend & {
   platform?: string;
   profile?: "android" | "ios";
@@ -49,6 +59,7 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  subtle?: SubtleBackend;
   canvas?: (
     commands: ArrayBuffer,
     count: number,

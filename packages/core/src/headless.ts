@@ -30,6 +30,7 @@ import {
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
@@ -66,6 +67,8 @@ import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
+import { structuredClone } from "./web/clone.ts";
+import { createCrypto, Crypto, CryptoKey, SubtleCrypto } from "./web/crypto.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { ProgressEvent, report } from "./web/events.ts";
 import { FileReader } from "./web/file-reader.ts";
@@ -379,6 +382,19 @@ class Headless {
     };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
+    const webGlobals = {
+      structuredClone,
+      crypto: createCrypto(randomBuffer, subtle),
+      Crypto,
+      SubtleCrypto,
+      CryptoKey,
+    };
+    for (const [name, value] of Object.entries(webGlobals))
+      Object.defineProperty(globalThis, name, {
+        value,
+        writable: true,
+        configurable: true,
+      });
     connect(host);
     settleAfterHostEvents(() => {
       this.settle();

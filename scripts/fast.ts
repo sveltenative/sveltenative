@@ -63,10 +63,9 @@ function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
-const generated = path.join(
-  mkdtempSync(path.join(os.tmpdir(), "sveltenative-header-")),
-  "sveltenative.h",
-);
+const headers = mkdtempSync(path.join(os.tmpdir(), "sveltenative-header-"));
+const generated = path.join(headers, "sveltenative.h");
+const generatedCrypto = path.join(headers, "sveltenative_crypto.h");
 const started = performance.now();
 const results = await Promise.all([
   didPassInOrder([
@@ -92,6 +91,30 @@ const results = await Promise.all([
         "--exit-code",
         "crates/core/include/sveltenative.h",
         generated,
+      ],
+    },
+    {
+      name: "crypto header",
+      command: "cbindgen",
+      args: [
+        "--config",
+        "crates/crypto/cbindgen.toml",
+        "--crate",
+        "sveltenative-crypto",
+        "--output",
+        generatedCrypto,
+        "crates/crypto",
+      ],
+    },
+    {
+      name: "crypto header matches",
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        "crates/core/include/sveltenative_crypto.h",
+        generatedCrypto,
       ],
     },
   ]),

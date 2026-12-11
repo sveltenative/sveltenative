@@ -4,6 +4,21 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: crypto.subtle
+
+- `crypto.subtle`, `SubtleCrypto`, `CryptoKey`, and the `Crypto` interface follow Chromium 159 for Web Crypto Level 2 plus Ed25519 and X25519, down to the order of the checks and the error names and messages. The JS layer (`web/subtle.ts`, `web/subtle-algorithms.ts`, `web/jwk.ts`, and `web/der.ts`) mirrors Blink's algorithm normalization and Chromium's `components/webcrypto`. It reads and writes the key formats (JWK, SPKI, PKCS #8, raw, and the `raw-*` formats Chromium accepts) and validates parameters. It also splits the AES-CTR counter where it wraps, checks EC points with BigInt, and handles AES-GCM tags shorter than 128 bits. All cryptographic primitives run natively, through one host function: `host.subtle(op, args, outputs)`.
+- Key bytes stay in native code. A `CryptoKey` holds a handle into a key store in `crates/crypto`, a Rust crate behind the C ABI. The device hosts wrap the handle in a JSI host object, and the headless host wraps it in an object that `FinalizationRegistry` releases. Apart from `exportKey` on an extractable key, which hands bytes to JS, generated and derived keys go straight into the store. `importKey` and `unwrapKey` parse the caller's bytes, or the unwrapped ones, in JS before storing them. Because `unwrapKey` uses intrinsics captured when the module loads, app code can't read the plaintext by replacing a global. Because the platforms only check full tags, the JS layer recomputes the tag and compares its prefix for AES-GCM with a tag shorter than 128 bits, which also passes plaintext through JS.
+- On iOS, the primitives come from CryptoKit (hashes, HMAC, HKDF, AES-GCM, and the P-256, P-384, and P-521 curves), CommonCrypto (AES-CBC, AES-CTR, AES-KW, and PBKDF2), and Security (RSA), called from a small Swift target. Because SecKey only signs PSS with a salt as long as the hash and only encrypts OAEP without a label, the Swift code encodes PSS and OAEP itself over raw RSA. Because CommonCrypto doesn't check every padding byte in AES-CBC, the Swift code checks the padding too.
+- On Android, the primitives come from javax.crypto and Conscrypt: `AESWrap`, `SHA256withRSA/PSS` with `PSSParameterSpec`, and OAEP labels through `PSource`. PBKDF2 and HKDF loop over `Mac` in Kotlin, because `PBEKeySpec` takes the password as characters and Android has no HKDF.
+- The headless host uses node:crypto.
+- Ed25519 and X25519 use ed25519-dalek and x25519-dalek in `crates/crypto` on every host, because Android has no Ed25519 and has XDH only from API 33. HKDF runs natively rather than in JS over native HMAC, so a derived key never passes through JS.
+- A `CryptoKey` crosses to a worker or into IndexedDB as a sealed blob. `crates/crypto` encrypts the key bytes and the extractable flag with ChaCha20-Poly1305 under a seal key. On iOS the seal key lives in the Keychain. On Android it lives in a file that an Android Keystore key encrypts, so that keys stored in IndexedDB survive a relaunch. The headless host makes a new seal key for each process.
+- Chrome has shipped ML-DSA, ML-KEM, ChaCha20-Poly1305, and the `encapsulate*`, `decapsulate*`, and `getPublicKey` methods since version 155, including on Android. For now, our algorithms report "Unrecognized name" and the methods, which come after the rest of the web APIs, are missing.
+- Prior art checked: CryptoKit's Curve25519 (iOS only, which means Android would need a second implementation), Android's Ed25519 (API 33 and up, and only inside the Keystore), Tink (wraps the same platform primitives and adds BoringSSL, which is too much to bring in for two curves), and noble (pure JS, which keeps private keys in the JS heap).
+- `crates/crypto` adds about 118 KB of code and data to the iOS app and about 125 KB to the Android library (both measured by linking the core with and without it), which is under the 150 KB line for linking it only when used.
+- WPT's WebCryptoAPI tests, plus a probe of error messages, match Chromium on all 24,053 rows on the headless host, 24,043 on iOS, and 24,044 on Android. On both devices, nine rows differ because they need `Float16Array` or `SharedArrayBuffer`, which Hermes doesn't have. iOS differs on one more row: CryptoKit refuses an AES-GCM IV shorter than 12 bytes. A worker probe and an IndexedDB probe that spans a relaunch pass on both devices.
+- `ArrayBuffer.prototype.transfer`, `transferToFixedLength`, and `detached` now exist on Hermes; they copy the bytes and detach the source with `HermesInternal.detachArrayBuffer`.
+
 ### 2026-12-11: FileReader and FileReaderSync
 
 - `FileReader` (in `web/file-reader.ts`) reads a blob in tasks, the way Chromium does: `loadstart` fires in the first task after the call, and `progress` (only for a non-empty blob), `load`, and `loadend` fire together in a later task, once the blob's bytes arrive through `Blob.arrayBuffer()`. A call made while a read is running throws Chromium's `InvalidStateError`. If `abort()` or a new read started from an event handler cancels the earlier read, that read's remaining events never fire. `readAsText` uses a byte order mark first, then the label, and falls back to UTF-8 for a label it doesn't know. `readAsDataURL` uses `application/octet-stream` for a blob without a type.
@@ -1023,6 +1038,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- iOS AES-GCM refuses an IV shorter than 12 bytes with `OperationError`, because CryptoKit only takes 12-byte or longer nonces (Chromium accepts any nonzero length).
+- Because Hermes has no `Float16Array`, `getRandomValues` can't reject one with Chromium's `TypeMismatchError`.
+- Because Hermes has no `SharedArrayBuffer`, Web Crypto can't take one as data, IV, or additional data.
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.

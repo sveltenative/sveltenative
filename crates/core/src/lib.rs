@@ -1,3 +1,4 @@
+pub use sveltenative_crypto as crypto;
 pub mod a11y;
 pub mod animation;
 mod bsp;

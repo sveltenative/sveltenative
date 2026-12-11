@@ -748,3 +748,91 @@ pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buf
     let data = data.as_deref().unwrap_or(&[]);
     Buffer::from(sveltenative_core::canvas::run(&commands, &borrowed, data))
 }
+
+pub mod crypto {
+    use napi::bindgen_prelude::Buffer;
+    use napi_derive::napi;
+    use sveltenative_core::crypto;
+    use zeroize::Zeroizing;
+
+    fn handle(value: f64) -> u64 {
+        value as u64
+    }
+
+    fn buffer(bytes: &[u8]) -> Buffer {
+        Buffer::from(bytes.to_vec())
+    }
+
+    #[napi]
+    pub fn crypto_key_new(bytes: Buffer, extractable: bool) -> f64 {
+        crypto::insert(Zeroizing::new(bytes.to_vec()), extractable) as f64
+    }
+
+    #[napi]
+    pub fn crypto_key_random(length: u32, extractable: bool) -> f64 {
+        crypto::random(length as usize)
+            .map_or(0.0, |bytes| crypto::insert(bytes, extractable) as f64)
+    }
+
+    #[napi]
+    pub fn crypto_key_retain(value: f64) {
+        crypto::retain(handle(value));
+    }
+
+    #[napi]
+    pub fn crypto_key_release(value: f64) {
+        crypto::release(handle(value));
+    }
+
+    #[napi]
+    pub fn crypto_key_extractable(value: f64) -> bool {
+        crypto::is_extractable(handle(value)).unwrap_or(false)
+    }
+
+    #[napi]
+    pub fn crypto_key_read(value: f64) -> Option<Buffer> {
+        crypto::read(handle(value)).map(|bytes| buffer(&bytes))
+    }
+
+    #[napi]
+    pub fn crypto_seal(value: f64) -> Option<Buffer> {
+        crypto::seal(handle(value)).map(|sealed| buffer(&sealed))
+    }
+
+    #[napi]
+    pub fn crypto_unseal(sealed: Buffer) -> f64 {
+        crypto::unseal(&sealed).map_or(0.0, |value| value as f64)
+    }
+
+    #[napi]
+    pub fn ed25519_public(value: f64) -> Option<Buffer> {
+        crypto::ed25519_public(handle(value)).map(|public| buffer(&public))
+    }
+
+    #[napi]
+    pub fn ed25519_sign(value: f64, message: Buffer) -> Option<Buffer> {
+        crypto::ed25519_sign(handle(value), &message).map(|signature| buffer(&signature))
+    }
+
+    #[napi]
+    pub fn ed25519_verify(public: Buffer, message: Buffer, signature: Buffer) -> bool {
+        let (Ok(public), Ok(signature)) = (
+            <[u8; 32]>::try_from(&*public),
+            <[u8; 64]>::try_from(&*signature),
+        ) else {
+            return false;
+        };
+        crypto::ed25519_verify(&public, &message, &signature)
+    }
+
+    #[napi]
+    pub fn x25519_public(value: f64) -> Option<Buffer> {
+        crypto::x25519_public(handle(value)).map(|public| buffer(&public))
+    }
+
+    #[napi]
+    pub fn x25519_derive(value: f64, peer: Buffer) -> Option<Buffer> {
+        let peer = <[u8; 32]>::try_from(&*peer).ok()?;
+        crypto::x25519_derive(handle(value), &peer).map(|shared| buffer(shared.as_ref()))
+    }
+}

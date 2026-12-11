@@ -18,8 +18,8 @@ import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
-import { markPlatform, structuredClone } from "./clone.ts";
-import { createCrypto } from "./crypto.ts";
+import { installTransfer, markPlatform, structuredClone } from "./clone.ts";
+import { createCrypto, Crypto, CryptoKey, SubtleCrypto } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
@@ -47,14 +47,19 @@ export function define(name: string, value: unknown): void {
   });
 }
 
+installTransfer();
 if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
-if (randomBytes != null)
+if (randomBytes != null) {
   define(
     "crypto",
-    createCrypto((length) => randomBytes(length)),
+    createCrypto((length) => randomBytes(length), native?.subtle),
   );
+  define("Crypto", Crypto);
+  define("SubtleCrypto", SubtleCrypto);
+  define("CryptoKey", CryptoKey);
+}
 
 installObjectURLs(URL);
 define("URL", URL);

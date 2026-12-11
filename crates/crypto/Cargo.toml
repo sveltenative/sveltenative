@@ -1,0 +1,12 @@
+[package]
+name = "sveltenative-crypto"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
+getrandom = "0.4.3"
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = "1.9.1"
