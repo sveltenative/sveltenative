@@ -18,6 +18,11 @@ import path from "node:path";
 import process from "node:process";
 import { chromium, devices } from "playwright-core";
 
+const SHORTCUTS = new Map([
+  ["Undo", "ControlOrMeta+z"],
+  ["Redo", "ControlOrMeta+Shift+z"],
+]);
+
 const STYLES = [
   "display",
   "position",
@@ -522,8 +527,9 @@ export class WebDevice {
       }
       case "key": {
         const [name = "", modifier] = args;
+        const shortcut = SHORTCUTS.get(name) ?? name;
         await page.keyboard.press(
-          modifier === "shift" ? `Shift+${name}` : name,
+          modifier === "shift" ? `Shift+${shortcut}` : shortcut,
         );
         return { key: name };
       }

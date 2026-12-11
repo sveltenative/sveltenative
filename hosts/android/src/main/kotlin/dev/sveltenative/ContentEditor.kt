@@ -3,6 +3,7 @@ package dev.sveltenative
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
@@ -100,6 +101,18 @@ internal class ContentEditor(context: Context, private val emit: (String, JSONOb
   fun drive(detail: JSONObject) {
     if (!isEditing) return
     val input = connection ?: Connection()
+    val pressed = when (detail.optString("key")) {
+      "Backspace" -> KeyEvent.KEYCODE_DEL to 0
+      "Undo" -> KeyEvent.KEYCODE_Z to KeyEvent.META_CTRL_ON
+      "Redo" -> KeyEvent.KEYCODE_Z to (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+      else -> null
+    }
+    if (pressed != null) {
+      val now = SystemClock.uptimeMillis()
+      for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
+        input.sendKeyEvent(KeyEvent(now, now, action, pressed.first, 0, pressed.second))
+      return
+    }
     val marked = detail.optJSONArray("marked")
     val steps = (0 until (marked?.length() ?: 0)).map { marked?.optString(it) ?: "" }
     val text = detail.optString("text")

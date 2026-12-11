@@ -209,6 +209,11 @@ it("scrolls the target of a tap or a type into view first", async () => {
   expect(await drive("compose", ["#note", "日本", "に", "にほ"])).toEqual({
     html: "c<div>d日本ab</div>",
   });
+  expect(await drive("key", ["Backspace"])).toEqual({
+    html: "c<div>d日ab</div>",
+  });
+  expect(await drive("key", ["Undo"])).toEqual({ html: "c<div>d日本ab</div>" });
+  expect(await drive("key", ["Redo"])).toEqual({ html: "c<div>d日ab</div>" });
   expect(
     await drive("eval", ["document.getElementById('inner').scrollTop > 700"]),
   ).toBe(true);

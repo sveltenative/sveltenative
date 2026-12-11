@@ -189,6 +189,12 @@ final class ContentEditor: UIView, UITextInput {
 
   func drive(_ detail: Dictionary<String, Any>) {
     guard isEditing else { return }
+    switch detail["key"] as? String {
+    case "Backspace": deleteBackward(); return
+    case "Undo": undoManager?.undo(); return
+    case "Redo": undoManager?.redo(); return
+    default: break
+    }
     let marked = detail["marked"] as? Array<String> ?? []
     let value = detail["text"] as? String ?? ""
     for step in marked {

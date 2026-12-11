@@ -165,6 +165,20 @@ export class HeadlessWeb {
   }
 
   private drive(detail: Detail): void {
+    switch (detail.key) {
+      case "Backspace": {
+        this.emit("editor.key", 0, { key: "Backspace", shift: false });
+        return;
+      }
+      case "Undo": {
+        this.emit("editor.undo", 0, {});
+        return;
+      }
+      case "Redo": {
+        this.emit("editor.redo", 0, {});
+        return;
+      }
+    }
     const marked = Array.isArray(detail.marked) ? detail.marked : [];
     for (const step of marked) {
       const length = String(step).length;

@@ -397,11 +397,20 @@ const KEY_NAMES: Record<string, string> = {
   Tab: "Tab",
 };
 
+const EDITOR_KEYS = new Set(["Backspace", "Undo", "Redo"]);
+
 function press(args: Array<string>): unknown {
   const native = host();
   const [name = "", modifier] = args;
   const key = KEY_NAMES[name];
-  if (key == null) throw new Error("key takes Enter, Space, or Tab");
+  if (key == null) {
+    const focused = activeElement();
+    if (focused !== body && EDITOR_KEYS.has(name) && isContentEditable(focused))
+      return driveEditor(focused, { text: "", key: name });
+    throw new Error(
+      "key takes Enter, Space, or Tab, and Backspace, Undo, or Redo in an editable element",
+    );
+  }
   const isShift = modifier === "shift";
   if (native.press == null) {
     didHostKey(key, true, isShift);
@@ -438,7 +447,7 @@ function type(args: Array<string>): unknown {
 
 function driveEditor(
   element: SNElement,
-  detail: { text: string; marked?: Array<string> },
+  detail: { text: string; marked?: Array<string>; key?: string },
 ): unknown {
   if (activeElement() !== element && !element.contains(activeElement()))
     element.focus();
