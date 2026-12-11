@@ -8,6 +8,7 @@ import type {
 import type { Call } from "./intl-hosted.ts";
 import { installCollator } from "./intl-collator.ts";
 import {
+  ADAR_II,
   assemble,
   calendarKey,
   calendarPatch,
@@ -191,7 +192,7 @@ function unmarkedParts(parts: Array<Part>): Array<Part> {
       out.push(part);
       continue;
     }
-    if (previous?.type === "day")
+    if (previous?.type === "day" || previous?.type === "year")
       out[out.length - 1] = {
         ...previous,
         value: dayName(previous.value, part.value.slice(at + 1, at + 2)),
@@ -297,6 +298,43 @@ function isolateLists(installed: object): void {
       },
     });
   }
+}
+
+function listZones(zones: Array<string>): void {
+  const values = Reflect.get(Intl, "supportedValuesOf") as (
+    key: unknown,
+  ) => Array<string>;
+  const replaced = {
+    supportedValuesOf(this: void, key: unknown): Array<string> {
+      return String(key) === "timeZone"
+        ? [...zones]
+        : Reflect.apply(values, Intl, [key]);
+    },
+  };
+  Object.defineProperty(Intl, "supportedValuesOf", {
+    value: replaced.supportedValuesOf,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function canonicalZones(installed: object, ids: Record<string, string>): void {
+  const prototype = Reflect.get(installed, "prototype") as object;
+  const resolve = Reflect.get(prototype, "resolvedOptions") as (
+    this: object,
+  ) => { timeZone?: string };
+  Object.defineProperty(prototype, "resolvedOptions", {
+    configurable: true,
+    writable: true,
+    enumerable: false,
+    value(this: object): object {
+      const options = resolve.call(this);
+      const zone = options.timeZone ?? "";
+      const id = Object.hasOwn(ids, zone) ? ids[zone] : undefined;
+      if (id != null) options.timeZone = id;
+      return options;
+    },
+  });
 }
 
 type ZoneRow = [
@@ -426,7 +464,10 @@ export function installIntl(
             day: dayOfMonth,
             leapMonth: leap === 1,
             monthNumber: ordinal,
-            monthNameIndex: month,
+            monthNameIndex:
+              type === "hebrew" && month === 6 && (7 * year + 1) % 19 < 7
+                ? ADAR_II
+                : month,
             ...(isCyclic(type) && { relatedYear: related, yearName: year - 1 }),
           };
           days.set(day, date);
@@ -649,7 +690,11 @@ export function installIntl(
     const facts = hostFacts(call, "DateTimeFormat", tag, type);
     if (facts == null) return;
     addCalendar(call, type);
-    const patch = calendarPatch(facts, registerDays);
+    const patch = calendarPatch(
+      facts,
+      registerDays,
+      type === "japanese" && tag.split("-", 1)[0] === "ja",
+    );
     entry.sources.set(key, patch.formats);
     entry.patches.set(key, patch.data);
   };
@@ -739,7 +784,9 @@ export function installIntl(
         writable: true,
       });
     };
-    for (const zone of loaded().tables.zones)
+    const { tables } = loaded();
+    const names = new Set([...tables.zones, ...tables.zoneList]);
+    for (const zone of names)
       Object.defineProperty(zones, zone, {
         enumerable: true,
         configurable: true,
@@ -762,6 +809,7 @@ export function installIntl(
         ]);
     }
     Reflect.set(installed, "tzData", zones);
+    canonicalZones(installed, loaded().tables.zoneIds);
   };
 
   const adjust = (
@@ -772,6 +820,12 @@ export function installIntl(
     if (name === "PluralRules" && !isSafari()) dropAliases(installed, locales);
     else if (name === "DateTimeFormat") hostZones(installed);
     else if (name === "ListFormat" && isSafari()) isolateLists(installed);
+    else if (name === "supportedValuesOf")
+      listZones(
+        isSafari()
+          ? [...loaded().tables.zoneList, "UTC"]
+          : loaded().tables.zoneList,
+      );
   };
 
   const install = (name: string): void => {

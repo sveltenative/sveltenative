@@ -979,6 +979,32 @@ fn svg_drawings_change_only_with_their_subtree() {
 }
 
 #[test]
+fn svg_drawings_redraw_when_a_web_font_loads() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-face { font-family: Late; src: url(late.woff2); font-display: swap; }
+         text { font-family: Late, serif; }",
+    );
+    let svg = b.element(BODY, "svg", &[("width", "120"), ("height", "40")]);
+    let text = b.element(svg, "text", &[("y", "30")]);
+    b.text(text, "late");
+    let mut core = b.core();
+    core.set_font_status(0, 1);
+    core.update();
+    let (key, generation) = (core.drawing_key(svg), core.svg_generation());
+    assert_ne!(key, 0);
+    core.set_font_status(0, 2);
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+    assert_ne!(core.svg_generation(), generation);
+    let (key, generation) = (core.drawing_key(svg), core.svg_generation());
+    core.invalidate_fonts();
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+    assert_ne!(core.svg_generation(), generation);
+}
+
+#[test]
 fn inline_fragments_follow_transformed_ancestors() {
     let mut b = Builder::new();
     let div = b.element(
@@ -2769,4 +2795,24 @@ fn em_sized_line_heights_and_temporal_inputs_truncate_in_device_units() {
     assert_eq!(height(&mut core, raised), Some(26.828_125));
     assert_eq!(height(&mut core, lowered), Some(3417.0 / 128.0));
     assert_eq!(height(&mut core, date), Some(19.0));
+}
+
+#[test]
+fn ahem_ascents_round_half_down_in_device_pixels() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { font-size: 15px } p { margin: 0; font-size: 20px }");
+    let small = b.element(BODY, "div", &[]);
+    b.text(small, "X");
+    let large = b.element(BODY, "p", &[]);
+    b.text(large, "X");
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let height = |core: &mut Core, id| core.frame(id).map(|frame| frame.height * 2.625);
+    assert_eq!(height(&mut core, small), Some(39.0));
+    assert_eq!(height(&mut core, large), Some(53.0));
 }

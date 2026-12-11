@@ -11,7 +11,7 @@
       <rect width="390" height="576" fill="#fff" />
       <rect x="56" y="0" width="40" height="112" fill="#000" />
     </mask>
-    <mask id="worded" aria-hidden="true">
+    <mask id="worded">
       <text x="264" y="88" font-size="40" fill="#fff">MASK</text>
     </mask>
     <mask id="pictured">
@@ -23,13 +23,7 @@
     <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
       <feGaussianBlur stdDeviation="1.5" />
     </filter>
-    <pattern
-      id="lettered"
-      aria-hidden="true"
-      width="64"
-      height="56"
-      patternUnits="userSpaceOnUse"
-    >
+    <pattern id="lettered" width="64" height="56" patternUnits="userSpaceOnUse">
       <rect width="64" height="56" fill="#eef" />
       <text x="8" y="40" font-size="40" fill="#c20">Ab</text>
     </pattern>

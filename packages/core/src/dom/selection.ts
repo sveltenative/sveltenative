@@ -235,6 +235,12 @@ function setData(node: TreeNode, data: string): void {
   Reflect.set(node, "data", data);
 }
 
+function removeData(node: TreeNode, offset: number, count: number): void {
+  const replace: unknown = Reflect.get(node, "replaceData");
+  if (typeof replace === "function")
+    Reflect.apply(replace, node, [offset, count, ""]);
+}
+
 type Slot = {
   startContainer: TreeNode;
   startOffset: number;
@@ -398,8 +404,7 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
   if (isCollapsed(slot)) return fragment;
   const { startContainer, startOffset, endContainer, endOffset } = slot;
   if (startContainer === endContainer && isCharacterData(startContainer)) {
-    const text = startContainer.textContent ?? "";
-    setData(startContainer, text.slice(0, startOffset) + text.slice(endOffset));
+    removeData(startContainer, startOffset, endOffset - startOffset);
     collapseSlot(slot, true);
     return fragment;
   }
@@ -423,14 +428,15 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
       !isContained(slot, requiredParent("deleteContents", node)),
   );
   if (isCharacterData(startContainer)) {
-    setData(
+    removeData(
       startContainer,
-      (startContainer.textContent ?? "").slice(0, startOffset),
+      startOffset,
+      nodeLength(startContainer) - startOffset,
     );
   }
   for (const node of contained) parentOf(node)?.removeChild(node);
   if (isCharacterData(endContainer)) {
-    setData(endContainer, (endContainer.textContent ?? "").slice(endOffset));
+    removeData(endContainer, 0, endOffset);
   }
   slot.startContainer = target[0];
   slot.startOffset = Math.min(target[1], nodeLength(target[0]));

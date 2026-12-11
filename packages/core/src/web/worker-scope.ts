@@ -1,3 +1,4 @@
+import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
 import { define } from "./common.ts";
 import {
@@ -21,6 +22,7 @@ import {
   setRuntimeURL,
   STORAGE,
 } from "./messaging.ts";
+import { evaluateModule, inlineModule, linkModule } from "./modules.ts";
 import { URL } from "./url/url.ts";
 import {
   NavigatorUAData,
@@ -75,6 +77,40 @@ function reportError(error: unknown): void {
   }
 }
 
+const held: { messages: Array<() => void> | null } = { messages: null };
+
+async function runModule(source: string, url: string): Promise<void> {
+  held.messages = [];
+  try {
+    const record = inlineModule(source, url);
+    await linkModule(record);
+    try {
+      await evaluateModule(record);
+    } catch (error) {
+      reportError(error);
+    }
+  } catch {
+    post(settings.port, FAILED, null, "");
+    native.close?.();
+  } finally {
+    const { messages } = held;
+    held.messages = null;
+    for (const message of messages) message();
+  }
+}
+
+function didRunScript(url: string): boolean {
+  const isModule = settings.type === "module";
+  const source =
+    !isModule || url.startsWith("blob:") || url.startsWith("data:")
+      ? native.read?.(url)
+      : null;
+  if (source == null) return native.load?.(url) === true;
+  if (isModule) void runModule(source, url);
+  else runClassicScript(source, url);
+  return true;
+}
+
 function importScripts(...urls: Array<unknown>): void {
   const prefix = "Failed to execute 'importScripts' on 'WorkerGlobalScope': ";
   if (settings.type === "module")
@@ -92,7 +128,7 @@ function importScripts(...urls: Array<unknown>): void {
     }
   });
   for (const url of resolved)
-    if (native.load?.(url) !== true)
+    if (!didRunScript(url))
       throw new DOMException(
         `${prefix}The script at '${url}' failed to load.`,
         "NetworkError",
@@ -235,6 +271,8 @@ function network(event: Array<unknown>): void {
 }
 
 setRuntimeURL(settings.runtime);
+if (URL.canParse("script-parser.js", settings.runtime))
+  setParserURL(new URL("script-parser.js", settings.runtime).href);
 native.uncaught = reportError;
 listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
@@ -246,6 +284,14 @@ listen(settings.port, (kind, data, ports) => {
     return;
   }
   if (kind !== MESSAGE) return;
+  if (held.messages != null) {
+    held.messages.push(() => receive(data, ports));
+    return;
+  }
+  receive(data, ports);
+});
+
+function receive(data: ArrayBuffer | null, ports: Array<number>): void {
   const event = deliver(scope, data, ports);
   const onmessage = handler(`on${event.type}`);
   try {
@@ -253,12 +299,12 @@ listen(settings.port, (kind, data, ports) => {
   } catch (error) {
     reportError(error);
   }
-});
+}
 
 exposeInterfaces();
 let isLoaded = true;
 try {
-  isLoaded = native.load?.(settings.url) === true;
+  isLoaded = didRunScript(settings.url);
 } catch (error) {
   reportError(error);
 }

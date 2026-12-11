@@ -18,7 +18,10 @@ import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
-import { installDocumentMembers } from "./dom/document-members.ts";
+import {
+  installDocumentMembers,
+  isContentEditable,
+} from "./dom/document-members.ts";
 import { cloneDocument, installDocuments } from "./dom/documents.ts";
 import { installElementMembers } from "./dom/element-members.ts";
 import { shadowModeError } from "./dom/html-element.ts";
@@ -104,7 +107,14 @@ import {
   valueAsNumber,
 } from "./validity.ts";
 import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
-import { ClipboardEvent, pastedData, pastedEntries } from "./web/clipboard.ts";
+import {
+  ClipboardEvent,
+  DataTransfer,
+  pastedData,
+  pastedEntries,
+  textEntries,
+  writeClipboard,
+} from "./web/clipboard.ts";
 import {
   consumeActivation,
   createSnapEvent,
@@ -302,6 +312,25 @@ export function setDialogHooks(hooks: DialogHooks): void {
 
 export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
+}
+
+export const scriptHooks = {
+  inserted: (): void => {},
+  cloned: (_from: SNElement, _to: SNElement): void => {},
+};
+
+const insertion = { depth: 0, isScriptable: false };
+
+function inserting<T>(run: () => T): T {
+  return reacting(() => {
+    insertion.depth += 1;
+    try {
+      return run();
+    } finally {
+      insertion.depth -= 1;
+      if (insertion.depth === 0) scriptHooks.inserted();
+    }
+  });
 }
 
 export function reacting<T>(run: () => T): T {
@@ -2937,6 +2966,7 @@ function childrenHTML(node: SNParent, options?: HTMLOptions): string {
 function escapeText(text: string): string {
   return text
     .replaceAll("&", "&amp;")
+    .replaceAll("\u{A0}", "&nbsp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
@@ -2964,7 +2994,7 @@ function openTag(element: SNElement): string {
   const attributes = [...slots(element).attributes.entries()]
     .map(
       ([name, value]) =>
-        ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
+        ` ${name}="${value.replaceAll("&", "&amp;").replaceAll("\u{A0}", "&nbsp;").replaceAll('"', "&quot;")}"`,
     )
     .join("");
   const is =
@@ -4015,8 +4045,9 @@ export function highlightStyle(
 
 export const textHooks: {
   tap: (x: number, y: number) => void;
-  command: (command: string) => boolean;
-} = { tap: () => {}, command: () => false };
+  command: (command: string, value: string) => boolean;
+  focused: (element: SNElement | null) => void;
+} = { tap: () => {}, command: () => false, focused: () => {} };
 
 onRangeGeometry(
   (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
@@ -4391,8 +4422,11 @@ export class SNDocument extends EventTarget {
     return found instanceof SNElement ? found : null;
   }
 
-  execCommand(command: string): boolean {
-    return textHooks.command(command.toLowerCase());
+  execCommand(command: string, ...rest: Array<unknown>): boolean {
+    return textHooks.command(
+      command.toLowerCase(),
+      rest[1] === undefined ? "" : String(rest[1]),
+    );
   }
 
   getSelection(): Selection {
@@ -4607,13 +4641,19 @@ selectionHooks.fragment = (start, markup) => {
           reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
         )
       : element;
-  return slots(owner).contentType === "text/html"
-    ? parseHTML(context, markup)
-    : parseXMLFragment(
-        context,
-        markup,
-        executing("createContextualFragment", "Range"),
-      );
+  if (slots(owner).contentType === "text/html") {
+    insertion.isScriptable = true;
+    try {
+      return parseHTML(context, markup);
+    } finally {
+      insertion.isScriptable = false;
+    }
+  }
+  return parseXMLFragment(
+    context,
+    markup,
+    executing("createContextualFragment", "Range"),
+  );
 };
 
 export function parseHTML(
@@ -4702,8 +4742,10 @@ function fromParsed(
     customName,
     node.namespaceURI,
   );
-  watched.get("script")?.delete(element);
-  if (node.tagName === "script") parserCreated(element);
+  if (!insertion.isScriptable) {
+    watched.get("script")?.delete(element);
+    if (node.tagName === "script") parserCreated(element);
+  }
   parsedAttributes(element, node.attrs);
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
@@ -4787,6 +4829,7 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     for (const [name, value] of slots(node).attributes.entries())
       writeAttribute(copy, name, value);
     copyControlState(node, copy);
+    scriptHooks.cloned(node, copy);
     const { shadow } = slots(node);
     if (shadow?.clonable === true) {
       const root = attachShadow(copy, shadow);
@@ -6357,7 +6400,7 @@ export function insertNodes(
   anchor: SNChild | null,
   isRecorded = true,
 ): Array<SNChild> {
-  return reacting(() => insertNodesNow(parent, items, anchor, isRecorded));
+  return inserting(() => insertNodesNow(parent, items, anchor, isRecorded));
 }
 
 function insertNodesNow(
@@ -6397,7 +6440,7 @@ export function replaceAll(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
 ): void {
-  reacting(() => {
+  inserting(() => {
     const removed = [...nodesOf(parent)];
     for (const child of removed) removeNode(child, false);
     const added = insertNodes(parent, items, null, false);
@@ -6410,7 +6453,7 @@ function replaceNode(
   items: Array<SNChild | SNFragment>,
   old: SNChild,
 ): void {
-  reacting(() => {
+  inserting(() => {
     const { prev } = slots(old);
     let anchor = slots(old).next;
     while (anchor != null && items.includes(anchor))
@@ -7526,6 +7569,7 @@ function isValidAfterReport(form: SNElement): boolean {
   if (first != null) reveal(first[0]);
   return invalid.length === 0;
 }
+const EDITABLE = new Set(["", "true", "plaintext-only"]);
 const LABELABLE = new Set([
   "button",
   "input",
@@ -7572,9 +7616,16 @@ function isFocusable(element: SNElement): boolean {
       );
     }
     default: {
-      return false;
+      return isEditingHost(element);
     }
   }
+}
+
+function isEditingHost(element: SNElement): boolean {
+  const value = slots(element).attributes.get("contenteditable");
+  if (value == null || !EDITABLE.has(value.toLowerCase())) return false;
+  const parent = element.parentElement;
+  return parent == null || !isContentEditable(parent);
 }
 
 const detailsToggles = new Map<
@@ -7859,7 +7910,10 @@ function focusElement(
     fire(previous, "focusout", { bubbles: true, relatedTarget: next });
     fire(previous, "DOMFocusOut", { bubbles: true, relatedTarget: next });
   }
-  if (next == null || focus.element != null) return;
+  if (next == null || focus.element != null) {
+    if (next == null) textHooks.focused(null);
+    return;
+  }
   focus.element = next;
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
@@ -7873,6 +7927,7 @@ function focusElement(
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
   fire(next, "DOMFocusIn", { bubbles: true, relatedTarget: previous });
   suggest(next);
+  textHooks.focused(next);
 }
 
 function isLabelable(element: SNElement): boolean {
@@ -8465,6 +8520,190 @@ function didPaste(element: SNElement, value: string): boolean {
   if (before.defaultPrevented) return false;
   pasting.pending = { id: slots(target).nodeId, text };
   return true;
+}
+
+function replaceControlText(
+  element: SNElement,
+  from: number,
+  to: number,
+  text: string,
+): void {
+  const value = element.value;
+  if (hasLiveValue(element))
+    setLiveValue(element, value.slice(0, from) + text + value.slice(to));
+  else
+    writeAttribute(
+      element,
+      "value",
+      value.slice(0, from) + text + value.slice(to),
+      false,
+    );
+  const caret = from + text.length;
+  selectControl(element, caret, caret, "none", { isSelectFired: false });
+  slots(element).isUserEdited = true;
+  markValidity();
+  if (element === focus.element) focus.isEdited = true;
+}
+
+function codePointBefore(text: string, index: number): number {
+  return (text.codePointAt(index - 2) ?? 0) > 0xff_ff ? 2 : 1;
+}
+
+function codePointAfter(text: string, index: number): number {
+  return (text.codePointAt(index) ?? 0) > 0xff_ff ? 2 : 1;
+}
+
+function didEditControl(
+  element: SNElement,
+  [from, to]: [number, number],
+  inserted: string,
+  inputType: string,
+  data: string | null = null,
+): boolean {
+  if (!isMutable(element)) return false;
+  replaceControlText(element, from, to, inserted);
+  fire(element, "input", { bubbles: true, inputType, data });
+  return true;
+}
+
+function clipboardEvent(element: SNElement, type: string): ClipboardEvent {
+  const event = new ClipboardEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: new DataTransfer(),
+  });
+  trust(event);
+  dispatch(element, event);
+  return event;
+}
+
+function didCopyControl(
+  element: SNElement,
+  start: number,
+  end: number,
+  type: string,
+): boolean {
+  const event = clipboardEvent(element, type);
+  const data = event.defaultPrevented
+    ? (event.clipboardData?.getData("text/plain") ?? "")
+    : element.value.slice(start, end);
+  if (data !== "") writeClipboard(textEntries(data, ""));
+  return !event.defaultPrevented;
+}
+
+function didTransposeControl(element: SNElement, start: number): boolean {
+  const text = element.value;
+  if (start === 0 || text.length < 2 || !isMutable(element)) return false;
+  const at = Math.min(start, text.length - 1);
+  const pair = `${text[at] ?? ""}${text[at - 1] ?? ""}`;
+  const before = fire(element, "beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "insertTranspose",
+    data: pair,
+  });
+  if (before.defaultPrevented) return true;
+  replaceControlText(element, at - 1, at + 1, pair);
+  fire(element, "input", { bubbles: true, inputType: "insertTranspose" });
+  return true;
+}
+
+type ControlCommand = (
+  element: SNElement,
+  selected: [number, number],
+  value: string,
+) => boolean;
+
+const CONTROL_COMMANDS = new Map<string, ControlCommand>([
+  [
+    "inserttext",
+    (element, selected, value) =>
+      didEditControl(element, selected, value, "insertText", value),
+  ],
+  [
+    "inserthtml",
+    (element, selected, value) => {
+      const template = document.createElement("template");
+      template.innerHTML = value;
+      const inserted = template.content?.textContent ?? "";
+      return slots(element).tag === "textarea"
+        ? didEditControl(element, selected, inserted, "")
+        : didEditControl(element, selected, inserted, "insertText", inserted);
+    },
+  ],
+  [
+    "delete",
+    (element, [start, end]) => {
+      if (start === 0 && end === 0) return true;
+      const from =
+        start === end ? start - codePointBefore(element.value, start) : start;
+      return didEditControl(element, [from, end], "", "deleteContentBackward");
+    },
+  ],
+  [
+    "forwarddelete",
+    (element, [start, end]) => {
+      if (start === end && start >= element.value.length) return true;
+      const to =
+        start === end ? start + codePointAfter(element.value, start) : end;
+      return didEditControl(element, [start, to], "", "deleteContentForward");
+    },
+  ],
+  [
+    "insertlinebreak",
+    (element, selected) =>
+      slots(element).tag !== "textarea" ||
+      didEditControl(element, selected, "\n", "insertLineBreak"),
+  ],
+  [
+    "insertparagraph",
+    (element, selected) =>
+      slots(element).tag !== "textarea" ||
+      didEditControl(element, selected, "\n", "insertParagraph"),
+  ],
+  [
+    "cut",
+    (element, [start, end]) =>
+      start === end ||
+      !didCopyControl(element, start, end, "cut") ||
+      didEditControl(element, [start, end], "", "deleteByCut"),
+  ],
+  [
+    "copy",
+    (element, [start, end]) => {
+      if (start !== end) didCopyControl(element, start, end, "copy");
+      return true;
+    },
+  ],
+  [
+    "selectall",
+    (element) => {
+      selectControl(element, 0, element.value.length, "none");
+      return true;
+    },
+  ],
+  [
+    "unselect",
+    (element) => {
+      selectControl(element, 0, 0, "none", { isSelectFired: false });
+      return true;
+    },
+  ],
+  [
+    "transpose",
+    (element, [start, end]) =>
+      start === end && didTransposeControl(element, start),
+  ],
+]);
+
+export function editControl(
+  element: SNElement,
+  command: string,
+  value: string,
+): boolean | null {
+  const { start, end } = controlSelection(element);
+  return CONTROL_COMMANDS.get(command)?.(element, [start, end], value) ?? null;
 }
 
 export function hostInput(id: number, value: string): void {
@@ -9171,7 +9410,10 @@ export function didHostKey(
   const target = focus.element ?? body;
   if (key !== "Tab" && slots(target).tag === "select")
     return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
-  if (key !== "Tab" && (isTextControl(target) || codes.keyCode >= 35))
+  if (
+    key !== "Tab" &&
+    (isTextControl(target) || isContentEditable(target) || codes.keyCode >= 35)
+  )
     return false;
   const init = {
     bubbles: true,

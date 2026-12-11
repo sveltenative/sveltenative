@@ -156,6 +156,7 @@ export default antfu(
     files: [
       "packages/core/src/dom/xml.ts",
       "packages/core/src/dom/xml-markup.ts",
+      "packages/core/src/web/module-transform.ts",
     ],
     rules: {
       "no-misleading-character-class": "off",
@@ -238,6 +239,7 @@ export default antfu(
   },
   {
     files: [
+      "packages/core/test/fixtures/editing-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",
       "packages/core/test/fixtures/interface-probes.ts",

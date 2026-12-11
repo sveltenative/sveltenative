@@ -2346,7 +2346,7 @@
     "member:HTMLScriptElement.noModule": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
     "member:HTMLScriptElement.referrerPolicy": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
     "member:HTMLScriptElement.src": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
-    "static:HTMLScriptElement.supports": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:HTMLScriptElement","group":"window"},
+    "static:HTMLScriptElement.supports": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
     "member:HTMLScriptElement.text": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
     "member:HTMLScriptElement.textContent": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},
     "member:HTMLScriptElement.type": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:HTMLScriptElement","group":"window"},

@@ -48,7 +48,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   ): TextPaint =
     Font(family, size, weight, italic, letterSpacing, numeric, features).let { font ->
       paints.getOrPut(font) {
-        TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
           hinting = Paint.HINTING_OFF
           typeface = primary(family, weight, italic, font)
           textSize = size * this@Typesetter.density

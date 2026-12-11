@@ -1,6 +1,7 @@
 import "./dom/html-element.ts";
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
+import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
@@ -64,6 +65,7 @@ import renderer, {
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
+import { scriptHost } from "./web/classic-script.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
 import { exposeInterfaces } from "./web/idl.ts";
@@ -73,6 +75,8 @@ import {
   IntersectionObserverEntry,
 } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
+import { transformModule } from "./web/module-transform.ts";
+import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage } from "./web/storage.ts";
 
@@ -95,6 +99,19 @@ type TextSelectionState = {
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
+  caret?: [number, number, number, number, string];
+};
+
+type HeadlessEditor = {
+  text: string;
+  start: number;
+  end: number;
+  composition: [number, number] | null;
+  inputmode?: string | null;
+  enterkeyhint?: string | null;
+  autocapitalize?: string | null;
+  autocorrect?: string | null;
+  spellcheck?: string | null;
 };
 
 type SelectionPaint =
@@ -348,6 +365,9 @@ class Headless {
     this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
     Object.assign(host, workers.host());
+    scriptHost.evaluate = (source, url) =>
+      vm.runInThisContext(source, { filename: url });
+    scriptHost.tools = { analyze: analyzeScript, transformModule };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);
@@ -771,6 +791,22 @@ class Headless {
     this.settle();
     this.internal.web.emit("languages", 0, { languages });
     this.settle();
+  }
+
+  editor(): HeadlessEditor | null {
+    this.settle();
+    flushTextSelection();
+    return this.internal.web.editor as HeadlessEditor | null;
+  }
+
+  ime(op: string, detail: Record<string, unknown> = {}): unknown {
+    this.settle();
+    const result = this.internal.web.emit(`editor.${op}`, 0, detail);
+    const { editor } = this.internal.web;
+    if (editor != null && result != null && !Array.isArray(result))
+      this.internal.web.editor = { ...editor, ...result };
+    this.settle();
+    return result;
   }
 
   textMenu(action: string): void {

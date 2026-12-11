@@ -754,7 +754,15 @@ function native(
                 ? {
                     ...(await nativeOptimizeDeps(userConfig)),
                     noDiscovery: false,
-                    entries: [],
+                    entries: [
+                      normalizePath(
+                        path.join(userConfig.root ?? process.cwd(), entry),
+                      ),
+                      GLOBALS,
+                      DRIVER,
+                      ELEMENT_BASE,
+                      DOM,
+                    ],
                     rolldownOptions: {
                       plugins: [
                         {
@@ -864,6 +872,7 @@ export function nativePlugins({
   const workers: WorkerFiles = {
     assets: new Map(),
     workers: new Set(),
+    isRuntimeNeeded: false,
     serve: (file) => file,
   };
   const nativeSvelte = svelte({

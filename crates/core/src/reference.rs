@@ -19,6 +19,7 @@ use crate::values::Rgba;
 use crate::vector::{self, DisplayList};
 
 const GLYPH_EDGE: f32 = 1.5;
+const MAX_SIDE: f32 = 4096.0;
 
 pub struct Painted {
     pub pixmap: Pixmap,
@@ -27,7 +28,7 @@ pub struct Painted {
 
 pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Painted> {
     core.update();
-    let nodes = ffi::host_nodes(core);
+    let (nodes, subpixels) = ffi::host_nodes(core);
     let mut drawings = HashMap::default();
     for node in nodes.iter().filter(|node| node.svg != 0) {
         let key = core.svg_key(node.id);
@@ -49,7 +50,10 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
                 list.clips[vector::span(level)]
                     .iter()
                     .filter_map(|shape| {
-                        let path = ffi::svg_path(list, shape);
+                        let path = ffi::shifted(
+                            ffi::svg_path(list, shape),
+                            subpixels.get(&node.id).copied().unwrap_or_default(),
+                        );
                         Some((self::path(&path)?, rule(path.rule), affine(path.transform)))
                     })
                     .collect()
@@ -112,6 +116,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         size,
         scale,
         root: [0.0, 0.0],
+        subpixels,
         drawings,
         clips,
         masks,
@@ -154,6 +159,7 @@ struct Painter<'a> {
     size: IntSize,
     scale: f32,
     root: [f32; 2],
+    subpixels: HashMap<u32, [f32; 2]>,
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
@@ -236,7 +242,9 @@ impl Painter<'_> {
             self.pop();
         }
         if node.visible && node.text.len > 0 {
+            let [x, y] = self.subpixels.get(&node.id).copied().unwrap_or_default();
             let text = String::from_utf8_lossy(unsafe { slice(node.text.ptr, node.text.len) });
+            let matrix = matrix.pre_translate(x, y);
             let font = font_spec(&node.font);
             let request = TextRequest {
                 text: &text,
@@ -282,12 +290,7 @@ impl Painter<'_> {
     }
 
     fn decoration(&mut self, node: &SnNode, matrix: Transform) {
-        let outer = snapped(
-            [0.0, 0.0, node.width, node.height],
-            matrix,
-            self.scale,
-            self.root,
-        );
+        let outer = [0.0, 0.0, node.width, node.height];
         let radii = node.border_radius;
         if node.background.a > 0.0
             && let Some(path) = rounded(outer, radii)
@@ -408,10 +411,11 @@ impl Painter<'_> {
                 }
                 3 => {
                     let mut builder = PathBuilder::new();
-                    let (outer_third, outer_third_radii) =
-                        inset(outer, radii, w.map(|edge| edge / 3.0));
-                    let (inner_third, inner_third_radii) =
-                        inset(outer, radii, w.map(|edge| edge * 2.0 / 3.0));
+                    let stripe = |part: f32| {
+                        w.map(|edge| (edge * self.scale * part / 3.0).round() / self.scale)
+                    };
+                    let (outer_third, outer_third_radii) = inset(outer, radii, stripe(1.0));
+                    let (inner_third, inner_third_radii) = inset(outer, radii, stripe(2.0));
                     for path in [
                         rounded(outer, radii),
                         rounded(outer_third, outer_third_radii),
@@ -429,8 +433,11 @@ impl Painter<'_> {
                 }
                 style => {
                     self.fill(&whole, &color, FillRule::Winding, matrix);
-                    let (middle, middle_radii) =
-                        inset(outer, radii, w.map(|edge| (edge / 2.0).ceil()));
+                    let (middle, middle_radii) = inset(
+                        outer,
+                        radii,
+                        w.map(|edge| (edge * self.scale / 2.0).ceil() / self.scale),
+                    );
                     if style == 4
                         && node.border_inner_color[side].a > 0.0
                         && let Some(path) = rounded(middle, middle_radii)
@@ -565,8 +572,27 @@ impl Painter<'_> {
 
     fn picture(&mut self, command: &SnSvgCommand, matrix: Transform) {
         let href = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
-        let decoded = crate::canvas::image::data_url(&href)
-            .and_then(|data| crate::canvas::image::decode(&data));
+        let data = crate::canvas::image::data_url(&href);
+        if let Some(data) = &data
+            && let Some(intrinsic) = crate::svg_image::intrinsic(data)
+        {
+            let matrix = matrix.pre_concat(affine(command.path.transform));
+            let [_, _, w, h] = command.rect;
+            let viewport = if command.align == 0 {
+                intrinsic.concrete([None, None], [w, h])
+            } else {
+                [w, h]
+            };
+            let side = |length: f32, x: f32, y: f32| {
+                (length * x.hypot(y)).ceil().clamp(1.0, MAX_SIDE) as u32
+            };
+            let pixels = [side(w, matrix.sx, matrix.ky), side(h, matrix.kx, matrix.sy)];
+            if let Some(bitmap) = crate::svg_image::render(data, viewport, pixels) {
+                self.bitmap(&bitmap, command.rect, matrix);
+            }
+            return;
+        }
+        let decoded = data.and_then(|data| crate::canvas::image::decode(&data));
         let Some(bitmap) = decoded.or_else(|| {
             (command.align != 0)
                 .then(|| crate::canvas::image::data_url(crate::parts::BROKEN_IMAGE))

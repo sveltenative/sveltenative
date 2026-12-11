@@ -1,0 +1,15 @@
+diff --git a/polyfill-force.js b/polyfill-force.js
+index 66c87b8fc9dbaf710f401b4f91160c433932cac0..3a2279af88ef4185dfbc8233e380a216e8cea6ee 100644
+--- a/polyfill-force.js
++++ b/polyfill-force.js
+@@ -1,7 +1,7 @@
+ import { supportedValuesOf } from "./src";
+ Object.defineProperty(Intl, "supportedValuesOf", {
+ 	value: supportedValuesOf,
+-	enumerable: true,
+-	writable: false,
+-	configurable: false
++	enumerable: false,
++	writable: true,
++	configurable: true
+ });

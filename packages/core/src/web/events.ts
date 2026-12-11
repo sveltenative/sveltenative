@@ -2024,15 +2024,62 @@ export class ErrorEvent extends Event {
   }
 }
 
+type Mappings = ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>;
+
+const evaluatedSources = new Map<string, { url: string; mappings: Mappings }>();
+
+export function registerSource(
+  evaluatedAs: string,
+  url: string,
+  mappings: Mappings,
+): void {
+  evaluatedSources.set(evaluatedAs, { url, mappings });
+}
+
+function original(
+  mappings: Mappings,
+  line: number,
+  column: number,
+): [number, number] {
+  let best: ReadonlyArray<number> | null = null;
+  const segments = mappings[line - 1] ?? [];
+  for (const segment of segments) {
+    if ((segment[0] ?? 0) > column - 1) break;
+    if (segment.length >= 4) best = segment;
+  }
+  const [generated = 0, , fromLine = line - 1, fromColumn = 0] = best ?? [];
+  return best == null
+    ? [line, column]
+    : [fromLine + 1, fromColumn + column - generated];
+}
+
 export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
   const stack = error instanceof Error ? (error.stack ?? "") : "";
-  const match = /((?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(stack);
+  const found = /((?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(stack);
+  let at = found?.index ?? stack.length;
+  let [, filename, line, column] = found ?? [];
+  const keys = evaluatedSources.keys();
+  for (const key of keys) {
+    const index = stack.indexOf(`${key}:`);
+    const rest =
+      index !== -1 && index < at
+        ? /^:(\d+):(\d+)/.exec(stack.slice(index + key.length))
+        : null;
+    if (rest == null) continue;
+    at = index;
+    [filename, line, column] = [key, rest[1], rest[2]];
+  }
+  const source = evaluatedSources.get(filename ?? "");
+  const [lineno, colno] =
+    source == null
+      ? [Number(line ?? 0), Number(column ?? 0)]
+      : original(source.mappings, Number(line), Number(column));
   return new ErrorEvent("error", {
     cancelable: true,
     message: `Uncaught ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
-    filename: match?.[1] ?? fallback,
-    lineno: Number(match?.[2] ?? 0),
-    colno: Number(match?.[3] ?? 0),
+    filename: source?.url ?? filename ?? fallback,
+    lineno,
+    colno,
     error,
   });
 }

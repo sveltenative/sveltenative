@@ -1144,13 +1144,27 @@ function charOf(frame: Frame | null): Char {
   };
 }
 
+const charCache = {
+  generation: -1,
+  lists: new WeakMap<SNElement, Array<Char>>(),
+};
+
 function chars(element: SNElement): Array<Char> {
   if (!isRendered(element)) return [];
+  const generation = textQuery<number>({ op: "svgGeneration" }) ?? -1;
+  if (generation !== charCache.generation) {
+    charCache.generation = generation;
+    charCache.lists = new WeakMap();
+  }
+  const cached = charCache.lists.get(element);
+  if (cached != null) return cached;
   const frames = textQuery<Array<Frame | null>>({
     op: "svgChars",
     node: slots(element).nodeId,
   });
-  return (frames ?? []).map((frame) => charOf(frame));
+  const list = (frames ?? []).map((frame) => charOf(frame));
+  charCache.lists.set(element, list);
+  return list;
 }
 
 const EPSILON = 1e-3;

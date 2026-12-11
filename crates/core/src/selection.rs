@@ -582,6 +582,7 @@ impl Core {
                 json!(out)
             }
             Some("svgChars") => json!(self.svg_chars(number("node") as NodeId)),
+            Some("svgGeneration") => json!(self.svg_generation()),
             Some("caret") => {
                 let (x, y) = (number("x") as f32, number("y") as f32);
                 self.caret_at(x, y)

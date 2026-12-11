@@ -530,6 +530,7 @@ final class NodeView: UIView {
       target.backgroundColor = nil
       target.cornerRadius = 0
       target.borderWidth = 0
+      target.contentsScale = scale
       target.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
         radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,

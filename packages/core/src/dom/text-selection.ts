@@ -5,6 +5,7 @@ import {
   caretPoint,
   computedOf,
   document,
+  editControl,
   flush,
   highlightPieces,
   highlightStyle,
@@ -31,6 +32,15 @@ import {
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
+import { isContentEditable } from "./document-members.ts";
+import { editContent } from "./editing.ts";
+import {
+  editorCaret,
+  editorFocused,
+  installEditor,
+  syncEditor,
+} from "./editor.ts";
+import { didRedo, didUndo, recordEdit } from "./history.ts";
 import {
   Range,
   selectByUser,
@@ -65,6 +75,30 @@ type Piece = {
   baseline: number;
   text: string;
 };
+
+const TYPING = new Set([
+  "inserttext",
+  "delete",
+  "forwarddelete",
+  "insertparagraph",
+  "insertlinebreak",
+]);
+const UNRECORDED = new Set(["copy", "selectall", "unselect"]);
+const DELETIONS = new Map<string, "backward" | "forward">([
+  ["delete", "backward"],
+  ["forwarddelete", "forward"],
+]);
+
+function editingHostOf(element: SNElement): Element | null {
+  let host: unknown = null;
+  for (
+    let at: SNElement | null = element;
+    at != null && isContentEditable(at);
+    at = at.parentElement
+  )
+    host = at;
+  return host as Element | null;
+}
 
 const MENUS: Record<Profile, Array<string>> = {
   ios: ["copy", "lookUp", "translate", "share"],
@@ -401,7 +435,18 @@ function platformMenu(): Array<string> {
 
 function snapshot(): string {
   const range = current();
-  if (range == null) return "null";
+  if (range == null) {
+    const caret = editorCaret();
+    return caret == null
+      ? "null"
+      : JSON.stringify({
+          pieces: [],
+          handles: null,
+          menu: null,
+          text: "",
+          caret: [...caret.rect, caret.color],
+        });
+  }
   const parts = highlightParts(range);
   const found = highlightPieces(parts.map(({ part }) => part));
   const pieces: Array<Piece> = [];
@@ -456,6 +501,7 @@ function snapshot(): string {
 
 function render(): void {
   state.isQueued = false;
+  syncEditor();
   const next = snapshot();
   if (next === state.shown) return;
   state.shown = next;
@@ -743,8 +789,30 @@ export function installTextSelection(): void {
     }
     queueRender();
   };
+  installEditor();
+  textHooks.focused = editorFocused;
   textHooks.tap = tapText;
-  textHooks.command = (command) => {
+  textHooks.command = (command, value) => {
+    const active = document.activeElement;
+    if (isTextControl(active))
+      return editControl(active, command, value) ?? false;
+    if (command === "undo") return didUndo();
+    if (command === "redo") return didRedo();
+    if (isContentEditable(active)) {
+      const host = editingHostOf(active);
+      const edit = (): boolean | null =>
+        editContent(active, command, value, didCopy);
+      const edited =
+        host == null || UNRECORDED.has(command)
+          ? edit()
+          : recordEdit(
+              host,
+              TYPING.has(command) ? "typing" : "command",
+              edit,
+              DELETIONS.get(command),
+            );
+      if (edited != null) return edited;
+    }
     if (command === "copy") return didCopy();
     if (command !== "selectall") return false;
     selectAllText(false);

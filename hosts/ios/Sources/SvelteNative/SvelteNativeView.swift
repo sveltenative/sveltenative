@@ -32,6 +32,7 @@ private let measure: SnMeasure = { context, text, font in
   private let grip = ResizeGrip()
   private let longPress = UILongPressGestureRecognizer()
   private let selectionOverlay = TextSelectionOverlay()
+  private let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
   private let transport = Transport()
   private var renderer: Renderer!
@@ -102,6 +103,7 @@ private let measure: SnMeasure = { context, text, font in
     }
     addGestureRecognizer(touches)
     grip.owner = self
+    addSubview(contentEditor)
     addSubview(selectionOverlay)
     selectionOverlay.emit = { [unowned self] op, detail in
       let json = (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -109,6 +111,7 @@ private let measure: SnMeasure = { context, text, font in
       render()
       return result
     }
+    contentEditor.emit = selectionOverlay.emit
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
     selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
     selectionOverlay.engine = textEngine
@@ -186,6 +189,7 @@ private let measure: SnMeasure = { context, text, font in
 
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
+    contentEditor.end()
     transport.cancelAll()
     web.reset()
     sweep?.stop()
@@ -218,6 +222,7 @@ private let measure: SnMeasure = { context, text, font in
     super.layoutSubviews()
     if root.frame != bounds { root.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
+    if contentEditor.frame != bounds { contentEditor.frame = bounds }
     syncEnv()
     evaluateIfReady()
   }
@@ -806,11 +811,21 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineWeb(_ op: String, id: Double, json: String, data: Data?) -> String {
-    guard op != "text.selection" else {
-      selectionOverlay.update(json)
-      return ""
+    switch op {
+    case "text.selection": selectionOverlay.update(json)
+    case "editor.focus": contentEditor.begin(object(json))
+    case "editor.state": contentEditor.state(object(json))
+    case "editor.drive": contentEditor.drive(object(json))
+    case "editor.blur":
+      contentEditor.end()
+      if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
+    default: return web.handle(op, id: id, json: json, data: data)
     }
-    return web.handle(op, id: id, json: json, data: data)
+    return ""
+  }
+
+  private func object(_ json: String) -> Dictionary<String, Any> {
+    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
   }
 
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
@@ -888,7 +903,7 @@ private let measure: SnMeasure = { context, text, font in
 
   override public func didMoveToWindow() {
     super.didMoveToWindow()
-    if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
+    if window != nil, focusedControl == nil, !contentEditor.isEditing { _ = becomeFirstResponder() }
   }
 
   @objc private func tabKey(_ command: UIKeyCommand) {
@@ -901,7 +916,7 @@ private let measure: SnMeasure = { context, text, font in
     if !handled, let control = focusedControl {
       if key == "Enter" { control.pressReturn() } else if key == " " { control.insert(" ") }
     }
-    if focusedControl == nil, !isFirstResponder { _ = becomeFirstResponder() }
+    if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
   private func hardwareKey(_ press: UIPress, down: Bool) -> Bool {
@@ -1094,7 +1109,7 @@ private let measure: SnMeasure = { context, text, font in
     if pendingFocus == target { pendingFocus = nil }
     guard let control = renderer.view(target)?.control, control.isFirstResponder else { return }
     programmatic { _ = control.resignFirstResponder() }
-    if window != nil { _ = becomeFirstResponder() }
+    if window != nil, !contentEditor.isEditing { _ = becomeFirstResponder() }
   }
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {

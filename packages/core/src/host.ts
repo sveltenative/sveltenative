@@ -1,4 +1,5 @@
 import type { Backend } from "./renderer.ts";
+import type { ScriptTools } from "./web/classic-script.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -198,6 +199,12 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  read?: (url: string) => string | null;
+  evaluate?: (source: string, url: string) => unknown;
+  scriptTools?: ScriptTools;
+  lexical?: (
+    access: (...args: [string] | [string, unknown]) => unknown,
+  ) => void;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };
