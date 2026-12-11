@@ -70,9 +70,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     fontScale: Float,
     dark: Boolean,
     reducedMotion: Boolean,
+    highContrast: Boolean,
     safeArea: FloatArray,
     scale: Float,
-  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
+  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
   fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
 
@@ -376,6 +377,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     fontScale: Float,
     dark: Boolean,
     reducedMotion: Boolean,
+    highContrast: Boolean,
     top: Float,
     right: Float,
     bottom: Float,
