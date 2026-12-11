@@ -1,3 +1,4 @@
+import type { HeadlessViewContext } from "@sveltenative/core/headless";
 import { render } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
@@ -85,6 +86,13 @@ function stubbed(): Rendered {
         },
       },
     },
+    views: {
+      Slider: {
+        reset(this: HeadlessViewContext) {
+          this.emit("change", { value: this.props.min });
+        },
+      },
+    },
   });
 }
 
@@ -117,6 +125,8 @@ it("resets the slider through its method", async () => {
     method: "reset",
     args: [],
   });
+  expect(app.text(byClass(app, "volume"))).toBe("Volume 0");
+  expect(app.natives.view("Slider").props.value).toBe(0);
   await app.destroy();
 });
 

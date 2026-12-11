@@ -513,6 +513,21 @@ export type HeadlessView = {
 
 <!-- end generated -->
 
+### HeadlessViewContext
+
+The `this` of a view's method stub: the view's current `props` and `emit`, which fires one of the view's events and returns what the app's handler returned.
+
+<!-- generated: headless-HeadlessViewContext -->
+
+```ts
+export type HeadlessViewContext = {
+  readonly props: Record<string, unknown>;
+  emit: (type: string, detail?: unknown) => unknown;
+};
+```
+
+<!-- end generated -->
+
 ### HeadlessViewport
 
 The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).

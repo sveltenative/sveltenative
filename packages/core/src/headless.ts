@@ -994,5 +994,6 @@ export type {
   HeadlessStub,
   HeadlessSurface,
   HeadlessView,
+  HeadlessViewContext,
 } from "./headless-natives.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
