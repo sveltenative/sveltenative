@@ -368,11 +368,6 @@ export function watchSheetOwners(changed: (owner: SNElement) => void): void {
   sheetOwners.changed = changed;
 }
 
-export function sheetScope(node: SNNode): number | undefined {
-  const root = rootOf(node);
-  return root instanceof SNShadowRoot ? slots(root).nodeId : undefined;
-}
-
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -5114,6 +5109,7 @@ function linkIntoDocument(
     adoptInto(node, owner);
     linkDocumentChild(owner, node, reference);
     rangesInserted(node, owner);
+    if (node instanceof SNElement) styleChanged(node);
   }
   queueChildList(
     owner,

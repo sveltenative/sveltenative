@@ -1318,6 +1318,115 @@ export const interfaceProbes = {
     });
     return out;
   },
+  async documentStyleSheets() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const parsed = (): Document =>
+      new DOMParser().parseFromString(
+        "<head><style title=t>p { color: red }</style><link rel=stylesheet href='data:text/css,a{}'></head><body><style media=print>b {}</style></body>",
+        "text/html",
+      );
+    const H = (): Document => document.implementation.createHTMLDocument("x");
+    const styled = (d: Document, text: string): HTMLStyleElement => {
+      const style = d.createElement("style");
+      style.textContent = text;
+      d.head.append(style);
+      return style;
+    };
+    await t("parsed", () => {
+      const d = parsed();
+      const style = d.querySelector("style");
+      const sheet = style?.sheet;
+      return [
+        d.styleSheets.length,
+        d.styleSheets === document.styleSheets,
+        sheet?.cssRules.length,
+        sheet?.ownerNode === style,
+        d.styleSheets[0] === sheet,
+        sheet?.title,
+        d.styleSheets[1]?.media.mediaText,
+      ];
+    });
+    await t("linkInert", async () => {
+      const d = parsed();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return [d.querySelector("link")?.sheet, d.styleSheets.length];
+    });
+    await t("created", () => {
+      const d = H();
+      const style = styled(d, "body { color: rgb(1, 2, 3) }");
+      return [
+        d.styleSheets.length,
+        style.sheet?.cssRules[0]?.cssText,
+        getComputedStyle(document.body).color,
+        document.styleSheets.length,
+      ];
+    });
+    await t("move", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      const first = style.sheet;
+      document.head.append(style);
+      const second = style.sheet;
+      const isListed = [...document.styleSheets].includes(second!);
+      style.remove();
+      return [first != null, first === second, isListed, d.styleSheets.length];
+    });
+    await t("mutate", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      style.sheet?.insertRule("u {}", 0);
+      const count = style.sheet?.cssRules.length;
+      style.textContent = "q {} r {}";
+      return [count, style.sheet?.cssRules.length, d.styleSheets.length];
+    });
+    await t("xml", () => {
+      const d = new DOMParser().parseFromString(
+        "<r xmlns:h='http://www.w3.org/1999/xhtml'><h:style>p {}</h:style></r>",
+        "application/xml",
+      );
+      return d.styleSheets.length;
+    });
+    await t("shadow", () => {
+      const d = H();
+      const host = d.createElement("div");
+      d.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = "<style>i {}</style>";
+      return [
+        root.styleSheets.length,
+        d.styleSheets.length,
+        root.querySelector("style")?.sheet != null,
+      ];
+    });
+    await t("adopted", () => {
+      const d = H();
+      d.adoptedStyleSheets = [];
+      const root = d.body.attachShadow({ mode: "open" });
+      const results: Array<string> = [];
+      for (const target of [d, root])
+        try {
+          target.adoptedStyleSheets = [new CSSStyleSheet()];
+        } catch (error) {
+          results.push(`${(error as Error).name}: ${(error as Error).message}`);
+        }
+      return results;
+    });
+    await t("clone", () => {
+      const clone = parsed().cloneNode(true) as Document;
+      return [clone.styleSheets.length, clone.styleSheets[0]?.cssRules.length];
+    });
+    return out;
+  },
   documentClones() {
     const out: Array<unknown> = [];
     const t = (label: string, run: () => unknown): void => {
