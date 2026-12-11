@@ -371,6 +371,27 @@ it("takes time zone offsets from the platform instead of bundled zone data", asy
         zones.flatMap((zone) => times.map((time) => format(zone, time))),
       ).toEqual(expected);
       expect(asked.toSorted(byName)).toEqual(zones.toSorted(byName));
+      for (const zone of [
+        "Asia/Kolkata",
+        "US/Eastern",
+        "Etc/UTC",
+        "europe/kyiv",
+        "Atlantic/Reykjavik",
+      ])
+        expect(
+          new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions()
+            .timeZone,
+        ).toBe(
+          new NativeDateTimeFormat("en-US", {
+            timeZone: zone,
+          }).resolvedOptions().timeZone,
+        );
+      expect(
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: "UTC",
+          timeZoneName: "shortOffset",
+        }).format(0),
+      ).toBe("1/1/1970, GMT");
     },
   );
 }, 60_000);

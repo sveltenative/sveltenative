@@ -210,13 +210,17 @@ static NSDictionary *dateFacts(NSLocale *locale, NSString *tag, NSDictionary *re
   NSArray *(^eras)(NSString *) = ^(NSString *pattern) {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     for (NSUInteger index = 0; index < symbols.eraSymbols.count; index++) {
-      NSDateComponents *parts = [[NSDateComponents alloc] init];
-      parts.era = (NSInteger)index;
-      parts.year = 100;
-      parts.month = 1;
-      parts.day = 1;
-      NSDate *date = [calendar dateFromComponents:parts];
-      [names addObject:date == nil ? symbols.eraSymbols[index] : format(pattern, date)];
+      NSString *name = nil;
+      for (NSInteger month = 12; month >= 1 && name == nil; month--) {
+        NSDateComponents *parts = [[NSDateComponents alloc] init];
+        parts.era = (NSInteger)index;
+        parts.year = 1;
+        parts.month = month;
+        parts.day = 1;
+        NSDate *date = [calendar dateFromComponents:parts];
+        if (date != nil && [calendar component:NSCalendarUnitEra fromDate:date] == (NSInteger)index) name = format(pattern, date);
+      }
+      [names addObject:name ?: symbols.eraSymbols[index]];
     }
     return names;
   };
@@ -329,6 +333,13 @@ static NSDictionary *dateFacts(NSLocale *locale, NSString *tag, NSDictionary *re
     }
     extra[@"days"] = names;
   }
+  if ([calendar.calendarIdentifier isEqualToString:NSCalendarIdentifierHebrew]) {
+    NSDate *adar = dateAt(@1710460800000);
+    extra[@"adarII"] = @{
+      @"format" : @[ format(@"MMMMM", adar), format(@"MMM", adar), format(@"MMMM", adar) ],
+      @"standalone" : @[ format(@"LLLLL", adar), format(@"LLL", adar), format(@"LLLL", adar) ],
+    };
+  }
   if (isCyclic(calendar)) {
     NSInteger era = [calendar component:NSCalendarUnitEra fromDate:start];
     NSMutableArray<NSString *> *yearNames = [NSMutableArray array];
@@ -384,6 +395,7 @@ static NSDictionary *dateFacts(NSLocale *locale, NSString *tag, NSDictionary *re
     @"intervalSamples" : samples,
     @"fallback" : fallback,
     @"gmt" : gmt,
+    @"gmtZero" : zero,
     @"hourFormat" : hourFormat,
   }];
   return facts;

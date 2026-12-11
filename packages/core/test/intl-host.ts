@@ -238,6 +238,7 @@ export function factsFrom(
     intervals,
     fallback: String(raw.intervalFormats.intervalFormatFallback),
     gmt: raw.gmtFormat,
+    gmtZero: raw.gmtFormat.replace("{0}", ""),
     hourFormat: raw.hourFormat,
   };
 }

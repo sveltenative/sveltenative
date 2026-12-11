@@ -147,6 +147,14 @@ it.each(["ios", "android"])(
       );
     }
     expect(after).toEqual(expected);
+    expect(
+      fresh()(
+        `new Intl.DateTimeFormat("zh-u-nu-hanidec", { timeZone: "UTC", dateStyle: "long" }).format(Date.UTC(2026, 1, 20))`,
+      ),
+    ).toBe("二〇二六年二月二〇日");
+    expect(fresh()(`Intl.supportedValuesOf("timeZone").join()`)).toBe(
+      Intl.supportedValuesOf("timeZone").join(","),
+    );
   },
   120_000,
 );
