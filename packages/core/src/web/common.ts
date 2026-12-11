@@ -67,6 +67,26 @@ define("File", File);
 define("FormData", FormData);
 define("FileReader", FileReader);
 for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
+defineFrom("webgl", [
+  "WebGLRenderingContext",
+  "WebGL2RenderingContext",
+  "WebGLActiveInfo",
+  "WebGLBuffer",
+  "WebGLContextEvent",
+  "WebGLFramebuffer",
+  "WebGLObject",
+  "WebGLProgram",
+  "WebGLQuery",
+  "WebGLRenderbuffer",
+  "WebGLSampler",
+  "WebGLShader",
+  "WebGLShaderPrecisionFormat",
+  "WebGLSync",
+  "WebGLTexture",
+  "WebGLTransformFeedback",
+  "WebGLUniformLocation",
+  "WebGLVertexArrayObject",
+]);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));

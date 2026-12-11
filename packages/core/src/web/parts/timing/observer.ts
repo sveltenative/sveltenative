@@ -15,13 +15,20 @@ type ObserverSlot = {
 };
 
 const WINDOW_TYPES = [
+  "element",
   "event",
   "first-input",
+  "interaction-contentful-paint",
+  "largest-contentful-paint",
+  "layout-shift",
+  "long-animation-frame",
+  "longtask",
   "mark",
   "measure",
   "navigation",
   "paint",
   "resource",
+  "soft-navigation",
   "visibility-state",
 ];
 const WORKER_TYPES = ["mark", "measure", "resource"];

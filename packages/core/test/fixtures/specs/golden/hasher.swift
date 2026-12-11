@@ -15,13 +15,13 @@ struct Digest: Sendable, Equatable {
 
 extension Digest: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    hex = try r.string()
-    length = try r.int()
+    self.hex = try r.string()
+    self.length = try r.int()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(hex)
-    try w.int(length)
+    w.string(self.hex)
+    try w.int(self.length)
   }
 }
 
@@ -35,11 +35,11 @@ struct HasherProgressDetail: Sendable, Equatable {
 
 extension HasherProgressDetail: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    done = try r.f64()
+    self.done = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(done)
+    w.f64(self.done)
   }
 }
 

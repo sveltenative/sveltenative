@@ -20,8 +20,8 @@ internal data class ClipboardItem(
   val data: ByteArray,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.buffer(data)
+    w.string(this.type)
+    w.buffer(this.data)
   }
 
   companion object {

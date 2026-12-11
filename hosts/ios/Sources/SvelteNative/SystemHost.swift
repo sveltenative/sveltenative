@@ -44,11 +44,14 @@ final class SystemHost: SnSystemSpec {
   private func monitor() -> NWPathMonitor {
     if let paths { return paths }
     let monitor = NWPathMonitor()
+    let first = DispatchSemaphore(value: 0)
     monitor.pathUpdateHandler = { [weak self] path in
+      first.signal()
       let isOnline = path.status == .satisfied
       Task { @MainActor [weak self] in self?.networkChanged(isOnline) }
     }
     monitor.start(queue: DispatchQueue(label: "dev.sveltenative.network"))
+    _ = first.wait(timeout: .now() + .milliseconds(250))
     paths = monitor
     return monitor
   }

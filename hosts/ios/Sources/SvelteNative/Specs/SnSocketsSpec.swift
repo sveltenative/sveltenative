@@ -16,15 +16,15 @@ struct SocketOpened: Sendable, Equatable {
 
 extension SocketOpened: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.f64()
-    `protocol` = try r.string()
-    extensions = try r.string()
+    self.id = try r.f64()
+    self.`protocol` = try r.string()
+    self.extensions = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(id)
-    w.string(`protocol`)
-    w.string(extensions)
+    w.f64(self.id)
+    w.string(self.`protocol`)
+    w.string(self.extensions)
   }
 }
 
@@ -42,15 +42,15 @@ struct SocketMessage: Sendable, Equatable {
 
 extension SocketMessage: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.f64()
-    text = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    data = try r.optional { (r: inout NativeReader) throws in try r.buffer() }
+    self.id = try r.f64()
+    self.text = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.data = try r.optional { (r: inout NativeReader) throws in try r.buffer() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(id)
-    try w.optional(text) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(data) { (w: inout NativeWriter, x) throws in w.buffer(x) }
+    w.f64(self.id)
+    try w.optional(self.text) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.data) { (w: inout NativeWriter, x) throws in w.buffer(x) }
   }
 }
 
@@ -66,13 +66,13 @@ struct SocketSent: Sendable, Equatable {
 
 extension SocketSent: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.f64()
-    size = try r.f64()
+    self.id = try r.f64()
+    self.size = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(id)
-    w.f64(size)
+    w.f64(self.id)
+    w.f64(self.size)
   }
 }
 
@@ -86,11 +86,11 @@ struct SocketRef: Sendable, Equatable {
 
 extension SocketRef: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.f64()
+    self.id = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(id)
+    w.f64(self.id)
   }
 }
 
@@ -110,17 +110,17 @@ struct SocketClosed: Sendable, Equatable {
 
 extension SocketClosed: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.f64()
-    code = try r.f64()
-    reason = try r.string()
-    wasClean = try r.bool()
+    self.id = try r.f64()
+    self.code = try r.f64()
+    self.reason = try r.string()
+    self.wasClean = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(id)
-    w.f64(code)
-    w.string(reason)
-    w.bool(wasClean)
+    w.f64(self.id)
+    w.f64(self.code)
+    w.string(self.reason)
+    w.bool(self.wasClean)
   }
 }
 

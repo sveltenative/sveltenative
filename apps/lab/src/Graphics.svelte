@@ -33,6 +33,76 @@
   let pad: SignaturePad | null = null;
   let strokes = $state(0);
   let image = $state("");
+  let webgl = $state("pending");
+
+  const VERTEX = `#version 300 es
+in vec2 position;
+in vec3 color;
+out vec3 tint;
+void main() {
+  tint = color;
+  gl_Position = vec4(position, 0.0, 1.0);
+}`;
+  const FRAGMENT = `#version 300 es
+precision mediump float;
+in vec3 tint;
+out vec4 result;
+void main() {
+  result = vec4(tint, 1.0);
+}`;
+
+  function compile(
+    gl: WebGL2RenderingContext,
+    type: number,
+    source: string,
+  ): WebGLShader | null {
+    const shader = gl.createShader(type);
+    if (shader == null) return null;
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  }
+
+  const triangle: Attachment<HTMLCanvasElement> = (canvas) => {
+    canvas.width = 160;
+    canvas.height = 120;
+    const gl = canvas.getContext("webgl2");
+    if (gl == null) {
+      webgl = "no WebGL 2";
+      return;
+    }
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, VERTEX],
+      [gl.FRAGMENT_SHADER, FRAGMENT],
+    ] as const) {
+      const shader = compile(gl, type, source);
+      if (shader != null) gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([
+        0, 0.8, 1, 0, 0, -0.8, -0.8, 0, 1, 0, 0.8, -0.8, 0, 0, 1,
+      ]),
+      gl.STATIC_DRAW,
+    );
+    const position = gl.getAttribLocation(program, "position");
+    const color = gl.getAttribLocation(program, "color");
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(color);
+    gl.vertexAttribPointer(color, 3, gl.FLOAT, false, 20, 8);
+    gl.clearColor(0.1, 0.1, 0.2, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(80, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const linked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+    webgl = `${linked ? "linked" : "unlinked"} ${pixel.join(",")}`;
+  };
 
   function series(): Array<number> {
     return MONTHS.map(() => Math.round(20 + Math.random() * 80));
@@ -122,6 +192,13 @@
       >{strokes} strokes</span
     >
   </div>
+  <canvas
+    class="graphics-webgl h-30 w-40 self-start rounded-md"
+    {@attach triangle}
+  ></canvas>
+  <span class="graphics-webgl-status text-sm text-muted-foreground"
+    >{webgl}</span
+  >
   {#if image !== ""}
     <img
       class="saved h-20 self-start rounded-md border border-border"

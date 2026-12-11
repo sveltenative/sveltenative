@@ -20,8 +20,8 @@ internal data class StoreEstimate(
   val quota: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(usage)
-    w.f64(quota)
+    w.f64(this.usage)
+    w.f64(this.quota)
   }
 
   companion object {

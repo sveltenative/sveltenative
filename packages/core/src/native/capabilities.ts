@@ -49,9 +49,35 @@ function pathOf(node: Node): string | null {
 
 const GLOBALS = new Map<string, string>();
 const ELEMENTS = new Map<string, string>();
+const CONTEXTS = new Map<string, string>();
 for (const family of FAMILIES) {
   for (const name of family.globals) GLOBALS.set(name, family.name);
   for (const name of family.elements) ELEMENTS.set(name, family.name);
+  const contexts = family.contexts ?? [];
+  for (const name of contexts) CONTEXTS.set(name, family.name);
+}
+
+function contextUse(node: Node): string | null {
+  if (node.type !== "CallExpression" || !Array.isArray(node.arguments))
+    return null;
+  const { callee } = node;
+  const [first] = node.arguments as Array<unknown>;
+  if (
+    !isNode(callee) ||
+    callee.type !== "MemberExpression" ||
+    callee.computed === true ||
+    !isNode(callee.property) ||
+    callee.property.name !== "getContext" ||
+    !isNode(first)
+  )
+    return null;
+  const quasis = first.type === "TemplateLiteral" ? first.quasis : null;
+  const literal =
+    Array.isArray(quasis) && quasis.length === 1 && isNode(quasis[0])
+      ? quasis[0]
+      : first;
+  const kind = textOf(literal);
+  return kind == null ? null : (CONTEXTS.get(kind) ?? null);
 }
 const MARKUP = /<([a-z][\w-]*)[\s/>]/g;
 
@@ -110,7 +136,7 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
       return;
     }
     if (!isNode(value)) return;
-    const family = globalUse(value, parent);
+    const family = globalUse(value, parent) ?? contextUse(value);
     if (family != null) uses.push({ family, offset: value.start });
     for (const element of elementUses(value, parent))
       uses.push({ family: element, offset: value.start });

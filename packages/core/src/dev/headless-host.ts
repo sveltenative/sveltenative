@@ -14,7 +14,7 @@ import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
-import { HeadlessWeb, transfer } from "#headless-web";
+import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#vite-workers";
@@ -117,7 +117,7 @@ export class HeadlessHost {
   }
 
   private async connect(): Promise<{ source: string; socket: WebSocket }> {
-    const response = await fetch(new URL(CLIENT_PATH, this.url));
+    const response = await nodeFetch(new URL(CLIENT_PATH, this.url));
     if (!response.ok)
       throw new Error(`the dev client failed: ${response.status}`);
     const source = await response.text();
@@ -176,7 +176,7 @@ export class HeadlessHost {
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
       try {
-        const response = await fetch(new URL(src, this.url));
+        const response = await nodeFetch(new URL(src, this.url));
         return response.ok
           ? imageSize(new Uint8Array(await response.arrayBuffer()))
           : null;

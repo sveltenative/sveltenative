@@ -84,7 +84,7 @@ impl Mask {
 
     pub fn url(&self) -> Option<&str> {
         match self.images.as_slice() {
-            [Image::Url(url)] => Some(url),
+            [image] => image.url().map(|url| &**url),
             _ => None,
         }
     }

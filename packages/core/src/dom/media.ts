@@ -1,4 +1,8 @@
-import type { MediaMetadata, Media as MediaSpec } from "#web/media.native";
+import type {
+  MediaMetadata,
+  MediaPoster,
+  Media as MediaSpec,
+} from "#web/media.native";
 import { mountView } from "#native/view.svelte";
 import {
   childElements,
@@ -17,6 +21,7 @@ import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import MediaView from "#web/media.native";
+import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
 
 type View = NonNullable<ReturnType<typeof mountView<MediaSpec>>>;
@@ -294,6 +299,7 @@ class Media {
   videoWidth = 0;
   videoHeight = 0;
   showPoster = true;
+  posterSize: MediaPoster | null = null;
 
   constructor(element: SNElement) {
     this.element = element;
@@ -411,7 +417,38 @@ class Media {
       onseek: ({ time }: { time: number }) => media.deref()?.seek(time, false),
       onfullscreen: ({ active }: { active: boolean }) =>
         media.deref()?.fullscreen(active),
+      onposter: (detail: MediaPoster) => media.deref()?.posterLoaded(detail),
     };
+  }
+
+  private posterLoaded(size: MediaPoster): void {
+    this.posterSize = size;
+    if (!this.showPoster) return;
+    this.resize();
+    const poster = this.element.getAttribute("poster");
+    if (poster == null || poster === "") return;
+    imageLoaded(
+      this.element,
+      slots(this.element).nodeId,
+      resolved(poster),
+      size.width,
+      size.height,
+      "video",
+    );
+  }
+
+  private resize(): void {
+    const size =
+      this.showPoster && this.posterSize != null
+        ? this.posterSize
+        : { width: this.videoWidth, height: this.videoHeight };
+    if (size.width > 0 && size.height > 0)
+      setNaturalSize(slots(this.element).nodeId, size.width, size.height);
+  }
+
+  private hidePoster(): void {
+    this.showPoster = false;
+    if (this.posterSize != null) this.resize();
   }
 
   private metadata({ duration, live, width, height }: MediaMetadata): void {
@@ -421,7 +458,7 @@ class Media {
     if (slots(this.element).tag === "video" && width > 0 && height > 0) {
       this.videoWidth = width;
       this.videoHeight = height;
-      setNaturalSize(slots(this.element).nodeId, width, height);
+      this.resize();
       this.queueEvent("resize");
     }
     this.readyState = METADATA;
@@ -471,7 +508,7 @@ class Media {
     )
       return;
     this.paused = false;
-    this.showPoster = false;
+    this.hidePoster();
     this.stamp = performance.now();
     this.queueEvent("play");
     this.notifyPlaying();
@@ -758,7 +795,7 @@ class Media {
     this.canAutoplay = false;
     if (this.paused) {
       this.paused = false;
-      this.showPoster = false;
+      this.hidePoster();
       this.stamp = performance.now();
       this.queueEvent("play");
       if (this.readyState <= CURRENT) this.queueEvent("waiting");
@@ -796,7 +833,7 @@ class Media {
     const end = Number.isFinite(this.duration) ? this.duration : Infinity;
     const clamped = Math.max(0, Math.min(time, end));
     this.seeking = true;
-    this.showPoster = false;
+    this.hidePoster();
     this.target = clamped;
     this.position = clamped;
     this.queueEvent("seeking");

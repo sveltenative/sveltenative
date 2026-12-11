@@ -23,7 +23,7 @@ internal data class FrameMessage(
   val data: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(data)
+    w.string(this.data)
   }
 
   companion object {
@@ -35,7 +35,7 @@ internal data class FrameLink(
   val url: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(url)
+    w.string(this.url)
   }
 
   companion object {
@@ -47,7 +47,7 @@ internal data class SnFrameProps(
   val page: List<String>,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.array(page) { x1 -> this.string(x1) }
+    w.array(this.page) { x1 -> this.string(x1) }
   }
 
   companion object {
@@ -60,8 +60,8 @@ internal data class SnFrameSize(
   val height: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(width)
-    w.f64(height)
+    w.f64(this.width)
+    w.f64(this.height)
   }
 
   companion object {

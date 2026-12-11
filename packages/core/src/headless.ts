@@ -4,12 +4,14 @@ import { Buffer } from "node:buffer";
 import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type {
   HeadlessNativeTools,
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
@@ -26,6 +28,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import { headlessGL } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -38,7 +41,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
-import { HeadlessWeb, transfer } from "./headless-web.ts";
+import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -71,13 +74,16 @@ import renderer, {
   slots,
   SNElement,
 } from "./renderer.ts";
+import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
 import { ProgressEvent, report } from "./web/events.ts";
+import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
+import { Blob, File, FormData } from "./web/form-data.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -91,6 +97,11 @@ import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
+import {
+  XMLHttpRequest,
+  XMLHttpRequestEventTarget,
+  XMLHttpRequestUpload,
+} from "./web/xhr.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -158,6 +169,21 @@ export type HeadlessViewport = {
 const PHONE: HeadlessViewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
 const SETTLE_ROUNDS = 50;
+
+const pageFetches = new WeakSet<object>();
+
+function isOwnFetch(current: unknown): boolean {
+  return (
+    current === nodeFetch ||
+    (typeof current === "function" && pageFetches.has(current))
+  );
+}
+
+function pageFetch(host: Parameters<typeof createFetch>[0]): unknown {
+  const fetch = createFetch(host);
+  pageFetches.add(fetch);
+  return fetch;
+}
 
 type ImageSize = [width: number, height: number] | null;
 
@@ -286,6 +312,8 @@ class Headless {
   private readonly internal: HeadlessInternals;
   private readonly host: Host;
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
+  readonly device: HeadlessDevice;
+  readonly sensors: HeadlessSensors;
 
   constructor(
     component: Component,
@@ -385,6 +413,7 @@ class Headless {
         web.cancel(id);
       },
       canvas: canvasRun,
+      gl: headlessGL,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -402,6 +431,8 @@ class Headless {
     });
     this.host = host;
     this.internal = { core: this.core, natives, web, workers };
+    this.device = web.device;
+    this.sensors = web.sensors;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -415,7 +446,18 @@ class Headless {
     };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
+    installObjectURLs(URL);
     const webGlobals = {
+      ...(isOwnFetch(fetch) && { fetch: pageFetch(host) }),
+      Blob,
+      File,
+      FormData,
+      Headers,
+      Request,
+      Response,
+      XMLHttpRequestEventTarget,
+      XMLHttpRequestUpload,
+      XMLHttpRequest,
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
@@ -851,6 +893,11 @@ class Headless {
     }
   }
 
+  setHidden(isHidden: boolean): void {
+    this.host.visibility?.(isHidden);
+    this.settle();
+  }
+
   setOnline(isOnline: boolean): void {
     this.settle();
     this.internal.web.isOnline = isOnline;
@@ -1051,6 +1098,11 @@ export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
 export { HeadlessData } from "./headless-data.ts";
+export type {
+  HeadlessBattery,
+  HeadlessDevice,
+  HeadlessNetwork,
+} from "./headless-device.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
 export type {
   HeadlessCall,
@@ -1061,4 +1113,8 @@ export type {
   HeadlessViewContext,
 } from "./headless-natives.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type {
+  HeadlessSensorKind,
+  HeadlessSensors,
+} from "./headless-sensors.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";

@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
+import type { ScreenOrientation } from "#web/device";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { profile } from "#profile";
@@ -8,6 +9,7 @@ import {
   beginFrame,
   didRequestClose,
   document,
+  elementById,
   elementWithId,
   flush,
   handlerDescriptors,
@@ -16,6 +18,7 @@ import {
   interfaces,
   keyboardMoved,
   nativeHost,
+  nextNodeId,
   onFlush,
   onLayout,
   scrollToFragment,
@@ -47,6 +50,15 @@ import {
   serializeMessage,
 } from "#web/clone";
 import { createStorageManager, StorageManager } from "#web/data-store";
+import {
+  deviceInterfaces,
+  didOrientationChange,
+  installDevice,
+  orientationAngle,
+  orientationChanged,
+  releaseWakeLocks,
+  screenOrientation,
+} from "#web/device";
 import {
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
@@ -95,6 +107,8 @@ import {
   visibilityChanged,
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
+import { installRenderTiming, runScript, urlChanged } from "#web/rendering";
+import { installSensors, sensorsVisibility } from "#web/sensors";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import Storage from "#web/storage.native";
@@ -129,7 +143,7 @@ import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
-import { windowTarget } from "./window-target.ts";
+import { watchWindowListeners, windowTarget } from "./window-target.ts";
 import { xmlGlobals } from "./xml.ts";
 
 type Entry = {
@@ -163,7 +177,7 @@ function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
 }
 
-function fireOnWindow(event: Event): void {
+export function fireOnWindow(event: Event): void {
   trust(event);
   dispatch(windowTarget, event);
 }
@@ -228,6 +242,8 @@ class SessionHistory {
         `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${this.current.url.origin}' and URL '${this.current.url.href}'.`,
         "SecurityError",
       );
+    if (next.href !== this.current.url.href)
+      urlChanged(next.href, isReplace ? "replace" : "push");
     this.put(
       {
         url: next,
@@ -316,6 +332,8 @@ class SessionHistory {
       const previous = this.current.url;
       this.index = index;
       this.save();
+      if (previous.href !== target.url.href)
+        urlChanged(target.url.href, "traverse");
       fireOnWindow(new PopStateEvent("popstate", { state: target.state }));
       if (
         withoutHash(previous) === withoutHash(target.url) &&
@@ -607,8 +625,8 @@ const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
 
 function orientation(): number {
-  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
-  return width > height ? 90 : 0;
+  const angle = orientationAngle();
+  return angle === 270 ? -90 : angle;
 }
 
 const navigators = slotted<Record<string, unknown>>();
@@ -895,6 +913,7 @@ export function keyboardChanged(inset: number): void {
 }
 
 export function viewportResized(): void {
+  if (didOrientationChange()) orientationChanged();
   const angle = orientation();
   if (angle !== lastOrientation.angle) {
     lastOrientation.angle = angle;
@@ -1020,6 +1039,10 @@ class Screen extends EventTarget {
   get height(): number {
     return nativeHost()?.viewport?.()[1] ?? 0;
   }
+
+  get orientation(): ScreenOrientation {
+    return screenOrientation();
+  }
 }
 
 idl(Screen);
@@ -1087,6 +1110,7 @@ export function installWindow(): void {
       configurable: true,
     },
   });
+  didOrientationChange();
   lastOrientation.angle = orientation();
   getter("orientation", orientation);
   define("document", document);
@@ -1100,32 +1124,31 @@ export function installWindow(): void {
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
   else Reflect.deleteProperty(globalThis, "NavigatorUAData");
-  define(
-    "navigator",
-    new Navigator(
-      INTERNAL,
-      Object.assign(navigatorFields(kind), {
-        language: languages[0],
-        languages,
-        onLine: !System.supported || System.isOnline(),
-        cookieEnabled: true,
-        maxTouchPoints: 5,
-        hardwareConcurrency: host?.hardwareConcurrency ?? 1,
-        webdriver: false,
-        userActivation,
-        ...installSharing(() => location.href),
-        ...(Clipboard.supported &&
-          installClipboard({
-            profile,
-            hasFocus: () => document.hasFocus(),
-            baseURL: () => document.baseURI,
-            stage: stagedHtml,
-          })),
-        ...installStorageManager(),
-        ...installPermissions(),
-      }),
-    ),
+  const fields = Object.assign(navigatorFields(kind), {
+    language: languages[0],
+    languages,
+    onLine: !System.supported || System.isOnline(),
+    cookieEnabled: true,
+    maxTouchPoints: 5,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    webdriver: false,
+    userActivation,
+    ...installSharing(() => location.href),
+    ...(Clipboard.supported &&
+      installClipboard({
+        profile,
+        hasFocus: () => document.hasFocus(),
+        baseURL: () => document.baseURI,
+        stage: stagedHtml,
+      })),
+    ...installStorageManager(),
+    ...installPermissions(),
+  });
+  Object.defineProperties(
+    fields,
+    Object.getOwnPropertyDescriptors(installDevice()),
   );
+  define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => {
@@ -1152,7 +1175,9 @@ export function installWindow(): void {
     const startingFrame = (callback: FrameRequestCallback): number =>
       frame((time) => {
         beginFrame();
-        callback(relativeTime(time));
+        runScript("FrameRequestCallback", "user-callback", callback, [
+          relativeTime(time),
+        ]);
       });
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);
@@ -1162,6 +1187,7 @@ export function installWindow(): void {
     request: (callback) => request(callback),
     state: paintLevel,
   });
+  installRenderTiming({ element: elementById, nextNode: nextNodeId });
   const stopPaint = onFlush(() => {
     if (!shouldWatchPaint()) stopPaint();
   });
@@ -1264,6 +1290,8 @@ export function installWindow(): void {
     ...installCollections(),
     ...installStyleMaps((element) => getComputedStyle(element)),
     ...installSvg(),
+    ...deviceInterfaces(),
+    ...installSensors(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1278,7 +1306,9 @@ export function installWindow(): void {
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
-    if (!isHidden) permissionsChanged(null);
+    sensorsVisibility(isHidden);
+    if (isHidden) releaseWakeLocks();
+    else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
     visibilityChanged(isHidden ? "hidden" : "visible");
     const event = new Event("visibilitychange", { bubbles: true });

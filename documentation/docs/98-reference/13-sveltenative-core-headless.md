@@ -67,6 +67,8 @@ When you call a method on the harness that `render` returns, the app settles bef
 ```ts
 export interface Headless {
   readonly permissions: HeadlessPermissions;
+  readonly device: HeadlessDevice;
+  readonly sensors: HeadlessSensors;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -116,6 +118,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
   editor(): {
@@ -319,6 +322,23 @@ export type HeadlessAXNode = {
 
 <!-- end generated -->
 
+### HeadlessBattery
+
+The battery reading that `app.device` reports to `navigator.getBattery()`.
+
+<!-- generated: headless-HeadlessBattery -->
+
+```ts
+export type HeadlessBattery = {
+  charging: boolean;
+  chargingTime: number;
+  dischargingTime: number;
+  level: number;
+};
+```
+
+<!-- end generated -->
+
 ### HeadlessCall
 
 An entry of `natives.log`: a call from the app to a native module or view.
@@ -345,6 +365,28 @@ Holds the IndexedDB databases and Cache Storage that the `data` option backs. To
 export class HeadlessData {
   constructor(path?: string);
   close(): void;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessDevice
+
+`app.device` stands in for the device in a headless test. It records vibration patterns, whether a wake lock keeps the screen on, the orientation lock, and the app badge (a count, or `"flag"` after `setAppBadge()` with no number). It also changes the battery and network readings the app sees.
+
+<!-- generated: headless-HeadlessDevice -->
+
+```ts
+export interface HeadlessDevice {
+  readonly vibrations: Array<Array<number>>;
+  isAwake;
+  locked: string | null;
+  badge: number | "flag";
+  battery: HeadlessBattery;
+  network: HeadlessNetwork;
+  setBattery(changes: Partial<HeadlessBattery>): void;
+  setNetwork(changes: Partial<HeadlessNetwork>): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
 
@@ -403,6 +445,24 @@ export type HeadlessMenuEntry =
       icon?: number;
       children: Array<HeadlessMenuEntry>;
     };
+```
+
+<!-- end generated -->
+
+### HeadlessNetwork
+
+The raw network reading that `app.device` gives `navigator.connection`, which rounds `rtt` and `downlink` the way Chromium does.
+
+<!-- generated: headless-HeadlessNetwork -->
+
+```ts
+export type HeadlessNetwork = {
+  type: string;
+  rtt: number;
+  downlink: number;
+  downlinkMax: number;
+  saveData: boolean;
+};
 ```
 
 <!-- end generated -->
@@ -491,6 +551,50 @@ export type HeadlessRect = {
   width: number;
   height: number;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessSensorKind
+
+A motion sensor that `app.sensors` can stand in for.
+
+<!-- generated: headless-HeadlessSensorKind -->
+
+```ts
+export type HeadlessSensorKind =
+  | "accelerometer"
+  | "linear-acceleration"
+  | "gravity"
+  | "gyroscope"
+  | "absolute-orientation"
+  | "relative-orientation";
+```
+
+<!-- end generated -->
+
+### HeadlessSensors
+
+`app.sensors` stands in for the motion sensors in a headless test, and a sensor is available only after you add its kind to `available`. `running` maps each sensor that the app started to the frequency it asked for. `sample(kind, values)` sends a reading from a running sensor. The reading is `[x, y, z]` (acceleration in m/s² or rotation in rad/s) or `[x, y, z, w]` (an orientation quaternion).
+
+<!-- generated: headless-HeadlessSensors -->
+
+```ts
+export interface HeadlessSensors {
+  readonly available;
+  readonly running;
+  sample(
+    kind:
+      | "accelerometer"
+      | "linear-acceleration"
+      | "gravity"
+      | "gyroscope"
+      | "absolute-orientation"
+      | "relative-orientation",
+    values: Array<number>,
+  ): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
 ```
 
 <!-- end generated -->

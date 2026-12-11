@@ -19,7 +19,8 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
-import { clockBase } from "#web/performance";
+import { clockBase, rawTime } from "#web/performance";
+import { pumpTiming, setTimingCore } from "#web/rendering";
 import {
   cssNamespace,
   CSSNumericValue,
@@ -427,7 +428,7 @@ function wrapperOf(id: number): SNAnimation | undefined {
 
 class AnimationTimeline {
   get currentTime(): Numberish | null {
-    const result = call({ op: "time" }) as { now: number };
+    const result = call({ op: "time", raw: rawTime() }) as { now: number };
     return result.now;
   }
 
@@ -1271,6 +1272,7 @@ export function pumpEvents(): void {
   if (nativeHost()?.animations == null) return;
   const events = call({ op: "events" }) as Array<WireEvent>;
   for (const event of events) deliver(event);
+  pumpTiming();
 }
 
 export function stepAnimations(time: number): void {
@@ -1340,6 +1342,9 @@ export function installAnimations(): Record<string, unknown> {
   });
   const host = nativeHost();
   if (host != null) host.animationEvents = pumpEvents;
+  const animations = host?.animations;
+  if (animations != null)
+    setTimingCore((body) => JSON.parse(animations(JSON.stringify(body))));
   host?.animations?.(JSON.stringify({ op: "clock", offset: -clockBase() }));
   return {
     Animation: SNAnimation,

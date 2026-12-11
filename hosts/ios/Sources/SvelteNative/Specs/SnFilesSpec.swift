@@ -14,13 +14,13 @@ struct PickedFiles: Sendable, Equatable {
 
 extension PickedFiles: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    node = try r.f64()
-    files = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.file() } }
+    self.node = try r.f64()
+    self.files = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.file() } }
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(node)
-    try w.optional(files) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.file(x) } }
+    w.f64(self.node)
+    try w.optional(self.files) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.file(x) } }
   }
 }
 

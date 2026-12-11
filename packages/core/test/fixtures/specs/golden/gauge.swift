@@ -20,11 +20,11 @@ struct GaugeChange: Sendable, Equatable {
 
 extension GaugeChange: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    level = try r.f64()
+    self.level = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(level)
+    w.f64(self.level)
   }
 }
 
@@ -42,15 +42,15 @@ struct GaugeProps: Sendable, Equatable {
 
 extension GaugeProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    level = try r.f64()
-    tone = try r.enumeration(GaugeTone.self)
-    caption = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.level = try r.f64()
+    self.tone = try r.enumeration(GaugeTone.self)
+    self.caption = try r.optional { (r: inout NativeReader) throws in try r.string() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(level)
-    w.enumeration(tone)
-    try w.optional(caption) { (w: inout NativeWriter, x) throws in w.string(x) }
+    w.f64(self.level)
+    w.enumeration(self.tone)
+    try w.optional(self.caption) { (w: inout NativeWriter, x) throws in w.string(x) }
   }
 }
 
@@ -66,13 +66,13 @@ struct GaugeSize: Sendable, Equatable {
 
 extension GaugeSize: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 

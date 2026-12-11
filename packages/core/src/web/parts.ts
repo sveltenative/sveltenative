@@ -3,8 +3,9 @@ import * as eventsource from "./parts/eventsource.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
+import * as webgl from "./parts/webgl.ts";
 
-const PARTS = { eventsource, streams, subtle, timing };
+const PARTS = { eventsource, streams, subtle, timing, webgl };
 
 export type Parts = typeof PARTS;
 

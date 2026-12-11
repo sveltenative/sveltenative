@@ -49,6 +49,7 @@ describe("the generators", () => {
     "deck.native.ts",
     "contacts.native.ts",
     "hasher.native.ts",
+    "codec.native.ts",
   ]) {
     const base = name.replace(".native.ts", "");
     it(`matches the golden files for ${name}`, async () => {

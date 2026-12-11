@@ -14,6 +14,8 @@ export default antfu(
       ".oracle/**",
       "tools/oracle/*-support.json",
       "packages/core/src/dom/frame-relay.js",
+      "packages/core/src/web/parts/webgl/idl.ts",
+      "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
     ],
     stylistic: false,
@@ -173,6 +175,15 @@ export default antfu(
       "packages/core/src/native/validate.ts",
     ],
     rules: { "sonarjs/cognitive-complexity": "off" },
+  },
+  {
+    files: ["packages/core/src/web/parts/webgl/**", "scripts/gpu/**"],
+    rules: {
+      "sonarjs/cognitive-complexity": "off",
+      "ts/unbound-method": "off",
+      "unicorn/prefer-math-trunc": "off",
+      "unicorn/prefer-switch": "off",
+    },
   },
   {
     files: ["packages/core/src/native/types.ts"],
