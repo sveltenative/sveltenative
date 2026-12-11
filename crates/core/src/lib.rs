@@ -4334,7 +4334,11 @@ impl Core {
             .element(host)?
             .shadow
             .filter(|&root| self.tree.is_frame_root(root))?;
-        let html = self.tree.element_children(root).next()?;
+        let html = self
+            .tree
+            .element_children(root)
+            .chain(self.tree.element_children(host))
+            .find(|&child| self.tag(child) == Some("html"))?;
         let of = |id: NodeId| {
             self.style(id)
                 .map_or((Overflow::Visible, Overflow::Visible), |style| {
