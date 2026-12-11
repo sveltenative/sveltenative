@@ -1327,9 +1327,42 @@ fn shift(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LineFit {
+    font: f32,
+    paint: f32,
+    total: f32,
+}
+
+impl LineFit {
+    pub(super) const NONE: Self = Self {
+        font: 1.0,
+        paint: 1.0,
+        total: 1.0,
+    };
+
+    fn scaled(scale: f32) -> Self {
+        Self {
+            font: 1.0,
+            paint: scale,
+            total: scale,
+        }
+    }
+}
+
+fn restrict_paint(scale: f32, grow: bool, limit: Option<f32>) -> f32 {
+    match limit {
+        None => scale,
+        Some(limit) if grow => scale.min(limit.max(1.0)),
+        Some(limit) => scale.max(limit.min(1.0)),
+    }
+}
+
 struct Placed {
     flexible: f32,
     total: f32,
+    text: f32,
+    spaced: bool,
     height: f32,
     space: f32,
     baseline: f32,
@@ -1502,6 +1535,30 @@ impl Layout<'_> {
         let item = inline.items[item as usize];
         let style = self.style(item.style_of).expect("styled");
         self.state.fonts.contextual(item.aux, style, self.measurer)
+    }
+
+    fn fit_widths(&mut self, inline: &Inline, unit: &Unit, font: f32, spaced: bool) -> (f32, f32) {
+        let item = inline.items[unit.item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let slice = &inline.text[unit.start as usize..unit.end as usize];
+        let spaces = spaces(slice) as f32;
+        let mut scaled = style.clone();
+        scaled.font_size *= font;
+        let with = if font == 1.0 {
+            ceil64(unit.acc)
+        } else {
+            let id = self.state.fonts.id(&scaled, self.measurer);
+            let width = self.state.fonts.width(id, slice, &scaled, self.measurer);
+            ceil64(f64::from(width) + f64::from(scaled.word_spacing * spaces))
+        };
+        if !spaced {
+            return (with, with);
+        }
+        scaled.letter_spacing = 0.0;
+        scaled.word_spacing = 0.0;
+        let id = self.state.fonts.id(&scaled, self.measurer);
+        let without = self.state.fonts.width(id, slice, &scaled, self.measurer);
+        (with, ceil64(f64::from(without)))
     }
 
     fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
@@ -2671,13 +2728,13 @@ impl Layout<'_> {
             oof: OofCandidates::new(),
         };
         let count = lines.len();
-        let scales = match style.text.text_fit {
+        let fits = match style.text.text_fit {
             Some(fit) if inline.floats.is_empty() => {
                 self.fit_scales(inline, &lines, fit, width, indent, &atomics)
             }
             _ => Vec::new(),
         };
-        let reusable = reusable && scales.is_empty();
+        let reusable = reusable && fits.is_empty();
         let mut top = 0.0;
         let marked = inline
             .boxes
@@ -2696,9 +2753,9 @@ impl Layout<'_> {
                 Truncate::No
             };
             let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
-            let scale = scales.get(index).copied().unwrap_or(1.0);
-            let saved = (scale != 1.0).then(|| self.scale_boxes(inline, scale));
-            self.text_scale = scale;
+            let fit = fits.get(index).copied().unwrap_or(LineFit::NONE);
+            let saved = (fit != LineFit::NONE).then(|| self.scale_boxes(inline, fit));
+            self.fit = fit;
             let placed = self.place_line(
                 inline,
                 line,
@@ -2715,7 +2772,7 @@ impl Layout<'_> {
                 (marked || index + 1 == count).then_some(space),
                 &mut arranged.oof,
             );
-            self.text_scale = 1.0;
+            self.fit = LineFit::NONE;
             if let Some(saved) = saved {
                 for (inline_box, metrics) in inline.boxes.iter_mut().zip(saved) {
                     [
@@ -2763,12 +2820,19 @@ impl Layout<'_> {
         arranged
     }
 
-    fn scale_boxes(&mut self, inline: &mut Inline, scale: f32) -> Vec<([f32; 6], [f32; 2])> {
+    fn scale_boxes(&mut self, inline: &mut Inline, fit: LineFit) -> Vec<([f32; 6], [f32; 2])> {
         let mut saved = Vec::with_capacity(inline.boxes.len());
         for index in 0..inline.boxes.len() {
-            let fixed = self
-                .style(inline.boxes[index].element)
-                .is_some_and(|style| matches!(style.line_height, LineHeight::Px(_)));
+            let style = self.style(inline.boxes[index].element);
+            let fixed = style.is_some_and(|style| matches!(style.line_height, LineHeight::Px(_)));
+            let scaled_font = style.filter(|_| fit.font != 1.0).map(|style| {
+                let mut scaled = style.clone();
+                scaled.font_size *= fit.font;
+                let font = self.state.fonts.id(&scaled, self.measurer);
+                let metrics = self.state.fonts.metrics(font);
+                let normal = matches!(style.line_height, LineHeight::Normal);
+                (metrics, line_height(&scaled, metrics.line_height), normal)
+            });
             let inline_box = &mut inline.boxes[index];
             saved.push((
                 [
@@ -2781,20 +2845,89 @@ impl Layout<'_> {
                 ],
                 inline_box.marks,
             ));
-            let scaled = |value: f32| crate::device::trunc_unit(value * scale);
-            inline_box.ascent = scaled(inline_box.ascent);
-            inline_box.descent = scaled(inline_box.descent);
-            if !fixed {
-                inline_box.line_height = scaled(inline_box.line_height);
-            }
-            inline_box.leading = crate::device::floor(
-                (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
-            );
-            inline_box.x_height *= scale;
-            inline_box.font_size *= scale;
+            let scaled = |value: f32| crate::device::scale_unit(value, fit.total);
+            let painted = |value: f32| {
+                if fit.paint == 1.0 {
+                    value
+                } else {
+                    crate::device::scale_unit(value, fit.paint)
+                }
+            };
             inline_box.marks = inline_box.marks.map(scaled);
+            inline_box.font_size *= fit.font * fit.paint;
+            match scaled_font {
+                Some((metrics, font_line_height, _)) if index > 0 => {
+                    inline_box.ascent = painted(metrics.ascent);
+                    inline_box.descent = painted(metrics.descent);
+                    inline_box.line_height = if fixed {
+                        font_line_height
+                    } else {
+                        painted(font_line_height)
+                    };
+                    inline_box.leading = crate::device::floor(
+                        (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
+                    );
+                    inline_box.x_height = metrics.x_height * fit.paint;
+                }
+                _ => {
+                    inline_box.ascent = scaled(inline_box.ascent);
+                    inline_box.descent = scaled(inline_box.descent);
+                    if !fixed {
+                        inline_box.line_height = scaled(inline_box.line_height);
+                    }
+                    inline_box.leading = crate::device::floor(
+                        (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
+                    );
+                    inline_box.x_height *= fit.total;
+                    if let Some((metrics, _, true)) = scaled_font {
+                        let leading = crate::device::floor(
+                            (metrics.line_height - metrics.ascent - metrics.descent) / 2.0,
+                        );
+                        let used_above = painted(metrics.ascent + leading);
+                        let used_below = painted(metrics.line_height - metrics.ascent - leading);
+                        let above = inline_box.above().max(used_above);
+                        let below = inline_box.below().max(used_below);
+                        inline_box.leading = above - inline_box.ascent;
+                        inline_box.line_height = above + below;
+                    }
+                }
+            }
         }
         saved
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn measure_fit(
+        &mut self,
+        inline: &mut Inline,
+        lines: &[LineSpan],
+        index: usize,
+        fit: LineFit,
+        width: f32,
+        indent: Indent,
+        atomics: &[Atomic],
+    ) -> Placed {
+        let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+        let mut oof = OofCandidates::new();
+        self.fit = fit;
+        let placed = self.place_line(
+            inline,
+            &lines[index],
+            index + 1 == lines.len(),
+            width,
+            [0.0, width],
+            line_indent,
+            atomics,
+            0.0,
+            false,
+            false,
+            Truncate::No,
+            (0.0, 0.0),
+            None,
+            &mut oof,
+        );
+        self.fit = LineFit::NONE;
+        placed
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2806,33 +2939,19 @@ impl Layout<'_> {
         width: f32,
         indent: Indent,
         atomics: &[Atomic],
-    ) -> Vec<f32> {
+    ) -> Vec<LineFit> {
         let count = lines.len();
         let mut measured = Vec::with_capacity(count);
-        let mut oof = OofCandidates::new();
-        for (index, line) in lines.iter().enumerate() {
+        for index in 0..count {
             let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
-            let placed = self.place_line(
-                inline,
-                line,
-                index + 1 == count,
-                width,
-                [0.0, width],
-                line_indent,
-                atomics,
-                0.0,
-                false,
-                false,
-                Truncate::No,
-                (0.0, 0.0),
-                None,
-                &mut oof,
-            );
+            let placed =
+                self.measure_fit(inline, lines, index, LineFit::NONE, width, indent, atomics);
             measured.push((
                 placed.flexible,
                 placed.total,
                 line_indent,
-                line.hard || index + 1 == count,
+                lines[index].hard || index + 1 == count,
+                placed.spaced,
             ));
         }
         let epsilon = 2.0 / crate::device::scale();
@@ -2845,34 +2964,109 @@ impl Layout<'_> {
             crate::typography::FitTarget::Consistent => {
                 let overflows = measured
                     .iter()
-                    .any(|&(_, total, _, _)| width - total <= -epsilon);
+                    .any(|&(_, total, _, _, _)| width - total <= -epsilon);
                 if overflows == fit.grow {
                     return Vec::new();
                 }
-                let scale = measured
-                    .iter()
-                    .filter_map(|&(flexible, total, _, _)| scale_of(flexible, total))
-                    .fold(f32::INFINITY, f32::min);
-                if !scale.is_finite() {
-                    return Vec::new();
+                let mut minimum: Option<(f32, usize)> = None;
+                for (index, &(flexible, total, _, _, _)) in measured.iter().enumerate() {
+                    if let Some(scale) = scale_of(flexible, total)
+                        && minimum.is_none_or(|(least, _)| scale < least)
+                    {
+                        minimum = Some((scale, index));
+                    }
                 }
-                vec![fit.restrict(scale); count]
+                let Some((scale, at)) = minimum else {
+                    return Vec::new();
+                };
+                let additional = if measured[at].4 {
+                    let font = LineFit {
+                        font: scale,
+                        paint: 1.0,
+                        total: 1.0,
+                    };
+                    let placed = self.measure_fit(inline, lines, at, font, width, indent, atomics);
+                    let remaining = width - placed.total;
+                    if remaining.abs() >= epsilon && placed.text > 0.0 {
+                        (placed.text + remaining) / placed.text
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let scale = fit.restrict(scale);
+                measured
+                    .iter()
+                    .map(|&(_, _, _, _, spaced)| {
+                        if !spaced {
+                            return LineFit::scaled(scale);
+                        }
+                        if additional == 1.0 {
+                            return LineFit {
+                                font: scale,
+                                paint: 1.0,
+                                total: scale,
+                            };
+                        }
+                        let paint = restrict_paint(
+                            additional,
+                            scale > 1.0,
+                            fit.limit.map(|limit| limit / scale),
+                        );
+                        LineFit {
+                            font: scale,
+                            paint,
+                            total: paint,
+                        }
+                    })
+                    .collect()
             }
-            target => measured
-                .iter()
-                .map(|&(flexible, total, indent, last)| {
-                    let diff = width - total - indent;
+            target => {
+                let mut fits = Vec::with_capacity(count);
+                for (index, &(flexible, total, indent_at, last, spaced)) in
+                    measured.iter().enumerate()
+                {
+                    let diff = width - total - indent_at;
                     if diff.abs() < epsilon
                         || (diff > 0.0) != fit.grow
                         || flexible <= 0.0
                         || (last && target == crate::typography::FitTarget::PerLine)
                     {
-                        return 1.0;
+                        fits.push(LineFit::NONE);
+                        continue;
                     }
-                    let fixed = total - flexible;
-                    fit.restrict((width - fixed) / flexible)
-                })
-                .collect(),
+                    let scale = fit.restrict((width - (total - flexible)) / flexible);
+                    if !spaced {
+                        fits.push(LineFit::scaled(scale));
+                        continue;
+                    }
+                    let font = LineFit {
+                        font: scale,
+                        paint: 1.0,
+                        total: 1.0,
+                    };
+                    let placed =
+                        self.measure_fit(inline, lines, index, font, width, indent, atomics);
+                    let paint = if (width - placed.total - indent_at).abs() >= epsilon
+                        && placed.flexible > 0.0
+                    {
+                        restrict_paint(
+                            (width - (placed.total - placed.flexible)) / placed.flexible,
+                            scale > 1.0,
+                            fit.limit.map(|limit| limit / scale),
+                        )
+                    } else {
+                        1.0
+                    };
+                    fits.push(LineFit {
+                        font: scale,
+                        paint,
+                        total: scale * paint,
+                    });
+                }
+                fits
+            }
         }
     }
 
@@ -3391,35 +3585,34 @@ impl Layout<'_> {
                 });
             }
         }
-        let text_scale = self.text_scale;
-        let spacings: Vec<f32> = units
-            .iter()
-            .map(|unit| {
-                let item = inline.items[unit.item as usize];
-                if item.kind != ItemKind::Text {
-                    return 0.0;
-                }
-                self.style(item.style_of).map_or(0.0, |style| {
-                    style.letter_spacing * unit.graphemes as f32
-                        + style.word_spacing * unit.spaces as f32
-                })
-            })
-            .collect();
-        let fixed_spacing = spacings.iter().any(|&spacing| spacing != 0.0);
+        let fit = self.fit;
+        let mut spaced = false;
         let mut flexible = 0.0;
-        for (unit, &spacing) in units.iter_mut().zip(&spacings) {
-            if inline.items[unit.item as usize].kind == ItemKind::Text {
-                unit.width = ceil64(unit.acc);
-                if !unit.hang {
-                    flexible += unit.width - spacing;
-                }
-                if text_scale != 1.0 {
-                    unit.width = if fixed_spacing {
-                        ceil64(f64::from(unit.width - spacing) * f64::from(text_scale)) + spacing
-                    } else {
-                        crate::device::trunc_unit(unit.width * text_scale)
-                    };
-                }
+        let mut text = 0.0;
+        for unit in &mut units {
+            let item = inline.items[unit.item as usize];
+            if item.kind != ItemKind::Text {
+                continue;
+            }
+            let unit_spaced = self
+                .style(item.style_of)
+                .is_some_and(|style| style.letter_spacing != 0.0 || style.word_spacing != 0.0);
+            spaced |= unit_spaced;
+            let (with, without) = if fit.font != 1.0 || unit_spaced {
+                self.fit_widths(inline, unit, fit.font, unit_spaced)
+            } else {
+                let width = ceil64(unit.acc);
+                (width, width)
+            };
+            unit.width = with;
+            if !unit.hang {
+                flexible += without;
+            }
+            if fit.paint != 1.0 {
+                unit.width = crate::device::scale_unit(unit.width, fit.paint);
+            }
+            if !unit.hang {
+                text += unit.width;
             }
         }
         if line.hyphen
@@ -3929,8 +4122,9 @@ impl Layout<'_> {
                                     source,
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
-                                    word_spacing: style.word_spacing + expansion,
-                                    letter_spacing: spread,
+                                    word_spacing: style.word_spacing * fit.paint + expansion,
+                                    letter_spacing: spread
+                                        + style.letter_spacing * (fit.paint - 1.0),
                                     gaps,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
@@ -3944,7 +4138,7 @@ impl Layout<'_> {
                                         owner_box.opacity
                                     },
                                     line: [owner_box.ascent - base_of(owner), height],
-                                    scale: text_scale,
+                                    scale: fit.font * fit.paint,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -3997,7 +4191,7 @@ impl Layout<'_> {
                                     gaps: Rc::from([]),
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
-                                    scale: text_scale,
+                                    scale: fit.font * fit.paint,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -4038,7 +4232,7 @@ impl Layout<'_> {
                                 gaps: Rc::from([]),
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
-                                scale: text_scale,
+                                scale: fit.font * fit.paint,
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -4145,7 +4339,7 @@ impl Layout<'_> {
                         gaps: Rc::from([]),
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
-                        scale: text_scale,
+                        scale: fit.font * fit.paint,
                     },
                     hidden,
                     margin: [0.0; 4],
@@ -4156,6 +4350,8 @@ impl Layout<'_> {
         Placed {
             flexible,
             total: measured_total,
+            text,
+            spaced,
             height,
             space,
             baseline,

@@ -28,6 +28,12 @@ pub fn trunc_unit(px: f32) -> f32 {
     (px * units + UNIT_EPSILON.copysign(px)).trunc() / units
 }
 
+pub fn scale_unit(px: f32, factor: f32) -> f32 {
+    let units = units();
+    let layout = (px * units).round() / 64.0;
+    (layout * factor * 64.0).trunc() / units
+}
+
 pub fn unit_span(start: f32, size: f32) -> f32 {
     let units = f64::from(units());
     let edge = |px: f32| (f64::from(px) * units + f64::from(UNIT_EPSILON.copysign(px))).trunc();

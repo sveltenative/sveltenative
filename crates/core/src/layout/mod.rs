@@ -941,7 +941,7 @@ pub struct Layout<'a> {
     measurer: &'a dyn TextMeasurer,
     profile: crate::style::Profile,
     dropped: Vec<NodeId>,
-    text_scale: f32,
+    fit: inline::LineFit,
 }
 
 fn is_out_of_flow(style: &ComputedStyle) -> bool {
@@ -963,7 +963,7 @@ impl<'a> Layout<'a> {
             measurer,
             profile,
             dropped: Vec::new(),
-            text_scale: 1.0,
+            fit: inline::LineFit::NONE,
         }
     }
 
