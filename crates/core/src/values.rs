@@ -113,6 +113,16 @@ impl Calc {
         }
     }
 
+    fn has_percent(&self) -> bool {
+        match self {
+            Self::Leaf(len) if len.expr != 0 => Self::of(*len).has_percent(),
+            Self::Leaf(len) => len.pct != 0.0,
+            Self::Sum(terms) => terms.iter().any(|(term, _)| term.has_percent()),
+            Self::Min(args) | Self::Max(args) => args.iter().any(Self::has_percent),
+            Self::Clamp(args) => args.iter().any(Self::has_percent),
+        }
+    }
+
     fn intern(self) -> Len {
         if let Self::Leaf(len) = self {
             return len;
@@ -161,6 +171,29 @@ impl Len {
 
     pub fn is_absolute(self) -> bool {
         self.pct == 0.0 && self.expr == 0
+    }
+
+    pub fn fixed(self) -> Option<f32> {
+        if self.expr == 0 {
+            return (self.pct == 0.0).then_some(self.px);
+        }
+        (!Calc::of(self).has_percent()).then(|| self.resolve(0.0))
+    }
+
+    pub fn calc(px: f32) -> Self {
+        Calc::Sum(vec![(Calc::Leaf(Self::px(px)), 1.0)]).intern()
+    }
+
+    pub fn min_of(bound: Self, value: Self) -> Self {
+        Calc::Min(vec![Calc::of(bound), Calc::of(value)]).intern()
+    }
+
+    pub fn max_of(bound: Self, value: Self) -> Self {
+        Calc::Max(vec![Calc::of(bound), Calc::of(value)]).intern()
+    }
+
+    pub fn clamp_of(low: Self, value: Self, high: Self) -> Self {
+        Calc::Clamp(Box::new([Calc::of(low), Calc::of(value), Calc::of(high)])).intern()
     }
 
     pub fn mix(self, a: f32, other: Self, b: f32) -> Self {

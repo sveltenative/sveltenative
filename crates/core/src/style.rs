@@ -2600,7 +2600,7 @@ fn overflow(value: &str) -> Option<Overflow> {
 }
 
 impl ComputedStyle {
-    fn settle_font(&mut self) {
+    pub(crate) fn settle_font(&mut self) {
         let mut axes: Vec<(&str, String)> = Vec::new();
         if self.font_stretch != 100.0 {
             axes.push(("wdth", values::serialize_number(self.font_stretch)));
@@ -4171,14 +4171,14 @@ impl ComputedStyle {
             .and_then(|slot| self.content_size[slot])
     }
 
-    fn inert_value(&self, name: &str) -> Option<&str> {
+    pub(crate) fn inert_value(&self, name: &str) -> Option<&str> {
         self.inert
             .iter()
             .find(|(known, _)| *known == name)
             .map(|(_, value)| value.as_str())
     }
 
-    fn store_inert(&mut self, name: &str, value: Option<String>) {
+    pub(crate) fn store_inert(&mut self, name: &str, value: Option<String>) {
         let Some(key) = NO_EFFECT.iter().find(|known| **known == name) else {
             return;
         };
@@ -6451,6 +6451,15 @@ impl Styler {
     ) -> (ComputedStyle, Vec<String>) {
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
+        let is_capability = !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(crate::capability::is_capability);
+        if is_capability {
+            matched
+                .retain(|m| !m.declaration.name.starts_with("--") && m.declaration.name != "all");
+        }
         matched.sort_by(compare);
         let mut var_refs = VarRefs::default();
         for m in &matched {
@@ -6497,6 +6506,9 @@ impl Styler {
             let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             let flips = rtl && is_inline_relative(name);
             for (longhand, v) in expand(name, value.trim()) {
+                if is_capability && !crate::capability::allows(&longhand) {
+                    continue;
+                }
                 let longhand = if flips {
                     computed::flip(&longhand)
                 } else {

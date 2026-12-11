@@ -226,6 +226,9 @@ impl Core {
         if let Some(input) = element.labeled_input() {
             return self.input_pseudo(id, input, pseudo, initial, rem);
         }
+        if crate::capability::is_capability(element) {
+            return self.capability_pseudo(id, pseudo, initial, rem);
+        }
         if element.is_menu_list() {
             if pseudo != Pseudo::Before {
                 return None;
@@ -335,6 +338,46 @@ impl Core {
             &self.env,
         )?;
         (resolved.display != Display::None).then_some(resolved)
+    }
+
+    fn capability_pseudo(
+        &self,
+        id: NodeId,
+        pseudo: Pseudo,
+        initial: &ComputedStyle,
+        rem: f32,
+    ) -> Option<ComputedStyle> {
+        let style = self.styles[id].as_ref()?;
+        let element = self.tree.element(id)?;
+        match pseudo {
+            Pseudo::Before => {
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem,
+                    rlh: self.rlh,
+                    viewport: [self.env.width, self.env.height],
+                    measurer: self.measurer.as_ref(),
+                };
+                let resolved = self.styler.compute_pseudo(
+                    &lookup,
+                    id,
+                    PseudoElement::PermissionIcon,
+                    style,
+                    initial,
+                    &self.env,
+                )?;
+                let icon = crate::capability::icon(resolved, element);
+                (icon.display != Display::None).then_some(icon)
+            }
+            Pseudo::After => Some(crate::capability::text(
+                style,
+                initial,
+                crate::capability::label(element, &style.language),
+            )),
+            Pseudo::Marker | Pseudo::Backdrop => None,
+        }
     }
 
     fn input_pseudo(

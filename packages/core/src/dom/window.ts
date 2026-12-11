@@ -833,11 +833,14 @@ export function getComputedStyle(
 ): ReturnType<typeof computedStyle> {
   const lowered = pseudo?.toLowerCase() ?? "";
   const isSelection = lowered === "::selection";
-  const tag = GENERATED_PSEUDOS.find(
-    (candidate) =>
-      lowered === candidate ||
-      (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-  );
+  const tag =
+    lowered === "::permission-icon" && slots(element).tag === "geolocation"
+      ? "::before"
+      : GENERATED_PSEUDOS.find(
+          (candidate) =>
+            lowered === candidate ||
+            (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
+        );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
