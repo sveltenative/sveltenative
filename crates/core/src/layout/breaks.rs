@@ -132,7 +132,9 @@ impl Rules {
         let cjk = matches!(primary.as_deref(), Some("ja" | "zh" | "ko"));
         match line_break {
             LineBreak::Strict if primary.as_deref() != Some("ko") => Self::Strict,
-            LineBreak::Auto if primary.as_deref() == Some("zh") => Self::NormalCjk,
+            LineBreak::Auto | LineBreak::AfterWhiteSpace if primary.as_deref() == Some("zh") => {
+                Self::NormalCjk
+            }
             LineBreak::Normal if cjk => Self::NormalCjk,
             LineBreak::Loose if cjk => Self::LooseCjk,
             LineBreak::Loose => Self::Loose,
