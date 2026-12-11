@@ -270,7 +270,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A block passes its trim to its first and last in-flow children, but only to a child without border or padding on that side, as Blink does. If the first or last child is empty, it takes the trim, and nothing is trimmed. Flex and grid containers don't pass it on. The core tracks this on a stack during layout, because the boxes' parent links aren't set until after the first layout.
 - Like Chrome, `text-box-edge` takes one value only when it's `auto` or `text`. When `text-box` leaves out the trim, the trim is `trim-both`.
 - The hosts now report the cap height: iOS reads `CTFontGetCapHeight`, and Android measures the bounds of "H", because `Paint` doesn't expose the font's cap height.
-- Deferred: a float in a trimmed first line stays at the line's old position, while Chrome moves it with the line. The trim also ignores `text-fit` scaling.
+- Under `text-fit`, the trim scales the edge metrics by the line's text-fit scale, the same way Blink's `ApplyTextBoxTrim` does. Floats on the first line move up with the trimmed line, because the core starts line layout at the trim offset before placing them.
 
 ### 2026-12-11: text-spacing-trim
 

@@ -2782,6 +2782,13 @@ impl Layout<'_> {
             let fit = fits.get(index).copied().unwrap_or(LineFit::NONE);
             let saved = (fit != LineFit::NONE).then(|| self.scale_boxes(inline, fit));
             self.fit = fit;
+            let edge = |value: f32| {
+                if fit.total == 1.0 {
+                    value
+                } else {
+                    crate::device::scale_unit(value, fit.total)
+                }
+            };
             let mut line_top = top;
             if trim_start && !hidden {
                 let probe = self.place_line(
@@ -2801,7 +2808,7 @@ impl Layout<'_> {
                     &mut OofCandidates::new(),
                 );
                 if probe.content {
-                    line_top = top + edges[0] - probe.baseline;
+                    line_top = top + edge(edges[0]) - probe.baseline;
                     trim_start = false;
                 }
             }
@@ -2852,7 +2859,7 @@ impl Layout<'_> {
                 arranged.height = top;
             }
             if inline.trim[1] && index + 1 == count && placed.content && !hidden {
-                trimmed_end = placed.height - placed.baseline - edges[1];
+                trimmed_end = placed.height - placed.baseline - edge(edges[1]);
             }
         }
         arranged.height -= trimmed_end;
@@ -3173,14 +3180,48 @@ impl Layout<'_> {
             .float_mark();
         let mut shapes: (usize, Vec<Exclusion>) = (usize::MAX, Vec::new());
         let guess = inline.boxes[0].line_height;
-        let mut top = 0.0f32;
         let edges = self.trim_edges(inline, style);
-        let mut trim_start = inline.trim[0];
         let mut index = 0;
         let mut cut = Cut {
             piece: 0,
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
+        let mut top = 0.0f32;
+        if inline.trim[0] && count > 0 {
+            let lead = indent.at(true, false);
+            let skipped = vec![false; inline.floats.len()];
+            let (line, _) = self.break_line(
+                inline,
+                &atomics,
+                cut,
+                width,
+                lead,
+                false,
+                width,
+                &mut Fit::new(),
+                &skipped,
+                None,
+            );
+            let probe = self.place_line(
+                inline,
+                &line,
+                line.end.piece as usize >= count,
+                width,
+                [0.0, width],
+                lead,
+                &atomics,
+                0.0,
+                false,
+                false,
+                Truncate::No,
+                origin,
+                None,
+                &mut OofCandidates::new(),
+            );
+            if probe.content {
+                top = edges[0] - probe.baseline;
+            }
+        }
         loop {
             for float in deferred.drain(..) {
                 self.place_float(inline, float, top, width, emit, origin, space);
@@ -3294,29 +3335,6 @@ impl Layout<'_> {
                 }
                 break (line, [x, y, room], last);
             };
-            let mut slot = slot;
-            if trim_start {
-                let probe = self.place_line(
-                    inline,
-                    &line,
-                    last,
-                    width,
-                    [slot[0], slot[2]],
-                    lead,
-                    &atomics,
-                    slot[1],
-                    false,
-                    false,
-                    Truncate::No,
-                    origin,
-                    None,
-                    &mut OofCandidates::new(),
-                );
-                if probe.content {
-                    slot[1] += edges[0] - probe.baseline;
-                    trim_start = false;
-                }
-            }
             let placed = self.place_line(
                 inline,
                 &line,
