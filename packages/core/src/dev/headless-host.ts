@@ -314,7 +314,7 @@ export class HeadlessHost {
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
-      mediaMatches: (query) => core.mediaMatches(query),
+      mediaMatches: (query, scope) => core.mediaMatches(query, scope),
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);
         if (id == null) return;

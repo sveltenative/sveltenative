@@ -5128,6 +5128,7 @@ pub struct Styler {
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
+    scope_envs: HashMap<NodeId, Env>,
 }
 
 fn register_feature_values(
@@ -5551,6 +5552,7 @@ impl Styler {
             registered: HashMap::default(),
             feature_values: variant::FeatureValues::default(),
             palettes: crate::palette::Rules::default(),
+            scope_envs: HashMap::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -5823,6 +5825,10 @@ impl Styler {
         false
     }
 
+    pub fn set_scope_envs(&mut self, envs: HashMap<NodeId, Env>) {
+        self.scope_envs = envs;
+    }
+
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
         self.by_class.clear();
@@ -5837,6 +5843,10 @@ impl Styler {
         self.first_letter = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
+            let env = entry
+                .scope
+                .and_then(|scope| self.scope_envs.get(&scope))
+                .unwrap_or(env);
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 let agent = entry.origin == Origin::Agent;
                 if !rule

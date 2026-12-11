@@ -536,7 +536,7 @@ bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float d
 
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
-bool sn_core_media_matches(SnCore *core, SnStr query);
+bool sn_core_media_matches(SnCore *core, SnStr query, uint32_t scope);
 
 SnFontFaces sn_core_font_faces(SnCore *core);
 

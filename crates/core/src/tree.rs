@@ -816,6 +816,10 @@ impl Tree {
             .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
     }
 
+    pub fn has_frames(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
     pub fn is_frame_root(&self, id: NodeId) -> bool {
         self.frames.contains(&id)
     }
