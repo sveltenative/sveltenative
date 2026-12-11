@@ -2584,6 +2584,11 @@ impl ComputedStyle {
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
         }
+        if name == "math-depth" {
+            return typography::math_depth(value, &parent.text, units)
+                .map(|depth| Rc::make_mut(&mut self.text).math_depth = depth)
+                .is_some();
+        }
         if typography::is_longhand(name) {
             return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
         }
@@ -2963,6 +2968,10 @@ impl ComputedStyle {
                 .or(match value {
                     "smaller" => Some(parent_size / 1.2),
                     "larger" => Some(parent_size * 1.2),
+                    "math" => Some(
+                        parent_size
+                            * typography::math_scale(parent.text.math_depth, self.text.math_depth),
+                    ),
                     _ => None,
                 })
                 .or_else(|| {
@@ -5968,6 +5977,9 @@ impl Styler {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
+            apply(&mut style, "math-depth", value, &units);
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-size") {
             apply(&mut style, "font-size", value, &units);
         }
@@ -5990,7 +6002,7 @@ impl Styler {
         for (name, value) in &declared {
             if !matches!(
                 name.as_str(),
-                "font-size" | "line-height" | "color" | "color-scheme"
+                "font-size" | "line-height" | "color" | "color-scheme" | "math-depth"
             ) {
                 apply(&mut style, name, value, &units);
             }
