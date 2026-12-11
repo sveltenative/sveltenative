@@ -153,8 +153,16 @@ it.each(["ios", "android"])(
       ),
     ).toBe("二〇二六年二月二〇日");
     expect(fresh()(`Intl.supportedValuesOf("timeZone").join()`)).toBe(
-      Intl.supportedValuesOf("timeZone").join(","),
+      [
+        ...Intl.supportedValuesOf("timeZone"),
+        ...(platform === "ios" ? ["UTC"] : []),
+      ].join(","),
     );
+    expect(
+      fresh()(
+        `new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { timeZone: "UTC", dateStyle: "long" }).formatToParts(Date.UTC(2019, 4, 1)).map((part) => part.value).join("|")`,
+      ),
+    ).toContain("元|年");
   },
   120_000,
 );
