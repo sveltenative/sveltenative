@@ -26,6 +26,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import { headlessGL } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -383,6 +384,7 @@ class Headless {
         web.cancel(id);
       },
       canvas: canvasRun,
+      gl: headlessGL,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
