@@ -230,12 +230,12 @@ it.each(["ios", "android"])(
 );
 
 it.each([
-  ["ios", "he,id,ak,bho,ekc,cls,nsl,dek-US;ak;he;he"],
-  ["android", "he,id,tw,bh,gll,sa,nsl,dek-US;ak;he;he"],
+  ["ios", "he,id,ak,bho,ekc,cls,nsl,dek-US,ak-GH,jv;ak;he;he"],
+  ["android", "he,id,tw,bh,gll,sa,nsl,dek-US,ak-GH,jv;ak;he;he"],
 ])(
   "maps deprecated locale tags on %s the way its browser does",
   async (platform, expected) => {
-    const probe = `[Intl.getCanonicalLocales(["iw", "in", "tw", "bh", "nbx", "cls", "sgn-NO", "dek-US", "iw"]), new Intl.Locale("tw"), Intl.Collator.supportedLocalesOf("iw"), new Intl.Collator("iw").resolvedOptions().locale].join(";")`;
+    const probe = `[Intl.getCanonicalLocales(["iw", "in", "tw", "bh", "nbx", "cls", "sgn-NO", "dek-US", "fat-GH", "jaw", "iw"]), new Intl.Locale("tw"), Intl.Collator.supportedLocalesOf("iw"), new Intl.Collator("iw").resolvedOptions().locale].join(";")`;
     const window = runtime(await bundle, platform);
     const scope = runtime(await bundle, platform, await worker);
     expect([window(probe), scope(probe)]).toEqual([expected, expected]);

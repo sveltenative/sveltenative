@@ -3,6 +3,8 @@ const PROVIDER = Symbol.for("@formatjs/intlCanonicalizeLocaleList");
 export type Canonicalize = (locales?: unknown) => Array<string>;
 
 const SHARED: Array<[string, string]> = [
+  ["fat", "ak"],
+  ["jaw", "jv"],
   ["dek", "dek"],
   ["mrd", "mrd"],
   ["nte", "nte"],
