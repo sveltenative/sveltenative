@@ -428,14 +428,6 @@ export class TextMetrics {
     return metrics.slot(this)[6] ?? 0;
   }
 
-  get emHeightAscent(): number {
-    return metrics.slot(this)[7] ?? 0;
-  }
-
-  get emHeightDescent(): number {
-    return metrics.slot(this)[8] ?? 0;
-  }
-
   get hangingBaseline(): number {
     return metrics.slot(this)[9] ?? 0;
   }

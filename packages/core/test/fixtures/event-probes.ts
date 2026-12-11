@@ -325,7 +325,7 @@ export const eventProbes = {
         click.detail,
         click.clientX,
         click.composed,
-        click.view === globalThis,
+        Object.is(click.view, globalThis),
         click.buttons,
       ]);
     };
