@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: CloseWatcher
+
+- `CloseWatcher` follows the HTML spec and Chromium's `close_watcher.cc`. A manager keeps watchers in groups, with one more group for each user activation. A close request gets a cancelable `cancel` event only while the page has history-action activation, which is a plain boolean since whatwg/html#11454. Modal dialogs and auto popovers register their own watchers with the same manager, so Escape and the Android back gesture close the topmost one, and a dialog's `requestClose()` goes through its watcher.
+- `document.createEvent` now creates legacy events, which the synthesized-Escape test needs.
+- The WPT `close-watcher` directory (88 tests) matches Chromium on iOS and Android in all but 2. Both variants of `y-preventDefault-consume-transient-activation` consume activation with `document.body.requestFullscreen()`, and element fullscreen only covers `<video>` so far.
+- The Chromium oracle calls CDP's `Runtime.evaluate` with `userGesture: false` and a raw binding, because Playwright's `evaluate` and `exposeBinding` grant user activation and skew every activation test.
+
 ### 2026-12-11: window.postMessage and named access on Window
 
 - `window.postMessage` posts to the app's own window as in Chromium: it queues a task, checks the target origin against the app's origin, and fires a trusted `message` event carrying `source === window`, the app's origin, and any transferred ports. The Khronos WebGL harness needs it for its `setZeroTimeout`.
@@ -1229,6 +1236,7 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 ### 2026-12-11: custom property changes restyle only their readers
 
 - When a parent's custom properties change and nothing else it passes down does, a child takes the new values without a cascade if its declarations neither read nor set a changed name. Its own children follow the same rule. Each computed style keeps a 128-bit filter (`VarRefs`) of the unregistered custom property names that its declarations read or set. A registered property that doesn't inherit stops at the child. A change to a registered property that inherits still recascades the subtree. Chromium recalculates every descendant in this case (726 elements per frame in a trace of the same page) and keeps each one cheap through its matched-properties cache.
+- A `::selection` rule anywhere in the sheets used to make every style change on a parent recascade all of its children, which switched the fast path above off for any page with a Tailwind `selection:` utility. A parent's computed highlight is part of what children inherit, so a change to it still recascades them. Beyond that, the styler records the custom property names that `::selection` rules read, and only a change to one of those names forces the children. On the iOS simulator, a page with such a utility went from about 2,800 to about 550 restyled elements while scrolling past a header that writes its height to a root custom property.
 - Style sharing no longer stops at container queries. When a rule uses container query units, an element shares only with its siblings.
 - An element whose custom properties equal its parent's reuses the parent's map, so that a Tailwind page that declares `--tw-*` defaults on `*` no longer builds a map per element.
 - A scroll-driven animation restyles its target only when its sampled value changes, so scrolling past the end of its range costs nothing. A running animation no longer restyles its target on a tick that only checks whether it finished.
