@@ -104,6 +104,22 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `DOMStringMap` is the prototype of the `dataset` proxy, which now matches Chromium's errors for invalid names, symbol keys, and `defineProperty`. `structuredClone` copies `DOMQuad`, which is in `web/geometry.ts` for windows and workers.
 - The interface probes in `packages/core/test/fixtures/interface-probes.ts` compare 150 cases with Chromium, including 20 error documents. The prior art I checked: roxmltree (Rust; non-validating with its own error types, and it would need a second tree in the core), @xmldom/xmldom (builds its own DOM and reports different errors), and saxes (a SAX parser with no entity tables or Blink error documents). Each would still need the code that maps libxml2's errors.
 
+### 2026-12-10: Interface constructors are plain wrapper functions
+
+- `exposeInterfaces` in `web/idl.ts` replaces every global that Chromium exposes as an interface (the 301 constructible names and the 386 illegal ones it lists on a phone) with a plain function. Called without `new`, it throws Chromium's "Please use the 'new' operator" error, or `Illegal constructor` for an interface that has no constructor. `new` on an illegal interface throws `Failed to construct 'X': Illegal constructor`. Otherwise the wrapper calls `Reflect.construct` on our class, so subclasses and custom elements construct as before. The wrapper shares the class's `prototype`, copies its static members, and sits in the same inheritance chain as the other wrappers, and `prototype.constructor` points at it. `Function.prototype.toString` prints `function X() { [native code] }` for each wrapper, as Chromium does.
+- We tried Proxies first and measured both on Hermes in a release (bytecode) build of the counter app on the iOS simulator, 200,000 iterations unless noted:
+
+|                                          | No wrapping  | Proxy        | Wrapper function |
+| ---------------------------------------- | ------------ | ------------ | ---------------- |
+| `x instanceof Element`                   | 6.8–7.2 ms   | 15.6–18.4 ms | 6.8–7.0 ms       |
+| `Node.ELEMENT_NODE`                      | 2.7–2.8 ms   | 8.0–8.2 ms   | 2.5–2.8 ms       |
+| `new Event("x")`, 20,000 times           | 9.3–9.5 ms   | 12.3 ms      | 11.0–11.2 ms     |
+| `new` on a custom element, 2,000 times   | 17.4–19.8 ms | 16.5–16.9 ms | 17.0–17.4 ms     |
+| Startup, all calls of `exposeInterfaces` | 0 ms         | 2.25 ms      | 2.40 ms          |
+
+- A Proxy puts a trap on every `instanceof` and every static read, because the engine can't see through it. A plain function costs one extra call on `new` and nothing on the other paths. Startup is about the same either way. In V8 under Node, a wrapper makes `new` on a subclass of a wrapped class far slower than on a Proxy, but that affects only the headless host.
+- While parsing `@keyframes`, `@acemir/cssom` compared a rule's `constructor` with its own class, and the exposed constructor broke that check. A pnpm patch makes that check use `instanceof`.
+
 ### 2026-12-10: Other documents get their own `:root`, base URL, collections, clones, and XML fragments
 
 - `:scope` matches the element that a query, `matches`, or `closest` starts from, because the core now sets the selectors crate's scope element (`sn_core_matches` takes the scope element). The core marks the root element of every document other than the main one with a state bit, so `:root` matches it.
@@ -854,4 +870,3 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
 - `styleSheets` on a document other than the main one lists the main document's sheets instead of its own.
 - `setHTMLUnsafe` in an XML document builds a different tree from Chromium's.
-- `Function.prototype.toString` on an interface constructor prints `function () { [native code] }` without the interface name.
