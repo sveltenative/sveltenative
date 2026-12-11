@@ -249,3 +249,46 @@ it("keeps the frame's events inside the frame", async () => {
     return result;
   });
 });
+
+it("sizes viewport units and media queries by the frame's viewport", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "width: 200px; height: 100px; border: 2px solid; padding: 3px";
+    document.body.append(frame);
+    const content = frame.contentDocument;
+    const view = frame.contentWindow;
+    if (content == null || view == null) return null;
+    content.open();
+    Reflect.get(content, "write").call(
+      content,
+      "<!doctype html><style>div { width: 50vw; height: 10vh } @media (max-width: 250px) { p { color: rgb(1, 2, 3) } } @media (min-width: 300px) { p { color: rgb(9, 9, 9) } }</style><div></div><p>x</p>",
+    );
+    content.close();
+    const read = (): Array<unknown> => {
+      const box = content.querySelector("div")?.getBoundingClientRect();
+      const paragraph = content.querySelector("p");
+      return [
+        box?.width,
+        box?.height,
+        paragraph == null ? null : getComputedStyle(paragraph).color,
+        view.matchMedia("(max-width: 250px)").matches,
+        view.innerWidth,
+        view.innerHeight,
+      ];
+    };
+    const small = read();
+    frame.style.width = "400px";
+    const large = read();
+    const query = view.matchMedia("(max-width: 250px)");
+    const changes: Array<boolean> = [];
+    query.addEventListener("change", (event) => {
+      changes.push(event.matches);
+    });
+    frame.style.width = "100px";
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+    return { small, large, narrow: read(), changes };
+  });
+});

@@ -443,6 +443,7 @@ pub struct Core {
     snap_containers: rustc_hash::FxHashSet<NodeId>,
     snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    frame_envs: rustc_hash::FxHashMap<NodeId, Env>,
     base_url: Option<url::Url>,
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
@@ -527,6 +528,7 @@ impl Core {
             snap_containers: rustc_hash::FxHashSet::default(),
             snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
+            frame_envs: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
@@ -976,6 +978,55 @@ impl Core {
             self.invalidate(id, RESTYLE_SUBTREE);
         }
         self.layout.invalidate(&self.tree, id);
+    }
+
+    fn frame_env(&self, root: NodeId) -> Env {
+        self.frame_envs.get(&root).copied().unwrap_or(Env {
+            width: 300.0,
+            height: 150.0,
+            ..self.env
+        })
+    }
+
+    fn sync_frames(&mut self) -> bool {
+        if !self.tree.has_frames() && self.frame_envs.is_empty() {
+            return false;
+        }
+        let mut envs = rustc_hash::FxHashMap::default();
+        for node in &self.render {
+            if node.id != node.style_of {
+                continue;
+            }
+            let (Some(root), Some(style)) = (
+                self.tree
+                    .element(node.id)
+                    .and_then(|element| element.shadow)
+                    .filter(|&root| self.tree.is_frame_root(root)),
+                self.style(node.id),
+            ) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            envs.insert(
+                root,
+                Env {
+                    width: inner(node.frame.width, 1, 3),
+                    height: inner(node.frame.height, 0, 2),
+                    ..self.env
+                },
+            );
+        }
+        if envs == self.frame_envs {
+            return false;
+        }
+        self.styler
+            .set_scope_envs(envs.iter().map(|(&root, &env)| (root, env)).collect());
+        self.frame_envs = envs;
+        self.full_restyle = true;
+        true
     }
 
     fn surface_env(&self, surface: NodeId) -> Env {
@@ -1760,7 +1811,6 @@ impl Core {
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial_line = self.initial_line();
-        let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
         let mut stack = vec![(
             HTML,
@@ -1770,9 +1820,20 @@ impl Core {
             op::NONE,
             None::<Rc<style::ChangedVars>>,
             main_rem,
+            op::NONE,
         )];
-        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem)) = stack.pop() {
+        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem, frame)) =
+            stack.pop()
+        {
             let is_root = id == HTML || self.tree.is_document_root(id);
+            let frame = match self.tree.node(id).parent {
+                Some(host) if is_root && id != HTML => self
+                    .tree
+                    .element(host)
+                    .and_then(|element| element.shadow)
+                    .unwrap_or(frame),
+                _ => frame,
+            };
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -1815,6 +1876,14 @@ impl Core {
                 let style = match resampled {
                     Some(style) => style,
                     None => {
+                        let env = if frame != op::NONE {
+                            self.frame_env(frame)
+                        } else if surface == op::NONE {
+                            self.env
+                        } else {
+                            self.surface_env(surface)
+                        };
+                        let viewport = [env.width, env.height];
                         let lookup = container::Lookup {
                             tree: &self.tree,
                             styles: &self.styles,
@@ -1831,11 +1900,6 @@ impl Core {
                             },
                             viewport,
                             measurer: self.measurer.as_ref(),
-                        };
-                        let env = if surface == op::NONE {
-                            self.env
-                        } else {
-                            self.surface_env(surface)
                         };
                         let (base, important) =
                             self.styler
@@ -2093,6 +2157,7 @@ impl Core {
                         surface,
                         changed_vars.clone(),
                         rem,
+                        frame,
                     )
                 }));
             }
@@ -2238,8 +2303,9 @@ impl Core {
                 self.pins_stale = true;
             }
             let containers = self.sync_containers();
+            let frames = self.sync_frames();
             let relevance = self.sync_relevance();
-            if !self.sync_timelines() && !containers && !relevance {
+            if !self.sync_timelines() && !containers && !frames && !relevance {
                 break;
             }
         }
@@ -6317,8 +6383,12 @@ impl Core {
         })
     }
 
-    pub fn media_matches(&self, query: &str) -> bool {
-        style::media_matches(query, &self.env)
+    pub fn media_matches(&self, query: &str, scope: NodeId) -> bool {
+        if scope == op::NONE {
+            style::media_matches(query, &self.env)
+        } else {
+            style::media_matches(query, &self.frame_env(scope))
+        }
     }
 }
 

@@ -3,6 +3,7 @@ import {
   attachFrame,
   document,
   SNElement as ElementClass,
+  frameRootOf,
   frameViewport,
   hitElement,
   ownerOf,
@@ -13,6 +14,7 @@ import {
 import { dispatch, Event, EventTarget, MessageEvent, trust } from "#web/events";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument, setQuirky } from "./documents.ts";
+import { matchMediaIn } from "./window.ts";
 
 const OWN = new Set([
   "window",
@@ -37,6 +39,7 @@ const OWN = new Set([
   "closed",
   "opener",
   "getSelection",
+  "matchMedia",
   "postMessage",
   "focus",
   "blur",
@@ -186,6 +189,10 @@ export class FrameWindow extends EventTarget {
 
   getSelection(): unknown {
     return this.#context.document.getSelection();
+  }
+
+  matchMedia(query: unknown): unknown {
+    return matchMediaIn(String(query), frameRootOf(this.#context.document));
   }
 
   postMessage(message: unknown, options?: unknown): void {
