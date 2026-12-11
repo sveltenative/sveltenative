@@ -1,6 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -9,6 +8,7 @@ import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { hermesGlobals } from "./headless-globals.ts";
+import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
 import { blobSource, HeadlessWorkers } from "./headless-workers.ts";
 
@@ -16,13 +16,6 @@ const FETCH = `fetch(process.argv[1]).then(async (response) => {
   if (!response.ok) process.exit(2);
   process.stdout.write(Buffer.from(await response.arrayBuffer()));
 }, () => process.exit(3));`;
-
-function bufferOf(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
-}
 
 const { runtime, options, source, relay } = workerData as {
   runtime: number;
@@ -88,7 +81,8 @@ const context = vm.createContext({
 });
 
 Object.assign(host, workers.host(), {
-  randomBytes: (length: number) => bufferOf(randomBytes(length)),
+  randomBytes: randomBuffer,
+  subtle,
   load: (url: string) => {
     const code = text(url);
     if (code == null) return false;

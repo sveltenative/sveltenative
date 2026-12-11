@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -25,7 +26,11 @@ import { rewriteBindings } from "./bind.ts";
 import { Hub } from "./dev/hub.ts";
 import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
-import { transformSpec } from "./native/generate-js.ts";
+import {
+  transformSpec,
+  VIEW_SUFFIX,
+  viewComponent,
+} from "./native/generate-js.ts";
 import { parseSpec } from "./native/spec.ts";
 import {
   ANIMATE_MARKER,
@@ -544,11 +549,37 @@ function nativeSpecs(): Plugin {
       isTest = env.mode === "test";
       isDev = env.command === "serve" || isTest;
     },
+    async resolveId(id, importer, options) {
+      if (!id.endsWith(`.native.ts${VIEW_SUFFIX}`)) return null;
+      const resolved = await this.resolve(
+        id.slice(0, -VIEW_SUFFIX.length),
+        importer,
+        { ...options, skipSelf: true },
+      );
+      return resolved == null
+        ? null
+        : `${resolved.id.split("?", 1)[0] ?? ""}${VIEW_SUFFIX}`;
+    },
+    load(id) {
+      if (!id.endsWith(`.native.ts${VIEW_SUFFIX}`)) return null;
+      const file = id.slice(0, -VIEW_SUFFIX.length);
+      this.addWatchFile(file);
+      const spec = parseSpec(file, readFileSync(file, "utf8"));
+      if (spec?.view == null) throw new Error(`${file} defines no view`);
+      return viewComponent(spec);
+    },
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (!file.endsWith(".native.ts")) return null;
       const spec = parseSpec(file, code);
       if (spec == null) return null;
+      for (const { source } of spec.externals)
+        this.addWatchFile(
+          path.resolve(
+            path.dirname(file),
+            source.endsWith(".ts") ? source : `${source}.ts`,
+          ),
+        );
       const isWeb = this.environment.name !== NATIVE && !isTest;
       return {
         code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),

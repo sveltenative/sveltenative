@@ -1,3 +1,6 @@
+import type { Blob as WebBlob, File as WebFile } from "#web/form-data";
+import { blobBytes } from "#web/form-data";
+
 type View = ArrayBufferView | ArrayBuffer;
 
 type ViewConstructor = new (
@@ -21,6 +24,15 @@ const VIEWS: Record<string, ViewConstructor | undefined> = {
   DataView,
 };
 
+export type Objects = {
+  handle: (value: unknown) => number;
+  object: (handle: unknown, name: string) => unknown;
+};
+
+function noObjects(): never {
+  throw new TypeError("a native object can't cross here");
+}
+
 const Json = {
   Null: 0,
   False: 1,
@@ -36,6 +48,7 @@ export class Writer {
   private bytes: Uint8Array;
   private readonly grow: (size: number) => ArrayBuffer;
   offset = 0;
+  objects: Objects | null = null;
 
   constructor(buffer: ArrayBuffer, grow: (size: number) => ArrayBuffer) {
     this.view = new DataView(buffer);
@@ -63,6 +76,7 @@ export class Writer {
 
   reset(): this {
     this.offset = 0;
+    this.objects = null;
     return this;
   }
 
@@ -115,6 +129,25 @@ export class Writer {
     this.len(source.byteLength);
     const at = this.reserve(source.byteLength);
     this.bytes.set(source, at);
+  }
+
+  obj(value: unknown): void {
+    this.f64((this.objects ?? { handle: noObjects }).handle(value));
+  }
+
+  blob(value: WebBlob): void {
+    this.str(value.type);
+    this.buf(blobBytes(value));
+  }
+
+  file(value: WebFile): void {
+    this.blob(value);
+    this.str(value.name);
+    this.f64(value.lastModified);
+  }
+
+  bad(): never {
+    throw new TypeError("this value can't cross to native code");
   }
 
   index(values: Array<string>, value: string): number {
@@ -184,11 +217,17 @@ export class Reader {
   private readonly view: DataView;
   private offset: number;
   private readonly end: number;
+  private readonly objects: Objects | null;
 
-  constructor(buffer: ArrayBuffer, length = buffer.byteLength) {
+  constructor(
+    buffer: ArrayBuffer,
+    length = buffer.byteLength,
+    objects: Objects | null = null,
+  ) {
     this.view = new DataView(buffer);
     this.offset = 0;
     this.end = length;
+    this.objects = objects;
   }
 
   private take(size: number): number {
@@ -198,8 +237,28 @@ export class Reader {
     return at;
   }
 
+  blob(): Blob {
+    const type = this.str();
+    return new Blob([this.buf("Uint8Array") as Uint8Array<ArrayBuffer>], {
+      type,
+    });
+  }
+
+  file(): File {
+    const type = this.str();
+    const bytes = this.buf("Uint8Array") as Uint8Array<ArrayBuffer>;
+    const name = this.str();
+    return new File([bytes], name, { type, lastModified: this.f64() });
+  }
+
   bad(): never {
     throw new DOMException("native code sent malformed data", "DataError");
+  }
+
+  obj(name: string): unknown {
+    const handle = this.f64();
+    if (handle === 0) this.bad();
+    return (this.objects ?? { object: noObjects }).object(handle, name);
   }
 
   u8(): number {

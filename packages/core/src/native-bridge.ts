@@ -51,10 +51,6 @@ function nextHandle(): number {
   return handles.next;
 }
 
-export function hasNativeView(name: string): boolean {
-  return connect()?.native?.(0, name, "has", "{}") === "true";
-}
-
 export function nativeViews(): Array<NativeView> {
   return [...views.values()];
 }

@@ -36,7 +36,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
 
-  fun nativeControl(target: Double, op: Int) = modules.control(target, op)
+  fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
 
   fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
     deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
@@ -55,7 +55,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
-  fun emitSpec(id: Int, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeEmitSpec(handle, id, data)
+  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
+    if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
 
   fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
@@ -76,6 +77,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
+
+  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
 
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
@@ -159,7 +162,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
-  fun input(id: Int, value: String): String? = if (handle == 0L) null else nativeInput(handle, id, value)
+  fun input(id: Int, value: String, start: Int, end: Int): String? =
+    if (handle == 0L) null else nativeInput(handle, id, value, start, end)
 
   fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
 
@@ -362,7 +366,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrollBy(id: Int, dx: Float, dy: Float) = view.scrollBy(id, dx, dy)
 
-  fun type(id: Int, text: String) = view.type(id, text)
+  fun type(id: Int, text: String, marked: Array<String>) = view.type(id, text, marked)
 
   fun requestFrame() = view.requestFrame()
 
@@ -448,14 +452,14 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     message: String?,
     data: ByteArray?,
   )
-  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?): ByteArray?
+  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
-  private external fun nativeInput(handle: Long, id: Int, value: String): String?
+  private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray

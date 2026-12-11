@@ -6,11 +6,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import dev.sveltenative.BlobRef
 import dev.sveltenative.JSFunction
 import dev.sveltenative.specs.DeviceObservable
 import dev.sveltenative.specs.DeviceSpec
 import dev.sveltenative.specs.DeviceTickDetail
 import dev.sveltenative.specs.ImpactStyle
+import dev.sveltenative.specs.ProbeSpec
+import dev.sveltenative.specs.Roster
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -84,6 +87,17 @@ class DeviceModule : DeviceSpec() {
     var sum = 0
     for (index in 1..total) sum += step(index)
     return sum
+  }
+
+  override fun probes(): Int = Probe.live
+
+  override fun same(probe: ProbeSpec): ProbeSpec = probe
+
+  override fun team(roster: Roster): List<ProbeSpec> = listOf(roster.lead) + (1 until roster.size).map { Probe("member $it") }
+
+  override fun stamp(file: BlobRef, `when`: java.util.Date, at: java.net.URI): BlobRef {
+    val text = "${file.name ?: ""}|${file.data.size}|${file.type}|${`when`.time}|${at.host}"
+    return BlobRef("text/plain", text.toByteArray())
   }
 
   override fun observe(member: DeviceObservable, active: Boolean) {

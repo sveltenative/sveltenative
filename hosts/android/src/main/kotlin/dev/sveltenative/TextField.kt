@@ -66,6 +66,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
   private var batching = false
   private var known = ""
   private var shown = ""
+  private var isComposingShown = false
   private var maxLength = -1
   private var readOnly = false
   private var inputConfig = -1
@@ -216,13 +217,17 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
   private fun edited(editable: Editable) {
     if (applying || echoing) return
     val value = editable.toString()
-    if (value == shown) return
+    val start = BaseInputConnection.getComposingSpanStart(editable)
+    val end = BaseInputConnection.getComposingSpanEnd(editable)
+    val isComposing = start != -1 && end != -1
+    if (value == shown && isComposing == isComposingShown) return
     shown = value
     known = value
+    isComposingShown = isComposing
     echoing = true
     val result =
       try {
-        root.input(nodeId, value)
+        if (isComposing) root.input(nodeId, value, minOf(start, end), maxOf(start, end)) else root.input(nodeId, value, -1, -1)
       } finally {
         echoing = false
       }
@@ -238,6 +243,12 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     val start = selectionStart.coerceAtLeast(0)
     val end = selectionEnd.coerceAtLeast(0)
     editable.replace(minOf(start, end), maxOf(start, end), "\n")
+  }
+
+  fun compose(text: String, marked: Array<String>) {
+    val connection = onCreateInputConnection(EditorInfo()) ?: return
+    for (step in marked) connection.setComposingText(step, 1)
+    if (text.isEmpty()) connection.finishComposingText() else connection.commitText(text, 1)
   }
 
   fun type(text: String) {
@@ -293,6 +304,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
 
       override fun finishComposingText(): Boolean {
         val done = super.finishComposingText()
+        text?.let(::edited)
         settle()
         return done
       }

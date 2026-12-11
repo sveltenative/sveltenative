@@ -1,40 +1,36 @@
-import type { Attachment } from "svelte/attachments";
+import type { Component } from "svelte";
 import { mount, unmount } from "svelte";
 import type {
-  NativeEvents,
-  NativeFunctions,
-  NativeProps,
-  NativeViewFactory,
-  NativeViewOptions,
-  NativeViewProps,
-  NativeViewRef,
-} from "./native-types.ts";
+  Descriptor,
+  NativeView,
+  ViewAttachment,
+  ViewComponentModule,
+  ViewMethods,
+  ViewOptions,
+  ViewProps,
+  ViewSpec,
+} from "./native/types.ts";
 import { bindRef, createRef } from "./native-types.ts";
 
+export { NativeObject } from "./native/object.ts";
 export type {
-  NativeEvents,
-  NativeFunctions,
-  NativeHandlers,
-  NativeProps,
-  NativeViewFactory,
-  NativeViewOptions,
-  NativeViewProps,
-  NativeViewRef,
-} from "./native-types.ts";
-export type {
+  Bindable,
   Event,
   Int,
   Latest,
   ModuleOptions,
   NativeModule,
+  NativeView,
   Observed,
+  ViewAttachment,
+  ViewMethods,
+  ViewOptions,
+  ViewProps,
+  ViewSpec,
   WebModule,
+  WebValue,
 } from "./native/types.ts";
 export { defineModule } from "./native/web-module.ts";
-
-export function hasNativeView(_name: string): boolean {
-  return false;
-}
 
 function live<Props extends object>(props: () => Props): Props {
   return new Proxy({} as Props, {
@@ -54,34 +50,64 @@ function live<Props extends object>(props: () => Props): Props {
   });
 }
 
-export function nativeView<
-  Props extends NativeProps,
-  Events extends NativeEvents = Record<never, never>,
-  Methods extends NativeFunctions = Record<never, never>,
->(
+function componentOf(loaded: unknown): Component | null {
+  if (typeof loaded !== "object" || loaded == null) return null;
+  const found: unknown = Reflect.get(loaded, "default");
+  return typeof found === "function" ? (found as Component) : null;
+}
+
+export function defineView<Spec extends ViewSpec>(
   name: string,
-  { web }: NativeViewOptions<Props, Events, Methods>,
-): NativeViewFactory<Props, Events, Methods> {
-  const attach =
-    (
-      props: () => NativeViewProps<Props, Events>,
-      ref?: NativeViewRef<Methods>,
-    ): Attachment<HTMLElement> =>
-    (element) => {
-      const instance = mount(web, {
-        target: element,
-        props: live<NativeViewProps<Props, Events>>(props),
-      });
-      bindRef(ref, (fn, args) => {
-        const method: unknown = Reflect.get(instance, fn);
-        if (typeof method !== "function")
-          throw new TypeError(`${name}'s web component doesn't export ${fn}`);
-        return Reflect.apply(method, instance, args) as unknown;
-      });
+  options: ViewOptions<Spec>,
+): NativeView<Spec>;
+export function defineView<Spec extends ViewSpec>(
+  name: string,
+  options: ViewOptions<Spec>,
+  _descriptor?: Descriptor,
+  component?: ViewComponentModule<Spec>,
+): NativeView<Spec> {
+  if (component == null)
+    throw new Error(
+      `defineView("${name}") must be called in a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+    );
+  const web: unknown = options.web;
+  let loaded = componentOf(web);
+  const load = async (): Promise<void> => {
+    if (typeof web === "function")
+      loaded = componentOf(await (web as () => Promise<unknown>)());
+  };
+  const loading = loaded == null ? load() : null;
+  const show =
+    (props: () => ViewProps<Spec>, ref?: ViewMethods<Spec>) =>
+    (element: HTMLElement): (() => void) => {
+      let instance: Record<string, unknown> | null = null;
+      let isDone = false;
+      const start = (): void => {
+        if (isDone || loaded == null) return;
+        const mounted: Record<string, unknown> = mount(loaded, {
+          target: element,
+          props: live(props),
+        });
+        instance = mounted;
+        bindRef(ref, (fn, args) => {
+          const method: unknown = Reflect.get(mounted, fn);
+          if (typeof method !== "function")
+            throw new TypeError(`${name}'s web component doesn't export ${fn}`);
+          return Reflect.apply(method, mounted, args) as unknown;
+        });
+      };
+      if (loaded == null) void loading?.then(start);
+      else start();
       return () => {
+        isDone = true;
         bindRef(ref, null);
-        void unmount(instance);
+        if (instance != null) void unmount(instance);
       };
     };
-  return Object.assign(attach, { ref: () => createRef<Methods>(name) });
+  const attach: ViewAttachment<Spec> = Object.assign(show, {
+    ref: () => createRef<ViewMethods<Spec>>(name),
+    supported: true,
+  });
+  component.connect$(attach);
+  return { attach, Component: component.default };
 }

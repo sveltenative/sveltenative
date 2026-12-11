@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import androidx.annotation.Keep
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -67,11 +68,23 @@ public interface NativeRecord {
   public fun write(w: NativeWriter)
 }
 
-public class NativeReader(private val buffer: ByteBuffer) {
+public class NativeReader internal constructor(private val buffer: ByteBuffer, private val owner: NativeModules?) {
+  public constructor(buffer: ByteBuffer) : this(buffer, null)
+
   init {
     buffer.order(ByteOrder.LITTLE_ENDIAN)
     buffer.position(0)
   }
+
+  @PublishedApi
+  internal fun objectAt(): NativeObject {
+    val handle = f64()
+    val modules = owner ?: throw DOMException.invalidState("a native object can only cross during a module call")
+    return modules.objectOf(handle) ?: throw DOMException.invalidState("the native object was released")
+  }
+
+  public inline fun <reified T : NativeObject> obj(): T =
+    objectAt() as? T ?: throw DOMException.data("expected a ${T::class.java.simpleName}")
 
   private fun need(size: Int) {
     if (buffer.remaining() < size) throw DOMException.data("the arguments ended early")
@@ -119,6 +132,10 @@ public class NativeReader(private val buffer: ByteBuffer) {
 
   public fun date(): java.util.Date = java.util.Date(f64().toLong())
 
+  public fun blob(): BlobRef = BlobRef(string(), buffer())
+
+  public fun file(): BlobRef = blob().copy(name = string(), lastModified = date())
+
   public fun url(): java.net.URI = java.net.URI(string())
 
   public fun <T> array(item: NativeReader.() -> T): List<T> = List(u32()) { item() }
@@ -150,7 +167,14 @@ public class NativeReader(private val buffer: ByteBuffer) {
   public fun unsupported(): Nothing = throw DOMException.notSupported("this release can't pass that type")
 }
 
-public class NativeWriter {
+public class NativeWriter internal constructor(private val owner: NativeModules?) {
+  public constructor() : this(null)
+
+  public fun obj(value: NativeObject) {
+    val modules = owner ?: throw DOMException.invalidState("a native object can only cross during a module call")
+    f64(modules.send(value))
+  }
+
   private var buffer: ByteBuffer = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
 
   private fun room(size: Int) {
@@ -200,6 +224,17 @@ public class NativeWriter {
   }
 
   public fun date(value: java.util.Date): Unit = f64(value.time.toDouble())
+
+  public fun blob(value: BlobRef) {
+    string(value.type)
+    buffer(value.data)
+  }
+
+  public fun file(value: BlobRef) {
+    blob(value)
+    string(value.name ?: "")
+    date(value.lastModified ?: java.util.Date())
+  }
 
   public fun url(value: java.net.URI): Unit = string(value.toString())
 
@@ -279,6 +314,68 @@ public class JSFunction<A, R> internal constructor(
 
 public suspend operator fun <R> JSFunction<Unit, R>.invoke(): R = invoke(Unit)
 
+public class BlobRef(
+  public val type: String,
+  public val data: ByteArray,
+  public val name: String? = null,
+  public val lastModified: java.util.Date? = null,
+) {
+  public fun copy(name: String? = this.name, lastModified: java.util.Date? = this.lastModified): BlobRef =
+    BlobRef(type, data, name, lastModified)
+}
+
+public abstract class NativeObject {
+  internal var nativeHandle = 0.0
+  internal var nativeBase = 0
+  internal var nativeOwner: NativeModules? = null
+
+  public abstract val nativeModuleName: String
+
+  public open val nativeSize: Long
+    get() = 0
+
+  public open fun onRelease() {}
+
+  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? =
+    nativeOwner?.emit(nativeBase + slot, writer?.bytes(), nativeHandle)
+
+  protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner)
+
+  protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = nativeOwner?.answer(data, read)
+
+  protected fun nativeContext(): Context =
+    nativeOwner?.view?.context ?: throw DOMException.invalidState("${javaClass.simpleName} is not attached to an app")
+
+  protected fun nativeEmbed(view: View?, node: Int, attached: () -> Unit) {
+    val root = nativeOwner?.view ?: return
+    root.embedNative(node, view)
+    if (view == null || view.isAttachedToWindow) return
+    view.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(target: View) {
+          target.removeOnAttachStateChangeListener(this)
+          target.post(attached)
+        }
+
+        override fun onViewDetachedFromWindow(target: View) = Unit
+      },
+    )
+  }
+
+  protected fun nativeMeasure(view: View): Pair<Double, Double> {
+    if (!view.isAttachedToWindow) return 0.0 to 0.0
+    val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    view.measure(unspecified, unspecified)
+    view.requestLayout()
+    val density = view.resources.displayMetrics.density.toDouble()
+    return view.measuredWidth / density to view.measuredHeight / density
+  }
+
+  protected fun nativeFailed(error: Throwable) {
+    Log.e(TAG, "${javaClass.simpleName} failed to encode an event", error)
+  }
+}
+
 public abstract class NativeModule(public val nativeName: String, public val nativeHash: String) {
   internal var modules: NativeModules? = null
   internal var base = 0
@@ -292,20 +389,40 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   public abstract val nativeSignatures: Array<String>
 
   @Keep
-  public open fun nativeObserve(slot: Int, active: Boolean) {}
+  public open fun nativeObserve(slot: Int, active: Boolean, target: Double) {}
+
+  protected fun nativeSend(value: NativeObject?): Double {
+    if (value == null) return 0.0
+    val owner = modules ?: throw DOMException.invalidState("$nativeName is not attached to an app")
+    return owner.send(value)
+  }
+
+  protected inline fun <reified T : NativeObject> nativeObject(handle: Double): T? = nativeFind(handle) as T?
+
+  protected inline fun <reified T : NativeObject> nativeRequire(handle: Double): T =
+    nativeObject<T>(handle) ?: throw DOMException.data("expected a ${T::class.java.simpleName}")
+
+  @PublishedApi
+  internal fun nativeFind(handle: Double): NativeObject? {
+    if (handle == 0.0) return null
+    val owner = modules ?: throw DOMException.invalidState("$nativeName is not attached to an app")
+    return owner.objectOf(handle) ?: throw DOMException.invalidState("the native object was released")
+  }
 
   protected fun nativeReader(): NativeReader =
-    NativeReader(modules?.scratch ?: throw DOMException.invalidState("$nativeName has no arguments buffer"))
+    NativeReader(modules?.scratch ?: throw DOMException.invalidState("$nativeName has no arguments buffer"), modules)
 
-  protected fun nativeEmit(slot: Int, writer: NativeWriter?) {
-    modules?.emit(base + slot, writer?.bytes())
-  }
+  protected fun nativeWriter(): NativeWriter = NativeWriter(modules)
+
+  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? = modules?.emit(base + slot, writer?.bytes(), 0.0)
+
+  protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = modules?.answer(data, read)
 
   protected fun nativeLaunch(call: Double, body: suspend () -> NativeResult) {
     modules?.launch(call, body)
   }
 
-  protected fun <T> nativeStream(call: Double, flow: Flow<T>, latest: Boolean, encode: (T) -> NativeResult) {
+  protected fun <T> nativeStream(call: Double, flow: Flow<T>, latest: Boolean, encode: suspend (T) -> NativeResult) {
     modules?.stream(call, flow.map { encode(it) }, latest)
   }
 
@@ -322,31 +439,60 @@ public abstract class NativeModule(public val nativeName: String, public val nat
 internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
   companion object {
     val registered = LinkedHashMap<String, () -> NativeModule>()
+    private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 
   private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val modules = HashMap<String, NativeModule>()
   private val jobs = HashMap<Double, Job>()
   private val streams = HashMap<Double, Channel<NativeResult>>()
+  private val objects = HashMap<Double, Pair<NativeObject, Int>>()
   private var next = 0
   var scratch: ByteBuffer? = null
   var generation = 0
     private set
 
-  fun bind(name: String, hash: String): Int {
-    modules[name]?.let { return if (it.nativeHash == hash) it.base else -2 }
+  fun bind(name: String, hash: String?): Int = synchronized(modules) {
+    modules[name]?.let { return if (hash == null || it.nativeHash == hash) it.base else -2 }
     val module = registered[name]?.invoke() ?: return -1
-    if (module.nativeHash != hash) return -2
+    if (hash != null && module.nativeHash != hash) return -2
     module.modules = this
     module.base = next
     next += module.nativeSignatures.size
     modules[name] = module
-    return module.base
+    module.base
   }
 
   fun moduleOf(name: String): NativeModule? = modules[name]
 
-  fun emit(id: Int, data: ByteArray?): ByteArray? = host.emitSpec(id, data)
+  fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
+
+  fun <T> answer(data: ByteArray?, read: (NativeReader) -> T): T? {
+    if (data == null) return null
+    return try {
+      read(NativeReader(ByteBuffer.wrap(data), this))
+    } catch (failure: Exception) {
+      Log.e(TAG, "an event's answer didn't decode", failure)
+      null
+    }
+  }
+
+  fun send(value: NativeObject): Double = synchronized(objects) {
+    if (value.nativeHandle == 0.0) {
+      val base = bind(value.nativeModuleName, null)
+      if (base < 0) throw DOMException.notSupported("${value.javaClass.simpleName} belongs to no linked module")
+      value.nativeHandle = nextObject.incrementAndGet().toDouble()
+      value.nativeBase = base
+      value.nativeOwner = this
+    } else if (value.nativeOwner !== this) {
+      throw DOMException.invalidState("a native object belongs to the app runtime that first received it")
+    }
+    val refs = objects[value.nativeHandle]?.second ?: 0
+    objects[value.nativeHandle] = value to refs + 1
+    value.nativeHandle
+  }
+
+  fun objectOf(handle: Double): NativeObject? = synchronized(objects) { objects[handle]?.first }
 
   fun invoke(id: Double, data: ByteArray?): ByteArray? = host.invokeSpec(id, data)
 
@@ -399,13 +545,29 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
     }
   }
 
-  fun control(target: Double, op: Int) {
-    if (op == 1) {
-      pull(target)
-      return
+  fun control(target: Double, op: Int): Double {
+    when (op) {
+      1 -> pull(target)
+      2 -> {
+        val released = synchronized(objects) {
+          val (value, refs) = objects[target] ?: return 0.0
+          if (refs > 1) {
+            objects[target] = value to refs - 1
+            null
+          } else {
+            objects.remove(target)
+            value
+          }
+        }
+        released?.onRelease()
+      }
+      3 -> return (objectOf(target)?.nativeSize ?: 0L).toDouble()
+      else -> {
+        streams.remove(target)?.cancel()
+        jobs.remove(target)?.cancel()
+      }
     }
-    streams.remove(target)?.cancel()
-    jobs.remove(target)?.cancel()
+    return 0.0
   }
 
   fun reset() {
@@ -415,6 +577,8 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
     modules.clear()
     jobs.clear()
     streams.clear()
+    val released = synchronized(objects) { objects.values.map { it.first }.also { objects.clear() } }
+    for (value in released) value.onRelease()
     generation += 1
     next = 0
     scratch = null

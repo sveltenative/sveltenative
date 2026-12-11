@@ -92,6 +92,7 @@ export interface Headless {
   drag(element: Element, path: Array<{ x: number; y: number }>): void;
   focused(): HTMLElement;
   type(element: Element, text: string): void;
+  compose(element: Element, text: string, marked: Array<string>): void;
   press(element: Element, key: string): boolean;
   keyboard(inset: number): void;
   blur(): void;
@@ -198,6 +199,7 @@ export interface Headless {
 - `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
 - Use `tap(element)` to fire the whole tap sequence from `pointerdown` to `click`, `longPress(element)` to open the context menu of an element, and `drag(element, path)` to move a touch along a path
 - `type(element, text)` types into a text field, where `\n` presses the return key
+- `compose(element, text, marked)` composes text in a text field the way a Japanese, Chinese, or Korean keyboard does, where each `marked` string replaces the marked text in turn, and then `text` commits the composition
 - `press(element, key)` fires the `keydown` and `keyup` of a key, and returns `false` when a listener prevented its default action
 - Use `keyboard(inset)` to show the on-screen keyboard at that height, and `keyboard(0)` to hide it
 - Use `focused()` to return the focused element, `tab(isBackward)` to move focus as the Tab key would and return whether it moved, and `blur()` to remove focus
@@ -415,11 +417,11 @@ export type HeadlessNativeTools = {
   readonly log: Array<HeadlessCall>;
   view: (name: string) => HeadlessView;
   emit: (
-    target: string | HeadlessView,
+    target: string | HeadlessView | object,
     type: string,
-    detail?: Record<string, unknown>,
+    detail?: unknown,
   ) => unknown;
-  isObserved: (name: string, event: string) => boolean;
+  isObserved: (target: string | object, event: string) => boolean;
   resize: (view: HeadlessView, width: number, height: number) => void;
   frame: (target: Element) => HeadlessFrame;
 };
@@ -467,12 +469,15 @@ export type HeadlessRect = {
 
 ### HeadlessStub
 
-Functions that answer the calls to a native module or view, by function name.
+Functions that answer calls to a native module or view (by function name), and classes that stand in for a module's native classes (by class name).
 
 <!-- generated: headless-HeadlessStub -->
 
 ```ts
-export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+export type HeadlessStub = Record<
+  string,
+  ((...args: Array<never>) => unknown) | (new (...args: Array<never>) => object)
+>;
 ```
 
 <!-- end generated -->

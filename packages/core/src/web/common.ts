@@ -9,11 +9,13 @@ import type { Parts } from "./parts.ts";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
-import { markPlatform, structuredClone } from "./clone.ts";
-import { createCrypto } from "./crypto.ts";
+import { installTransfer, markPlatform, structuredClone } from "./clone.ts";
+import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
+import { registerLazyHostType } from "./host-types.ts";
+import { exposeInterfaces } from "./idl.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { isPartLoaded, part, whenPartLoads } from "./parts.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
@@ -50,6 +52,7 @@ function defineFrom<Name extends keyof Parts>(
       if (names.includes(key)) Reflect.deleteProperty(globalThis, key);
       define(String(key), exports[key]);
     }
+    exposeInterfaces();
   };
   if (isPartLoaded(name)) {
     install();
@@ -73,14 +76,19 @@ function defineFrom<Name extends keyof Parts>(
     });
 }
 
+installTransfer();
 if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
-if (randomBytes != null)
+if (randomBytes != null) {
   define(
     "crypto",
-    createCrypto((length) => randomBytes(length)),
+    createCrypto((length) => randomBytes(length), native?.subtle),
   );
+  define("Crypto", Crypto);
+  defineFrom("subtle", ["SubtleCrypto", "CryptoKey"]);
+  registerLazyHostType("CryptoKey", subtlePart);
+}
 
 installObjectURLs(URL);
 define("URL", URL);

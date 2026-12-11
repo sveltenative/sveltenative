@@ -10,6 +10,8 @@
 #include <sveltenative.h>
 #endif
 
+#include "sveltenative_subtle.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -61,6 +63,7 @@ struct WorkerPlatform {
   SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
+  SubtlePlatform subtle;
   std::function<std::u16string(const std::string &kind, const std::string &tag, const std::string &request)> intlData;
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
@@ -542,6 +545,7 @@ class Worker {
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  if (platform_->subtle) installSubtle(rt, host, platform_->subtle);
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);

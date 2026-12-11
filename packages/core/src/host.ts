@@ -29,10 +29,21 @@ export type HostStorage = {
   clear: () => void;
 };
 
+export type KeyHandle = { readonly __brand?: "KeyHandle" };
+
+export type SubtleArgument = ArrayBuffer | string | number | KeyHandle;
+
+export type SubtleBackend = (
+  op: string,
+  args: Array<SubtleArgument>,
+  outputs?: Array<number>,
+) => Array<ArrayBuffer | KeyHandle>;
+
 export type Host = Backend & {
   platform?: string;
   profile?: "android" | "ios";
   name?: string;
+  app?: string;
   reload?: (url?: string) => void;
   url?: string;
   languages?: Array<string>;
@@ -44,6 +55,13 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
+  dismissShare?: () => void;
+  pendingShares?: () => Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }>;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
@@ -51,6 +69,7 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  subtle?: SubtleBackend;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -60,10 +79,10 @@ export type Host = Backend & {
   focus?: (id: number) => void;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;
-  type?: (id: number, text: string) => void;
+  type?: (id: number, text: string, marked?: Array<string>) => void;
   scrollBy?: (id: number, dx: number, dy: number) => void;
   dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
-  input?: (id: number, value: string) => string;
+  input?: (id: number, value: string, start?: number, end?: number) => string;
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
   action?: (id: number, action: string, value?: string) => boolean;
@@ -172,15 +191,20 @@ export type Host = Backend & {
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
-  nativeObserve?: (id: number, isActive: boolean) => void;
+  nativeObserve?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,
     value: unknown,
     message?: string,
   ) => void;
-  nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
-  nativeControl?: (id: number, op: number) => void;
+  nativeEmit?: (
+    id: number,
+    data: ArrayBuffer | null,
+    object?: number,
+  ) => unknown;
+  nativeControl?: (id: number, op: number) => number | undefined;
+  nativeMemory?: (object: object, bytes: number) => void;
   nativeStream?: (
     stream: number,
     state: number,

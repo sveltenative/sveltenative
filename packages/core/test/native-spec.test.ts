@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { descriptor, transformSpec } from "#native/generate-js";
+import { descriptor, transformSpec, viewComponent } from "#native/generate-js";
 import { generateKotlin } from "#native/generate-kotlin";
 import { generateSwift } from "#native/generate-swift";
 import { parseSpec, SpecError } from "#native/spec";
 import { problem } from "#native/validate";
 import { Reader, Writer } from "#native/wire";
+import { File as WebFile } from "#web/form-data";
 
 const fixtures = path.join(import.meta.dirname, "fixtures", "specs");
 const golden = path.join(fixtures, "golden");
@@ -26,12 +27,23 @@ function parse(code: string): ReturnType<typeof parseSpec> {
   );
 }
 
+function view(body: string): ReturnType<typeof parseSpec> {
+  return parseSpec(
+    "inline.native.ts",
+    `import { defineView, type Bindable, type Event } from "@sveltenative/core/native";\nexport interface V { ${body} }\nexport const { Component } = defineView<V>("V", { web: async () => import("./V.svelte") });`,
+  );
+}
+
 function spec(body: string): string {
   return `export interface A { ${body} }\nexport default defineModule<A>("A", {});`;
 }
 
 describe("the generators", () => {
-  for (const name of ["kitchen.native.ts", "device.native.ts"]) {
+  for (const name of [
+    "kitchen.native.ts",
+    "device.native.ts",
+    "deck.native.ts",
+  ]) {
     const base = name.replace(".native.ts", "");
     it(`matches the golden files for ${name}`, async () => {
       const spec = load(name);
@@ -50,6 +62,55 @@ describe("the generators", () => {
       );
     });
   }
+
+  it("matches the golden files for every kind of view", async () => {
+    const name = "gauge.native.ts";
+    const spec = load(name);
+    const code = readFileSync(path.join(fixtures, name), "utf8");
+    const golden$ = (file: string): string => path.join(golden, file);
+    await expect(generateSwift(spec, name)).toMatchFileSnapshot(
+      golden$("gauge.swift"),
+    );
+    await expect(
+      generateSwift(spec, name, { kind: "swiftui", type: "GaugeContent" }),
+    ).toMatchFileSnapshot(golden$("gauge.swiftui.swift"));
+    await expect(generateKotlin(spec, name)).toMatchFileSnapshot(
+      golden$("gauge.kt"),
+    );
+    await expect(
+      generateKotlin(
+        spec,
+        name,
+        {},
+        { kind: "compose", type: "GaugeContent", isObject: true },
+      ),
+    ).toMatchFileSnapshot(golden$("gauge.compose.kt"));
+    await expect(transformSpec(code, spec, "native")).toMatchFileSnapshot(
+      golden$("gauge.native.js"),
+    );
+    await expect(transformSpec(code, spec, "web")).toMatchFileSnapshot(
+      golden$("gauge.web.js"),
+    );
+    await expect(viewComponent(spec)).toMatchFileSnapshot(
+      golden$("gauge.view.svelte"),
+    );
+  });
+
+  it("rejects views that can't be generated", () => {
+    expect(view("props: { on: boolean }")?.view?.props).toEqual([
+      { name: "on", type: { kind: "boolean" }, bindable: null },
+    ]);
+    expect(() => view("props: { on: Bindable<boolean> }")).toThrow(
+      "V's on binds through the change event, which V doesn't declare",
+    );
+    expect(() =>
+      view("props: { on: boolean }; methods: { close(): void }"),
+    ).toThrow("V can't name a member close");
+    const many = Array.from({ length: 32 }, (_, index) => `p${index}: number`);
+    expect(() => view(`props: { ${many.join("; ")} }`)).toThrow(
+      "V has more than 31 props",
+    );
+  });
 
   it("changes the hash when the shape changes and keeps it when only docs change", () => {
     const one = parse(
@@ -107,6 +168,49 @@ describe("the generators", () => {
     );
   });
 
+  it("allows native objects anywhere but in a function's signature", () => {
+    const session = "export declare class S { constructor(name: string); }\n";
+    expect(() =>
+      parse(`${session}${spec("f(cb: (s: S) => void): void")}`),
+    ).toThrow(/passes the native object S to a function/);
+    expect(
+      parse(
+        `${session}export interface P { s: S; all: Array<S> }\n${spec("f(s?: S, p?: P): S | null; g(): Promise<Record<string, S>>; readonly s: S; e: Event<P>")}`,
+      )?.classes.map((each) => each.name),
+    ).toEqual(["S"]);
+  });
+
+  it("takes classes from another spec through its import", () => {
+    const deck = load("deck.native.ts");
+    expect(deck.classes).toEqual([]);
+    expect(deck.externals).toEqual([
+      {
+        name: "Session",
+        module: "Kitchen",
+        hash: load("kitchen.native.ts").hash,
+        source: "./kitchen.native.ts",
+      },
+    ]);
+    const code = readFileSync(path.join(fixtures, "deck.native.ts"), "utf8");
+    const edited = code.replace("./kitchen.native.ts", "./device.native.ts");
+    expect(() =>
+      parseSpec(path.join(fixtures, "deck.native.ts"), edited),
+    ).toThrow(/declares no native class Session/);
+    const kitchen = readFileSync(
+      path.join(fixtures, "kitchen.native.ts"),
+      "utf8",
+    );
+    const changed = parseSpec(
+      path.join(fixtures, "deck.native.ts"),
+      code,
+      (file) =>
+        file.endsWith("kitchen.native.ts")
+          ? kitchen.replace("rate: number;", "rate: Int;")
+          : readFileSync(file, "utf8"),
+    );
+    expect(changed?.hash).not.toBe(deck.hash);
+  });
+
   it("leaves files without a definition alone", () => {
     expect(parse("export const x = 1;")).toBeNull();
   });
@@ -137,6 +241,23 @@ function roundTrip(
 }
 
 describe("the wire format", () => {
+  it("round-trips a file with its name, type, and modification time", async () => {
+    const file = new WebFile(["hello"], "a.txt", {
+      type: "text/plain",
+      lastModified: 1000,
+    });
+    const back = roundTrip(
+      (writer) => writer.file(file),
+      (reader) => reader.file(),
+    ) as File;
+    expect([back.name, back.type, back.lastModified]).toEqual([
+      "a.txt",
+      "text/plain",
+      1000,
+    ]);
+    expect(await back.text()).toBe("hello");
+  });
+
   it("round-trips records and tagged unions", () => {
     const types = codec("kitchen.native.ts");
     const circle = { kind: "circle", center: { x: 1.5, y: -2 }, radius: 3 };

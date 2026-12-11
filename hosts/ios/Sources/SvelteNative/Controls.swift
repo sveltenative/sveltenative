@@ -158,6 +158,24 @@ protocol TextControl: UIView, UITextInput {
 }
 
 extension TextControl {
+  var marked: NSRange {
+    guard let range = markedTextRange else { return NSRange(location: NSNotFound, length: 0) }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: range.start),
+      length: offset(from: range.start, to: range.end))
+  }
+
+  func compose(_ text: String, marked: Array<String>) {
+    for step in marked {
+      setMarkedText(step, selectedRange: NSRange(location: (step as NSString).length, length: 0))
+    }
+    if text.isEmpty {
+      unmarkText()
+    } else {
+      insertText(text)
+    }
+  }
+
   func show(_ next: String) {
     guard markedTextRange == nil, value != next else { return }
     isSilent = true
@@ -263,6 +281,11 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
 
   func pressReturn() {
     _ = owner?.textControlShouldReturn(self)
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    owner?.textControlDidChange(self)
   }
 
   override func paste(_ sender: Any?) {
@@ -415,6 +438,11 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 
   func pressReturn() {
     insert("\n")
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    owner?.textControlDidChange(self)
   }
 
   func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {

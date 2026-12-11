@@ -3243,3 +3243,40 @@ fn text_spacing_trim_kerns_like_blink() {
         .unwrap_or_else(|| panic!("{fragments:?}"));
     assert_eq!(open.1.x, -2.0, "{fragments:?}");
 }
+
+#[test]
+fn fit_content_width_wraps_at_the_available_width() {
+    let mut b = Builder::new();
+    let outer = b.element(BODY, "div", &[("style", "width: 100px; font-size: 10px")]);
+    let block = b.element(outer, "div", &[("style", "width: fit-content")]);
+    b.text(block, "aaaa bbbb cccc dddd eeee ffff");
+    let flex = b.element(
+        outer,
+        "div",
+        &[("style", "display: flex; width: fit-content")],
+    );
+    let span = b.element(flex, "span", &[]);
+    b.text(span, "aaaa bbbb cccc dddd eeee ffff");
+    let grid = b.element(outer, "div", &[("style", "display: grid")]);
+    let item = b.element(
+        grid,
+        "div",
+        &[("style", "display: flex; width: fit-content")],
+    );
+    let inner = b.element(item, "span", &[]);
+    b.text(inner, "aaaa bbbb cccc dddd eeee ffff");
+    let short = b.element(outer, "div", &[("style", "width: fit-content")]);
+    let paragraph = b.element(short, "p", &[("style", "margin: 0")]);
+    b.text(paragraph, "aa");
+    let wrapper = b.element(outer, "div", &[]);
+    let float = b.element(wrapper, "div", &[("style", "float: left; display: flex")]);
+    let floated = b.element(float, "span", &[]);
+    b.text(floated, "aaaa bbbb cccc dddd eeee ffff");
+    let inline = b.element(outer, "div", &[("style", "display: inline-flex")]);
+    let spanned = b.element(inline, "span", &[]);
+    b.text(spanned, "aaaa bbbb cccc dddd eeee ffff");
+    let mut core = b.core();
+    let widths =
+        [block, flex, item, short, float, inline].map(|id| core.frame(id).map(|frame| frame.width));
+    assert_eq!(widths, [100.0, 100.0, 100.0, 20.0, 100.0, 100.0].map(Some));
+}

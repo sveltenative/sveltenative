@@ -2,10 +2,12 @@
 package dev.sveltenative.specs
 
 import androidx.annotation.Keep
+import dev.sveltenative.BlobRef
 import dev.sveltenative.DOMException
 import dev.sveltenative.JSFunction
 import dev.sveltenative.JSONValue
 import dev.sveltenative.NativeModule
+import dev.sveltenative.NativeObject
 import dev.sveltenative.NativeReader
 import dev.sveltenative.NativeRecord
 import dev.sveltenative.NativeResult
@@ -36,7 +38,7 @@ enum class DeviceObservable {
 }
 
 /** The device's model, haptics, and battery. */
-abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
+abstract class DeviceSpec : NativeModule("Device", "402cc1d24cd78180") {
   /** Plays one haptic impact. */
   abstract fun haptic(style: ImpactStyle)
 
@@ -50,7 +52,7 @@ abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
 
   /** Fires once a second while something listens. */
   fun emitTick(detail: DeviceTickDetail) {
-    val w = NativeWriter()
+    val w = nativeWriter()
     try {
       detail.write(w)
     } catch (error: Exception) {
@@ -62,7 +64,7 @@ abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
 
   final override val nativeSignatures: Array<String> = arrayOf("(I)V", "()Ljava/lang/String;", "(D)V", "")
 
-  final override fun nativeObserve(slot: Int, active: Boolean) {
+  final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
       3 -> observe(DeviceObservable.Tick, active)
     }

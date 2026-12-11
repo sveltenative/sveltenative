@@ -17,7 +17,66 @@ public enum NativeSlot {
   case sync(@MainActor (NativeArguments) throws -> NativeResult)
   case async(@MainActor (NativeArguments) throws -> @MainActor () async throws -> NativeResult)
   case stream(@MainActor (NativeArguments) throws -> NativeStream)
-  case event(@MainActor (Bool) -> Void)
+  case event(@MainActor (Bool, NativeObject?) -> Void)
+}
+
+public protocol NativeClass {
+  static var nativeModuleName: String { get }
+}
+
+@MainActor
+open class NativeObject: Equatable {
+  var nativeHandle = 0.0
+  var nativeBase = 0
+  weak var nativeOwner: NativeModules?
+
+  public init() {}
+
+  nonisolated public static func == (left: NativeObject, right: NativeObject) -> Bool {
+    left === right
+  }
+
+  open var nativeSize: Int { 0 }
+
+  @discardableResult
+  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
+    nativeOwner?.emit(nativeBase + slot, writer, object: nativeHandle)
+  }
+
+  public func nativeWriter() -> NativeWriter {
+    NativeWriter(owner: nativeOwner)
+  }
+
+  public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    nativeOwner?.answer(data, read)
+  }
+
+  public func nativeEmbed(_ view: UIView?, node: Int) {
+    nativeOwner?.embed(view, node: UInt32(node))
+  }
+
+  public func nativeMeasure(_ view: UIView) -> (width: Double, height: Double) {
+    let size = view.intrinsicContentSize
+    return (max(0, size.width), max(0, size.height))
+  }
+
+  public func nativeFailed(_ error: Error) {
+    log.error("\(String(describing: Self.self), privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
+  }
+}
+
+public struct BlobRef: Sendable, Equatable {
+  public var type: String
+  public var data: Data
+  public var name: String?
+  public var lastModified: Date?
+
+  public init(type: String = "", data: Data, name: String? = nil, lastModified: Date? = nil) {
+    self.type = type
+    self.data = data
+    self.name = name
+    self.lastModified = lastModified
+  }
 }
 
 enum NativeStreamEvent {
@@ -241,9 +300,9 @@ public enum JSONValue: Sendable, Equatable {
 public struct NativeArguments {
   let values: UnsafeBufferPointer<SNValue>
   let scratch: UnsafeRawBufferPointer
-  let callbacks: NativeCallbacks
+  let modules: NativeModules
 
-  public var reader: NativeReader { NativeReader(scratch) }
+  public var reader: NativeReader { NativeReader(scratch, modules: modules) }
 
   private func value(_ index: Int) throws -> SNValue {
     guard index < values.count else { throw DOMError.data("argument \(index) is missing") }
@@ -279,6 +338,12 @@ public struct NativeArguments {
     return Data(bytes: pointer, count: value.length)
   }
 
+  public func withSpan<R>(_ index: Int, _ body: (RawSpan) throws -> R) throws -> R {
+    let value = try value(index)
+    guard value.tag == .bytes else { throw DOMError.data("argument \(index) is not a buffer") }
+    return try body(UnsafeRawBufferPointer(start: value.pointer, count: value.length).bytes)
+  }
+
   public func enumeration<T: NativeEnum>(_ index: Int, _ type: T.Type) throws -> T {
     try T(nativeIndex: try int(index))
   }
@@ -288,7 +353,18 @@ public struct NativeArguments {
     _ index: Int, encode: @escaping @Sendable (inout NativeWriter, A) throws -> Void,
     decode: @escaping @Sendable (inout NativeReader) throws -> R
   ) throws -> JSFunction<A, R> {
-    JSFunction(id: try number(index), callbacks: callbacks, encode: encode, decode: decode)
+    JSFunction(id: try number(index), callbacks: modules.callbacks, encode: encode, decode: decode)
+  }
+
+  @MainActor
+  public func object<T: NativeObject>(_ index: Int, _ type: T.Type) throws -> T {
+    guard let found = try optionalObject(index, type) else { throw DOMError.data("argument \(index) is null") }
+    return found
+  }
+
+  @MainActor
+  public func optionalObject<T: NativeObject>(_ index: Int, _ type: T.Type) throws -> T? {
+    try modules.object(try number(index), type)
   }
 
   public func unsupported(_ index: Int) throws -> Never {
@@ -298,10 +374,23 @@ public struct NativeArguments {
 
 public struct NativeReader {
   private let bytes: UnsafeRawBufferPointer
+  private let modules: NativeModules?
   private var offset = 0
 
-  init(_ bytes: UnsafeRawBufferPointer) {
+  init(_ bytes: UnsafeRawBufferPointer, modules: NativeModules? = nil) {
     self.bytes = bytes
+    self.modules = modules
+  }
+
+  public mutating func object<T: NativeObject>(_ type: T.Type) throws -> T {
+    let handle = try f64()
+    guard Thread.isMainThread, let modules else {
+      throw DOMError.invalidState("a native object can only cross on the main thread during a module call")
+    }
+    guard let found = try MainActor.assumeIsolated({ try modules.object(handle, type) }) else {
+      throw DOMError.data("a native object is null")
+    }
+    return found
   }
 
   private mutating func take(_ size: Int) throws -> Int {
@@ -349,6 +438,17 @@ public struct NativeReader {
     let count = Int(try u32())
     let at = try take(count)
     return Data(bytes[at..<at + count])
+  }
+
+  public mutating func blob() throws -> BlobRef {
+    BlobRef(type: try string(), data: try buffer())
+  }
+
+  public mutating func file() throws -> BlobRef {
+    var blob = try blob()
+    blob.name = try string()
+    blob.lastModified = try date()
+    return blob
   }
 
   public mutating func date() throws -> Date {
@@ -407,8 +507,22 @@ public struct NativeReader {
 
 public struct NativeWriter {
   public private(set) var bytes: Array<UInt8> = []
+  private let owner: NativeModules?
 
-  public init() {}
+  public init() {
+    owner = nil
+  }
+
+  init(owner: NativeModules?) {
+    self.owner = owner
+  }
+
+  public mutating func object(_ value: NativeObject) throws {
+    guard Thread.isMainThread, let owner else {
+      throw DOMError.invalidState("a native object can only cross on the main thread during a module call")
+    }
+    f64(try MainActor.assumeIsolated { try owner.send(value) })
+  }
 
   public mutating func u8(_ value: UInt8) {
     bytes.append(value)
@@ -445,6 +559,17 @@ public struct NativeWriter {
   public mutating func buffer(_ value: Data) {
     u32(UInt32(value.count))
     bytes.append(contentsOf: value)
+  }
+
+  public mutating func blob(_ value: BlobRef) {
+    string(value.type)
+    buffer(value.data)
+  }
+
+  public mutating func file(_ value: BlobRef) {
+    blob(value)
+    string(value.name ?? "")
+    date(value.lastModified ?? Date())
   }
 
   public mutating func date(_ value: Date) {
@@ -511,8 +636,25 @@ public struct NativeWriter {
 }
 
 extension NativeModule {
-  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) {
+  @discardableResult
+  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
     NativeModules.emit(self, slot: slot, writer: writer)
+  }
+
+  public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.answer(data, read)
+  }
+
+  public func nativeWriter() -> NativeWriter {
+    NativeWriter(owner: NativeModules.bindings[ObjectIdentifier(self)]?.owner)
+  }
+
+  public func nativeSend(_ object: NativeObject?) throws -> Double {
+    guard let object else { return 0 }
+    guard let binding = NativeModules.bindings[ObjectIdentifier(self)] else {
+      throw DOMError.invalidState("\(Self.nativeName) is not attached to an app")
+    }
+    return try binding.owner.send(object)
   }
 
   public func nativeFailed(_ error: Error) {
@@ -523,14 +665,18 @@ extension NativeModule {
 @MainActor
 final class NativeModules {
   static var registered: Array<any NativeModule.Type> = []
-  private static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
+  fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
+  private static var nextObject = 0.0
 
   private weak var engine: SNEngine?
+  weak var host: SvelteNativeView?
+  private var views: Dictionary<UInt32, UIView> = [:]
   private var instances: Array<any NativeModule> = []
   private var slots: Array<NativeSlot> = []
   private var bases: Dictionary<String, Int> = [:]
   private var tasks: Dictionary<Double, Task<Void, Never>> = [:]
   private var streams: Dictionary<Double, (task: Task<Void, Never>, pulls: AsyncStream<Void>.Continuation)> = [:]
+  private var objects: Dictionary<Double, (object: NativeObject, refs: Int)> = [:]
   let callbacks = NativeCallbacks()
   private let result = ResultStorage()
   private let errorName = ResultStorage()
@@ -552,6 +698,8 @@ final class NativeModules {
     }
     streams = [:]
     callbacks.generation += 1
+    objects = [:]
+    views = [:]
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     slots = []
@@ -571,14 +719,72 @@ final class NativeModules {
     return Double(base)
   }
 
-  static func emit(_ module: some NativeModule, slot: Int, writer: NativeWriter?) {
-    guard let binding = bindings[ObjectIdentifier(module)], let engine = binding.owner.engine else { return }
-    let id = UInt32(binding.base + slot)
-    if let writer {
-      writer.bytes.withUnsafeBytes { _ = engine.emitNative(id, bytes: $0.baseAddress, length: $0.count) }
-    } else {
-      _ = engine.emitNative(id, bytes: nil, length: 0)
+  static func emit(_ module: some NativeModule, slot: Int, writer: NativeWriter?) -> Data? {
+    guard let binding = bindings[ObjectIdentifier(module)] else { return nil }
+    return binding.owner.emit(binding.base + slot, writer, object: 0)
+  }
+
+  func emit(_ id: Int, _ writer: NativeWriter?, object: Double) -> Data? {
+    guard let engine else { return nil }
+    guard let writer else { return engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0) }
+    return writer.bytes.withUnsafeBytes {
+      engine.emitNative(UInt32(id), object: object, bytes: $0.baseAddress, length: $0.count)
     }
+  }
+
+  func answer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    guard let data else { return nil }
+    return data.withUnsafeBytes { bytes in
+      var reader = NativeReader(bytes, modules: self)
+      do {
+        return try read(&reader)
+      } catch {
+        log.error("an event's answer didn't decode: \(String(describing: error), privacy: .public)")
+        return nil
+      }
+    }
+  }
+
+  func embed(_ view: UIView?, node: UInt32) {
+    if let view {
+      views[node] = view
+    } else {
+      views[node]?.removeFromSuperview()
+      views[node] = nil
+    }
+    host?.embed(node)
+  }
+
+  func view(for node: UInt32) -> UIView? {
+    views[node]
+  }
+
+  private func base(of object: NativeObject) throws -> Int {
+    guard let name = (type(of: object) as? any NativeClass.Type)?.nativeModuleName,
+      let module = Self.registered.first(where: { $0.nativeName == name })
+    else { throw DOMError.notSupported("\(type(of: object)) belongs to no linked module") }
+    return Int(bind(name, hash: module.nativeHash))
+  }
+
+  func send(_ object: NativeObject) throws -> Double {
+    if object.nativeHandle == 0 {
+      let base = try base(of: object)
+      Self.nextObject += 1
+      object.nativeHandle = Self.nextObject
+      object.nativeBase = base
+      object.nativeOwner = self
+    } else if object.nativeOwner !== self {
+      throw DOMError.invalidState("a native object belongs to the app runtime that first received it")
+    }
+    objects[object.nativeHandle, default: (object, 0)].refs += 1
+    return object.nativeHandle
+  }
+
+  func object<T: NativeObject>(_ handle: Double, _ type: T.Type) throws -> T? {
+    guard handle != 0 else { return nil }
+    guard let found = objects[handle]?.object else { throw DOMError.invalidState("the native object was released") }
+    guard let typed = found as? T else { throw DOMError.data("expected a \(T.self)") }
+    return typed
   }
 
   private func failure(_ error: Error) -> SNValue {
@@ -671,21 +877,32 @@ final class NativeModules {
     }
   }
 
-  func control(_ target: Double, op: Int32) {
-    if op == 1 {
+  func control(_ target: Double, op: Int32) -> Double {
+    switch op {
+    case 1:
       streams[target]?.pulls.yield(())
-      return
+    case 2:
+      guard let entry = objects[target] else { break }
+      objects[target] = entry.refs > 1 ? (entry.object, entry.refs - 1) : nil
+    case 3:
+      return Double(objects[target]?.object.nativeSize ?? 0)
+    default:
+      if let stream = streams.removeValue(forKey: target) {
+        stream.pulls.finish()
+        stream.task.cancel()
+      }
+      tasks.removeValue(forKey: target)?.cancel()
     }
-    if let stream = streams.removeValue(forKey: target) {
-      stream.pulls.finish()
-      stream.task.cancel()
-    }
-    tasks.removeValue(forKey: target)?.cancel()
+    return 0
   }
 
-  func observe(_ slot: Int, active: Bool) {
+  func observe(_ slot: Int, active: Bool, object: Double) {
     guard slot < slots.count, case .event(let body) = slots[slot] else { return }
-    body(active)
+    if object == 0 {
+      body(active, nil)
+    } else if let found = objects[object]?.object {
+      body(active, found)
+    }
   }
 }
 
@@ -738,20 +955,20 @@ private func nativeCallEntry(
   nonisolated(unsafe) let bytes = UnsafeRawBufferPointer(start: scratch, count: scratchLength)
   return onMain(offMain) {
     let modules = Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue()
-    return modules.call(Int(slot), NativeArguments(values: values, scratch: bytes, callbacks: modules.callbacks))
+    return modules.call(Int(slot), NativeArguments(values: values, scratch: bytes, modules: modules))
   }
 }
 
-private func nativeObserveEntry(context: UnsafeMutableRawPointer, slot: UInt32, active: Bool) {
+private func nativeObserveEntry(context: UnsafeMutableRawPointer, slot: UInt32, active: Bool, object: Double) {
   nonisolated(unsafe) let context = context
   onMain(()) {
-    Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().observe(Int(slot), active: active)
+    Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().observe(Int(slot), active: active, object: object)
   }
 }
 
-private func nativeControlEntry(context: UnsafeMutableRawPointer, target: Double, op: Int32) {
+private func nativeControlEntry(context: UnsafeMutableRawPointer, target: Double, op: Int32) -> Double {
   nonisolated(unsafe) let context = context
-  onMain(()) {
+  return onMain(0) {
     Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().control(target, op: op)
   }
 }

@@ -1,7 +1,38 @@
 import type { WebModule } from "@sveltenative/core/native";
+import { NativeObject } from "@sveltenative/core/native";
 import type { Device } from "./device.native.ts";
 
-const counts = { taps: 0, producers: 0 };
+const counts = { taps: 0, producers: 0, probes: 0 };
+
+export class Probe extends NativeObject {
+  #isOpen = true;
+  readonly #struck = new Set<(hits: number) => void>();
+  readonly label: string;
+  hits = 0;
+
+  constructor(label: string) {
+    super();
+    this.label = label;
+    counts.probes += 1;
+  }
+
+  hit(): number {
+    this.hits += 1;
+    for (const emit of this.#struck) emit(this.hits);
+    return this.hits;
+  }
+
+  close(): void {
+    if (!this.#isOpen) return;
+    this.#isOpen = false;
+    counts.probes -= 1;
+  }
+
+  observe(_type: "struck", emit: (hits: number) => void): () => void {
+    this.#struck.add(emit);
+    return () => this.#struck.delete(emit);
+  }
+}
 const changes = new Set<() => void>();
 
 export default {
@@ -46,6 +77,20 @@ export default {
     for (let index = 1; index <= total; index += 1) sum += step(index);
     return sum;
   },
+  probes: () => counts.probes,
+  same: (probe) => probe,
+  team: ({ lead, size }) => [
+    lead,
+    ...Array.from(
+      { length: size - 1 },
+      (_, index) => new Probe(`member ${index}`),
+    ),
+  ],
+  stamp: (file, when, at) =>
+    new Blob(
+      [`${file.name}|${file.size}|${file.type}|${when.getTime()}|${at.host}`],
+      { type: "text/plain" },
+    ),
   observe: (type, emit) => {
     if (type === "taps") {
       changes.add(emit);

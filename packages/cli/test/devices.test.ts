@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "#devices";
-import { launches, nativeDevices, targets } from "#devices";
+import { client, launches, nativeDevices, targets } from "#devices";
 
 const SIMCTL = JSON.stringify({
   devices: {
@@ -154,5 +154,48 @@ describe("targets", () => {
       "ios",
       "chromium",
     ]);
+  });
+});
+
+describe("client", () => {
+  const ours = "dev.sveltenative.devapp.todo";
+  const stale = [
+    {
+      name: "sn-android",
+      platform: "android",
+      app: "dev.sveltenative.devapp",
+      id: "1",
+    },
+    { name: "sn-android", platform: "android", app: ours, id: "2" },
+    {
+      name: "sn-android",
+      platform: "android",
+      app: "dev.sveltenative.devapp.feed",
+      id: "3",
+    },
+  ];
+
+  it("picks the client of the current project when one device has several", () => {
+    expect(client(stale, undefined, [ours])).toBe("2");
+    expect(client(stale, "android", [ours])).toBe("2");
+    expect(client(stale, "sn-android", [ours])).toBe("2");
+  });
+
+  it("picks the newest connection when no client's app matches", () => {
+    expect(client(stale, "sn-android", ["dev.sveltenative.devapp.kit"])).toBe(
+      "3",
+    );
+    expect(client(stale, undefined, [])).toBe("3");
+  });
+
+  it("leaves a single client and separate devices to the hub", () => {
+    expect(client(stale.slice(0, 1), "android", [ours])).toBe("android");
+    const mixed = [
+      ...stale,
+      { name: "sn-shared", platform: "ios", app: ours, id: "4" },
+    ];
+    expect(client(mixed, undefined, [ours])).toBeUndefined();
+    expect(client(mixed, "android", [ours])).toBe("2");
+    expect(client(mixed, "sn-shared", [ours])).toBe("sn-shared");
   });
 });

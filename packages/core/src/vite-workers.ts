@@ -56,7 +56,7 @@ async function buildRuntime(
     logLevel: "silent",
     plugins: [
       lowerAsyncGenerators(),
-      ...(isRelease ? [lazyPartsModule()] : []),
+      ...(isRelease ? [lazyPartsModule(TARGET, [lowerAsyncGenerators()])] : []),
     ],
     build: {
       write: false,

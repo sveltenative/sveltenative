@@ -38,6 +38,11 @@ const PROBES: Record<string, string> = {
   "Date#toLocaleDateString": `new Date(0).toLocaleDateString("ar-EG", { timeZone: "UTC", month: "long" })`,
 };
 
+const ICU_LOCALES =
+  "und ak ar ar-EG ba cv cy de de-DE en en-GB en-US fr fr-CA he ja ja-JP pt pt-PT ru ru-RU zh zh-Hans zh-Hans-CN".split(
+    " ",
+  );
+
 type Bundle = { main: Script; lazy: Script; host: Record<string, unknown> };
 
 type Call = (kind: string, tag: string, request: string) => string;
@@ -53,6 +58,7 @@ const COLLATOR = JSON.stringify({
 function icuData(call: Call): Call {
   return (kind, tag, request) => {
     if (kind === "collatorLocales") return JSON.stringify(["ar", "en", "he"]);
+    if (kind === "locales") return JSON.stringify(ICU_LOCALES);
     if (kind === "collator") return COLLATOR;
     if (kind === "collationKey") return request;
     return call(kind, tag, request);
@@ -230,12 +236,12 @@ it.each(["ios", "android"])(
 );
 
 it.each([
-  ["ios", "he,id,ak,bho,ekc,cls,nsl,dek-US;ak;he;he"],
-  ["android", "he,id,tw,bh,gll,sa,nsl,dek-US;ak;he;he"],
+  ["ios", "he,id,ak,bho,ekc,cls,nsl,dek-US,ak-GH,jv;ak;he;he"],
+  ["android", "he,id,tw,bh,gll,sa,nsl,dek-US,ak-GH,jv;ak;he;he"],
 ])(
   "maps deprecated locale tags on %s the way its browser does",
   async (platform, expected) => {
-    const probe = `[Intl.getCanonicalLocales(["iw", "in", "tw", "bh", "nbx", "cls", "sgn-NO", "dek-US", "iw"]), new Intl.Locale("tw"), Intl.Collator.supportedLocalesOf("iw"), new Intl.Collator("iw").resolvedOptions().locale].join(";")`;
+    const probe = `[Intl.getCanonicalLocales(["iw", "in", "tw", "bh", "nbx", "cls", "sgn-NO", "dek-US", "fat-GH", "jaw", "iw"]), new Intl.Locale("tw"), Intl.Collator.supportedLocalesOf("iw"), new Intl.Collator("iw").resolvedOptions().locale].join(";")`;
     const window = runtime(await bundle, platform);
     const scope = runtime(await bundle, platform, await worker);
     expect([window(probe), scope(probe)]).toEqual([expected, expected]);
@@ -260,9 +266,29 @@ it.each(["ios", "android"])(
 it.each(["ios", "android"])(
   "resolves PluralRules on %s without matching a locale an earlier formatter registered",
   async (platform) => {
-    const probe = `[new Intl.PluralRules("aa").resolvedOptions().locale, new Intl.PluralRules("ssy").resolvedOptions().locale, new Intl.PluralRules("aa").resolvedOptions().locale].join()`;
+    const probe = `[new Intl.PluralRules("aa").resolvedOptions().locale, new Intl.PluralRules("cy").resolvedOptions().locale, new Intl.PluralRules("aa").resolvedOptions().locale].join()`;
     const window = runtime(await bundle, platform);
-    expect(window(probe)).toBe("de-DE,ssy,de-DE");
+    expect(window(probe)).toBe("de-DE,cy,de-DE");
+  },
+  120_000,
+);
+
+it.each([
+  [
+    "ios",
+    "ba:other:other:ba de-DE:other:one: cv:other:other:cv pt-PT:other:one:pt-PT de:other:one:de-XX zh-CN:other:other:zh-CN de-DE:other:one: de-DE:other:one: ak:one:one:ak ak:one:one:ak",
+  ],
+  [
+    "android",
+    "de-DE:other:one: ssy:other:one:ssy de-DE:other:one: pt-PT:other:one:pt-PT de:other:one:de-XX zh:other:other:zh-CN de-DE:other:one: de-DE:other:one: de-DE:other:one: ak:one:one:ak",
+  ],
+])(
+  "supports PluralRules on %s for the locales its browser does",
+  async (platform, expected) => {
+    const probe = `["ba", "ssy", "cv", "pt-PT", "de-XX", "zh-CN", "und", "ab", "tw", "fat"].map((tag) => { const rules = new Intl.PluralRules(tag); return [rules.resolvedOptions().locale, rules.select(0), rules.select(1), Intl.PluralRules.supportedLocalesOf(tag).join()].join(":"); }).join(" ")`;
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    expect([window(probe), scope(probe)]).toEqual([expected, expected]);
   },
   120_000,
 );
