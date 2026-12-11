@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
-import { cached, TARGET } from "./plugins.ts";
+import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
 type Bundle = {
@@ -47,6 +47,7 @@ async function buildRuntime(
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [lowerAsyncGenerators()],
     build: {
       write: false,
       target: TARGET,

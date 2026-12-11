@@ -4,6 +4,24 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: native bundles target ES2024
+
+- `TARGET` in `plugins.ts` moved from `es2017` to `es2024`, so Oxc no longer lowers class fields, private members (`#x` used to become WeakMaps), static blocks, object rest and spread, optional chaining, `??`, logical assignment, or regex named groups and lookbehind. Hermes V1 runs all of these natively: the Hermes feature list marks them as supported, and hermesc compiled a probe of each one.
+- Hermes V1 still lacks async generators: hermesc rejects them unless `-Xasync-generators` is passed, and the runtime enables them only with `EnableAsyncGenerators`, a flag that is off by default and experimental. Because Oxc lowers by target only, `lowerAsyncGenerators()` in `plugins.ts` finds the modules that hold an async generator function and lowers only those to `es2017`. The app build, the dev server, the worker runtime, and the dev client all use it. `for await` in a plain async function compiles as is.
+- Hermes V1 also rejects regex modifiers (`(?i:...)`), duplicate named groups, `using` declarations, set operations in `v`-flag classes, and decorators. `unicodeSets()` already lowers `v`-flag classes. Because the others are ES2025 and later, the ES2024 target leaves them for hermesc to reject.
+- Here are the sizes from `pnpm build` in each app and from hermesc, built with the release flags, before and after:
+
+| App     | main.js               | main.hbc              | main.hbc gzipped      |
+| ------- | --------------------- | --------------------- | --------------------- |
+| counter | 1,834,531 → 1,745,223 | 2,295,972 → 2,290,620 | 1,105,723 → 1,096,440 |
+| todo    | 1,854,947 → 1,762,955 | 2,323,448 → 2,316,252 | 1,119,901 → 1,111,449 |
+| feed    | 1,865,295 → 1,766,842 | 2,336,216 → 2,323,472 | 1,126,119 → 1,114,893 |
+| lab     | 2,584,796 → 2,398,379 | 3,272,100 → 3,190,988 | 1,505,612 → 1,472,432 |
+| kit     | 2,026,131 → 1,920,569 | 2,579,832 → 2,566,152 | 1,229,249 → 1,215,303 |
+| native  | 1,843,895 → 1,753,987 | 2,310,604 → 2,305,072 | 1,114,057 → 1,104,508 |
+
+- The JavaScript shrinks by 5 to 7 percent and the bytecode by 0.2 to 2.5 percent. The Lab worker runtime stays at 588 KB of bytecode (its JavaScript went from 372,062 to 355,243 bytes).
+
 ### 2026-12-10: the HTML entity tables are built on first use
 
 - entities 9 (which parse5 uses to decode character references) builds its hash tables for the 2,231 HTML entity names when its `decode.js` module loads. Before this change, that build added 1.5 to 2.5 ms to the startup of every native app, even in apps that never parse HTML at run time (templates don't go through parse5). Four runtime shims in `plugins.ts` turn the tables into variables. The function `loadHtmlDecode()` fills them in when it runs at the start of `decodeHtmlText` and when an `HtmlEntityDecoder` is created. The shims also run in the dev server's dependency optimizer, so that dev matches the build. `entities-shim.test.ts` loads the shimmed module, checks that loading it doesn't build the tables, and checks that both decoders still give the right text. If a new version of entities changes the shimmed lines, the test fails.

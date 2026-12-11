@@ -64,7 +64,9 @@ type Compiled = {
 type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
-export const TARGET = "es2017";
+export const TARGET = "es2024";
+const ASYNC_GENERATOR_TARGET = "es2017";
+const ASYNC_GENERATOR = /\basync\s*(?:function\s*)?\*/;
 const EXT = path.extname(import.meta.filename);
 const RENDERER = normalizePath(
   fileURLToPath(new URL(`renderer${EXT}`, import.meta.url)),
@@ -366,6 +368,38 @@ function webViewScripts(): Plugin {
   };
 }
 
+function hasAsyncGenerator(code: string, id: string): boolean {
+  if (!ASYNC_GENERATOR.test(code)) return false;
+  let isFound = false;
+  const visit = (node: { async: boolean; generator: boolean }): void => {
+    if (node.async && node.generator) isFound = true;
+  };
+  new Visitor({ FunctionDeclaration: visit, FunctionExpression: visit }).visit(
+    parseSync(id, code).program,
+  );
+  return isFound;
+}
+
+export function lowerAsyncGenerators(): Plugin {
+  return {
+    name: "sveltenative:async-generators",
+    enforce: "post",
+    async transform(code, id) {
+      if (!SCRIPT.test(id)) return null;
+      const file = `${id.split("?", 1)[0] ?? id}.js`;
+      if (!hasAsyncGenerator(code, file)) return null;
+      const result = await transformWithOxc(code, file, {
+        target: ASYNC_GENERATOR_TARGET,
+        lang: "js",
+        sourcemap: true,
+      });
+      return result.map == null
+        ? { code: result.code }
+        : { code: result.code, map: result.map };
+    },
+  };
+}
+
 function lowerSyntax(): Plugin {
   return {
     name: "sveltenative:lower",
@@ -635,6 +669,7 @@ async function buildDevClient(): Promise<string> {
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [lowerAsyncGenerators()],
     build: {
       write: false,
       target: TARGET,
@@ -945,6 +980,7 @@ export function nativePlugins({
         ...workerPlugins(workers),
         inlineCss(),
         unicodeSets(),
+        lowerAsyncGenerators(),
         lowerSyntax(),
       ],
       NATIVE,
