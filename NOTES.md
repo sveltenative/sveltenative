@@ -73,6 +73,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
   - Backspace in a text field fires no `keyup`.
   - Control-B in an editing host fires `beforeinput` with `formatBold` and no `input`.
   - Tab past the first or last focusable element leaves the page for Chrome's own UI instead of wrapping.
+- If a key's `keydown` moves focus to another native view, the root view delivers that key's `keyup` itself, before the IME sees it (`dispatchKeyEventPreIme`). Otherwise Gboard sends the key-up to the input connection of the view that lost focus, which is already closed, and the page never gets a `keyup`. This happened when Tab moved focus from a text field into an editing host.
 - Meta isn't captured on Android, because Chrome hands Meta shortcuts to the system.
 - On iOS, the root view and the native text controls (TextField, TextArea, and ContentEditor) pass each `UIPress` to the renderer before UIKit sees it. A press goes on to UIKit only when the renderer leaves it alone or while a field has marked text. The root keeps track of the presses it has dispatched, so that a press that bubbles up from a text control isn't dispatched twice. Tab and Shift-Tab arrive as key commands, with HID usages mapped to physical codes. The driver's `key` command feeds the same path, since a `UIPress` can't be made by hand.
 - Safari on the simulator takes hardware keys only through the Simulator app, so the iOS reference for keys is Playwright's WebKit with `isMobile` and `hasTouch`. WebCore's key event code is shared with iOS, but Playwright's WebKit runs the macOS paths around it, along with Playwright's own key layout. Where iOS runs other code, `tools/oracle/platform/ios-source.json` holds the iOS result. The check in `platform.test.ts` confirms that each override still differs from the capture:
@@ -936,7 +937,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
-- On Android, when a Tab moves focus from a text field into an editing host, it fires no `keyup`, while Chrome fires it at the editing host. Gboard probably sends the key-up to the text field's input connection, which closed when the field lost focus.
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.

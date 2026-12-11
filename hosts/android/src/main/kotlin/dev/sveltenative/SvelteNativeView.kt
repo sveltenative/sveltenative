@@ -479,6 +479,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     if (event === lastKey) return isLastHandled
     if (event.action == KeyEvent.ACTION_MULTIPLE || event.isSystem || event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return false
     lastKey = event
+    if (event.action == KeyEvent.ACTION_DOWN) downFocus[event.keyCode] = findFocus()
     isLastHandled =
       host.hardwareKey(
         HardwareKeys.code(event),
@@ -491,6 +492,15 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean = hardwareKey(event) || super.dispatchKeyEvent(event)
+
+  private val downFocus = HashMap<Int, View?>()
+
+  override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+    val isMoved = event.action == KeyEvent.ACTION_UP && downFocus.containsKey(event.keyCode) && downFocus.remove(event.keyCode) !== findFocus()
+    if (!isMoved) return super.dispatchKeyEventPreIme(event)
+    hardwareKey(event)
+    return true
+  }
 
   internal fun reader(): String = accessibility.readerJSON()
 
