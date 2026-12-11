@@ -163,7 +163,7 @@ export type WorkerFiles = {
 };
 
 const CORE = normalizePath(path.dirname(fileURLToPath(import.meta.url)));
-const CONSTRUCTED = /\bnew\s+(?:(?:globalThis|window|self)\s*\.\s*)?Worker\b/;
+const WORKER = /\bWorker\b/;
 
 async function workerURL(
   config: ResolvedConfig,
@@ -268,7 +268,7 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
       ...vitestHooks,
       async transform(code, id) {
         if (!code.includes("Worker")) return null;
-        if (!normalizePath(id).startsWith(CORE) && CONSTRUCTED.test(code))
+        if (!normalizePath(id).startsWith(CORE) && WORKER.test(code))
           context.isRuntimeNeeded = true;
         if (!code.includes("import.meta")) return null;
         const file = id.split("?", 1)[0] ?? id;

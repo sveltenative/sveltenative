@@ -176,7 +176,7 @@ async function shippedFiles(id: string, code: string): Promise<Array<string>> {
   return files;
 }
 
-it("ships the worker runtime only when app code constructs a Worker", async () => {
+it("ships the worker runtime only when app code refers to Worker", async () => {
   const app = fileURLToPath(
     new URL("../../../apps/counter/src/main.ts", import.meta.url),
   );
@@ -187,6 +187,11 @@ it("ships the worker runtime only when app code constructs a Worker", async () =
   expect(await shippedFiles(app, blob)).toContain(
     "__sveltenative/worker-runtime.js",
   );
-  expect(await shippedFiles(app, "export const Worker = 1;")).toEqual([]);
+  expect(
+    await shippedFiles(app, 'const W = globalThis["Worker"];\nnew W(url);'),
+  ).toContain("__sveltenative/worker-runtime.js");
+  expect(await shippedFiles(app, "export const ServiceWorkers = 1;")).toEqual(
+    [],
+  );
   expect(await shippedFiles(core, blob)).toEqual([]);
 }, 60_000);
