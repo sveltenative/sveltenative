@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: content-visibility
+
+- `hidden` and `auto` add layout, style, and paint containment. A box skips its content when it's `hidden`, or when it's `auto` and isn't relevant to the user. A skipped box also gets size containment, and an `auto` box adds `auto` to its `contain-intrinsic-size` (as Chromium's computed value does).
+- An `auto` box is relevant when its border box comes within 150% of the viewport on each side (Chromium's margin), when it contains the focus, or when it contains a top-layer element. The core checks relevance after every layout and every scroll, and lays out again until the states settle, so that the first frame already shows the settled state.
+- The core still lays out skipped content, so geometry queries return what Chromium's forced layout returns, but it doesn't paint or hit-test that content. `contentvisibilityautostatechange` fires on the first check and on every change; it bubbles and is cancelable, as in Chromium.
+
 ### 2026-12-11: WebGL on iOS and Android
 
 - The `SvelteNativeGL` unit holds the `crates/gl` static library and the generated JSI glue. On iOS it's a dynamic framework that `scripts/ios-frameworks.ts` builds and links against `hermesvm` for JSI. The package ships it next to ANGLE's `libEGL` and `libGLESv2` frameworks. On Android it's the `gl` Gradle module in `hosts/android`, which builds `libsveltenative_gl.so` and packages ANGLE's `libEGL_angle.so` and `libGLESv2_angle.so`. The engines install `__sveltenative.gl()`, which opens the unit with `dlopen` and calls `sn_unit_install`. If the app doesn't link the unit or ANGLE doesn't load, the call returns `null`, and `getContext` does the same. The unit is 813 KB on iOS and 892 KB on Android arm64; ANGLE adds 5.6 MB on iOS and 7.1 MB on Android arm64.
@@ -1117,7 +1123,7 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 ### 2026-12-10: containment
 
 - `contain` (`size`, `inline-size`, `layout`, `style`, `paint`, `strict`, and `content`) and `contain-intrinsic-size` with its longhands are supported. `container-type: size` and `inline-size` add size or inline-size containment plus style containment, but not layout containment, as in Chromium. Containment skips the boxes the spec excludes: non-atomic inlines, internal table boxes (size containment skips cells and tables too), and boxes that `display: contents` or `none` removes.
-- Size containment lays the box out as if it had no content and then uses `contain-intrinsic-size` for the content box. Since content is never skipped (there is no `content-visibility`), `auto <length>` acts as the length.
+- Size containment lays the box out as if it had no content and then uses `contain-intrinsic-size` for the content box. While `content-visibility` skips the box's content, `auto <length>` uses the last remembered size. Otherwise it uses the length.
 - Layout and paint containment pass Taffy's `Contain` bits, which make the box an independent formatting context, suppress its baseline (an inline-block aligns on its bottom margin edge), and keep its overflow out of the ancestors' scrollable overflow. Because Taffy's `Style` claims only absolute descendants of positioned boxes, the layout tree hands Taffy a `Container` wrapper whose `is_containing_block` also claims absolute and fixed descendants for a contained box. Both kinds create a stacking context.
 - Paint containment clips drawing to the padding box like `overflow: clip`, but Chromium hit-tests its overflowing content up to the border box, and the core follows that.
 - Style containment scopes counters and quotes. A `counter-increment` or `counter-set` inside the subtree whose counter lives outside it creates a new counter on the incrementing element's parent. When the subtree ends, the quote depth goes back to its old value. Both match Chromium's rendering of the oracle fixture.
