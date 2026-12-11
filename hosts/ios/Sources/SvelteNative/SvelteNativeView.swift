@@ -145,6 +145,24 @@ private let measure: SnMeasure = { context, text, font in
     center.addObserver(
       self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification,
       object: nil)
+    center.addObserver(self, selector: #selector(willUndo(_:)), name: .NSUndoManagerWillUndoChange, object: nil)
+    center.addObserver(self, selector: #selector(willRedo(_:)), name: .NSUndoManagerWillRedoChange, object: nil)
+    center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
+    center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
+  }
+
+  @objc private func didChangeHistory(_ notification: Notification) {
+    DispatchQueue.main.async { self.willChangeHistory(notification, "") }
+  }
+
+  @objc private func willUndo(_ notification: Notification) { willChangeHistory(notification, "undo") }
+
+  @objc private func willRedo(_ notification: Notification) { willChangeHistory(notification, "redo") }
+
+  private func willChangeHistory(_ notification: Notification, _ kind: String) {
+    guard let control = focusedControl, let manager = notification.object as? UndoManager, manager === control.undoManager
+    else { return }
+    _ = engine?.action(control.nodeID, name: "history", value: kind)
   }
 
   @objc private func reduceMotionChanged() {

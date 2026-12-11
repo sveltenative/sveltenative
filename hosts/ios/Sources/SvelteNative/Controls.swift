@@ -210,6 +210,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     self.nodeID = nodeID
     super.init(frame: .zero)
     delegate = self
+    smartInsertDeleteType = .no
     borderStyle = .none
     backgroundColor = .clear
     addTarget(self, action: #selector(changed), for: .editingChanged)
@@ -265,7 +266,8 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   override func paste(_ sender: Any?) {
-    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+    guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }
+    insertText(text)
   }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -323,6 +325,7 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
     self.nodeID = nodeID
     super.init(frame: .zero, textContainer: nil)
     delegate = self
+    smartInsertDeleteType = .no
     backgroundColor = .clear
     textContainerInset = .zero
     textContainer.lineFragmentPadding = 0
@@ -348,7 +351,8 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   var isUsable: Bool { config?.isDisabled != true }
 
   override func paste(_ sender: Any?) {
-    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+    guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }
+    insertText(text)
   }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
