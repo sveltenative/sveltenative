@@ -92,6 +92,63 @@ it("rejects two modules with one name", () => {
   ).toThrow(/two native modules are named Clock/);
 });
 
+const VIEW = `import { defineView, type Event } from "@sveltenative/core/native";
+export interface Dial { props: { level: number }; events: { turn: Event<{ level: number }> } }
+export const { Component } = defineView<Dial>("Dial", { web: async () => import("./Dial.svelte") });
+`;
+
+it("finds the kind of each view's implementation", () => {
+  const swiftui = link(
+    app({
+      "src/dial.native.ts": VIEW,
+      "ios/Dial.swift": "struct DialContent: DialContentSpec {}\n",
+      "android/dev/example/Dial.kt":
+        "package dev.example\n\nobject DialContent : DialContentSpec {}\n",
+    }),
+  );
+  expect(swiftui.specs[0]).toMatchObject({
+    ios: "DialViewModule",
+    android: "dev.sveltenative.specs.DialViewModule",
+    views: {
+      ios: { kind: "swiftui", type: "DialContent" },
+      android: {
+        kind: "compose",
+        type: "dev.example.DialContent",
+        isObject: true,
+      },
+    },
+  });
+  expect(swiftui.android.compose).toBe(true);
+  expect(swiftSpecs(swiftui)[0]?.text).toContain(
+    "HostingView(DialContent(props: model, events: events))",
+  );
+  const uikit = link(
+    app({
+      "src/dial.native.ts": VIEW,
+      "ios/Dial.swift": "final class DialView: UIView, DialViewSpec {}\n",
+      "android/dev/example/Dial.kt":
+        "package dev.example\n\nclass DialView(context: Context, events: DialEvents) : View(context), DialViewSpec {}\n",
+    }),
+  );
+  expect(uikit.specs[0]?.views).toEqual({
+    ios: { kind: "uikit", type: "DialView" },
+    android: { kind: "view", type: "dev.example.DialView", isObject: false },
+  });
+  expect(uikit.android.compose).toBe(false);
+  expect(kotlinSpecs(uikit)[0]?.text).toContain(
+    "dev.example.DialView(nativeContext(), events)",
+  );
+});
+
+it("reports a view without an implementation", () => {
+  const linked = link(
+    app({ "src/dial.native.ts": VIEW, "ios/.keep": "", "android/.keep": "" }),
+  );
+  expect(() => swiftSpecs(linked)).toThrow(
+    /the native view Dial .* has no iOS implementation/,
+  );
+});
+
 it("links nothing for an app without native code", () => {
   const linked = link(app({ "src/App.svelte": "<p>hi</p>" }));
   expect(linked.specs).toEqual([]);

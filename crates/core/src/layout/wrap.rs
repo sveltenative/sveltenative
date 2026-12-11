@@ -50,7 +50,7 @@ pub(super) fn optimal(
             }
         }
     }
-    let fit = available + 1.0 / 64.0;
+    let fit = available + 1.0 / crate::device::units();
     let mut scores = vec![Score {
         score: 0.0,
         previous: 0,

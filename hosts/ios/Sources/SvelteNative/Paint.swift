@@ -243,8 +243,7 @@ struct TextPaint {
   var markColor: SnColor
   var markSize: CGFloat
   var markY: CGFloat
-  var gaps: Array<Int>
-  var gap: CGFloat
+  var gaps: Array<(Int, CGFloat)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -253,8 +252,10 @@ struct TextPaint {
     markColor = paint.mark_color
     markSize = CGFloat(paint.mark_size)
     markY = CGFloat(paint.mark_y)
-    gaps = UnsafeBufferPointer(start: paint.gaps, count: paint.gap_count).map { Int($0) }
-    gap = CGFloat(paint.gap)
+    gaps = zip(
+      UnsafeBufferPointer(start: paint.gaps, count: paint.gap_count),
+      UnsafeBufferPointer(start: paint.gap_sizes, count: paint.gap_count)
+    ).map { (Int($0), CGFloat($1)) }
   }
 
   var isNarrow: Bool { lines.allSatisfy(\.color.isNarrow) && (mark.isEmpty || markColor.isNarrow) }

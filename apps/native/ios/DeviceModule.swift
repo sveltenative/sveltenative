@@ -71,6 +71,10 @@ final class DeviceModule: DeviceSpec {
     probe
   }
 
+  func team(roster: Roster) -> [Probe] {
+    [roster.lead] + (1..<max(roster.size, 1)).map { Probe(label: "member \($0)") }
+  }
+
   func stamp(file: BlobRef, when: Date, at: URL) -> BlobRef {
     let text = "\(file.name ?? "")|\(file.data.count)|\(file.type)|\(Int(when.timeIntervalSince1970 * 1000))|\(at.host() ?? "")"
     return BlobRef(type: "text/plain", data: Data(text.utf8))

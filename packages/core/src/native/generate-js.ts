@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   ClassSpec,
   FunctionMember,
@@ -8,6 +9,8 @@ import type {
   SpecType,
 } from "./spec.ts";
 import { allSlots } from "./spec.ts";
+
+export const VIEW_SUFFIX = ".view.svelte";
 
 export function isDeferred(member: FunctionMember): boolean {
   return member.isAsync || member.returns.kind === "stream";
@@ -85,6 +88,9 @@ export function encode(type: SpecType, value: string, w = "w"): string {
     case "file": {
       return `${w}.${type.kind}(${value});`;
     }
+    case "object": {
+      return `${w}.obj(${value});`;
+    }
     case "enum": {
       return `${w}.u8(${w}.index(${type.name}$, ${value}));`;
     }
@@ -145,6 +151,9 @@ export function decode(type: SpecType, r = "r"): string {
     case "blob":
     case "file": {
       return `${r}.${type.kind}()`;
+    }
+    case "object": {
+      return `${r}.obj(${JSON.stringify(type.name)})`;
     }
     case "enum": {
       return `${type.name}$[${r}.u8()]`;
@@ -382,9 +391,25 @@ export function descriptor(
     spec.classes.length === 0
       ? ""
       : `, define: (k$, v$) => { switch (k$) { ${spec.classes.map((item) => `case ${JSON.stringify(item.name)}: ${item.name} = v$; break;`).join(" ")} } }`;
+  const external =
+    spec.externals.length === 0
+      ? ""
+      : `, external: { ${spec.externals.map((item) => `${JSON.stringify(item.name)}: () => ext$${item.name}`).join(", ")} }`;
+  const view =
+    spec.view == null
+      ? ""
+      : `, view: ${JSON.stringify({
+          instance: spec.view.instance,
+          props: spec.view.props.map(({ name, bindable }) => ({
+            name,
+            bindable,
+          })),
+          events: spec.view.events.map((event) => event.name),
+          methods: spec.view.methods.map((method) => method.name),
+        })}`;
   return {
     prelude: types(spec).join("\n"),
-    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
+    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}${external}${view}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
   };
 }
 
@@ -396,7 +421,14 @@ export function transformSpec(
 ): string {
   const { prelude, value } = descriptor(spec, isDev);
   const { web } = spec.call;
-  let imports = "";
+  let imports = spec.externals
+    .map(
+      (item) =>
+        `import { ${item.name} as ext$${item.name} } from ${JSON.stringify(item.source)};\n`,
+    )
+    .join("");
+  if (spec.view != null)
+    imports += `import * as view$ from ${JSON.stringify(`./${path.basename(spec.file)}${VIEW_SUFFIX}`)};\n`;
   let call = code.slice(spec.call.start, spec.call.end);
   if (web != null) {
     const start = web.start - spec.call.start;
@@ -407,27 +439,58 @@ export function transformSpec(
     if (environment === "web")
       if (target == null) replacement = source;
       else {
-        imports = `import * as web$ from ${target};\n`;
+        imports += `import * as web$ from ${target};\n`;
         replacement = "web$";
       }
     call = call.slice(0, start) + replacement + call.slice(end);
   }
   const close = call.lastIndexOf(")");
-  const args = call.slice(0, close).trimEnd();
+  const args = call.slice(0, close).trimEnd().replace(/,$/, "");
   const hasOptions = !/\(\s*["'][^"']*["']\s*$/.test(args);
   const edits = [
     ...spec.declared.map((range) => ({ ...range, text: "" })),
     {
       start: spec.call.start,
       end: spec.call.end,
-      text: `${args}${hasOptions ? "" : ", {}"}, desc$())`,
+      text: `${args}${hasOptions ? "" : ", {}"}, desc$()${spec.view == null ? "" : ", view$"})`,
     },
   ].toSorted((left, right) => right.start - left.start);
   let out = code;
   for (const { start, end, text } of edits)
     out = out.slice(0, start) + text + out.slice(end);
   const exports = spec.classes
-    .map((item) => `export var ${item.name};\n`)
+    .map(
+      (item) => `${item.isView === true ? "" : "export "}var ${item.name};\n`,
+    )
     .join("");
   return `${imports}${out}\n${exports}${prelude}\nfunction desc$() {\n  return ${value};\n}\n`;
+}
+
+export function viewComponent(spec: Spec): string {
+  const { view } = spec;
+  if (view == null) throw new Error(`${spec.name} isn't a view`);
+  const declared = [
+    ...view.props.map((prop) =>
+      prop.bindable == null ? prop.name : `${prop.name} = $bindable()`,
+    ),
+    ...view.events.map((event) => `on${event.name.toLowerCase()}`),
+    "...attributes$",
+  ];
+  const passed = [
+    ...view.props.map((prop) => prop.name),
+    ...view.events.map((event) => {
+      const handler = `on${event.name.toLowerCase()}`;
+      const bound = view.props.filter((prop) => prop.bindable === event.name);
+      if (bound.length === 0) return handler;
+      const writes = bound
+        .map((prop) => `${prop.name} = detail.${prop.name};`)
+        .join(" ");
+      return `${handler}: (detail) => { ${writes} return ${handler}?.(detail); }`;
+    }),
+  ];
+  const methods = view.methods.map(
+    (method) =>
+      `  export function ${method.name}(...args) {\n    return ref$.${method.name}(...args);\n  }\n`,
+  );
+  return `<script module>\n  const view$ = {};\n\n  export function connect$(attach) {\n    view$.attach = attach;\n  }\n</script>\n\n<script>\n  let { ${declared.join(", ")} } = $props();\n  const ref$ = view$.attach.ref();\n${methods.join("")}</script>\n\n<div {...attributes$} {@attach view$.attach(() => ({ ${passed.join(", ")} }), ref$)}></div>\n`;
 }

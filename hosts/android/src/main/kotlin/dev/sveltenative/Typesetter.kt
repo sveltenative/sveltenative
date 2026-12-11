@@ -32,6 +32,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val paints = HashMap<Font, TextPaint>()
   private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
+  private val precise = java.util.IdentityHashMap<TextPaint, TextPaint>()
+  private val unitsPerEm = HashMap<String, Int>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -43,7 +45,68 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     paints.clear()
     keys.clear()
     variants.clear()
+    precise.clear()
   }
+
+  private fun precise(paint: TextPaint): TextPaint =
+    precise.getOrPut(paint) {
+      val size = chromeSize(paint.textSize)
+      TextPaint(paint).apply {
+        textSize = size * if (paint.isFakeBoldText) 1f else PRECISION
+        if (size > 0f) letterSpacing = paint.letterSpacing * paint.textSize / size
+      }
+    }
+
+  private fun advance(segment: Segment): Float {
+    val measuring = precise(segment.paint)
+    val size = chromeSize(segment.paint.textSize)
+    val scale = size / measuring.textSize
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || segment.end <= segment.start || segment.paint.isFakeBoldText || segment.paint.letterSpacing != 0f) {
+      return measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, false, segment.end) * scale
+    }
+    val count = segment.end - segment.start
+    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(segment.source, segment.start, count, segment.start, count, 0f, 0f, false, measuring)
+    val scaled = (size * 64f).toLong()
+    var width = 0f
+    var from = 0f
+    var first = 0
+    for (index in 1..glyphs.glyphCount()) {
+      if (index < glyphs.glyphCount() && glyphs.getFont(index) === glyphs.getFont(first)) continue
+      val to = if (index < glyphs.glyphCount()) glyphs.getGlyphX(index) else glyphs.advance
+      val upem = units(glyphs.getFont(first))
+      if (upem <= 0 || scaled <= 0) {
+        width += (to - from) * scale
+      } else {
+        val fixed = (scaled * 65536 + upem / 2) / upem
+        var left = Math.round((to - from).toDouble() * upem / measuring.textSize)
+        for (glyph in first until index) {
+          val design = if (glyph + 1 == index) left else Math.round((glyphs.getGlyphX(glyph + 1) - glyphs.getGlyphX(glyph)).toDouble() * upem / measuring.textSize)
+          left -= design
+          val product = design * fixed
+          width += ((if (product >= 0) product + 32 else product - 32) / 64).toFloat() / 65536f
+        }
+      }
+      from = to
+      first = index
+    }
+    return width
+  }
+
+  private fun units(font: android.graphics.fonts.Font): Int =
+    unitsPerEm.getOrPut(font.file?.path?.let { "$it#${font.ttcIndex}" } ?: "${System.identityHashCode(font.buffer)}#${font.ttcIndex}") {
+      val buffer = font.buffer.duplicate().order(java.nio.ByteOrder.BIG_ENDIAN)
+      runCatching {
+        var table = 0
+        if (buffer.getInt(0) == 0x74746366) table = buffer.getInt(12 + 4 * font.ttcIndex)
+        val count = buffer.getShort(table + 4).toInt() and 0xFFFF
+        var upem = 0
+        for (index in 0 until count) {
+          val record = table + 12 + 16 * index
+          if (buffer.getInt(record) == 0x68656164) upem = buffer.getShort(buffer.getInt(record + 8) + 18).toInt() and 0xFFFF
+        }
+        upem
+      }.getOrDefault(0)
+    }
 
   fun paint(
     family: String,
@@ -93,7 +156,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
       var width = 0f
-      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, false, segment.end)
+      for (segment in segments(text, paint, family, weight, italic)) width += advance(segment)
       out[0] = width / density
       return
     }
@@ -127,9 +190,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray = IntArray(0),
-    gap: Float = 0f,
+    gapSizes: FloatArray = FloatArray(0),
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, _ ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes) { piece, source, start, end, left, _ ->
       if (piece !== paint) {
         piece.color = paint.color
         piece.shader = paint.shader
@@ -151,10 +214,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray,
-    gap: Float,
+    gapSizes: FloatArray,
     visit: (Int, Int, Float, Float, TextPaint) -> Unit,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, advance ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes) { piece, source, start, end, left, advance ->
       val widths = FloatArray(end - start)
       piece.getTextWidths(source, start, end, widths)
       var offset = 0f
@@ -179,7 +242,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     rtl: Boolean,
     wordSpacing: Float,
     gaps: IntArray,
-    gap: Float,
+    gapSizes: FloatArray,
     action: (TextPaint, String, Int, Int, Float, Float) -> Unit,
   ) {
     var cursor = if (rtl) width else 0f
@@ -191,9 +254,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           while (end < segment.end && !isSpace(text[end])) end++
           while (end < segment.end && isSpace(text[end])) end++
         }
-        if (gap != 0f) end = gaps.firstOrNull { it in start + 1 until end } ?: end
-        val spaced = gap != 0f && end in gaps
-        val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced) gap else 0f
+        if (gaps.isNotEmpty()) end = gaps.firstOrNull { it in start + 1 until end } ?: end
+        val spaced = gaps.indexOf(end)
+        val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced >= 0) gapSizes[spaced] else 0f
         val advance = segment.paint.getRunAdvance(segment.source, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
         action(segment.paint, segment.source, start, end, if (rtl) cursor + extra else cursor, advance)
@@ -456,6 +519,12 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private companion object {
     val CAPS = mapOf(1 to listOf("smcp"), 2 to listOf("c2sc", "smcp"), 3 to listOf("pcap"), 4 to listOf("c2pc", "pcap"), 5 to listOf("unic"), 6 to listOf("titl"))
+    const val PRECISION = 16f
+
+    fun chromeSize(size: Float): Float {
+      val cents = (size * 100f).toInt() / 100f
+      return (cents * 64f).toInt() / 64f
+    }
     const val LOWER = "abcdefghijklmnopqrstuvwxyz"
     const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     val CAPS_PROBES = listOf("smcp" to LOWER, "c2sc" to UPPER, "pcap" to LOWER, "c2pc" to UPPER, "unic" to UPPER, "titl" to UPPER)

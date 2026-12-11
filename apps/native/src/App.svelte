@@ -1,9 +1,13 @@
 <script lang="ts">
   import Device, { Probe } from "./device.native.ts";
-  import Slider from "./Slider.svelte";
+  import Lab from "./lab.native.ts";
+  import { MeterView } from "./meter.native.ts";
+  import { SliderView } from "./slider.native.ts";
 
   const model = Device.model();
-  let slider: ReturnType<typeof Slider>;
+  let slider: ReturnType<typeof SliderView>;
+  let meter: ReturnType<typeof MeterView>;
+  let pinged = $state("idle");
   let volume = $state(40);
   let battery = $state<number | null>(null);
   let isTicking = $state(false);
@@ -26,6 +30,17 @@
     }
   }
 
+  function teamed(lead: Probe) {
+    const team = Device.team({ lead, size: 3 });
+    return team.length === 3 && team[0] === lead && team[1] instanceof Probe;
+  }
+
+  function weighed(lead: Probe) {
+    const spawned = Lab.spawn("lab");
+    spawned.hit();
+    return spawned instanceof Probe ? Lab.weigh([lead, spawned]) : -1;
+  }
+
   async function probe() {
     probed = "probing";
     const kept = new Probe("kept");
@@ -36,7 +51,7 @@
     kept.hit();
     kept.hit();
     const isSame = Device.same(kept) === kept;
-    const summary = `${isSame ? "same" : "different"} ${kept.label} ${kept.hits} struck ${struck}`;
+    const summary = `${isSame ? "same" : "different"} ${teamed(kept) ? "team" : "no team"} ${kept.label} ${kept.hits} struck ${struck} lab ${weighed(kept)}`;
     churn();
     const open = Device.probes();
     kept.close();
@@ -96,7 +111,15 @@
 
 <main>
   <h1>Native code on {model}</h1>
-  <Slider bind:this={slider} bind:value={volume} label="Volume" />
+  <SliderView
+    bind:this={slider}
+    bind:value={volume}
+    min={0}
+    max={100}
+    step={1}
+    label="Volume"
+    style="align-self: stretch"
+  />
   <p class="volume">Volume {volume}</p>
   <div class="actions">
     <button onclick={() => Device.haptic("medium")}>Tap</button>
@@ -109,6 +132,22 @@
       >{isTicking ? "Stop" : "Tick"}</button
     >
     <button onclick={() => slider.reset()}>Reset</button>
+  </div>
+  <MeterView
+    bind:this={meter}
+    level={volume}
+    label="Level"
+    onpinged={(detail) => Math.round(detail.level * 2)}
+    style="align-self: stretch"
+  />
+  <p class="pinged">Pinged {pinged}</p>
+  <div class="actions">
+    <button
+      onclick={async () => {
+        const answer = meter.ping();
+        pinged = `${answer}, width ${(await meter.currentWidth()) > 0 ? "measured" : "zero"}`;
+      }}>Ping</button
+    >
   </div>
   <div class="actions">
     <button onclick={count}>Count</button>

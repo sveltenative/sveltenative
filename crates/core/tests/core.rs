@@ -74,6 +74,17 @@ impl Builder {
         core
     }
 
+    fn core_with(&self, measurer: Box<dyn sveltenative_core::text::TextMeasurer>) -> Core {
+        let mut core = Core::new(measurer);
+        core.set_env(Env {
+            width: 400.0,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.apply(&self.words, &self.strings).expect("ops apply");
+        core
+    }
+
     fn ffi(&self) -> *mut sveltenative_core::ffi::SnCore {
         use sveltenative_core::ffi::{
             SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
@@ -1436,7 +1447,7 @@ fn svg_vertical_text_turns_sideways_runs_and_stands_upright_ones() {
     assert_eq!(runs[0].local, Some([0.0, 1.0, -1.0, 0.0, 45.0, 20.0]));
     assert_eq!(runs[0].bounds(), [42.0, 20.0, 16.0, 32.0]);
     assert_eq!(runs[1].local, None);
-    assert_eq!(runs[1].features, "vert=1");
+    assert_eq!(runs[1].features, "chws=1,vert=1");
     assert_eq!(runs[1].bounds(), [42.0, 52.0, 16.0, 16.0]);
     assert_eq!(runs[2].local, Some([0.0, -1.0, 1.0, 0.0, 100.0, 200.0]));
     assert_eq!(runs[2].bounds(), [87.0, 168.0, 16.0, 32.0]);
@@ -1566,8 +1577,11 @@ fn font_axes_reach_the_host_settings() {
     let settings = |core: &mut sveltenative_core::Core, id: u32| {
         core.computed(id).expect("styled").font_settings.to_string()
     };
-    assert_eq!(settings(&mut core, p), "liga=0,opsz:none,wdth:80,GRAD:50");
-    assert_eq!(settings(&mut core, span), "liga=0,wdth:75");
+    assert_eq!(
+        settings(&mut core, p),
+        "liga=0,chws=1,opsz:none,wdth:80,GRAD:50"
+    );
+    assert_eq!(settings(&mut core, span), "liga=0,chws=1,wdth:75");
 }
 
 #[test]
@@ -2818,6 +2832,33 @@ fn ahem_ascents_round_half_down_in_device_pixels() {
 }
 
 #[test]
+fn lines_fit_within_one_device_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { font: 16px/1 Ahem }");
+    let widths = [48.0 - 1.0 / 168.0, 48.0 - 2.0 / 168.0];
+    let ids: Vec<u32> = widths
+        .iter()
+        .map(|width| {
+            let div = b.element(BODY, "div", &[("style", &format!("width: {width}px"))]);
+            b.text(div, "X X");
+            div
+        })
+        .collect();
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let heights: Vec<f32> = ids
+        .iter()
+        .map(|&id| core.frame(id).map_or(0.0, |frame| frame.height))
+        .collect();
+    assert_eq!(heights, [16.0, 32.0]);
+}
+
+#[test]
 fn auto_phrase_breaks_where_chromium_does() {
     let expected = [
         "今日は|天気です。|あなたに|寄り添う|最先端の|テクノロジー。",
@@ -2881,11 +2922,11 @@ fn content_language_reaches_the_host_font() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(plain), "");
-    assert_eq!(settings(japanese), "#ja");
-    assert_eq!(settings(chinese), "liga=0,#zh-Hant");
-    assert_eq!(settings(inner), "liga=0,#zh-Hant");
-    assert_eq!(settings(unknown), "liga=0");
+    assert_eq!(settings(plain), "chws=1");
+    assert_eq!(settings(japanese), "chws=1,#ja");
+    assert_eq!(settings(chinese), "liga=0,chws=1,#zh-Hant");
+    assert_eq!(settings(inner), "liga=0,chws=1,#zh-Hant");
+    assert_eq!(settings(unknown), "liga=0,chws=1");
 }
 
 #[test]
@@ -2907,8 +2948,14 @@ fn font_variants_reach_the_host_as_features_and_directives() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(caps), "kern=0,liga=0,clig=0,sups=1,%emoji,^1,&sr");
-    assert_eq!(settings(spaced), "liga=0,clig=0,calt=0,^4!,@1:0.7,~3");
+    assert_eq!(
+        settings(caps),
+        "kern=0,liga=0,clig=0,chws=1,sups=1,%emoji,^1,&sr"
+    );
+    assert_eq!(
+        settings(spaced),
+        "liga=0,clig=0,calt=0,chws=1,^4!,@1:0.7,~3"
+    );
 }
 
 #[test]
@@ -2942,12 +2989,12 @@ fn font_feature_values_resolve_for_each_family() {
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
     assert_eq!(
         settings(all),
-        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+        "hist=1,chws=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
     );
-    assert_eq!(settings(case), "");
+    assert_eq!(settings(case), "chws=1");
     assert_eq!(
         settings(child),
-        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+        "hist=1,chws=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
     );
 }
 
@@ -2987,13 +3034,13 @@ fn font_palettes_resolve_against_cpal() {
     let mut core = b.core();
     core.update();
     let settings = |id| core.style(id).unwrap().font_settings.to_string();
-    assert_eq!(settings(named), "*p:i1 o1=808080ff");
+    assert_eq!(settings(named), "chws=1,*p:i1 o1=808080ff");
     assert_eq!(
         settings(mixed),
-        "*:m0.75~srgb~ l n,*p:m0.75~srgb~ l i1 o1=808080ff"
+        "chws=1,*:m0.75~srgb~ l n,*p:m0.75~srgb~ l i1 o1=808080ff"
     );
-    assert_eq!(settings(ignored), "*p:n");
-    assert_eq!(settings(unnamed), "");
+    assert_eq!(settings(ignored), "chws=1,*p:n");
+    assert_eq!(settings(unnamed), "chws=1");
     let mut table = vec![
         0, 1, 0, 2, 0, 3, 0, 6, 0, 0, 0, 30, 0, 0, 0, 2, 0, 4, 0, 0, 0, 54, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
@@ -3043,4 +3090,193 @@ fn small_caps_synthesis_follows_blink() {
         parts("aB", 1, false, 0),
         vec![("a".into(), false), ("B".into(), false)]
     );
+}
+
+struct HaltFont;
+
+impl sveltenative_core::text::TextMeasurer for HaltFont {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let size = style.font_size;
+        let features: Vec<&str> = style.font_settings.split(',').collect();
+        let halt = features.contains(&"halt=1");
+        let chws = features.contains(&"chws=1") && style.font_family.contains("Chws");
+        let kind = |ch: char| match ch {
+            '\u{300C}' | '\u{FF08}' | '\u{3010}' => 'o',
+            '\u{300D}' | '\u{FF09}' | '\u{3011}' | '\u{3001}' | '\u{3002}' | '\u{FF0C}'
+            | '\u{FF0E}' => 'c',
+            '\u{FF1A}' | '\u{FF1B}' | '\u{30FB}' => 'm',
+            '\u{201C}' | '\u{2018}' | '\u{201D}' | '\u{2019}' | '\u{6587}' | '\u{3000}' => 'f',
+            _ => 'n',
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let mut width = 0.0;
+        for (index, &ch) in chars.iter().enumerate() {
+            let full = if kind(ch) == 'n' { size / 2.0 } else { size };
+            let kerned = halt && matches!(kind(ch), 'o' | 'c' | 'm')
+                || chws
+                    && (kind(ch) == 'c'
+                        && chars
+                            .get(index + 1)
+                            .is_some_and(|&next| matches!(kind(next), 'c' | 'm'))
+                        || kind(ch) == 'o'
+                            && index > 0
+                            && matches!(kind(chars[index - 1]), 'o' | 'c' | 'm'));
+            width += if kerned { full / 2.0 } else { full };
+        }
+        sveltenative_core::text::Measured {
+            width,
+            ascent: size * 0.88,
+            descent: size * 0.12,
+            line_height: size,
+            ..Default::default()
+        }
+    }
+}
+
+#[test]
+fn text_spacing_trim_kerns_like_blink() {
+    let cases: [(&str, &str, f32, f32); 18] = [
+        ("", "\u{6587}\u{300D}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{3002}\u{300D}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{FF08}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{300D}\u{30FB}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{FF1A}\u{300D}\u{6587}", 70.0, 20.0),
+        ("", "\u{6587}\u{201D}\u{300C}\u{6587}", 80.0, 20.0),
+        ("", "\u{6587}\u{201C}\u{300C}\u{6587}", 70.0, 20.0),
+        ("", "\u{300C}\u{6587}", 40.0, 20.0),
+        (
+            "text-spacing-trim: trim-start",
+            "\u{300C}\u{6587}",
+            30.0,
+            20.0,
+        ),
+        (
+            "text-spacing-trim: space-first",
+            "\u{300C}\u{6587}",
+            40.0,
+            20.0,
+        ),
+        (
+            "text-spacing-trim: space-all",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+        (
+            "font-feature-settings: 'palt'",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+        (
+            "width: 75px",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 75px",
+            "\u{6587}\u{6587}\u{6587}\u{3002}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 75px; text-spacing-trim: space-all",
+            "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
+            75.0,
+            40.0,
+        ),
+        (
+            "width: 60px; text-spacing-trim: space-first",
+            "\u{6587}\u{6587}\u{6587}\u{300C}\u{6587}\u{6587}",
+            60.0,
+            40.0,
+        ),
+        (
+            "font-family: HaltChws",
+            "\u{6587}\u{300D}\u{300C}\u{6587}",
+            70.0,
+            20.0,
+        ),
+        (
+            "font-family: HaltChws",
+            "\u{6587}\u{3000}\u{300C}\u{6587}",
+            80.0,
+            20.0,
+        ),
+    ];
+    let mut b = Builder::new();
+    let ids: Vec<u32> = cases
+        .iter()
+        .map(|(style, text, _, _)| {
+            let id = b.element(
+                BODY,
+                "div",
+                &[(
+                    "style",
+                    &format!("font: 20px/1 Halt; width: max-content; {style}"),
+                )],
+            );
+            b.text(id, text);
+            id
+        })
+        .collect();
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.update();
+    for (id, (style, text, width, height)) in ids.iter().zip(cases) {
+        let frame = core.frame(*id).expect("laid out");
+        assert_eq!(
+            (frame.width, frame.height),
+            (width, height),
+            "{style} {text}"
+        );
+    }
+    let wrapped = ids[15];
+    let fragments = fragments(&mut core, wrapped + 1);
+    let open = fragments
+        .iter()
+        .find(|(text, _)| text.starts_with('\u{300C}'))
+        .unwrap_or_else(|| panic!("{fragments:?}"));
+    assert_eq!(open.1.x, -2.0, "{fragments:?}");
+}
+
+#[test]
+fn fit_content_width_wraps_at_the_available_width() {
+    let mut b = Builder::new();
+    let outer = b.element(BODY, "div", &[("style", "width: 100px; font-size: 10px")]);
+    let block = b.element(outer, "div", &[("style", "width: fit-content")]);
+    b.text(block, "aaaa bbbb cccc dddd eeee ffff");
+    let flex = b.element(
+        outer,
+        "div",
+        &[("style", "display: flex; width: fit-content")],
+    );
+    let span = b.element(flex, "span", &[]);
+    b.text(span, "aaaa bbbb cccc dddd eeee ffff");
+    let grid = b.element(outer, "div", &[("style", "display: grid")]);
+    let item = b.element(
+        grid,
+        "div",
+        &[("style", "display: flex; width: fit-content")],
+    );
+    let inner = b.element(item, "span", &[]);
+    b.text(inner, "aaaa bbbb cccc dddd eeee ffff");
+    let short = b.element(outer, "div", &[("style", "width: fit-content")]);
+    let paragraph = b.element(short, "p", &[("style", "margin: 0")]);
+    b.text(paragraph, "aa");
+    let wrapper = b.element(outer, "div", &[]);
+    let float = b.element(wrapper, "div", &[("style", "float: left; display: flex")]);
+    let floated = b.element(float, "span", &[]);
+    b.text(floated, "aaaa bbbb cccc dddd eeee ffff");
+    let inline = b.element(outer, "div", &[("style", "display: inline-flex")]);
+    let spanned = b.element(inline, "span", &[]);
+    b.text(spanned, "aaaa bbbb cccc dddd eeee ffff");
+    let mut core = b.core();
+    let widths =
+        [block, flex, item, short, float, inline].map(|id| core.frame(id).map(|frame| frame.width));
+    assert_eq!(widths, [100.0, 100.0, 100.0, 20.0, 100.0, 100.0].map(Some));
 }

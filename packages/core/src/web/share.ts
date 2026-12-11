@@ -8,7 +8,10 @@ type ShareData = {
   files?: Array<File>;
 };
 type Shared = { title: string; text: string; url: string };
-type Pending = { resolve: () => void; reject: (error: unknown) => void };
+type Pending = Shared & {
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
 
 function shared(data: ShareData | undefined, base: string): Shared | null {
   if (data == null) return null;
@@ -35,6 +38,13 @@ export function installSharing(
     const share = host.share;
     const pending = new Map<number, Pending>();
     let nextId = 0;
+    host.pendingShares = () =>
+      [...pending].map(([id, { title, text, url }]) => ({
+        id,
+        title,
+        text,
+        url,
+      }));
     host.shared = (id, isDone) => {
       const waiter = pending.get(id);
       pending.delete(id);
@@ -55,7 +65,7 @@ export function installSharing(
         );
       const id = ++nextId;
       return new Promise<void>((resolve, reject) => {
-        pending.set(id, { resolve, reject });
+        pending.set(id, { ...valid, resolve, reject });
         share(id, valid.title, valid.text, valid.url);
       });
     };

@@ -46,7 +46,7 @@ private let measure: SnMeasure = { context, text, font in
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
-    embedded: { [unowned self] in natives.view(for: $0) },
+    embedded: { [unowned self] in embedded($0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
@@ -64,6 +64,7 @@ private let measure: SnMeasure = { context, text, font in
   private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
+  private var activeShare: (identifier: Double, controller: UIActivityViewController)?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
@@ -87,6 +88,7 @@ private let measure: SnMeasure = { context, text, font in
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     renderer = Renderer(owner: self, root: root, text: textEngine)
+    modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
     isMultipleTouchEnabled = false
@@ -707,7 +709,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func textControlDidChange(_ control: any TextControl) {
-    guard let result = engine?.input(control.nodeID, value: control.value) else { return }
+    guard let result = engine?.input(control.nodeID, value: control.value, marked: control.marked) else { return }
     control.show(result)
   }
 
@@ -1035,6 +1037,10 @@ private let measure: SnMeasure = { context, text, font in
     renderer.embed(node)
   }
 
+  func embedded(_ node: UInt32) -> UIView? {
+    modules.view(for: node) ?? natives.view(for: node)
+  }
+
   public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
     let space: UIView? = surface == noNode ? self : overlays.container(surface)
@@ -1143,9 +1149,23 @@ private let measure: SnMeasure = { context, text, font in
     controller.popoverPresentationController?.sourceView = self
     controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
     controller.completionWithItemsHandler = { [weak self] _, completed, _, _ in
-      self?.engine?.shared(identifier, done: completed)
+      self?.finishShare(identifier, done: completed)
     }
+    activeShare = (identifier, controller)
     presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  public func engineDismissShare() {
+    guard let (identifier, controller) = activeShare else { return }
+    controller.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
+      self?.finishShare(identifier, done: false)
+    }
+  }
+
+  private func finishShare(_ identifier: Double, done: Bool) {
+    guard activeShare?.identifier == identifier else { return }
+    activeShare = nil
+    engine?.shared(identifier, done: done)
   }
 
   public func engineFocus(_ target: UInt32) {
@@ -1183,13 +1203,17 @@ private let measure: SnMeasure = { context, text, font in
     engine?.scrolledNow(target, x: position.x, y: position.y)
   }
 
-  public func engineType(_ target: UInt32, text: String) {
+  public func engineType(_ target: UInt32, text: String, marked: Array<String>) {
     if let frame = renderer.view(target)?.embedded as? FrameView {
       frame.insert(text)
       return
     }
     guard let control = renderer.view(target)?.control, control.isUsable else { return }
     if !control.isFirstResponder { _ = control.becomeFirstResponder() }
+    if !marked.isEmpty {
+      control.compose(text, marked: marked)
+      return
+    }
     for (index, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       if index > 0 { control.pressReturn() }
       if !part.isEmpty { control.insert(String(part)) }

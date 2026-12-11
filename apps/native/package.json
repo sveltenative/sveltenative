@@ -14,15 +14,7 @@
     "@sveltenative/cli": "workspace:*"
   },
   "sveltenative": {
-    "ios": {
-      "modules": [
-        "SliderModule"
-      ]
-    },
     "android": {
-      "modules": [
-        "dev.sveltenative.example.SliderModule"
-      ],
       "permissions": [
         "android.permission.VIBRATE"
       ],

@@ -31,4 +31,8 @@ it("shares through the host's share sheet", async () => {
   const canceled = navigator.share({ text: "hello" });
   finishShare(app, false);
   await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
+
+  const dismissed = navigator.share({ text: "hello" });
+  expect(app.dismiss()).toBe(true);
+  await expect(dismissed).rejects.toMatchObject({ name: "AbortError" });
 });

@@ -13,6 +13,7 @@ import dev.sveltenative.specs.DeviceSpec
 import dev.sveltenative.specs.DeviceTickDetail
 import dev.sveltenative.specs.ImpactStyle
 import dev.sveltenative.specs.ProbeSpec
+import dev.sveltenative.specs.Roster
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -91,6 +92,8 @@ class DeviceModule : DeviceSpec() {
   override fun probes(): Int = Probe.live
 
   override fun same(probe: ProbeSpec): ProbeSpec = probe
+
+  override fun team(roster: Roster): List<ProbeSpec> = listOf(roster.lead) + (1 until roster.size).map { Probe("member $it") }
 
   override fun stamp(file: BlobRef, `when`: java.util.Date, at: java.net.URI): BlobRef {
     val text = "${file.name ?: ""}|${file.data.size}|${file.type}|${`when`.time}|${at.host}"

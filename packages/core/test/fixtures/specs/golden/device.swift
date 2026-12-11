@@ -46,7 +46,7 @@ protocol DeviceSpec: NativeModule {
 extension DeviceSpec {
   static var nativeName: String { "Device" }
 
-  static var nativeHash: String { "31c1603fc1d9530c" }
+  static var nativeHash: String { "402cc1d24cd78180" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -71,7 +71,7 @@ extension DeviceSpec {
 
   /// Fires once a second while something listens.
   func emitTick(_ detail: DeviceTickDetail) {
-    var w = NativeWriter()
+    var w = nativeWriter()
     do {
       try detail.write(to: &w)
     } catch {

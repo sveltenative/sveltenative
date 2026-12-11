@@ -38,7 +38,7 @@ enum class DeviceObservable {
 }
 
 /** The device's model, haptics, and battery. */
-abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
+abstract class DeviceSpec : NativeModule("Device", "402cc1d24cd78180") {
   /** Plays one haptic impact. */
   abstract fun haptic(style: ImpactStyle)
 
@@ -52,7 +52,7 @@ abstract class DeviceSpec : NativeModule("Device", "31c1603fc1d9530c") {
 
   /** Fires once a second while something listens. */
   fun emitTick(detail: DeviceTickDetail) {
-    val w = NativeWriter()
+    val w = nativeWriter()
     try {
       detail.write(w)
     } catch (error: Exception) {

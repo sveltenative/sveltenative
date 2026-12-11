@@ -119,6 +119,7 @@ import {
 } from "./web/clipboard.ts";
 import {
   accelerator,
+  CompositionEvent,
   consumeActivation,
   createSnapEvent,
   dispatch,
@@ -7835,6 +7836,7 @@ type FireInit = EventInit & {
   detail?: number;
   data?: string | null;
   inputType?: string;
+  isComposing?: boolean;
   relatedTarget?: SNElement | null;
   submitter?: SNElement | null;
   formData?: object;
@@ -7862,6 +7864,9 @@ const EVENT_KINDS = new Map<string, string>([
   ["beforeinput", "input"],
   ["submit", "submit"],
   ["formdata", "formdata"],
+  ["compositionstart", "composition"],
+  ["compositionupdate", "composition"],
+  ["compositionend", "composition"],
   ["click", "mouse"],
   ["dblclick", "mouse"],
   ["contextmenu", "mouse"],
@@ -7904,6 +7909,9 @@ function createEvent(type: string, fired: FireInit): Event {
     }
     case "submit": {
       return new SubmitEvent(type, init);
+    }
+    case "composition": {
+      return new CompositionEvent(type, { view: globalThis, ...init });
     }
     case "formdata": {
       return new FormDataEvent(type, {
@@ -8888,15 +8896,28 @@ export function editControl(
   return CONTROL_COMMANDS.get(command)?.(element, [start, end], value) ?? null;
 }
 
-export function hostInput(id: number, value: string): void {
+const composing: {
+  current: { id: number; start: number; base: string; text: string } | null;
+} = { current: null };
+
+export function hostInput(
+  id: number,
+  value: string,
+  marked: [number, number] | null = null,
+): void {
   const element = bridge.element(id);
   if (element == null) return;
+  if (marked != null || composing.current?.id === id) {
+    composeControl(element, value, marked);
+    return;
+  }
   const edit = pending.edit?.id === id ? pending.edit : null;
   pending.edit = null;
   if (edit?.isCanceled === true) {
     emitAttribute(element, "value", element.value);
     return;
   }
+  if (edit == null && value === element.value) return;
   const key = {
     bubbles: true,
     cancelable: true,
@@ -8921,9 +8942,7 @@ export function hostInput(id: number, value: string): void {
       : null;
   const caret = writeHostValue(element, value, span?.end);
   if (caret != null && span != null) pending.undone = { id, caret };
-  slots(element).isUserEdited = true;
-  markValidity();
-  if (element === focus.element) focus.isEdited = true;
+  userEdited(element);
   fire(element, "input", {
     bubbles: true,
     ...(typed ?? {
@@ -8932,6 +8951,126 @@ export function hostInput(id: number, value: string): void {
     }),
   });
   if (edit == null) fire(element, "keyup", key);
+  suggest(element);
+}
+
+function userEdited(element: SNElement): void {
+  slots(element).isUserEdited = true;
+  markValidity();
+  if (element === focus.element) focus.isEdited = true;
+}
+
+function didFireComposing(
+  element: SNElement,
+  type: "beforeinput" | "input",
+  inputType: string,
+  data: string | null,
+): boolean {
+  const isCommit = inputType === "insertFromComposition";
+  return !fire(element, type, {
+    bubbles: true,
+    cancelable: type === "beforeinput" && isCommit,
+    inputType,
+    data,
+    isComposing: !isCommit,
+  }).defaultPrevented;
+}
+
+function fireComposition(element: SNElement, type: string, data: string): void {
+  fire(element, type, { bubbles: true, cancelable: true, data });
+}
+
+function insertComposition(
+  element: SNElement,
+  value: string,
+  text: string,
+): void {
+  fireComposition(element, "compositionupdate", text);
+  didFireComposing(element, "beforeinput", "insertCompositionText", text);
+  writeHostValue(element, value);
+  userEdited(element);
+  didFireComposing(
+    element,
+    "input",
+    "insertCompositionText",
+    text === "" ? null : text,
+  );
+}
+
+function markControl(
+  element: SNElement,
+  value: string,
+  [start, end]: [number, number],
+): void {
+  const text = value.slice(start, end);
+  composing.current =
+    text === ""
+      ? null
+      : {
+          id: slots(element).nodeId,
+          start,
+          base: value.slice(0, start) + value.slice(end),
+          text,
+        };
+  insertComposition(element, value, text);
+  if (text === "") fireComposition(element, "compositionend", "");
+}
+
+function commitControl(
+  element: SNElement,
+  value: string,
+  previous: { start: number; base: string; text: string },
+  committed: string,
+): void {
+  composing.current = null;
+  if (profile() === "android") {
+    insertComposition(element, value, committed);
+    fireComposition(element, "compositionend", committed);
+    return;
+  }
+  didFireComposing(element, "beforeinput", "deleteCompositionText", null);
+  writeHostValue(element, previous.base, previous.start);
+  if (previous.text !== "")
+    didFireComposing(element, "input", "deleteCompositionText", null);
+  if (
+    committed !== "" &&
+    didFireComposing(element, "beforeinput", "insertFromComposition", committed)
+  ) {
+    writeHostValue(element, value, previous.start + committed.length);
+    userEdited(element);
+    didFireComposing(element, "input", "insertFromComposition", committed);
+  } else {
+    emitAttribute(element, "value", element.value);
+  }
+  fireComposition(element, "compositionend", committed);
+}
+
+function composeControl(
+  element: SNElement,
+  value: string,
+  marked: [number, number] | null,
+): void {
+  const isAndroid = profile() === "android";
+  const key = {
+    bubbles: true,
+    cancelable: true,
+    key: "Unidentified",
+    keyCode: 229,
+    isComposing: true,
+  };
+  if (isAndroid) fire(element, "keydown", key);
+  const previous = composing.current;
+  const isMarking = marked != null && (isAndroid || marked[0] !== marked[1]);
+  if (previous == null && marked != null && marked[0] !== marked[1])
+    fireComposition(element, "compositionstart", "");
+  if (isMarking) markControl(element, value, marked);
+  else if (previous != null) {
+    const added = Math.max(0, value.length - previous.base.length);
+    const committed =
+      marked == null ? value.slice(previous.start, previous.start + added) : "";
+    commitControl(element, value, previous, committed);
+  }
+  if (isAndroid) fire(element, "keyup", key);
   suggest(element);
 }
 
@@ -9254,6 +9393,27 @@ export function shouldInsertKey(id: number, key: string): boolean {
   }
   fire(element, "keyup", init);
   return isDefault;
+}
+
+export function emulateComposition(
+  element: SNElement,
+  text: string,
+  marked: Array<string>,
+  settle: () => void,
+): void {
+  if (focus.element !== element) hostFocused(slots(element).nodeId);
+  const { start, end } = controlSelection(element);
+  const before = element.value.slice(0, start);
+  const after = element.value.slice(end);
+  for (const step of marked) {
+    hostInput(slots(element).nodeId, before + step + after, [
+      start,
+      start + step.length,
+    ]);
+    settle();
+  }
+  hostInput(slots(element).nodeId, before + text + after);
+  settle();
 }
 
 export function emulateTyping(

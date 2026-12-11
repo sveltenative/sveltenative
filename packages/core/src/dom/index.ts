@@ -42,8 +42,12 @@ native.dispatch = (id, type, x, y) => {
   settle();
   return event != null && !event.defaultPrevented;
 };
-native.input = (id, value) => {
-  hostInput(id, value);
+native.input = (id, value, start, end) => {
+  hostInput(
+    id,
+    value,
+    start == null || end == null || start < 0 ? null : [start, end],
+  );
   settle();
   return elementById(id)?.value ?? value;
 };

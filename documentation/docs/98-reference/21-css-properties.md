@@ -564,6 +564,7 @@ These properties are not supported:
 | `text-autospace`        | `no-autospace`, `normal`                                       |               |
 | `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                  |               |
 | `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`                |               |
+| `text-spacing-trim`     | `space-all`, `space-first`, `trim-start`                       |               |
 | `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`              |               |
 | `text-wrap-mode`        | `nowrap`, `wrap`                                               |               |
 | `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                          |               |
@@ -575,7 +576,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`text-fit`, `text-spacing-trim`
+`text-fit`
 
 ## CSS Text Decoration
 

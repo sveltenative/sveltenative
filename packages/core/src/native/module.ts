@@ -2,6 +2,7 @@ import { flushSync } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { flush, nativeHost } from "#renderer";
+import type { Instance } from "./objects.ts";
 import type {
   Binding,
   Descriptor,
@@ -9,8 +10,17 @@ import type {
   ModuleOptions,
   NativeModule,
   SlotDescriptor,
+  WireType,
 } from "./types.ts";
 import { LISTEN, NativeObject } from "./object.ts";
+import {
+  instances,
+  Observers,
+  own,
+  ownerOf,
+  track,
+  wrappers,
+} from "./objects.ts";
 import { checkArguments } from "./validate.ts";
 import { Reader, Writer } from "./wire.ts";
 
@@ -47,23 +57,6 @@ type Shared = {
   leaked: Set<string>;
   next: number;
 };
-
-class Observers {
-  readonly listeners = new Map<string, Set<(detail: unknown) => unknown>>();
-  readonly cache = new Map<number, unknown>();
-  readonly watchers = new Map<number, () => void>();
-}
-
-type Instance = {
-  name: string;
-  handle: number;
-  stub: object | null;
-  observers: Observers;
-  subscribers: Map<number, () => void>;
-  isClosed: boolean;
-};
-
-const instances = new WeakMap<object, Instance>();
 
 const CANCEL = 0;
 const PULL = 1;
@@ -277,17 +270,10 @@ class NativeBinding implements Binding {
   }
 
   adopt(wrapper: object, handle: number, name: string): void {
-    instances.set(wrapper, {
-      name,
-      handle,
-      stub: null,
-      observers: new Observers(),
-      subscribers: new Map(),
-      isClosed: false,
-    });
+    track(wrapper, name, handle, null);
     this.state.objects.set(handle, new WeakRef(wrapper));
     const created =
-      this.module.descriptor.isDev && this.module.closes(name)
+      this.module.descriptor.isDev && ownerOf(wrapper).closes(name)
         ? (new Error("here").stack ?? null)
         : null;
     this.state.registry.register(wrapper, { handle, name, created }, wrapper);
@@ -302,7 +288,9 @@ class NativeBinding implements Binding {
   }
 
   w(): Writer {
-    return this.state.writer.reset();
+    const writer = this.state.writer.reset();
+    writer.objects = this;
+    return writer;
   }
 
   index(values: Array<string>, value: unknown): number {
@@ -311,14 +299,14 @@ class NativeBinding implements Binding {
 
   read(result: unknown, decode: (reader: Reader) => unknown): unknown {
     if (typeof result === "number")
-      return decode(new Reader(this.state.writer.buffer, result));
+      return decode(new Reader(this.state.writer.buffer, result, this));
     return this.decode(result, decode);
   }
 
   decode(value: unknown, decode: (reader: Reader) => unknown): unknown {
     if (!(value instanceof ArrayBuffer))
       throw new DOMException("native code sent no data", "DataError");
-    return decode(new Reader(value));
+    return decode(new Reader(value, value.byteLength, this));
   }
 
   async async(
@@ -424,7 +412,7 @@ class NativeBinding implements Binding {
 
 type Member = (...args: Array<never>) => unknown;
 
-class ModuleState {
+export class ModuleState {
   private readonly observers = new Observers();
   private host: Host | null = null;
   private binding: NativeBinding | null = null;
@@ -479,10 +467,11 @@ class ModuleState {
   private fake(headless: HeadlessNatives, slot: SlotDescriptor): Member | null {
     const { name } = this.descriptor;
     const { owner } = slot;
-    const run = (args: Array<unknown>): unknown =>
-      this.stubCall(headless, slot, args);
     switch (slot.k) {
       case "f": {
+        const { returns } = slot;
+        const run = (args: Array<unknown>): unknown =>
+          this.stubCall(headless, slot, args);
         const offset = owner == null ? 0 : 1;
         const signalAt = slot.params.findIndex(
           (param) =>
@@ -491,17 +480,18 @@ class ModuleState {
         );
         return this.checked(slot, (...args: Array<never>) => {
           if (slot.returns.kind === "stream") return streamOf(run(args));
-          if (!slot.async) return run(args);
+          if (!slot.async) return this.fromStub(returns, run(args));
           return abortable(
-            async () => run(args),
+            async () => this.fromStub(returns, await run(args)),
             abortSignal(args[signalAt + offset]),
           );
         });
       }
       case "g": {
+        const { type } = slot;
         return owner == null
-          ? () => headless.get(name, slot.name)
-          : (stub: never) => Reflect.get(stub, slot.name);
+          ? () => this.fromStub(type, headless.get(name, slot.name))
+          : (stub: never) => this.fromStub(type, Reflect.get(stub, slot.name));
       }
       case "s": {
         return owner == null
@@ -512,6 +502,76 @@ class ModuleState {
         return null;
       }
     }
+  }
+
+  private fromStub(type: WireType, value: unknown): unknown {
+    if (value == null || typeof value !== "object") return value;
+    switch (type.kind) {
+      case "object": {
+        return this.wrapStub(type.name, value);
+      }
+      case "optional": {
+        return this.fromStub(type.inner, value);
+      }
+      case "array": {
+        return Array.isArray(value)
+          ? value.map((item: unknown) => this.fromStub(type.item, item))
+          : value;
+      }
+      case "map": {
+        return Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [
+            key,
+            this.fromStub(type.value, item),
+          ]),
+        );
+      }
+      case "record": {
+        return this.recordFromStub(type.name, value);
+      }
+      case "union": {
+        const union = this.descriptor.types.unions[type.name];
+        const tag: unknown =
+          union == null ? undefined : Reflect.get(value, union.tag);
+        const variant = union?.variants.find((each) => each.value === tag);
+        return variant == null
+          ? value
+          : this.recordFromStub(variant.record, value);
+      }
+      default: {
+        return value;
+      }
+    }
+  }
+
+  private recordFromStub(name: string, value: object): object {
+    const copy: Record<string, unknown> = { ...value };
+    const fields = this.descriptor.types.records[name] ?? [];
+    for (const field of fields) {
+      const item = copy[field.name];
+      if (item !== undefined)
+        copy[field.name] = this.fromStub(field.type, item);
+    }
+    return copy;
+  }
+
+  private wrapStub(name: string, stub: object): object {
+    if (instances.has(stub)) return stub;
+    const existing = wrappers.get(stub);
+    if (existing != null) return existing;
+    const wrapper = Object.create(this.prototypeOf(name)) as object;
+    track(wrapper, name, 0, stub);
+    return wrapper;
+  }
+
+  private observedGetter(type: string, owner: string | undefined): number {
+    return this.descriptor.slots.findIndex(
+      (slot) =>
+        slot.k === "g" &&
+        slot.observed &&
+        slot.name === type &&
+        slot.owner === owner,
+    );
   }
 
   private slotOf(type: string, owner: string | undefined): number {
@@ -546,13 +606,7 @@ class ModuleState {
   }
 
   private emitted(type: string, detail: unknown): unknown {
-    const getter = this.descriptor.slots.findIndex(
-      (slot) =>
-        slot.k === "g" &&
-        slot.observed &&
-        slot.name === type &&
-        slot.owner == null,
-    );
+    const getter = this.observedGetter(type, undefined);
     if (getter === -1) return this.dispatch(type, detail, this.observers);
     this.changed(getter, this.observers);
     return undefined;
@@ -687,10 +741,15 @@ class ModuleState {
       return undefined;
     }
     if (event?.k !== "e") return undefined;
-    const detail = data == null ? undefined : event.decode(new Reader(data));
+    const detail =
+      data == null
+        ? undefined
+        : event.decode(new Reader(data, data.byteLength, this.binding));
     const result = this.dispatch(event.name, detail, observers);
-    if (event.answer == null || this.host == null) return undefined;
+    if (result === undefined || event.answer == null || this.host == null)
+      return undefined;
     const writer = sharedOf(this.host).writer.reset();
+    writer.objects = this.binding;
     event.answer(writer, result);
     return writer.offset;
   }
@@ -705,7 +764,9 @@ class ModuleState {
   }
 
   prototypeOf(name: string): object {
-    const found = this.prototypes.get(name);
+    const found =
+      this.prototypes.get(name) ??
+      (this.descriptor.external?.[name]?.().prototype as object | undefined);
     if (found == null)
       throw new TypeError(`${this.descriptor.name} declares no class ${name}`);
     return found;
@@ -741,14 +802,12 @@ class ModuleState {
     const host = this.bound().host;
     const headless = host == null ? null : this.headless(host);
     if (headless != null) {
-      instances.set(wrapper, {
+      track(
+        wrapper,
         name,
-        handle: 0,
-        stub: headless.construct(this.descriptor.name, name, args),
-        observers: new Observers(),
-        subscribers: new Map(),
-        isClosed: false,
-      });
+        0,
+        headless.construct(this.descriptor.name, name, args),
+      );
       return;
     }
     const handle = this.member(index)(...(args as Array<never>));
@@ -788,8 +847,30 @@ class ModuleState {
     return subscribe;
   }
 
+  emittedTo(wrapper: object, type: string, detail: unknown): unknown {
+    const instance = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, instance.name);
+    if (getter !== -1) {
+      this.changed(getter, instance.observers);
+      settle();
+      return undefined;
+    }
+    const result = this.dispatch(type, detail, instance.observers);
+    settle();
+    return result;
+  }
+
+  isObserving(wrapper: object, type: string): boolean {
+    const { observers, name } = this.instanceOf(wrapper);
+    const getter = this.observedGetter(type, name);
+    return getter === -1
+      ? (observers.listeners.get(type)?.size ?? 0) > 0
+      : observers.watchers.has(getter);
+  }
+
   define(name: string): void {
     const Native = classOf(this, name);
+    own(Native.prototype, this);
     this.prototypes.set(name, Native.prototype);
     this.descriptor.define?.(name, Native);
   }

@@ -32,6 +32,10 @@ const HYPHEN: u8 = 4;
 const AUTO: u8 = 8;
 const PHRASE: u8 = 16;
 const EPSILON: f32 = 1e-3;
+
+fn slack() -> f32 {
+    1.0 / crate::device::units() + EPSILON
+}
 const NO_KEY: u64 = u64::MAX;
 const NO_SOURCE: u32 = u32::MAX;
 
@@ -135,7 +139,9 @@ pub(super) struct Inline {
     pieces: Vec<Piece>,
     widths: Vec<f32>,
     spacing: Vec<f32>,
-    gaps: Vec<u32>,
+    gaps: Vec<(u32, f32)>,
+    leads: Vec<(u32, f32, bool)>,
+    ends: Vec<(u32, f32)>,
     pub atomics: Vec<usize>,
     pub oofs: Vec<usize>,
     pub floats: Vec<usize>,
@@ -162,6 +168,31 @@ pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32
 }
 
 impl Inline {
+    fn lead(&self, start: Cut) -> f32 {
+        let piece = start.piece as usize;
+        let paragraph = (piece == 0
+            || self
+                .pieces
+                .get(piece - 1)
+                .is_some_and(|before| before.brk == HARD))
+            && self
+                .pieces
+                .get(piece)
+                .is_none_or(|at| at.start == start.byte);
+        self.leads
+            .iter()
+            .find(|lead| lead.0 == start.byte && (lead.2 || !paragraph))
+            .map_or(0.0, |lead| lead.1)
+    }
+
+    fn squeeze(&self, piece: usize) -> f32 {
+        let end = self.pieces[piece].end;
+        self.ends
+            .iter()
+            .find(|end_at| end_at.0 == end)
+            .map_or(0.0, |end_at| end_at.1)
+    }
+
     fn rise(&self, mut b: usize) -> f32 {
         let mut out = 0.0;
         while b != 0 {
@@ -276,6 +307,7 @@ pub(super) struct LineSpan {
     hard: bool,
     hyphen: bool,
     width: f32,
+    squeeze: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -600,6 +632,8 @@ impl Layout<'_> {
             widths: Vec::new(),
             spacing: Vec::new(),
             gaps: Vec::new(),
+            leads: Vec::new(),
+            ends: Vec::new(),
             atomics: builder.atomics,
             oofs: builder.oofs,
             floats: builder.floats,
@@ -961,6 +995,65 @@ impl Layout<'_> {
                 breaks.push((offset, 0));
             }
         }
+        let trim_of = |this: &Self, item: u32| {
+            let item = inline.items[item as usize];
+            (item.kind == ItemKind::Text)
+                .then(|| this.style(item.style_of))
+                .flatten()
+                .filter(|style| !super::han::exclusive(&style.font_settings))
+                .map(|style| style.text.keyword("text-spacing-trim"))
+                .filter(|&trim| trim != "space-all")
+        };
+        let mut leads = Vec::new();
+        let mut ends = Vec::new();
+        if text
+            .chars()
+            .any(|ch| super::han::kind(ch) != super::han::Kind::Other)
+            && (0..inline.items.len() as u32).any(|item| trim_of(self, item).is_some())
+        {
+            breaks.sort_unstable();
+            let split = |offset: usize| breaks.binary_search_by_key(&offset, |&(at, _)| at).is_ok();
+            let mut last: Option<(char, u32)> = None;
+            let mut kerned_at = Vec::new();
+            for (offset, ch) in text.char_indices() {
+                let item = item_at[offset];
+                let trim = (item != u32::MAX).then(|| trim_of(self, item)).flatten();
+                if let (Some(_), Some((previous, owner))) = (trim, last)
+                    && (owner != item || split(offset) || !self.contextual(inline, item))
+                {
+                    let (kind, before) = (super::han::kind(ch), super::han::kind(previous));
+                    let kerned = if owner == item && self.contextual(inline, item) {
+                        Some((offset, self.pair(inline, item, previous, ch)))
+                    } else if super::han::kerns_last(kind, before) {
+                        Some((offset, self.halt(inline, owner, previous)))
+                    } else if super::han::kerns(kind, before) {
+                        Some((offset, self.halt(inline, item, ch)))
+                    } else {
+                        None
+                    };
+                    if let Some((offset, delta)) = kerned.filter(|&(_, delta)| delta > 0.0) {
+                        gaps.push((offset, -delta));
+                        kerned_at.push((offset, 0));
+                    }
+                }
+                if let Some(trim) = trim {
+                    if super::han::opens(ch) && trim != "normal" {
+                        let delta = self.halt(inline, item, ch);
+                        if delta > 0.0 {
+                            leads.push((offset as u32, delta, trim == "trim-start"));
+                        }
+                    }
+                    if super::han::closes(ch) {
+                        let delta = self.halt(inline, item, ch);
+                        if delta > 0.0 {
+                            ends.push(((offset + ch.len_utf8()) as u32, delta));
+                        }
+                    }
+                }
+                last = trim.map(|_| (ch, item));
+            }
+            breaks.extend(kerned_at);
+        }
         breaks.sort_unstable();
         breaks.dedup_by(|next, kept| {
             if next.0 == kept.0 {
@@ -1097,14 +1190,19 @@ impl Layout<'_> {
         }
         inline.widths = vec![f32::NAN; pieces.len()];
         inline.spacing = vec![0.0; pieces.len()];
-        inline.gaps = gaps.iter().map(|&(offset, _)| offset as u32).collect();
+        inline.gaps = gaps
+            .iter()
+            .map(|&(offset, gap)| (offset as u32, gap))
+            .collect();
+        inline.leads = leads;
+        inline.ends = ends;
         for (offset, gap) in gaps {
             if let Some(k) = pieces.iter().rposition(|piece| {
                 piece.end as usize == offset
                     && piece.end > piece.start
                     && inline.items[piece.item as usize].kind == ItemKind::Text
             }) {
-                inline.spacing[k] = gap;
+                inline.spacing[k] += gap;
             }
         }
         inline.pieces = pieces;
@@ -1353,10 +1451,10 @@ impl Layout<'_> {
                 continue;
             }
             let ended = trial.total() - inline.spacing[k];
-            if chosen.is_none() || ended <= available + EPSILON {
+            if chosen.is_none() || ended <= available + slack() {
                 chosen = Some((k + 1, ended));
             }
-            if ended > available + EPSILON {
+            if ended > available + slack() {
                 break;
             }
         }
@@ -1368,6 +1466,40 @@ impl Layout<'_> {
             },
             width,
         ))
+    }
+
+    fn halt(&mut self, inline: &Inline, item: u32, ch: char) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        self.state.fonts.halt(item.aux, ch, style, self.measurer)
+    }
+
+    fn pair(&mut self, inline: &Inline, item: u32, first: char, second: char) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let fonts = &mut self.state.fonts;
+        let mut buffer = [0; 8];
+        let mut join = |text: &[char]| {
+            let mut length = 0;
+            for ch in text {
+                length += ch.encode_utf8(&mut buffer[length..]).len();
+            }
+            fonts.width(
+                item.aux,
+                std::str::from_utf8(&buffer[..length]).unwrap_or_default(),
+                style,
+                self.measurer,
+            )
+        };
+        let together = join(&[first, second]);
+        let apart = join(&[first]) + join(&[second]);
+        (apart - together).max(0.0)
+    }
+
+    fn contextual(&mut self, inline: &Inline, item: u32) -> bool {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        self.state.fonts.contextual(item.aux, style, self.measurer)
     }
 
     fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
@@ -1466,7 +1598,7 @@ impl Layout<'_> {
                 self.text_width(inline, item_index, from, from + location as u32),
             );
             let width = line.total() + hyphen;
-            if width <= available + EPSILON {
+            if width <= available + slack() {
                 chosen = Some((location, width));
                 break;
             }
@@ -1562,7 +1694,7 @@ impl Layout<'_> {
             if kind == ItemKind::Text && piece.flags & WORD != 0 {
                 let mut trial = run;
                 trial.text(key(piece), width);
-                if trial.total() > available + EPSILON {
+                if trial.total() > available + slack() {
                     let allowed =
                         piece.flags & ANYWHERE != 0 || (piece.flags & EMERGENCY != 0 && !intrinsic);
                     if !allowed {
@@ -1581,7 +1713,7 @@ impl Layout<'_> {
                             self.text_width(inline, piece.item, from, bounds[middle - 1]);
                         let mut fit = run;
                         fit.text(key(piece), candidate);
-                        if fit.total() <= available + EPSILON {
+                        if fit.total() <= available + slack() {
                             low = middle;
                         } else {
                             high = middle - 1;
@@ -1854,7 +1986,7 @@ impl Layout<'_> {
                 self.break_lines(inline, atomics, available, indent, false, width);
             if trial_fit.retried
                 || trial.len() > count
-                || trial.iter().any(|line| line.width > available + EPSILON)
+                || trial.iter().any(|line| line.width > available + slack())
             {
                 lower = middle;
             } else {
@@ -1881,6 +2013,8 @@ impl Layout<'_> {
         stop: Option<usize>,
     ) -> (LineSpan, Option<(usize, f32)>) {
         let count = inline.pieces.len();
+        let indent = indent - inline.lead(cut);
+        let mut squeezed = false;
         let mut run = Run::new();
         if indent != 0.0 {
             run.fixed(indent);
@@ -1930,6 +2064,7 @@ impl Layout<'_> {
                         hard: false,
                         hyphen: false,
                         width,
+                        squeeze: false,
                     };
                     return (
                         line,
@@ -1988,7 +2123,12 @@ impl Layout<'_> {
             }
             let segment_width = hanging.unwrap_or(next).total();
             let trailing = if intrinsic { 0.0 } else { inline.spacing[last] };
-            if segment_content && segment_width - trailing > available + EPSILON {
+            let squeeze = if intrinsic { 0.0 } else { inline.squeeze(last) };
+            let squeezes = segment_content
+                && squeeze > 0.0
+                && segment_width - trailing > available + slack()
+                && segment_width - trailing - squeeze <= available + slack();
+            if segment_content && segment_width - trailing > available + slack() && !squeezes {
                 if let Some((split, split_width)) = self.hyphenate(
                     inline,
                     atomics,
@@ -2046,7 +2186,8 @@ impl Layout<'_> {
                 }
             }
             let hyphen = self.hyphen_at(inline, last);
-            let ended = segment_width - trailing + hyphen.unwrap_or(0.0);
+            let ended = segment_width - trailing + hyphen.unwrap_or(0.0)
+                - if squeezes { squeeze } else { 0.0 };
             if segment_content {
                 fit.need = fit.need.max(ended);
             }
@@ -2056,8 +2197,21 @@ impl Layout<'_> {
             width = segment_width;
             index = last + 1;
             previous = Some((index, ended, hyphen.is_some()));
-            if content && ended <= available + EPSILON {
+            if content && ended <= available + slack() {
                 good = previous;
+            }
+            if squeezes {
+                squeezed = true;
+                let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
+                break (
+                    Cut {
+                        piece: index as u32,
+                        byte,
+                    },
+                    inline.pieces[last].brk == HARD,
+                    ended,
+                    false,
+                );
             }
             if inline.pieces[last].brk == HARD {
                 let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
@@ -2091,6 +2245,7 @@ impl Layout<'_> {
                 hard,
                 hyphen,
                 width: line_width,
+                squeeze: squeezed,
             },
             None,
         )
@@ -2903,6 +3058,11 @@ impl Layout<'_> {
         while tail > start && inline.is_trailing(tail - 1) {
             tail -= 1;
         }
+        let indent = indent - inline.lead(line.start);
+        let squeeze = stop
+            .checked_sub(1)
+            .filter(|_| line.squeeze)
+            .map(|k| (inline.pieces[k].end, inline.squeeze(k)));
         let mut units: Vec<Unit> = Vec::new();
         let mut leading = true;
         let mut run = Run::new();
@@ -2941,9 +3101,13 @@ impl Layout<'_> {
                 let is_tab = piece.flags & TAB != 0;
                 let width = if is_tab {
                     self.tab_width(inline, piece.item, run.total())
-                } else if k + 1 == stop && stop < count && to == piece.end {
-                    trimmed = Some(to);
-                    self.slice_width(inline, k, from, to, atomics, width) - inline.spacing[k]
+                } else if k + 1 == stop && to == piece.end && (stop < count || squeeze.is_some()) {
+                    let mut slice = self.slice_width(inline, k, from, to, atomics, width);
+                    if stop < count {
+                        trimmed = Some(to);
+                        slice -= inline.spacing[k];
+                    }
+                    slice - squeeze.map_or(0.0, |(_, amount)| amount)
                 } else {
                     self.slice_width(inline, k, from, to, atomics, width)
                 };
@@ -3482,17 +3646,20 @@ impl Layout<'_> {
                             Kind::Text(raw) => raw.encode_utf16().count() as u32,
                             _ => 0,
                         };
-                        let gap = style.font_size / 8.0;
                         let mut push = |end: u32, unit_width: f32, x: f32, hidden: bool| {
-                            let gaps: Rc<[u32]> = inline
+                            let inside = |at: u32| {
+                                at > unit.start && (at < end || (at == end && end == unit.end))
+                            };
+                            let gaps: Rc<[(u32, f32)]> = inline
                                 .gaps
                                 .iter()
-                                .filter(|&&at| {
-                                    at > unit.start
-                                        && (at < end || (at == end && end == unit.end))
-                                        && Some(at) != trimmed
-                                })
-                                .map(|&at| at - unit.start)
+                                .filter(|&&(at, _)| inside(at) && Some(at) != trimmed)
+                                .map(|&(at, gap)| (at - unit.start, gap))
+                                .chain(
+                                    squeeze
+                                        .filter(|&(at, _)| inside(at) && at == end)
+                                        .map(|(at, amount)| (at - unit.start, -amount)),
+                                )
                                 .collect();
                             let source = source_of(
                                 &inline.text,
@@ -3517,7 +3684,6 @@ impl Layout<'_> {
                                     word_spacing: style.word_spacing + expansion,
                                     letter_spacing: spread,
                                     gaps,
-                                    gap,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
                                             && style
@@ -3580,7 +3746,6 @@ impl Layout<'_> {
                                     word_spacing: 0.0,
                                     letter_spacing: 0.0,
                                     gaps: Rc::from([]),
-                                    gap: 0.0,
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
                                 },
@@ -3621,7 +3786,6 @@ impl Layout<'_> {
                                 word_spacing: 0.0,
                                 letter_spacing: 0.0,
                                 gaps: Rc::from([]),
-                                gap: 0.0,
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
                             },
@@ -3728,7 +3892,6 @@ impl Layout<'_> {
                         word_spacing: 0.0,
                         letter_spacing: 0.0,
                         gaps: Rc::from([]),
-                        gap: 0.0,
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
                     },

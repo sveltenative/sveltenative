@@ -2,6 +2,7 @@ mod autospace;
 mod breaks;
 mod exclusion;
 mod fieldset;
+mod han;
 mod hyphenate;
 mod inline;
 mod limits;
@@ -68,8 +69,7 @@ pub enum Paint {
         rtl: bool,
         word_spacing: f32,
         letter_spacing: f32,
-        gaps: Rc<[u32]>,
-        gap: f32,
+        gaps: Rc<[(u32, f32)]>,
         opacity: f32,
         line: [f32; 2],
     },
@@ -2424,6 +2424,7 @@ impl<'a> Layout<'a> {
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         self.resolve_child_limits(b, &inputs);
+        let inputs = self.shrink_to_fit(b, inputs);
         let inputs = self.resolve_own_height_limits(b, inputs);
         self.algorithm_inner(b, inputs, block)
     }

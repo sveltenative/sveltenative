@@ -405,19 +405,9 @@ pub fn render(
                 let tiling = tiles(mask, at, areas, &grid, None);
                 if tiling.rects.len() > 1 {
                     repeat(&mut layer, gradient, &tiling, &grid, placement, current);
-                } else if let Some(&(rect, target)) = tiling.rects.first()
-                    && let Some(target) =
-                        Rect::from_xywh(target[0], target[1], target[2], target[3])
-                    && let Some(shader) = shader(
-                        &paint::place_gradient(gradient, [rect[2], rect[3]], current),
-                        Transform::from_translate(rect[0], rect[1]),
-                    )
-                {
-                    let paint = Paint {
-                        shader,
-                        ..Paint::default()
-                    };
-                    layer.fill_rect(target, &paint, placement, None);
+                } else if let Some(&(rect, target)) = tiling.rects.first() {
+                    let placed = paint::place_gradient(gradient, [rect[2], rect[3]], current);
+                    fill_gradient(&mut layer, &placed, rect, target, bounds, placement);
                 }
             }
             (Source::None, _) => {}
@@ -467,6 +457,61 @@ pub fn render(
         height,
         alpha: result?,
     })
+}
+
+fn fill_gradient(
+    layer: &mut Pixmap,
+    placed: &paint::Placed,
+    rect: [f32; 4],
+    target: [f32; 4],
+    bounds: [f32; 4],
+    placement: Transform,
+) -> Option<()> {
+    let target_rect = Rect::from_xywh(target[0], target[1], target[2], target[3])?;
+    let paint = Paint {
+        shader: shader(placed, Transform::from_translate(rect[0], rect[1]))?,
+        ..Paint::default()
+    };
+    let spans = |axis: usize| {
+        target[axis] <= bounds[axis]
+            && target[axis] + target[axis + 2] >= bounds[axis] + bounds[axis + 2]
+    };
+    let constant = if placed.kind != 2 {
+        None
+    } else if placed.start[0] == placed.end[0] && spans(0) {
+        Some(0)
+    } else if placed.start[1] == placed.end[1] && spans(1) {
+        Some(1)
+    } else {
+        None
+    };
+    let Some(axis) = constant else {
+        layer.fill_rect(target_rect, &paint, placement, None);
+        return Some(());
+    };
+    let (width, height) = (layer.width(), layer.height());
+    let size = [width, height];
+    let mut strip_size = size;
+    strip_size[axis] = 1;
+    let mut strip = Pixmap::new(strip_size[0], strip_size[1])?;
+    let mut offset = [0.0; 2];
+    offset[axis] = -((size[axis] / 2) as f32);
+    strip.fill_rect(
+        target_rect,
+        &paint,
+        placement.post_translate(offset[0], offset[1]),
+        None,
+    );
+    let values = strip.pixels();
+    let pixels = layer.pixels_mut();
+    for (index, row) in pixels.chunks_exact_mut(width as usize).enumerate() {
+        if axis == 0 {
+            row.fill(values[index]);
+        } else {
+            row.copy_from_slice(values);
+        }
+    }
+    Some(())
 }
 
 struct Grid {
@@ -726,5 +771,77 @@ pub(crate) fn shader(
             transform.pre_concat(Transform::from_rotate_at(placed.angle - 90.0, cx, cy)),
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn black(a: f32) -> Rgba {
+        Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a,
+            modern: None,
+        }
+    }
+
+    fn placed(start: [f32; 2], end: [f32; 2]) -> paint::Placed {
+        paint::Placed {
+            kind: 2,
+            start,
+            end,
+            center: [0.0; 2],
+            radius: [0.0; 2],
+            angle: 0.0,
+            stops: vec![(black(1.0), 0.0), (black(1.0), 0.9), (black(0.0), 1.0)],
+        }
+    }
+
+    #[test]
+    fn axis_aligned_gradients_fill_as_a_stretched_strip() {
+        let bounds = [-0.0, 0.083, 130.0, 212.6];
+        let (width, height, placement) = pixels(bounds, 3.0);
+        let cases = [
+            (
+                [0.0, 0.0, 130.0, 212.7],
+                [0.0, 0.0, 130.0, 212.7],
+                placed([65.0, 212.7], [65.0, 0.0]),
+            ),
+            (
+                [0.0, 0.0, 130.0, 212.7],
+                [0.0, 0.0, 130.0, 212.7],
+                placed([130.0, 100.0], [0.0, 100.0]),
+            ),
+            (
+                [0.0, 20.0, 130.0, 80.5],
+                [-5.0, 20.0, 140.0, 80.5],
+                placed([65.0, 0.0], [65.0, 80.5]),
+            ),
+        ];
+        for (rect, target, placed) in cases {
+            let mut strip = Pixmap::new(width, height).expect("pixmap");
+            fill_gradient(&mut strip, &placed, rect, target, bounds, placement);
+            let mut full = Pixmap::new(width, height).expect("pixmap");
+            full.fill_rect(
+                Rect::from_xywh(target[0], target[1], target[2], target[3]).expect("rect"),
+                &Paint {
+                    shader: shader(&placed, Transform::from_translate(rect[0], rect[1]))
+                        .expect("shader"),
+                    ..Paint::default()
+                },
+                placement,
+                None,
+            );
+            let largest = strip
+                .data()
+                .iter()
+                .zip(full.data())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(largest <= Some(1), "{largest:?}");
+        }
     }
 }
