@@ -15,7 +15,14 @@ import {
   slots,
   SNElement,
 } from "#renderer";
-import { dispatch, DOMException, Event, ToggleEvent, trust } from "#web/events";
+import {
+  CommandEvent,
+  dispatch,
+  DOMException,
+  Event,
+  ToggleEvent,
+  trust,
+} from "#web/events";
 
 type ToggleState = "open" | "closed";
 type PopoverState = "auto" | "manual" | "hint";
@@ -34,6 +41,14 @@ const toggles = new Map<
 const POPOVER_VALUES = new Set<string>(["auto", "manual", "hint"]);
 const CLOSED_BY = new Set<string>(["any", "closerequest", "none"]);
 const TARGET_ACTIONS = new Set<string>(["toggle", "show", "hide"]);
+const COMMANDS = new Set<string>([
+  "toggle-popover",
+  "show-popover",
+  "hide-popover",
+  "close",
+  "request-close",
+  "show-modal",
+]);
 
 function trusted(event: Event): Event {
   trust(event);
@@ -391,6 +406,62 @@ function isPopoverInvoker(element: SNElement): boolean {
   );
 }
 
+function commandOf(button: SNElement): string | null {
+  const value = slots(button).attributes.get("command") ?? "";
+  if (value.startsWith("--")) return value;
+  const lower = value.toLowerCase();
+  return COMMANDS.has(lower) ? lower : null;
+}
+
+function isValidCommand(target: SNElement, command: string): boolean {
+  if (command.startsWith("--")) return true;
+  if (command.endsWith("-popover")) return popoverOf(target) != null;
+  return isDialog(target);
+}
+
+function runCommand(button: SNElement, target: SNElement): void {
+  const command = commandOf(button);
+  if (command == null || !isValidCommand(target, command)) return;
+  const event = trusted(
+    new CommandEvent("command", {
+      cancelable: true,
+      composed: true,
+      command,
+      source: button,
+    }),
+  );
+  dispatch(target, event);
+  if (
+    event.defaultPrevented ||
+    !isConnectedNode(target) ||
+    command.startsWith("--")
+  )
+    return;
+  const isOpen = slots(target).attributes.has("open");
+  const value = button.value;
+  if (command === "toggle-popover") togglePopover(target, { source: button });
+  else if (command === "show-popover" && !popovers.has(target))
+    showPopover(target, button);
+  else if (command === "hide-popover" && popovers.has(target))
+    hidePopover(target, true, true);
+  else if (command === "show-modal" && !isOpen && !popovers.has(target))
+    showModal(target);
+  else if (command === "close" && isOpen) close(target, value);
+  else if (command === "request-close" && isOpen) requestClose(target, value);
+}
+
+function didRunCommand(button: SNElement): boolean {
+  const { attributes, tag } = slots(button);
+  if (tag !== "button" || !attributes.has("commandfor")) return false;
+  const type = attributes.get("type")?.toLowerCase() ?? "";
+  if (button.form != null && !["submit", "reset", "button"].includes(type))
+    return true;
+  const target = elementInScope(button, attributes.get("commandfor") ?? "");
+  if (target == null) return false;
+  runCommand(button, target);
+  return true;
+}
+
 function didInvoke(button: SNElement): boolean {
   if (!isPopoverInvoker(button) || button.disabled) return false;
   if (
@@ -399,6 +470,13 @@ function didInvoke(button: SNElement): boolean {
     button.type === "submit"
   )
     return false;
+  if (
+    button.form != null &&
+    button.type === "reset" &&
+    slots(button).attributes.has("commandfor")
+  )
+    return false;
+  if (didRunCommand(button)) return true;
   const target = targetOf(button);
   if (target == null) return false;
   const action = targetAction(button);
@@ -623,5 +701,5 @@ export function installDialogs(): Record<string, unknown> {
   for (const [name, descriptor] of Object.entries(own))
     if (name !== "constructor") members[name] = descriptor;
   interfaces.define(members);
-  return { ToggleEvent };
+  return { CommandEvent, ToggleEvent };
 }

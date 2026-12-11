@@ -8,6 +8,7 @@ import {
   hasPointerCapture,
   insertChecked,
   insertIntoDocument,
+  isContentSkipped,
   linked,
   moving,
   nodeTree,
@@ -232,6 +233,7 @@ function flatParent(element: SNElement): SNElement | null {
 }
 
 type VisibilityOptions = {
+  contentVisibilityAuto?: unknown;
   checkOpacity?: unknown;
   opacityProperty?: unknown;
   checkVisibilityCSS?: unknown;
@@ -253,6 +255,7 @@ function visibilityFlags(options: unknown): VisibilityOptions {
 function isAncestryHidden(
   element: SNElement,
   isOpacityChecked: boolean,
+  isAutoChecked: boolean,
 ): boolean {
   for (
     let current: SNElement | null = element;
@@ -262,6 +265,13 @@ function isAncestryHidden(
     const style = styleOf(current);
     if (style.display === "none") return true;
     if (current !== element && style.contentVisibility === "hidden")
+      return true;
+    if (
+      isAutoChecked &&
+      current !== element &&
+      style.contentVisibility === "auto" &&
+      isContentSkipped(current)
+    )
       return true;
     if (isOpacityChecked && Number(style.opacity) === 0) return true;
   }
@@ -277,7 +287,11 @@ function isVisible(element: SNElement, flags: VisibilityOptions): boolean {
   const own = styleOf(element);
   if (own.display === "contents") return false;
   if (isVisibilityChecked && own.visibility !== "visible") return false;
-  return !isAncestryHidden(element, isOpacityChecked);
+  return !isAncestryHidden(
+    element,
+    isOpacityChecked,
+    Boolean(flags.contentVisibilityAuto),
+  );
 }
 
 function clientEdge(element: SNElement, side: "left" | "top"): number {

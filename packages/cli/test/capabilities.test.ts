@@ -101,6 +101,25 @@ it("links nothing for an app that uses no family", async () => {
   expect(manifest).not.toContain("uses-permission");
 }, 60_000);
 
+it("links the GL unit only for an app that asks for a WebGL context", async () => {
+  const app = await build("webgl");
+  expect(app.linked.families).toEqual(["gl"]);
+  expect(app.linked.units).toEqual({
+    ios: ["SvelteNativeGL"],
+    android: ["gl"],
+    modules: [],
+  });
+  const project = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  });
+  expect(JSON.stringify(project.targets[app.product]?.dependencies)).toContain(
+    '"product":"SvelteNativeGL"',
+  );
+  const unused = await build("unused");
+  expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
+}, 60_000);
+
 it("links a family the analysis can't see when capabilities.include names it", async () => {
   const app = await build("dynamic");
   expect(app.linked.families).toEqual(["geolocation"]);

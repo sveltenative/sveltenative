@@ -131,15 +131,22 @@ export const state: DevState = { logs, clock };
 setDevState(state);
 performance.now = () => clock.now();
 Object.assign(globalThis, {
-  setTimeout: (callback: () => void, delay = 0) =>
-    clock.schedule(callback, delay),
+  setTimeout: (
+    callback: (...args: Array<unknown>) => void,
+    delay = 0,
+    ...args: Array<unknown>
+  ) => clock.schedule(() => callback(...args), delay),
   clearTimeout: (id: number) => {
     clock.cancel(id);
   },
-  setInterval: (callback: () => void, delay = 0) => {
+  setInterval: (
+    callback: (...args: Array<unknown>) => void,
+    delay = 0,
+    ...args: Array<unknown>
+  ) => {
     const id = clock.schedule(function tick() {
       intervals.set(id, clock.schedule(tick, delay));
-      callback();
+      callback(...args);
     }, delay);
     intervals.set(id, id);
     return id;

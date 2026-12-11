@@ -35,6 +35,7 @@ export const PROPERTIES = [
   "text-overflow",
   "container-type",
   "container-name",
+  "content-visibility",
   "grid-template-columns",
   "grid-template-rows",
   "grid-template-areas",

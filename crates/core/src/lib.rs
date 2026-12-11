@@ -4,6 +4,7 @@ mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
+pub mod codec;
 pub mod compositor;
 pub mod computed;
 pub mod container;
@@ -19,6 +20,7 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod letter;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -408,6 +410,12 @@ pub struct Core {
     anchors: rustc_hash::FxHashMap<NodeId, anchor::Anchor>,
     anchor_disabled: rustc_hash::FxHashSet<NodeId>,
     anchored: Vec<(NodeId, f32, f32)>,
+    autos: rustc_hash::FxHashSet<NodeId>,
+    letter_blocks: rustc_hash::FxHashSet<NodeId>,
+    letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
+    relevant: rustc_hash::FxHashSet<NodeId>,
+    determined: rustc_hash::FxHashSet<NodeId>,
+    skips: Vec<(NodeId, bool)>,
     shape_access: rustc_hash::FxHashMap<Rc<str>, Option<bool>>,
     shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
@@ -483,6 +491,12 @@ impl Core {
             anchors: rustc_hash::FxHashMap::default(),
             anchor_disabled: rustc_hash::FxHashSet::default(),
             anchored: Vec::new(),
+            autos: rustc_hash::FxHashSet::default(),
+            letter_blocks: rustc_hash::FxHashSet::default(),
+            letters: rustc_hash::FxHashMap::default(),
+            relevant: rustc_hash::FxHashSet::default(),
+            determined: rustc_hash::FxHashSet::default(),
+            skips: Vec::new(),
             shape_access: rustc_hash::FxHashMap::default(),
             shape_asks: Vec::new(),
             layout: LayoutState::default(),
@@ -682,7 +696,40 @@ impl Core {
                         .map(|(id, x, y)| serde_json::json!({"id": id, "x": x, "y": y}))
                         .collect::<Vec<_>>(),
                     "shapes": std::mem::take(&mut self.shape_asks).iter().map(|url| &**url).collect::<Vec<_>>(),
+                    "skips": self.take_skips(),
                 }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("skips") {
+                results.push(self.take_skips());
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("letters") {
+                let mut letters: Vec<_> = self
+                    .letters
+                    .values()
+                    .map(|letter| [letter.text, letter.units, letter.pseudo])
+                    .collect();
+                letters.sort_unstable();
+                results.push(serde_json::json!(letters));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("pseudo") {
+                let id = op.get("id").and_then(serde_json::Value::as_u64);
+                let tag = op.get("tag").and_then(serde_json::Value::as_str);
+                let found = id
+                    .zip(tag)
+                    .and_then(|(id, tag)| self.pseudo_node(id as NodeId, tag));
+                results.push(serde_json::json!(found));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("skipped") {
+                let skipped = op
+                    .get("id")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|id| self.style(id as NodeId))
+                    .is_some_and(|style| style.skipped);
+                results.push(serde_json::json!(skipped));
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("shapeAccess") {
@@ -822,6 +869,9 @@ impl Core {
             return None;
         }
         let input = element.labeled_input();
+        if tag == tree::FIRST_LETTER {
+            return self.letter_of(id);
+        }
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -1854,6 +1904,23 @@ impl Core {
                 if let Some(element) = self.tree.element(id) {
                     parts::reset_fallback(element, &mut style);
                 }
+                style.skipped = match style.content_visibility {
+                    container::HIDDEN => true,
+                    container::AUTO => {
+                        for value in &mut style.contain_intrinsic {
+                            value.auto = true;
+                        }
+                        self.autos.insert(id);
+                        !self.relevant.contains(&id)
+                    }
+                    _ => {
+                        if self.autos.remove(&id) {
+                            self.relevant.remove(&id);
+                            self.determined.remove(&id);
+                        }
+                        false
+                    }
+                };
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
@@ -1912,6 +1979,7 @@ impl Core {
                         }
                         if previous.display != style.display
                             || previous.visible != style.visible
+                            || previous.skipped != style.skipped
                             || previous.overflow_x != style.overflow_x
                             || previous.overflow_y != style.overflow_y
                             || previous.position != style.position
@@ -1964,6 +2032,7 @@ impl Core {
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
+                    self.track_letter(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden
@@ -1988,6 +2057,7 @@ impl Core {
             }
         }
         self.number();
+        self.sync_letters(rem, &initial);
     }
 
     fn inherit_vars(
@@ -2127,13 +2197,15 @@ impl Core {
                 self.pins_stale = true;
             }
             let containers = self.sync_containers();
-            if !self.sync_timelines() && !containers {
+            let relevance = self.sync_relevance();
+            if !self.sync_timelines() && !containers && !relevance {
                 break;
             }
         }
         if let Some(pending) = anchoring {
             self.adjust_anchors(pending);
         }
+        self.hide_skipped();
         self.sync_pins();
         self.sync_drawings();
         self.sync_clips();
@@ -3335,6 +3407,159 @@ impl Core {
         self.drawn(id)
     }
 
+    fn sync_relevance(&mut self) -> bool {
+        for node in &self.render[..self.main_len] {
+            if node.id != node.style_of || node.paint != layout::Paint::Box {
+                continue;
+            }
+            let Some(style) = self.style(node.id).filter(|style| {
+                !style.skipped
+                    && (style.contain_intrinsic[0].auto || style.contain_intrinsic[1].auto)
+            }) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            self.layout.remembered.insert(
+                node.id,
+                [
+                    inner(node.frame.width, 1, 3),
+                    inner(node.frame.height, 0, 2),
+                ],
+            );
+        }
+        if self.autos.is_empty() {
+            return false;
+        }
+        let margin = [self.env.width * 1.5, self.env.height * 1.5];
+        let near = |index: usize| {
+            let Some(frame) = self.absolute(index, true) else {
+                return false;
+            };
+            let mut clip = [
+                -margin[0],
+                -margin[1],
+                self.env.width + margin[0],
+                self.env.height + margin[1],
+            ];
+            let mut current = self.render[index].parent;
+            while let Some(parent) = current {
+                let Some(&at) = self.render_index.get(&parent) else {
+                    break;
+                };
+                current = self.render[at].parent;
+                let viewport = parent == HTML
+                    || self
+                        .tree
+                        .element(parent)
+                        .is_some_and(|element| element.tag == "body");
+                let Some(style) = self.style(parent).filter(|_| !viewport) else {
+                    continue;
+                };
+                let axes = [
+                    style.overflow_x != Overflow::Visible,
+                    style.overflow_y != Overflow::Visible,
+                ];
+                if axes == [false, false] {
+                    continue;
+                }
+                let Some(outer) = self.absolute(at, true) else {
+                    continue;
+                };
+                let edges = [
+                    outer.x + style.border(3),
+                    outer.y + style.border(0),
+                    outer.x + outer.width - style.border(1),
+                    outer.y + outer.height - style.border(2),
+                ];
+                for axis in 0..2 {
+                    if axes[axis] {
+                        clip[axis] = clip[axis].max(edges[axis] - margin[axis]);
+                        clip[axis + 2] = clip[axis + 2].min(edges[axis + 2] + margin[axis]);
+                    }
+                }
+            }
+            frame.x <= clip[2]
+                && frame.x + frame.width >= clip[0]
+                && frame.y <= clip[3]
+                && frame.y + frame.height >= clip[1]
+        };
+        fn within(tree: &Tree, inner: NodeId, outer: NodeId) -> bool {
+            std::iter::successors(Some(inner), |&id| tree.get(id).and_then(|node| node.parent))
+                .any(|id| id == outer)
+        }
+        let mut autos: Vec<NodeId> = self.autos.iter().copied().collect();
+        autos.sort_unstable();
+        let mut states = Vec::new();
+        for id in autos {
+            if self.tree.get(id).is_none() {
+                states.push((id, None));
+                continue;
+            }
+            let Some(&index) = self.render_index.get(&id) else {
+                continue;
+            };
+            let relevant = near(index)
+                || self
+                    .focused
+                    .iter()
+                    .any(|&focused| within(&self.tree, focused, id))
+                || self
+                    .layout
+                    .top_layer
+                    .iter()
+                    .any(|&top| within(&self.tree, top, id));
+            states.push((id, Some(relevant)));
+        }
+        let mut changed = false;
+        for (id, state) in states {
+            let Some(relevant) = state else {
+                self.autos.remove(&id);
+                self.relevant.remove(&id);
+                self.determined.remove(&id);
+                continue;
+            };
+            let first = self.determined.insert(id);
+            if relevant == self.relevant.contains(&id) {
+                if first {
+                    self.skips.push((id, !relevant));
+                }
+                continue;
+            }
+            if relevant {
+                self.relevant.insert(id);
+            } else {
+                self.relevant.remove(&id);
+            }
+            self.skips.push((id, !relevant));
+            self.invalidate(id, RESTYLE_SELF);
+            changed = true;
+        }
+        changed
+    }
+
+    fn take_skips(&mut self) -> serde_json::Value {
+        serde_json::json!({
+            "watching": !self.autos.is_empty(),
+            "changes": std::mem::take(&mut self.skips),
+        })
+    }
+
+    fn hide_skipped(&mut self) {
+        for index in 0..self.main_len {
+            let node = &self.render[index];
+            let text = matches!(node.paint, layout::Paint::Text { .. });
+            if self
+                .style(node.style_of)
+                .is_some_and(|style| style.unrendered || (text && style.skipped))
+            {
+                self.render[index].hidden = true;
+            }
+        }
+    }
+
     fn sync_containers(&mut self) -> bool {
         let mut sizes = rustc_hash::FxHashMap::default();
         for node in &self.render {
@@ -3942,7 +4167,8 @@ impl Core {
             self.timing.invalidate();
             self.anchors.remove(&id);
         }
-        let moves = changed && (self.animation.has_timelines() || !self.pins.is_empty());
+        let moves = changed
+            && (self.animation.has_timelines() || !self.pins.is_empty() || !self.autos.is_empty());
         if moves {
             self.dirty = true;
         }
@@ -5982,6 +6208,15 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        let mut out = match self.letter_split(id) {
+            Some((letter, _)) => self.placed_fragments(letter),
+            None => Vec::new(),
+        };
+        out.extend(self.placed_fragments(id));
+        out
+    }
+
+    fn placed_fragments(&self, id: NodeId) -> Vec<Frame> {
         if self
             .tree
             .get(id)

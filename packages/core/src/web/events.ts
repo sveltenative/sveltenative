@@ -2009,6 +2009,52 @@ export class ToggleEvent extends Event {
   }
 }
 
+const visibility = family<{ skipped: boolean }>("skipped");
+
+export class ContentVisibilityAutoStateChangeEvent extends Event {
+  constructor(type: string, init: EventInit & { skipped?: boolean } = {}) {
+    if (arguments.length === 0)
+      throw missingArguments("ContentVisibilityAutoStateChangeEvent", 1, 0);
+    super(type, init);
+    visibility.init(this, { skipped: Boolean(init.skipped) });
+  }
+
+  get skipped(): boolean {
+    return visibility.of(this).skipped;
+  }
+}
+
+const commands = family<{ command: string; source: EventTarget | null }>(
+  "command",
+);
+
+export class CommandEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { command?: string; source?: EventTarget | null } = {},
+  ) {
+    if (arguments.length === 0) throw missingArguments("CommandEvent", 1, 0);
+    const { source } = init;
+    if (source != null && !(source instanceof Element))
+      throw new TypeError(
+        "Failed to construct 'CommandEvent': Failed to read the 'source' property from 'CommandEventInit': Failed to convert value to 'Element'.",
+      );
+    super(type, init);
+    commands.init(this, {
+      command: init.command ?? "",
+      source: source ?? null,
+    });
+  }
+
+  get source(): EventTarget | null {
+    return commands.of(this).source;
+  }
+
+  get command(): string {
+    return commands.of(this).command;
+  }
+}
+
 const popState = family<{ state: unknown }>("state");
 
 export class PopStateEvent extends Event {

@@ -531,7 +531,7 @@ fn redundant_label(names: &Names, label: NodeId) -> bool {
         || names
             .core
             .style(control)
-            .is_none_or(|style| !style.visible || style.display == Display::None)
+            .is_none_or(|style| !style.shown() || style.display == Display::None)
         || input
             .aria("aria-labelledby")
             .is_some_and(|value| has_text(Some(value)))
@@ -678,6 +678,7 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                 | Display::TableCell
                 | Display::TableCaption
         ) && !style.multicol.is_container()
+            && !style.skipped
     }) {
         return false;
     }
@@ -757,7 +758,7 @@ fn css_table_part(core: &Core, id: NodeId) -> bool {
 }
 
 fn shown(style: Option<&ComputedStyle>) -> bool {
-    style.is_some_and(|style| style.display != Display::None && style.visible)
+    style.is_some_and(|style| style.display != Display::None && style.shown())
 }
 
 pub(crate) enum Generated {
@@ -1438,6 +1439,7 @@ impl Accessibility {
             .tree
             .children(id)
             .filter(|&child| !internal || !is_pseudo(child))
+            .filter(|&child| !names.tree.is_first_letter(child))
             .collect();
         if names
             .core
@@ -1503,8 +1505,12 @@ impl Accessibility {
 
     fn visit_text(&mut self, names: &Names, id: NodeId, ctx: &Ctx) -> Exposure {
         let parent = names.tree.node(id).parent;
-        let visible = parent
-            .is_some_and(|parent| names.core.style(parent).is_some_and(|style| style.visible));
+        let visible = parent.is_some_and(|parent| {
+            names
+                .core
+                .style(parent)
+                .is_some_and(|style| style.shown() && !style.skipped)
+        });
         let text = if ctx.leaf
             || ctx.label_text
             || !visible
@@ -2331,7 +2337,9 @@ impl Accessibility {
             let tag = element.tag.as_str();
             let disabled =
                 is_form_control(tag) && (element.attr("disabled").is_some() || fieldset_disabled);
-            let visible = core.style(id).is_some_and(|style| style.visible);
+            let visible = core
+                .style(id)
+                .is_some_and(|style| style.visible && !style.locked);
             if visible && !disabled && !blocked {
                 let index = tabindex(element);
                 let tabbable = match index {

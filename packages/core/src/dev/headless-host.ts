@@ -7,6 +7,7 @@ import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { canvasRun } from "#headless-canvas";
+import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
@@ -348,6 +349,8 @@ export class HeadlessHost {
       cache: this.cache,
       randomBytes: randomBuffer,
       subtle,
+      codec,
+      codecPush,
       scrollTo: (id, x, y) => {
         const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
           core.scroll(id) ?? []

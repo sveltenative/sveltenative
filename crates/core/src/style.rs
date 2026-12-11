@@ -656,6 +656,10 @@ pub struct ComputedStyle {
     pub container_name: Rc<str>,
     pub contain: u8,
     pub contain_intrinsic: [container::Intrinsic; 2],
+    pub content_visibility: u8,
+    pub skipped: bool,
+    pub unrendered: bool,
+    pub locked: bool,
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
@@ -946,6 +950,10 @@ impl Decoration {
 }
 
 impl ComputedStyle {
+    pub fn shown(&self) -> bool {
+        self.visible && !self.unrendered
+    }
+
     pub fn initial(env: &Env) -> Self {
         Self {
             display: Display::Inline,
@@ -1067,6 +1075,10 @@ impl ComputedStyle {
             container_name: Rc::from(""),
             contain: 0,
             contain_intrinsic: [container::Intrinsic::default(); 2],
+            content_visibility: container::VISIBLE,
+            skipped: false,
+            unrendered: false,
+            locked: false,
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
@@ -1107,6 +1119,8 @@ impl ComputedStyle {
             caption_bottom: parent.caption_bottom,
             empty_cells_hide: parent.empty_cells_hide,
             visible: parent.visible,
+            unrendered: parent.unrendered || parent.skipped,
+            locked: parent.locked || parent.content_visibility == container::HIDDEN,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
             user_select: parent.user_select,
@@ -2839,6 +2853,7 @@ impl ComputedStyle {
             "contain" => self.contain = from.contain,
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
+            "content-visibility" => self.content_visibility = from.content_visibility,
             _ if NO_EFFECT.contains(&name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
@@ -3826,6 +3841,15 @@ impl ComputedStyle {
                     .map(|value| self.contain_intrinsic[axis] = value)
                     .is_some()
             }
+            "content-visibility" => {
+                self.content_visibility = match value {
+                    "visible" => container::VISIBLE,
+                    "auto" => container::AUTO,
+                    "hidden" => container::HIDDEN,
+                    _ => return false,
+                };
+                true
+            }
             "container-type" => {
                 self.container_type = match value {
                     "normal" => container::NORMAL,
@@ -4077,6 +4101,9 @@ impl ComputedStyle {
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
+            "content-visibility" => {
+                ["visible", "auto", "hidden"][usize::from(self.content_visibility)].to_owned()
+            }
             "container-type" => match self.container_type {
                 container::INLINE_SIZE => "inline-size",
                 container::SIZE => "size",
@@ -5025,6 +5052,7 @@ pub struct Styler {
     parts: Vec<usize>,
     starting: bool,
     highlights: bool,
+    first_letter: bool,
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
@@ -5462,6 +5490,7 @@ impl Styler {
             parts: Vec::new(),
             starting: false,
             highlights: false,
+            first_letter: false,
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
@@ -5732,6 +5761,7 @@ impl Styler {
         self.parts.clear();
         self.starting = false;
         self.highlights = false;
+        self.first_letter = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 let agent = entry.origin == Origin::Agent;
@@ -5745,6 +5775,9 @@ impl Styler {
                 self.starting |= rule.starting;
                 self.highlights |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::Selection)
+                });
+                self.first_letter |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
@@ -6047,6 +6080,10 @@ impl Styler {
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+    }
+
+    pub fn has_first_letter(&self) -> bool {
+        self.first_letter
     }
 
     pub fn has_highlights(&self) -> bool {
