@@ -173,11 +173,12 @@ These properties are not supported:
 
 ## CSS Color
 
-| Property       | Values                            | Not supported    |
-| -------------- | --------------------------------- | ---------------- |
-| `color`        | `<color>`                         |                  |
-| `color-scheme` | `dark`, `light`, `normal`, `only` | `<custom-ident>` |
-| `opacity`      | `<number>`, `<percentage>`        |                  |
+| Property              | Values                                  | Not supported    |
+| --------------------- | --------------------------------------- | ---------------- |
+| `color`               | `<color>`                               |                  |
+| `color-scheme`        | `dark`, `light`, `normal`, `only`       | `<custom-ident>` |
+| `forced-color-adjust` | `auto`, `none`, `preserve-parent-color` |                  |
+| `opacity`             | `<number>`, `<percentage>`              |                  |
 
 These properties are not supported:
 
@@ -539,6 +540,7 @@ These properties are not supported:
 | ---------------- | ----------------------------------------------- | ---------------------- |
 | `letter-spacing` | `<length-percentage>`, `normal`                 |                        |
 | `overflow-wrap`  | `anywhere`, `break-word`, `normal`              |                        |
+| `tab-size`       | `<length>`, `<number>`                          |                        |
 | `text-align`     | `start`                                         |                        |
 | `text-indent`    | `<length-percentage>`                           | `each-line`, `hanging` |
 | `word-break`     | `break-all`, `break-word`, `keep-all`, `normal` | `auto-phrase`          |
@@ -547,7 +549,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `tab-size`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
+`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
 
 ## CSS Text Decoration
 
@@ -729,6 +731,7 @@ These properties are not supported:
 | Property                      | Values                        | Not supported |
 | ----------------------------- | ----------------------------- | ------------- |
 | `-webkit-appearance`          | `none`                        |               |
+| `-webkit-background-clip`     | `content-box`                 |               |
 | `-webkit-box-orient`          | `horizontal`                  |               |
 | `-webkit-tap-highlight-color` | Accepted, with no effect      |               |
 | `-webkit-text-size-adjust`    | Accepted, with no effect      |               |
@@ -742,7 +745,6 @@ These are left out on purpose, because iOS and Android have no equivalent:
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `page`                                                                             | Applies only to print. It names a page type for paged media, which iOS and Android apps don't have. |                                                                              |
 | `page-break-after`, `page-break-before`, `page-break-inside`, `print-color-adjust` | Applies only to print. iOS and Android apps have no print or paged media.                           |                                                                              |
-| `forced-color-adjust`                                                              | iOS and Android have no forced-colors mode.                                                         | The core parses it and behaves as in `forced-colors: none`.                  |
 | `window-drag`, `app-region`                                                        | Only installed desktop web apps can drag their window.                                              | The core parses it with no effect, as a Chromium tab does.                   |
 | `scrollbar-color`                                                                  | iOS scroll indicators take only a light or dark style.                                              | The color maps to the indicator style on iOS and tints the thumb on Android. |
 

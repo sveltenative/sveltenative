@@ -24,6 +24,7 @@ use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
+use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -410,6 +411,7 @@ pub struct ComputedStyle {
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
     pub svg: Rc<Svg>,
+    pub text: Rc<Typography>,
     pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: u8,
@@ -577,6 +579,7 @@ impl ComputedStyle {
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
             svg: Rc::new(Svg::default()),
+            text: Rc::new(Typography::default()),
             generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: 0,
@@ -636,6 +639,7 @@ impl ComputedStyle {
             vars: parent.vars.clone(),
             inert: parent.inert.clone(),
             svg: Svg::inherited(&parent.svg),
+            text: parent.text.clone(),
             generated: Generated::inherit(&parent.generated),
             ..env.clone()
         };
@@ -686,6 +690,13 @@ impl ComputedStyle {
             LineHeight::Number(number) => number * self.font_size,
             LineHeight::Px(px) => px,
         }
+    }
+}
+
+pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> f32 {
+    match style.line_height {
+        LineHeight::Normal => measurer.measure("", style).line_height,
+        _ => style.used_line_height(0.0),
     }
 }
 
@@ -969,7 +980,19 @@ fn alignment_groups(parts: &[&str]) -> Vec<String> {
     groups
 }
 
+const ALIASES: &[(&str, &str)] = &[("-webkit-background-clip", "background-clip")];
+
+pub fn alias(name: &str) -> Option<&'static str> {
+    ALIASES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, target)| *target)
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+    if let Some(target) = alias(name) {
+        return expand(target, value);
+    }
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
         value,
@@ -1322,6 +1345,8 @@ pub(crate) const NO_UNITS: Units = Units {
     vh: 0.0,
     cqw: 0.0,
     cqh: 0.0,
+    lh: 16.0,
+    rlh: 16.0,
 };
 
 fn border_style(value: &str) -> Option<BorderStyle> {
@@ -1871,6 +1896,9 @@ impl ComputedStyle {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
+            _ if typography::is_longhand(name) => {
+                typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+            }
             _ if generated::is_longhand(name) => {
                 generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
             }
@@ -1907,6 +1935,9 @@ impl ComputedStyle {
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
+        }
+        if typography::is_longhand(name) {
+            return typography::set(Rc::make_mut(&mut self.text), name, value, units);
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -2701,6 +2732,9 @@ impl ComputedStyle {
     }
 
     pub fn css_value(&self, name: &str) -> Option<String> {
+        if let Some(target) = alias(name) {
+            return self.css_value(target);
+        }
         if let Some(value) = grid::css_value(&self.grid, name) {
             return Some(value);
         }
@@ -2894,6 +2928,7 @@ impl ComputedStyle {
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
+            _ if typography::is_longhand(name) => typography::css_value(&self.text, name)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -3221,7 +3256,8 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
         if input.is_exhausted() {
             return Ok(match name.as_str() {
                 "hover" | "any-hover" => env.hover,
-                "color" | "pointer" | "any-pointer" => true,
+                "color" | "pointer" | "any-pointer" | "scripting" => true,
+                "forced-colors" => false,
                 _ => false,
             });
         }
@@ -3255,6 +3291,8 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 "orientation" => (ident == "portrait") == (env.height >= env.width),
                 "prefers-color-scheme" => (ident == "dark") == env.dark,
                 "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
+                "scripting" => ident == "enabled",
+                "forced-colors" => ident == "none",
                 "hover" | "any-hover" => (ident == "hover") == env.hover,
                 "pointer" | "any-pointer" => match ident.as_str() {
                     "coarse" => env.coarse_pointer,
@@ -3525,6 +3563,7 @@ struct Shared {
     is_root: bool,
     env: Env,
     rem: f32,
+    rlh: f32,
 }
 
 impl Shared {
@@ -4391,6 +4430,7 @@ impl Styler {
             is_root: id == crate::tree::HTML,
             env: *env,
             rem: lookup.rem,
+            rlh: lookup.rlh,
         };
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
@@ -4828,6 +4868,7 @@ impl Styler {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())
                 && !svg::INHERITED.contains(&name.as_str())
+                && !typography::INHERITED.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
@@ -4848,6 +4889,9 @@ impl Styler {
         } else {
             [env.width, env.height]
         };
+        let uses_lines = declared
+            .iter()
+            .any(|(_, value)| value.contains("lh") || value.contains("LH"));
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -4856,6 +4900,12 @@ impl Styler {
             vh: env.height,
             cqw,
             cqh,
+            lh: if uses_lines {
+                line_unit(parent, lookup.measurer)
+            } else {
+                parent.font_size
+            },
+            rlh: lookup.rlh,
         };
         let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
         {
@@ -4864,6 +4914,7 @@ impl Styler {
             "unset" | "revert" | "revert-layer" => {
                 if INHERITED.contains(&name)
                     || svg::INHERITED.contains(&name)
+                    || typography::INHERITED.contains(&name)
                     || generated::INHERITED.contains(&name)
                 {
                     style.copy(name, parent);
@@ -4886,11 +4937,23 @@ impl Styler {
         if is_root {
             units.rem = style.font_size;
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "line-height") {
+            apply(&mut style, "line-height", value, &units);
+        }
+        if uses_lines {
+            units.lh = line_unit(&style, lookup.measurer);
+            if is_root {
+                units.rlh = units.lh;
+            }
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color") {
             apply(&mut style, "color", value, &units);
         }
         for (name, value) in &declared {
-            if !matches!(name.as_str(), "font-size" | "color" | "color-scheme") {
+            if !matches!(
+                name.as_str(),
+                "font-size" | "line-height" | "color" | "color-scheme"
+            ) {
                 apply(&mut style, name, value, &units);
             }
         }
