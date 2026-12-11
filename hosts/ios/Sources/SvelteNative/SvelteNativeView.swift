@@ -64,6 +64,7 @@ private let measure: SnMeasure = { context, text, font in
   private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
+  private var activeShare: (identifier: Double, controller: UIActivityViewController)?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
@@ -1143,9 +1144,23 @@ private let measure: SnMeasure = { context, text, font in
     controller.popoverPresentationController?.sourceView = self
     controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
     controller.completionWithItemsHandler = { [weak self] _, completed, _, _ in
-      self?.engine?.shared(identifier, done: completed)
+      self?.finishShare(identifier, done: completed)
     }
+    activeShare = (identifier, controller)
     presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  public func engineDismissShare() {
+    guard let (identifier, controller) = activeShare else { return }
+    controller.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
+      self?.finishShare(identifier, done: false)
+    }
+  }
+
+  private func finishShare(_ identifier: Double, done: Bool) {
+    guard activeShare?.identifier == identifier else { return }
+    activeShare = nil
+    engine?.shared(identifier, done: done)
   }
 
   public func engineFocus(_ target: UInt32) {

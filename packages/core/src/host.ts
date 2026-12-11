@@ -45,6 +45,13 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
+  dismissShare?: () => void;
+  pendingShares?: () => Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }>;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;

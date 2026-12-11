@@ -53,6 +53,7 @@ NS_SWIFT_UI_ACTOR
               title:(NSString *)title
                text:(NSString *)text
                 url:(NSString *)url NS_SWIFT_NAME(engineShare(_:title:text:url:));
+- (void)engineDismissShare;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));

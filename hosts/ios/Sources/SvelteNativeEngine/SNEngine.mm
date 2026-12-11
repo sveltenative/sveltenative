@@ -841,6 +841,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                url:string(rt, args[3])];
     return jsi::Value::undefined();
   });
+  method(host, "dismissShare", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineDismissShare];
+    return jsi::Value::undefined();
+  });
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return wordBreaks(rt, string(rt, args[0]));
   });

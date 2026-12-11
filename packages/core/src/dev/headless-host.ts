@@ -210,6 +210,7 @@ export class HeadlessHost {
         if (natives.step()) step();
       }, 0);
     };
+    const shares: Array<number> = [];
     const host: Host = {
       platform: "headless",
       canvas: canvasRun,
@@ -352,7 +353,11 @@ export class HeadlessHost {
       },
       send: (text) => socket?.send(text),
       share: (id) => {
-        setTimeout(() => host.shared?.(id, true), 0);
+        shares.push(id);
+      },
+      dismissShare: () => {
+        const id = shares.pop();
+        if (id != null) host.shared?.(id, false);
       },
       load: (url) => {
         const { context } = this;

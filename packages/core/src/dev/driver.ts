@@ -246,7 +246,14 @@ function point(args: Array<string>): Point {
 }
 
 function surfaces(): unknown {
-  return nativeViews().map((view) => {
+  const shares = (host().pendingShares?.() ?? []).map((share) => ({
+    handle: 0,
+    name: "share",
+    text: [share.title, share.text, share.url]
+      .filter((part) => part !== "")
+      .join(" "),
+  }));
+  const views = nativeViews().map((view) => {
     const surface =
       typeof view.props.surface === "number"
         ? elementById(view.props.surface)
@@ -263,6 +270,7 @@ function surfaces(): unknown {
       }),
     };
   });
+  return [...views, ...shares];
 }
 
 function topView(name?: string): { handle: number; name: string } {
@@ -274,6 +282,19 @@ function topView(name?: string): { handle: number; name: string } {
   const top = views.at(-1);
   if (top == null) throw new Error("nothing is presented");
   return top;
+}
+
+function dismiss(args: Array<string>): unknown {
+  const native = host();
+  const [reason = "outside"] = args;
+  if ((native.pendingShares?.() ?? []).length > 0) {
+    if (native.dismissShare == null)
+      throw new Error("this host cannot dismiss the share sheet");
+    native.dismissShare();
+    settle();
+    return { dismissed: "share" };
+  }
+  return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
 }
 
 function userAction(
@@ -774,8 +795,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return surfaces();
     }
     case "dismiss": {
-      const [reason = "outside"] = args;
-      return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
+      return dismiss(args);
     }
     case "select": {
       userAction(topView("menu"), "user-select", { title: args.join(" ") });
