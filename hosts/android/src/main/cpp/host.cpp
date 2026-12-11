@@ -15,6 +15,7 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <chrono>
 #include <cmath>
@@ -221,6 +222,16 @@ struct Node {
   bool lazy = false;
   bool requested = false;
 };
+
+std::string packageName() {
+  FILE* file = std::fopen("/proc/self/cmdline", "r");
+  if (file == nullptr) return "";
+  std::array<char, 256> buffer{};
+  size_t length = std::fread(buffer.data(), 1, buffer.size() - 1, file);
+  std::fclose(file);
+  std::string name(buffer.data(), strnlen(buffer.data(), length));
+  return name.substr(0, name.find(':'));
+}
 
 std::string copy(SnStr value) {
   return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
@@ -1399,6 +1410,7 @@ struct Host {
     }));
     bridge.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "android"));
     bridge.setProperty(rt, "name", jsi::String::createFromUtf8(rt, name));
+    bridge.setProperty(rt, "app", jsi::String::createFromUtf8(rt, packageName()));
     bridge.setProperty(rt, "layout", hostFunction("layout", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       return layout(rt);
     }));

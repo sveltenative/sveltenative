@@ -33,6 +33,7 @@ export type Host = Backend & {
   platform?: string;
   profile?: "android" | "ios";
   name?: string;
+  app?: string;
   reload?: (url?: string) => void;
   url?: string;
   languages?: Array<string>;

@@ -171,6 +171,10 @@ export function listen(receive: (message: Message) => void): void {
   send({
     channel: "hello",
     role: "device",
-    device: { platform, name: native.name ?? platform },
+    device: {
+      platform,
+      name: native.name ?? platform,
+      ...(native.app != null && { app: native.app }),
+    },
   });
 }
