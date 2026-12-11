@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: line height units, tab stops, `:lang()`, and forced colors
+
+- `lh` and `rlh` resolve at style time. When `line-height` is `normal`, the core asks the host's text measurer for the font's line height (the same number layout uses), and only for elements whose declarations contain `lh`. `font-size` and `line-height` resolve `lh` against the parent. On the root, `rlh` in those two properties uses the initial style. When the root's line height changes, the whole tree restyles, as it does for `rem`.
+- A preserved tab is its own text piece. The core sizes it when it breaks and places the line, from the tab's position measured from the start of the line (text indent and inline box edges included). The interval is `tab-size` times the advance of a space with `letter-spacing` and `word-spacing`. As in Blink's `Font::TabWidth`, a tab shorter than half a space skips to the next stop. A `tab-size` of `0` leaves only the letter spacing.
+- `:lang()` takes one identifier or string and matches the nearest `lang` attribute by prefix, case-insensitively. The oracle's Chromium ignored both the list form and the `*-CH` wildcard of Selectors 4, so the core rejects them too. Because a native document has no `lang` on its root (the web build's `index.html` sets `lang="en"`), the `Lang` fixture sets its own languages.
+- Math functions accept `pi`, `e`, `infinity`, `-infinity`, and `NaN`. A length clamps to Chromium's largest layout value, 33,554,431 device pixels, which is why `getComputedStyle` reports `rounded-full`'s `calc(infinity * 1px)` as `3.35544e+07px` at scale 1 and `1.27826e+07px` at 2.625. Angles and grid lines accept math functions too.
+- `forced-color-adjust` parses and has no effect, because iOS and Android have no forced colors mode, and `(forced-colors)` evaluates as `none` for the same reason. The two scope entries became stale and are gone. `(scripting)` evaluates as `enabled`.
+- Prior art checked: Blink's `Font::TabWidth` and `TabSize`, CSS Values 4 (`lh`, `rlh`, and the math constants), Selectors 4 `:lang()`, and the oracle's Chromium for each of them.
+
 ### 2026-12-10: Native scripts are strict
 
 - Every native script is strict code, as app modules are on the web. Rolldown's IIFE output defaults to `strict: "auto"`, which keeps only the source's own directives; module sources have none, so the release bundle, the Intl chunk, the worker runtime, and app workers all ran sloppy on iOS, Android, and the headless host. Each of those builds now sets `strict: true`. The dev client starts with `"use strict"` ahead of its dynamic import stub. In dev, Vite's module runner already evaluates each module as strict.
