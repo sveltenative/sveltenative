@@ -9,8 +9,6 @@ import { installStackFrames } from "./stack.ts";
 
 export const PARSER_PATH = "/__sveltenative/script-parser.js";
 
-type Access = (...args: [string] | [string, unknown]) => unknown;
-
 export type ScriptTools = {
   analyze: (source: string) => ScriptAnalysis | null;
   transformModule: (source: string, importName: string) => ModuleTransform;
@@ -28,12 +26,9 @@ export const scriptHost: {
   tools: ScriptTools | null;
 } = { evaluate: null, tools: null };
 
-const LEXICAL = /\b(?:let|const|class)\b/;
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const REDECLARED = /^Identifier '(.+)' has already been declared$/;
 export const IMPORT_FUNCTION = "$snimp";
-const declared = new Set<string>();
-const pending: Array<ScriptAnalysis["lexical"]> = [];
 const state: { parser: string | null; isWarned: boolean } = {
   parser: null,
   isWarned: false,
@@ -84,50 +79,6 @@ export function thrownFrom<T extends Error>(
   return error;
 }
 
-function bind(access: Access): void {
-  const lexical = pending.pop() ?? [];
-  for (const [name, isConst] of lexical) {
-    const get = (): unknown => {
-      try {
-        return access(name);
-      } catch (error) {
-        if (error instanceof ReferenceError)
-          throw thrownFrom(new ReferenceError(`${name} is not defined`), get);
-        throw error;
-      }
-    };
-    const set = (value: unknown): void => {
-      if (isConst)
-        throw thrownFrom(
-          new TypeError("Assignment to constant variable."),
-          set,
-        );
-      try {
-        access(name, value);
-      } catch (error) {
-        if (error instanceof ReferenceError)
-          throw thrownFrom(new ReferenceError(`${name} is not defined`), set);
-        throw error;
-      }
-    };
-    Object.defineProperty(globalThis, name, {
-      configurable: true,
-      enumerable: false,
-      get,
-      set,
-    });
-  }
-}
-
-function handoff(lexical: ScriptAnalysis["lexical"]): string {
-  let cases = "";
-  for (const [name, isConst] of lexical)
-    cases += isConst
-      ? `case${JSON.stringify(name)}:return ${name};`
-      : `case${JSON.stringify(name)}:if(arguments.length>1)${name}=arguments[1];return ${name};`;
-  return `;__sveltenative.lexical(function(){switch(arguments[0]){${cases}}});`;
-}
-
 export function syntaxError(
   message: string,
   url: string,
@@ -143,34 +94,11 @@ export function syntaxError(
   return error;
 }
 
-function redeclared(name: string, url: string): SyntaxError {
-  return syntaxError(`Identifier '${name}' has already been declared`, url);
-}
-
-function isRestricted(name: string): boolean {
-  if (declared.has(name)) return true;
-  return (
-    Object.getOwnPropertyDescriptor(globalThis, name)?.configurable === false
-  );
-}
-
 function withImports(source: string, imports: Array<number>): string {
   let code = source;
   for (const index of imports)
     code = `${code.slice(0, index)}${IMPORT_FUNCTION}${code.slice(index + 6)}`;
   return code;
-}
-
-function checkDeclarations(analysis: ScriptAnalysis, url: string): void {
-  for (const [name] of analysis.lexical)
-    if (isRestricted(name)) throw redeclared(name, url);
-  for (const name of analysis.vars)
-    if (declared.has(name)) throw redeclared(name, url);
-}
-
-function isAnalyzed(source: string, isScoped: boolean): boolean {
-  if (DYNAMIC_IMPORT.test(source)) return true;
-  return isScoped && (declared.size > 0 || LEXICAL.test(source));
 }
 
 export function runClassicScript(
@@ -204,45 +132,19 @@ function compileError(
     );
   const name = REDECLARED.exec(error.message)?.[1];
   const lexical = name == null ? [] : (tools?.analyze(source)?.lexical ?? []);
-  if (lexical.some(([lexicalName]) => lexicalName === name))
+  if (name != null && lexical.includes(name))
     error.message = `${context}${error.message}`;
   return error;
 }
 
 function runScript(source: string, url: string): void {
-  const evaluate = evaluator();
-  const native = nativeHost();
-  const isScoped =
-    native != null && Reflect.get(globalThis, "HermesInternal") != null;
-  const analysis = isAnalyzed(source, isScoped)
+  const analysis = DYNAMIC_IMPORT.test(source)
     ? loadScriptTools()?.analyze(source)
     : null;
-  if (analysis == null) {
-    evaluate(source, url);
-    return;
-  }
-  let code = withImports(source, analysis.imports);
-  if (!isScoped) {
-    evaluate(code, url);
-    return;
-  }
-  checkDeclarations(analysis, url);
-  if (analysis.lexical.length === 0) {
-    evaluate(code, url);
-    return;
-  }
-  for (const [name] of analysis.lexical) declared.add(name);
-  native.lexical = bind;
-  code =
-    analysis.insert == null
-      ? `${code}\n${handoff(analysis.lexical)}`
-      : `${code.slice(0, analysis.insert)}${handoff(analysis.lexical)}${code.slice(analysis.insert)}`;
-  pending.push(analysis.lexical);
-  try {
-    evaluate(code, url);
-  } finally {
-    if (pending.at(-1) === analysis.lexical) pending.pop();
-  }
+  evaluator()(
+    analysis == null ? source : withImports(source, analysis.imports),
+    url,
+  );
 }
 
 function rebuilt(
