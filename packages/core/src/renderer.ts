@@ -2000,7 +2000,9 @@ export class SNElement extends SNNode {
 
   closest(selector: string): SNElement | null {
     doesMatch(this, selector, "closest");
-    return closest(this, (element) => doesMatch(element, selector, "closest"));
+    return closest(this, (element) =>
+      doesMatch(element, selector, "closest", "Element", this),
+    );
   }
 
   get src(): string {
@@ -6740,11 +6742,16 @@ export function doesMatch(
   selector: string,
   method: string,
   owner = "Element",
+  scope = element,
 ): boolean {
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
   bridge.flush();
-  const isMatch = host.matches(slots(element).nodeId, selector);
+  const isMatch = host.matches(
+    slots(element).nodeId,
+    selector,
+    slots(scope).nodeId,
+  );
   if (isMatch == null) throw invalidSelector(method, owner, selector);
   return isMatch;
 }

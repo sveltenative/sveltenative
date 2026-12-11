@@ -329,8 +329,8 @@ impl Core {
     }
 
     #[napi]
-    pub fn matches(&self, id: u32, selector: String) -> Option<bool> {
-        self.inner.matches(id, &selector)
+    pub fn matches(&self, id: u32, selector: String, scope: u32) -> Option<bool> {
+        self.inner.matches(id, &selector, scope)
     }
 
     #[napi]

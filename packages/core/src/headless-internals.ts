@@ -77,7 +77,7 @@ export type NativeCore = {
     dy: number,
   ) => Array<number> | null;
   query: (scope: number, selector: string) => Array<number> | null;
-  matches: (id: number, selector: string) => boolean | null;
+  matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
   paint: (

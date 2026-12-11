@@ -1072,4 +1072,57 @@ export const interfaceProbes = {
     });
     return out;
   },
+  scopeSelectors() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      "<section><div class=a><p><i></i></p></div><p class=b></p></section>";
+    document.body.append(host);
+    const section = host.firstElementChild ?? host;
+    const a = section.firstElementChild ?? section;
+    const i = a.querySelector("i") ?? a;
+    const fragment = document.createDocumentFragment();
+    fragment.append(
+      document.createElement("p"),
+      document.createElement("span"),
+    );
+    fragment.firstElementChild?.append(document.createElement("b"));
+    const shadowHost = document.createElement("div");
+    document.body.append(shadowHost);
+    const root = shadowHost.attachShadow({ mode: "open" });
+    root.innerHTML = "<p><b></b></p><span></span>";
+    const names = (list: Iterable<Element>): Array<string> =>
+      [...list].map((element) => element.localName);
+    const out = [
+      names(section.querySelectorAll(":scope > *")),
+      names(section.querySelectorAll(":scope p")),
+      names(section.querySelectorAll("div :scope")),
+      section.querySelector(":scope")?.localName ?? null,
+      names(a.querySelectorAll(":scope > p > i")),
+      names(section.querySelectorAll(":scope > .a ~ p")),
+      names(section.querySelectorAll(":is(:scope) > div")),
+      names(section.querySelectorAll(":not(:scope) > p")),
+      section.matches(":scope"),
+      a.matches("section > :scope"),
+      a.matches(":scope > p"),
+      i.matches(":scope"),
+      i.closest(":scope")?.localName ?? null,
+      i.closest("section :scope")?.localName ?? null,
+      i.closest(":scope p")?.localName ?? null,
+      i.closest("div:has(:scope)")?.className ?? null,
+      a.closest(":scope > div")?.localName ?? null,
+      names(fragment.querySelectorAll(":scope > *")),
+      names(fragment.querySelectorAll(":scope b")),
+      fragment.querySelector(":scope") === null,
+      names(root.querySelectorAll(":scope > *")),
+      names(root.querySelectorAll(":scope b")),
+      names(document.querySelectorAll(":scope > body")),
+      names(document.querySelectorAll(":scope > *")),
+      document.documentElement.matches(":scope"),
+      names(section.querySelectorAll(":has(> :scope)")),
+      section.querySelectorAll(":scope:has(.b) > p").length,
+    ];
+    host.remove();
+    shadowHost.remove();
+    return out;
+  },
 };

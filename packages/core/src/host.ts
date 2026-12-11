@@ -139,7 +139,7 @@ export type Host = Backend & {
   stats?: () => CoreStats;
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
-  matches?: (id: number, selector: string) => boolean | null;
+  matches?: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches?: (query: string) => boolean;
   screenshot?: () => string | Promise<string>;
   sweep?: (
