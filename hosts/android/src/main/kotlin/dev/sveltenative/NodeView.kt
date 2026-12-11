@@ -673,8 +673,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       scroll = null
       return
     }
-    containerX = absoluteX + borderWidth[3]
-    containerY = absoluteY + borderWidth[0]
+    val inner = FloatArray(4) { if (flags and CLIP_CONTENT != 0) padding[it] else 0f }
+    containerX = absoluteX + borderWidth[3] + inner[3]
+    containerY = absoluteY + borderWidth[0] + inner[0]
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
@@ -684,8 +685,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     scrollRect.set(
       px(containerX) - left,
       px(containerY) - top,
-      px(absoluteX + boxWidth - borderWidth[1]) - left,
-      px(absoluteY + boxHeight - borderWidth[2]) - top,
+      px(absoluteX + boxWidth - borderWidth[1] - inner[1]) - left,
+      px(absoluteY + boxHeight - borderWidth[2] - inner[2]) - top,
     )
     val width = scrollRect.width()
     val height = scrollRect.height()
@@ -694,8 +695,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       scrollRect.top,
       scrollRect.right,
       scrollRect.bottom,
-      if (scrollAxes and HORIZONTAL != 0) max(width, ceil(contentWidth * root.density).toInt()) else width,
-      if (scrollAxes and VERTICAL != 0) max(height, ceil(contentHeight * root.density).toInt()) else height,
+      if (scrollAxes and HORIZONTAL != 0) {
+        max(width, ceil((contentWidth - inner[1] - inner[3]) * root.density).toInt())
+      } else {
+        width
+      },
+      if (scrollAxes and VERTICAL != 0) {
+        max(height, ceil((contentHeight - inner[0] - inner[2]) * root.density).toInt())
+      } else {
+        height
+      },
       (scrollOriginX * root.density).roundToInt(),
       (scrollOriginY * root.density).roundToInt(),
     )

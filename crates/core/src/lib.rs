@@ -5773,6 +5773,9 @@ impl Core {
     }
 
     pub(crate) fn clips_content(&self, id: NodeId) -> bool {
+        if self.frame_overflow(id).is_some() {
+            return true;
+        }
         self.drawings.contains_key(&id)
             && self
                 .tree
