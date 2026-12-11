@@ -1,4 +1,5 @@
 import type { SNElement } from "#renderer";
+import { document as root } from "#renderer";
 import { dispatch, InputEvent, trust } from "#web/events";
 
 const BLOCKS = new Set(
@@ -28,7 +29,8 @@ const INLINE_STYLES = new Map<
 type Point = { node: Node; offset: number };
 
 function page(): Document {
-  return document;
+  const value: unknown = root;
+  return value as Document;
 }
 
 function selected(): Selection {
@@ -159,7 +161,7 @@ function mergeBlocks(
   if (second !== host) second.remove();
 }
 
-function deleteRange(range: Range, host: Element): Point {
+export function deleteRange(range: Range, host: Element): Point {
   const startBlock = blockOf(range.startContainer, host);
   const endBlock = blockOf(range.endContainer, host);
   const point = { node: range.startContainer, offset: range.startOffset };
@@ -291,7 +293,7 @@ function didWrapTexts(
   return true;
 }
 
-function didDeleteBackward(range: Range, host: Element): boolean {
+export function didDeleteBackward(range: Range, host: Element): boolean {
   if (!range.collapsed) {
     collapseTo(deleteRange(range, host));
     return true;
@@ -330,7 +332,7 @@ function didDeleteBackward(range: Range, host: Element): boolean {
   return true;
 }
 
-function didDeleteForward(range: Range, host: Element): boolean {
+export function didDeleteForward(range: Range, host: Element): boolean {
   if (!range.collapsed) {
     collapseTo(deleteRange(range, host));
     return true;
@@ -370,8 +372,16 @@ function collapseTo(point: Point): void {
   collapse(point.node, point.offset);
 }
 
-function insertText(range: Range, host: Element, value: string): void {
+function placeholderOf(node: Node, host: Element): ChildNode | null {
+  const block = blockOf(node, host);
+  const leaves = leavesOf(block === host ? host : block);
+  const [only] = leaves;
+  return leaves.length === 1 && tagOf(only) === "br" ? (only ?? null) : null;
+}
+
+export function insertText(range: Range, host: Element, value: string): void {
   const point = caretAfterDelete(range, host);
+  placeholderOf(point.node, host)?.remove();
   const { node, offset } = point;
   const isAtEnd =
     !isText(node) || (offset === node.data.length && node.nextSibling == null);
@@ -392,7 +402,7 @@ function insertText(range: Range, host: Element, value: string): void {
   collapse(created, created.data.length);
 }
 
-function insertLineBreak(range: Range, host: Element): void {
+export function insertLineBreak(range: Range, host: Element): void {
   const point = caretAfterDelete(range, host);
   const br = page().createElement("br");
   insertAt(point, br);
@@ -423,7 +433,7 @@ function startOf(block: Node): Point {
   return { node: at, offset: 0 };
 }
 
-function insertParagraph(range: Range, host: Element): void {
+export function insertParagraph(range: Range, host: Element): void {
   const point = caretAfterDelete(range, host);
   const block = blockOf(point.node, host);
   if (block !== host) {

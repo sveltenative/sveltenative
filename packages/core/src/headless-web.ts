@@ -93,6 +93,7 @@ export class HeadlessWeb {
   readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
     [];
   textSelection: Detail | null = null;
+  editor: Detail | null = null;
   clipboard: Array<ClipboardEntry> | null = null;
   isPasteDenied = false;
   isOnline = true;
@@ -229,6 +230,18 @@ export class HeadlessWeb {
           end: Number(detail.end),
           direction: String(detail.direction),
         });
+        return undefined;
+      }
+      case "editor.focus": {
+        this.editor = detail;
+        return undefined;
+      }
+      case "editor.state": {
+        this.editor = { ...this.editor, ...detail };
+        return undefined;
+      }
+      case "editor.blur": {
+        this.editor = null;
         return undefined;
       }
       case "text.selection": {

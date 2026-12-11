@@ -35,6 +35,12 @@ import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
 import { editContent } from "./editing.ts";
 import {
+  editorCaret,
+  editorFocused,
+  installEditor,
+  syncEditor,
+} from "./editor.ts";
+import {
   Range,
   selectByUser,
   selectedRange,
@@ -404,7 +410,18 @@ function platformMenu(): Array<string> {
 
 function snapshot(): string {
   const range = current();
-  if (range == null) return "null";
+  if (range == null) {
+    const caret = editorCaret();
+    return caret == null
+      ? "null"
+      : JSON.stringify({
+          pieces: [],
+          handles: null,
+          menu: null,
+          text: "",
+          caret: [...caret.rect, caret.color],
+        });
+  }
   const parts = highlightParts(range);
   const found = highlightPieces(parts.map(({ part }) => part));
   const pieces: Array<Piece> = [];
@@ -459,6 +476,7 @@ function snapshot(): string {
 
 function render(): void {
   state.isQueued = false;
+  syncEditor();
   const next = snapshot();
   if (next === state.shown) return;
   state.shown = next;
@@ -746,6 +764,8 @@ export function installTextSelection(): void {
     }
     queueRender();
   };
+  installEditor();
+  textHooks.focused = editorFocused;
   textHooks.tap = tapText;
   textHooks.command = (command, value) => {
     const active = document.activeElement;
