@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { appCopy } from "#test/copy.ts";
 
 type Handler = (
   request: IncomingMessage,
@@ -13,7 +14,7 @@ type Handler = (
   next: () => void,
 ) => void;
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = appCopy("guard");
 const script = fileURLToPath(new URL("../test/build.ts", import.meta.url));
 const imports = [
   'import { items } from "#lib/server/items.ts"; console.log(items);',

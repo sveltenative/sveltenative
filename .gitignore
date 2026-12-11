@@ -11,3 +11,4 @@ dist/
 build/
 .svelte-kit/
 packages/core/test/fixtures/.dev-*/
+apps/kit/.test/
