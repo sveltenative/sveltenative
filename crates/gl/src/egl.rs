@@ -45,6 +45,9 @@ const SURFACE_TYPE: i32 = 0x3033;
 const RENDERABLE_TYPE: i32 = 0x3040;
 const WINDOW_BIT: i32 = 0x0004;
 const PBUFFER_BIT: i32 = 0x0001;
+const WIDTH: i32 = 0x3057;
+const HEIGHT: i32 = 0x3056;
+const DISPLAY_EXTENSIONS: i32 = 0x3055;
 const OPENGL_ES2_BIT: i32 = 0x0004;
 const OPENGL_ES3_BIT: i32 = 0x0040;
 const CONTEXT_MAJOR_VERSION: i32 = 0x3098;
@@ -72,6 +75,7 @@ type CreateWindowSurface = unsafe extern "C" fn(Display, Handle, *mut c_void, *c
 type DestroySurface = unsafe extern "C" fn(Display, Handle) -> u32;
 type SwapBuffers = unsafe extern "C" fn(Display, Handle) -> u32;
 type QueryString = unsafe extern "C" fn(Display, i32) -> *const c_char;
+type CreatePbufferSurface = unsafe extern "C" fn(Display, Handle, *const i32) -> Handle;
 
 pub struct Egl {
     _egl: Library,
@@ -86,6 +90,8 @@ pub struct Egl {
     destroy_surface: DestroySurface,
     swap_buffers: SwapBuffers,
     query_string: QueryString,
+    idle: Handle,
+    is_robust: bool,
 }
 
 impl Egl {
@@ -151,6 +157,31 @@ impl Egl {
             if config.is_null() {
                 return None;
             }
+            let query_string: QueryString = *egl.get(b"eglQueryString\0").ok()?;
+            let extensions = query_string(display, DISPLAY_EXTENSIONS);
+            let advertised = if extensions.is_null() {
+                &[][..]
+            } else {
+                CStr::from_ptr(extensions).to_bytes()
+            };
+            let has = |wanted: &[u8]| {
+                advertised
+                    .split(|byte| *byte == b' ')
+                    .any(|name| name == wanted)
+            };
+            let is_surfaceless = has(b"EGL_KHR_surfaceless_context");
+            let is_robust = has(b"EGL_EXT_create_context_robustness");
+            let idle = if is_surfaceless {
+                core::ptr::null_mut()
+            } else {
+                let create_pbuffer: CreatePbufferSurface =
+                    *egl.get(b"eglCreatePbufferSurface\0").ok()?;
+                let idle = create_pbuffer(display, config, [WIDTH, 1, HEIGHT, 1, NONE].as_ptr());
+                if idle.is_null() {
+                    return None;
+                }
+                idle
+            };
             Some(Egl {
                 get_proc_address,
                 create_context: *egl.get(b"eglCreateContext\0").ok()?,
@@ -159,7 +190,9 @@ impl Egl {
                 create_window_surface: *egl.get(b"eglCreateWindowSurface\0").ok()?,
                 destroy_surface: *egl.get(b"eglDestroySurface\0").ok()?,
                 swap_buffers: *egl.get(b"eglSwapBuffers\0").ok()?,
-                query_string: *egl.get(b"eglQueryString\0").ok()?,
+                query_string,
+                idle,
+                is_robust,
                 display,
                 config,
                 gles,
@@ -181,15 +214,12 @@ impl Egl {
     }
 
     pub unsafe fn create_context(&self, version: u32) -> Handle {
-        let attributes = [
+        let robust = [ROBUST_ACCESS, TRUE, RESET_STRATEGY, LOSE_ON_RESET];
+        let common = [
             CONTEXT_MAJOR_VERSION,
             if version >= 2 { 3 } else { 2 },
             CONTEXT_MINOR_VERSION,
             0,
-            ROBUST_ACCESS,
-            TRUE,
-            RESET_STRATEGY,
-            LOSE_ON_RESET,
             BIND_GENERATES_RESOURCE,
             FALSE,
             WEBGL_COMPATIBILITY,
@@ -202,8 +232,9 @@ impl Egl {
             TRUE,
             BACKWARDS_COMPATIBLE,
             FALSE,
-            NONE,
         ];
+        let extra = if self.is_robust { &robust[..] } else { &[] };
+        let attributes: Vec<i32> = common.iter().chain(extra).copied().chain([NONE]).collect();
         unsafe {
             (self.create_context)(
                 self.display,
@@ -215,6 +246,11 @@ impl Egl {
     }
 
     pub unsafe fn make_current(&self, surface: Handle, context: Handle) -> bool {
+        let surface = if surface.is_null() && !context.is_null() {
+            self.idle
+        } else {
+            surface
+        };
         unsafe { (self.make_current)(self.display, surface, surface, context) != 0 }
     }
 

@@ -535,4 +535,22 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
       };
     }, "webgl");
   });
+
+  it("reports Safari's version strings and extensions on iOS", () => {
+    session.app = render(Canvas);
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2")!;
+    Reflect.set(globalThis, "__sveltenative", { platform: "ios" });
+    try {
+      expect(gl.getParameter(gl.VERSION)).toBe("WebGL 2.0");
+      expect(gl.getParameter(gl.SHADING_LANGUAGE_VERSION)).toBe(
+        "WebGL GLSL ES 3.00",
+      );
+      expect(gl.getSupportedExtensions()).not.toContain(
+        "WEBGL_shader_pixel_local_storage",
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, "__sveltenative");
+    }
+  });
 });

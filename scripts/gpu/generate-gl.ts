@@ -375,6 +375,21 @@ function cppType(kind: Kind): string {
   return "uint32_t";
 }
 
+const CONTEXT_ABI = [
+  "uint8_t sn_gl_init(const char *egl, const char *gles, uint32_t platform);",
+  "uint32_t sn_gl_create(uint32_t version, uint32_t flags, int32_t width, int32_t height);",
+  "void sn_gl_destroy(uint32_t ctx);",
+  "uint32_t sn_gl_resize(uint32_t ctx, int32_t width, int32_t height);",
+  "uint32_t sn_gl_resolve(uint32_t ctx);",
+  "uint8_t sn_gl_present(uint32_t ctx);",
+  "void sn_gl_clear_drawing_buffer(uint32_t ctx);",
+  "uint8_t sn_gl_attach(uint32_t ctx, void *window);",
+  "uint8_t sn_gl_read(uint32_t ctx, void *out, size_t len);",
+  "const uint8_t *sn_gl_get_string(uint32_t ctx, uint32_t name, int32_t index, size_t *len);",
+  "void sn_gl_shader_source(uint32_t ctx, uint32_t shader, const char *source, size_t len);",
+  "uint8_t sn_gl_get_buffer_sub_data(uint32_t ctx, uint32_t target, intptr_t offset, void *out, size_t len);",
+];
+
 function cppHeader(entries: Array<Entry>): string {
   const lines = [
     "#pragma once",
@@ -407,7 +422,7 @@ function cppHeader(entries: Array<Entry>): string {
             : cppType(entry.ret);
     lines.push(`${ret} sn_gl_${snake(entry.name)}(${params.join(", ")});`);
   }
-  lines.push("", "#ifdef __cplusplus", "}", "#endif", "");
+  lines.push(...CONTEXT_ABI, "", "#ifdef __cplusplus", "}", "#endif", "");
   return lines.join("\n");
 }
 
@@ -430,7 +445,7 @@ function cppGlue(entries: Array<Entry>): string {
     const call: Array<string> = ["ctx"];
     let index = 1;
     for (const param of entry.params) {
-      const name = snake(param.name);
+      const name = `${snake(param.name)}_`;
       if (param.kind === "bytes") {
         lines.push(`    auto ${name} = bytes(rt, args, count, ${index});`);
         call.push(`${name}.data`, `${name}.size`);
@@ -726,7 +741,7 @@ const outputs: Record<string, string> = {
   "crates/gl/src/api.rs": rustApi(entries),
   "crates/gl/src/abi.rs": rustAbi(entries),
   "crates/gl/include/sveltenative_gl_abi.h": cppHeader(entries),
-  "hosts/gpu/gl_glue_generated.cpp": cppGlue(entries),
+  "crates/gl/cpp/gl_glue_generated.cpp": cppGlue(entries),
   "crates/gpu-node/src/gl.rs": napiGlue(entries),
   "packages/core/src/web/parts/webgl/native.ts": typescript(entries),
   "packages/core/src/web/parts/webgl/idl.ts": webIdl(),

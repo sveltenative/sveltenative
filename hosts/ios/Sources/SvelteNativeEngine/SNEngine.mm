@@ -9,6 +9,7 @@
 #import <os/log.h>
 
 #include <SvelteNativeCore/sveltenative.h>
+#include <SvelteNativeCore/sveltenative_units.hpp>
 #include <SvelteNativeCore/sveltenative_workers.hpp>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
@@ -931,6 +932,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
+  sveltenative::installUnit(rt, host, "gl", "@rpath/SvelteNativeGL.framework/SvelteNativeGL");
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

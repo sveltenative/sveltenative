@@ -294,6 +294,18 @@ void sn_gl_vertex_attrib_i_pointer(uint32_t ctx, uint32_t index, int32_t size, u
 void sn_gl_vertex_attrib_pointer(uint32_t ctx, uint32_t index, int32_t size, uint32_t kind, uint8_t normalized, int32_t stride, void *pointer, size_t pointer_len);
 void sn_gl_viewport(uint32_t ctx, int32_t x, int32_t y, int32_t width, int32_t height);
 void sn_gl_wait_sync(uint32_t ctx, uint32_t sync, uint32_t flags, uint64_t timeout);
+uint8_t sn_gl_init(const char *egl, const char *gles, uint32_t platform);
+uint32_t sn_gl_create(uint32_t version, uint32_t flags, int32_t width, int32_t height);
+void sn_gl_destroy(uint32_t ctx);
+uint32_t sn_gl_resize(uint32_t ctx, int32_t width, int32_t height);
+uint32_t sn_gl_resolve(uint32_t ctx);
+uint8_t sn_gl_present(uint32_t ctx);
+void sn_gl_clear_drawing_buffer(uint32_t ctx);
+uint8_t sn_gl_attach(uint32_t ctx, void *window);
+uint8_t sn_gl_read(uint32_t ctx, void *out, size_t len);
+const uint8_t *sn_gl_get_string(uint32_t ctx, uint32_t name, int32_t index, size_t *len);
+void sn_gl_shader_source(uint32_t ctx, uint32_t shader, const char *source, size_t len);
+uint8_t sn_gl_get_buffer_sub_data(uint32_t ctx, uint32_t target, intptr_t offset, void *out, size_t len);
 
 #ifdef __cplusplus
 }

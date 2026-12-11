@@ -283,7 +283,10 @@ export function installCanvas(): void {
         const { surface } = canvas;
         if (type !== "2d") {
           const gl = webglContext(surface, this, type, options, afterFrame);
-          if (gl != null) canvas.sync();
+          if (gl != null) {
+            surface.ensure();
+            canvas.sync();
+          }
           return (gl ?? null) as CanvasRenderingContext2D | null;
         }
         if (

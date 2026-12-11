@@ -1416,14 +1416,19 @@ function getParameter(s: State, pname: number): unknown {
       return "WebKit WebGL";
     }
     case C.VERSION: {
+      const version = s.version === 2 ? "WebGL 2.0" : "WebGL 1.0";
+      if (isSafari()) return version;
       return s.version === 2
-        ? "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
-        : "WebGL 1.0 (OpenGL ES 2.0 Chromium)";
+        ? `${version} (OpenGL ES 3.0 Chromium)`
+        : `${version} (OpenGL ES 2.0 Chromium)`;
     }
     case C.SHADING_LANGUAGE_VERSION: {
+      const version =
+        s.version === 2 ? "WebGL GLSL ES 3.00" : "WebGL GLSL ES 1.0";
+      if (isSafari()) return version;
       return s.version === 2
-        ? "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)"
-        : "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)";
+        ? `${version} (OpenGL ES GLSL ES 3.0 Chromium)`
+        : `${version} (OpenGL ES GLSL ES 1.0 Chromium)`;
     }
     case UNPACK_FLIP_Y_WEBGL: {
       return s.flipY;
@@ -3297,13 +3302,25 @@ function requestable(s: State): Set<string> {
   return names;
 }
 
+const SAFARI_ABSENT = new Set(["WEBGL_shader_pixel_local_storage"]);
+
+function isSafari(): boolean {
+  const host = Reflect.get(globalThis, "__sveltenative") as
+    | { platform?: string }
+    | undefined;
+  return host?.platform === "ios";
+}
+
 function supportedExtensions(s: State): Array<string> {
   if (s.supported != null) return s.supported;
   const available = requestable(s);
   const bit = s.version === 2 ? 2 : 1;
+  const absent = isSafari() ? SAFARI_ABSENT : new Set<string>();
   s.supported = EXTENSION_ORDER.filter(
-    ([, gl, versions]) =>
-      (versions & bit) !== 0 && gl.every((name) => available.has(name)),
+    ([name, gl, versions]) =>
+      (versions & bit) !== 0 &&
+      !absent.has(name) &&
+      gl.every((item) => available.has(item)),
   ).map(([name]) => name);
   return s.supported;
 }

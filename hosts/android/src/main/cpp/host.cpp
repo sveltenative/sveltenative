@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <sveltenative.h>
+#include <sveltenative_units.hpp>
 #include <sveltenative_workers.hpp>
 #include <android/looper.h>
 #include <sys/eventfd.h>
@@ -1834,6 +1835,7 @@ struct Host {
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
+    sveltenative::installUnit(rt, bridge, "gl", "libsveltenative_gl.so");
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);

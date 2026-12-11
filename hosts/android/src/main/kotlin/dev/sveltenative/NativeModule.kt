@@ -362,7 +362,10 @@ public abstract class NativeObject {
       object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(target: View) {
           target.removeOnAttachStateChangeListener(this)
-          target.post(attached)
+          target.post {
+            root.embed(node)
+            attached()
+          }
         }
 
         override fun onViewDetachedFromWindow(target: View) = Unit
