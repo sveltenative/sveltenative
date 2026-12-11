@@ -60,6 +60,7 @@ pub(super) struct InlineBox {
     ascent: f32,
     descent: f32,
     leading: f32,
+    marks: [f32; 2],
     line_height: f32,
     x_height: f32,
     font_size: f32,
@@ -446,6 +447,15 @@ impl Layout<'_> {
         let metrics = self.state.fonts.metrics(font);
         let line_height = line_height(style, metrics.line_height);
         let leading = crate::device::floor((line_height - metrics.ascent - metrics.descent) / 2.0);
+        let mut marks = [0.0; 2];
+        if style.text.emphasis.mark().is_some() {
+            let mut small = style.clone();
+            let scale = crate::device::scale();
+            small.font_size = (style.font_size * scale * 0.5).round() / scale;
+            let mark = self.state.fonts.id(&small, self.measurer);
+            let mark = self.state.fonts.metrics(mark);
+            marks[usize::from(style.text.emphasis_under)] = mark.ascent + mark.descent;
+        }
         let side = |index: usize| {
             (
                 style.margin[index].unwrap_or(Len::ZERO),
@@ -492,6 +502,7 @@ impl Layout<'_> {
             ascent: metrics.ascent,
             descent: metrics.descent,
             leading,
+            marks,
             line_height,
             x_height: metrics.x_height,
             font_size: style.font_size,
@@ -1051,6 +1062,7 @@ fn shift(
 
 struct Placed {
     height: f32,
+    space: f32,
     baseline: f32,
     left: f32,
     right: f32,
@@ -1693,6 +1705,15 @@ impl Layout<'_> {
         };
         let count = lines.len();
         let mut top = 0.0;
+        let marked = inline
+            .boxes
+            .iter()
+            .any(|inline_box| inline_box.marks != [0.0; 2]);
+        let mut space = if marked {
+            style.padding[0].resolve(width)
+        } else {
+            0.0
+        };
         for (index, line) in lines.iter().enumerate() {
             let hidden = clamp.is_some_and(|clamp| index >= clamp);
             let truncate = if !emit || hidden {
@@ -1717,8 +1738,12 @@ impl Layout<'_> {
                 hidden,
                 truncate,
                 origin,
+                marked.then_some(space),
                 &mut arranged.oof,
             );
+            if marked && placed.content {
+                space = placed.space;
+            }
             if placed.content && !hidden {
                 if arranged.first.is_none() {
                     arranged.first = Some(top + placed.baseline);
@@ -1731,6 +1756,9 @@ impl Layout<'_> {
             if !hidden {
                 arranged.height = top;
             }
+        }
+        if marked && space < 0.0 {
+            arranged.height -= (-space).min(style.padding[2].resolve(width));
         }
         inline.arranged = reusable.then_some(Cached {
             need: fit.need,
@@ -1760,6 +1788,7 @@ impl Layout<'_> {
         hidden: bool,
         truncate: Truncate,
         origin: (f32, f32),
+        annotation: Option<f32>,
         oof: &mut OofCandidates,
     ) -> Placed {
         let first = index == 0;
@@ -2160,6 +2189,36 @@ impl Layout<'_> {
                 }
             }
         }
+        let mut space = 0.0;
+        if content && let Some(previous) = annotation {
+            let (mut over, mut under) = (f32::INFINITY, f32::NEG_INFINITY);
+            for b in 0..boxes {
+                if present[b] && groups[b] == 0 {
+                    let inline_box = &inline.boxes[b];
+                    over = over.min(shifts[b] - inline_box.ascent - inline_box.marks[0]);
+                    under = under.max(shifts[b] + inline_box.descent + inline_box.marks[1]);
+                }
+            }
+            if over.is_finite() {
+                let overflow = (line_top - over).max(0.0);
+                let room = (over - line_top).max(0.0);
+                let mut lift = overflow;
+                if previous < 0.0 && room > 0.0 {
+                    lift = -room.min(-previous);
+                }
+                if overflow > 0.0 && previous > 0.0 {
+                    lift = (overflow - previous).max(0.0);
+                }
+                line_top -= lift;
+                let overflow = (under - line_bottom).max(0.0);
+                line_bottom += overflow;
+                space = if overflow > 0.0 {
+                    -overflow
+                } else {
+                    (line_bottom - under).max(0.0)
+                };
+            }
+        }
         let height = line_bottom - line_top;
         let baseline = -line_top;
         let group_base = |group: usize| -> f32 {
@@ -2472,6 +2531,7 @@ impl Layout<'_> {
         }
         Placed {
             height,
+            space,
             baseline,
             left: offset + hang_left,
             right: right_edge,

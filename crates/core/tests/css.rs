@@ -195,6 +195,9 @@ extern "C" fn measure(
         avg_char_width: size,
         max_char_width: size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -531,6 +534,9 @@ extern "C" fn generational(
         avg_char_width: size,
         max_char_width: size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -619,6 +625,9 @@ extern "C" fn reporting(
         avg_char_width: size,
         max_char_width: size,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -1910,6 +1919,9 @@ impl sveltenative_core::text::TextMeasurer for Proportional {
             avg_char_width: (size * 0.5).round().max(size * 0.5),
             max_char_width: size * 0.9,
             vertical: 0.0,
+            float_ascent: 0.0,
+            underline_position: 0.0,
+            underline_thickness: 0.0,
         }
     }
 }

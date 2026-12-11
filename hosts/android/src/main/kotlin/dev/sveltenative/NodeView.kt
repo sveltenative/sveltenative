@@ -5,7 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
+import android.graphics.MaskFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -138,7 +138,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var placeholderItalic = false
   private var placeholderLetterSpacing = 0f
   private var caretColor = 0
-  private val decorations = IntArray(9)
+  private var decor: TextDecor? = null
+  private var ink: TextInk? = null
+  private var inkKey: List<Any?>? = null
   private var restoreX = 0f
   private var restoreY = 0f
   private var image: String? = null
@@ -185,6 +187,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     for (job in backgroundJobs) job.dispose()
     backgroundJobs = emptyList()
     effects = Effects.NONE
+    decor = null
+    ink = null
+    inkKey = null
     imageJob?.dispose()
     imageJob = null
     imageKey = null
@@ -216,18 +221,18 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     parentId = frame[at + 1]
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
-    proxies = frame[at + 93]
-    if (frame[at + 94] != piecesKey) {
-      piecesKey = frame[at + 94]
+    proxies = frame[at + 38]
+    if (frame[at + 39] != piecesKey) {
+      piecesKey = frame[at + 39]
       pieces = if (piecesKey == 0) null else readPieces(root.pieces(nodeId))
     }
-    if (frame[at + 95] != clipKey) {
-      clipKey = frame[at + 95]
+    if (frame[at + 40] != clipKey) {
+      clipKey = frame[at + 40]
       clipPaths = if (clipKey == 0) null else readClip(root.clip(nodeId))
       (this.parent as? View)?.invalidate()
     }
-    if (frame[at + 96] != maskKey) {
-      maskKey = frame[at + 96]
+    if (frame[at + 89] != maskKey) {
+      maskKey = frame[at + 89]
       mask = if (maskKey == 0) null else readMask(root.mask(nodeId))
       (this.parent as? View)?.invalidate()
     }
@@ -268,12 +273,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     contentHeight = Float.fromBits(frame[at + 37])
     scrollOriginX = Float.fromBits(frame[at + 87])
     scrollOriginY = Float.fromBits(frame[at + 88])
-    for (entry in 0 until 3) {
-      val packed = if (entry < 2) frame[at + 38] ushr (entry * 16) else frame[at + 39]
-      decorations[entry * 3] = packed and 0xff
-      decorations[entry * 3 + 1] = (packed ushr 8) and 0xff
-      decorations[entry * 3 + 2] = frame[at + if (entry == 0) 40 else 88 + entry]
-    }
     index = frame[at + 41]
     restoreX = Float.fromBits(frame[at + 46])
     restoreY = Float.fromBits(frame[at + 47])
@@ -295,19 +294,22 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineColor = frame[at + 63]
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
-    resizer = frame[at + 97]
+    resizer = frame[at + 90]
     pointerEvents = frame[at + 60] != 0
     outlineShades[0] = frame[at + 84]
     outlineShades[1] = frame[at + 85]
+    val effectBits = frame[at + 66]
     val effectsKey = (frame[at + 67].toLong() and 0xffffffffL) or (frame[at + 68].toLong() shl 32)
+    val textual = effectBits and TEXT_EFFECT != 0
+    val boxKey = if (textual || effectBits == 0) 0L else effectsKey
     val blending = frame[at + 86]
-    if (effectsKey != effects.key || blending != blend) {
+    if (boxKey != effects.key || blending != blend) {
       blend = blending
-      applyEffects(if (frame[at + 66] == 0) Effects.NONE else if (effectsKey == effects.key) effects else Effects(effectsKey, root.paint(nodeId)))
+      applyEffects(if (boxKey == 0L) Effects.NONE else if (boxKey == effects.key) effects else Effects(boxKey, root.paint(nodeId)))
       parent?.refreshLayer()
     }
-    groupAlpha = opacity * effects.opacity
-    alpha = if (groupAlpha < 1f && overflow() > 0f) 1f else groupAlpha
+    val textKey = if (textual) effectsKey else 0L
+    if (textKey != (decor?.key ?: 0L)) decor = if (textKey == 0L) null else TextDecor(textKey, root.textPaint(nodeId))
     val key = (frame[at + 51].toLong() and 0xffffffffL) or (frame[at + 52].toLong() shl 32)
     if (key != svgKey) showSvg(if (key == 0L) null else SvgDrawing(root.svg(nodeId), root.svgPixels(nodeId)))
     svgKey = key
@@ -315,6 +317,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     this.family = family ?: ""
     this.features = features ?: ""
     this.image = image
+    updateInk()
+    groupAlpha = opacity * effects.opacity
+    alpha = if (groupAlpha < 1f && overflow() > 0f) 1f else groupAlpha
     configureField()
     place(parent)
     updateImage()
@@ -537,7 +542,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private fun overflow(): Float {
     val outline = if (outlineStyle == 0) 0f else max(0f, (max(outlineWidth, 2f) + outlineOffset) * root.density)
-    return effects.shadowReach(root.density) + outline
+    return max(effects.shadowReach(root.density), ink?.reach ?: 0f) + outline
   }
 
   private fun drawFiltered(canvas: Canvas) {
@@ -843,7 +848,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
-    text?.let { drawText(canvas, it) }
+    text?.let { drawText(canvas, it, shadows = true) }
   }
 
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
@@ -1146,70 +1151,69 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     text?.let { drawText(canvas, it, tint) }
   }
 
-  private fun drawText(canvas: Canvas, text: String, tint: Int = color) {
-    val density = root.density
-    val paint = textPaint()
-    paint.color = tint
-    val width = boxWidth * density
-    val y = baseline * density
-    root.typesetter.draw(canvas, text, paint, family, fontWeight, flags and ITALIC != 0, width, y, flags and RTL != 0, wordSpacing * density)
-    if (width > 0f) {
-      for (entry in 0 until 3) {
-        val lines = decorations[entry * 3]
-        if (lines != 0) drawDecoration(canvas, paint, lines, decorations[entry * 3 + 1], decorations[entry * 3 + 2], 0f, width, y)
-      }
+  private fun updateInk() {
+    val decor = decor
+    val text = text
+    if (decor == null || text == null) {
+      ink = null
+      inkKey = null
+      return
     }
+    val paint = textPaint()
+    val density = root.density
+    val key = listOf(decor, text, paint, family, boxWidth, boxHeight, baseline, wordSpacing, flags and RTL, density)
+    if (key == inkKey) return
+    inkKey = key
+    ink =
+      TextLayout(
+        text, root.typesetter, paint, family, fontWeight, flags and ITALIC != 0, boxWidth * density, boxHeight * density, baseline,
+        flags and RTL != 0, wordSpacing * density, density,
+      ).ink(decor)
   }
 
-  private fun drawDecoration(
-    canvas: Canvas,
-    paint: TextPaint,
-    decoration: Int,
-    decorationStyle: Int,
-    decorationColor: Int,
-    start: Float,
-    end: Float,
-    baseline: Float,
-  ) {
-    val metrics = paint.fontMetrics
-    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-    val thickness = max(1f, if (modern) paint.underlineThickness else paint.textSize / 18f)
-    val offsets = ArrayList<Float>()
-    if (decoration and UNDERLINE != 0) offsets += if (modern) paint.underlinePosition else paint.textSize / 9f
-    if (decoration and OVERLINE != 0) offsets += metrics.ascent + thickness / 2
-    if (decoration and LINE_THROUGH != 0) offsets += if (modern) paint.strikeThruPosition else -paint.textSize * 0.28f
-    stroke.color = decorationColor
-    stroke.strokeWidth = thickness
-    stroke.pathEffect =
-      when (decorationStyle) {
-        DOTTED -> DashPathEffect(floatArrayOf(thickness, thickness), 0f)
-        DASHED -> DashPathEffect(floatArrayOf(thickness * 3, thickness * 3), 0f)
-        else -> null
-      }
-    for (offset in offsets) {
-      val y = baseline + offset
-      when (decorationStyle) {
-        DOUBLE -> {
-          canvas.drawLine(start, y - thickness, end, y - thickness, stroke)
-          canvas.drawLine(start, y + thickness, end, y + thickness, stroke)
-        }
-        WAVY -> {
-          val wave = thickness * 2
-          val path = Path().apply { moveTo(start, y) }
-          var x = start
-          var up = true
-          while (x < end) {
-            val next = min(end, x + wave * 2)
-            path.quadTo((x + next) / 2, if (up) y - wave else y + wave, next, y)
-            x = next
-            up = !up
-          }
-          canvas.drawPath(path, stroke)
-        }
-        else -> canvas.drawLine(start, y, end, y, stroke)
+  private fun drawText(canvas: Canvas, text: String, tint: Int = color, shadows: Boolean = false) {
+    val ink = ink
+    if (shadows && ink != null) {
+      val density = root.density
+      for (shadow in ink.decor.shadows.asReversed()) {
+        if (shadow.color ushr 24 == 0) continue
+        canvas.save()
+        canvas.translate(shadow.x * density, shadow.y * density)
+        drawInk(canvas, text, ink, shadow.color, shadow.color, blur(shadow.blur / 2f * density))
+        canvas.restore()
       }
     }
-    stroke.pathEffect = null
+    drawInk(canvas, text, ink, tint, null, null)
+  }
+
+  private fun drawInk(canvas: Canvas, text: String, ink: TextInk?, glyphColor: Int, shadowColor: Int?, mask: MaskFilter?) {
+    val density = root.density
+    val italic = flags and ITALIC != 0
+    val lines = ink?.lines.orEmpty()
+    fill.maskFilter = mask
+    for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)
+    val paint = textPaint()
+    paint.color = glyphColor
+    paint.maskFilter = mask
+    root.typesetter.draw(canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density)
+    paint.maskFilter = null
+    for (line in lines) if (line.overText) drawInkLine(canvas, line, shadowColor)
+    fill.maskFilter = null
+    val marker = ink?.markPaint ?: return
+    marker.color = shadowColor ?: ink.decor.markColor
+    marker.maskFilter = mask
+    for (x in ink.marks) {
+      canvas.save()
+      canvas.translate(x, 0f)
+      root.typesetter.draw(canvas, ink.decor.mark, marker, family, fontWeight, italic, ink.markWidth, ink.markBaseline, false, 0f)
+      canvas.restore()
+    }
+    marker.maskFilter = null
+  }
+
+  private fun drawInkLine(canvas: Canvas, line: InkLine, shadowColor: Int?) {
+    fill.color = shadowColor ?: line.color
+    canvas.drawPath(line.path, fill)
   }
 
   companion object {
@@ -1218,7 +1222,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
-    const val STRIDE = 98
+    const val STRIDE = 93
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0
@@ -1258,13 +1262,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val MENU_ARROW_BOX = 15f
     const val HORIZONTAL = 1
     const val VERTICAL = 2
-    private const val UNDERLINE = 1
-    private const val OVERLINE = 2
-    private const val LINE_THROUGH = 4
-    private const val DOUBLE = 1
-    private const val DOTTED = 2
-    private const val DASHED = 3
-    private const val WAVY = 4
+    private const val TEXT_EFFECT = 32
     const val DARK = 1 shl 9
     const val INDETERMINATE = 1 shl 11
     const val STACKING = 1 shl 10

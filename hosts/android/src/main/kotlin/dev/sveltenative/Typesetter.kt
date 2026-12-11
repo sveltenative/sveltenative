@@ -4,7 +4,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.os.Build
 import android.text.TextPaint
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal class Typesetter(private val density: Float, private val fonts: Fonts) {
@@ -91,6 +93,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val widths = widths(family, weight, italic, keys[paint])
     out[5] = (widths?.get(0) ?: 0f).let { (it * size * density).roundToInt() / density }
     out[6] = (widths?.get(1) ?: 0f).let { (it * size * density).roundToInt() / density }
+    out[7] = -metrics.ascent / density
+    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    out[8] = if (modern) paint.underlinePosition / density else 0f
+    out[9] = if (modern) paint.underlineThickness / density else 0f
   }
 
   fun draw(
@@ -104,15 +110,58 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     baseline: Float,
     rtl: Boolean,
     wordSpacing: Float,
+  ) =
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing) { piece, start, end, left, _ ->
+      if (piece !== paint) {
+        piece.color = paint.color
+        piece.shader = paint.shader
+        piece.style = paint.style
+        piece.strokeWidth = paint.strokeWidth
+        piece.maskFilter = paint.maskFilter
+      }
+      val half = piece.letterSpacing * piece.textSize / 2f
+      canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) left + half else left - half, baseline, rtl, piece)
+    }
+
+  fun characters(
+    text: String,
+    paint: TextPaint,
+    family: String,
+    weight: Int,
+    italic: Boolean,
+    width: Float,
+    rtl: Boolean,
+    wordSpacing: Float,
+    visit: (Int, Int, Float, Float, TextPaint) -> Unit,
+  ) =
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing) { piece, start, end, left, advance ->
+      val widths = FloatArray(end - start)
+      piece.getTextWidths(text, start, end, widths)
+      var offset = 0f
+      var index = start
+      while (index < end) {
+        val next = min(end, index + Character.charCount(text.codePointAt(index)))
+        var size = 0f
+        for (at in index until next) size += widths[at - start]
+        visit(index, next, if (rtl) left + advance - offset - size else left + offset, size, piece)
+        offset += size
+        index = next
+      }
+    }
+
+  private inline fun pieces(
+    text: String,
+    paint: TextPaint,
+    family: String,
+    weight: Int,
+    italic: Boolean,
+    width: Float,
+    rtl: Boolean,
+    wordSpacing: Float,
+    action: (TextPaint, Int, Int, Float, Float) -> Unit,
   ) {
     var cursor = if (rtl) width else 0f
     for (segment in segments(text, paint, family, weight, italic)) {
-      if (segment.paint !== paint) {
-        segment.paint.color = paint.color
-        segment.paint.shader = paint.shader
-        segment.paint.style = paint.style
-        segment.paint.strokeWidth = paint.strokeWidth
-      }
       var start = segment.start
       while (start < segment.end) {
         var end = if (wordSpacing == 0f) segment.end else start
@@ -123,9 +172,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         val extra = wordSpacing * (start until end).count { isSpace(text[it]) }
         val advance = segment.paint.getRunAdvance(text, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
-        val half = segment.paint.letterSpacing * segment.paint.textSize / 2f
-        val x = if (rtl) cursor + extra + half else cursor - half
-        canvas.drawTextRun(text, start, end, 0, text.length, x, baseline, rtl, segment.paint)
+        action(segment.paint, start, end, if (rtl) cursor + extra else cursor, advance)
         if (!rtl) cursor += advance + extra
         start = end
       }

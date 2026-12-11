@@ -553,16 +553,22 @@ These properties are not supported:
 
 ## CSS Text Decoration
 
-| Property                | Values                                                                                 | Not supported                              |
-| ----------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `text-decoration`       | Shorthand for `text-decoration-line`, `text-decoration-style`, `text-decoration-color` |                                            |
-| `text-decoration-color` | `<color>`                                                                              |                                            |
-| `text-decoration-line`  | `line-through`, `none`, `overline`, `underline`                                        | `blink`, `grammar-error`, `spelling-error` |
-| `text-decoration-style` | `dashed`, `dotted`, `double`, `solid`, `wavy`                                          |                                            |
-
-These properties are not supported:
-
-`text-decoration-inset`, `text-decoration-skip-ink`, `text-decoration-thickness`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-shadow`, `text-underline-offset`, `text-underline-position`
+| Property                    | Values                                                                                                              | Not supported |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `text-decoration`           | Shorthand for `text-decoration-line`, `text-decoration-thickness`, `text-decoration-style`, `text-decoration-color` |               |
+| `text-decoration-color`     | `<color>`                                                                                                           |               |
+| `text-decoration-inset`     | `<length-percentage>`, `auto`                                                                                       |               |
+| `text-decoration-line`      | `blink`, `grammar-error`, `line-through`, `none`, `overline`, `spelling-error`, `underline`                         |               |
+| `text-decoration-skip-ink`  | `all`, `auto`, `none`                                                                                               |               |
+| `text-decoration-style`     | `dashed`, `dotted`, `double`, `solid`, `wavy`                                                                       |               |
+| `text-decoration-thickness` | `<length-percentage>`, `<line-width>`, `auto`, `from-font`                                                          |               |
+| `text-emphasis`             | Shorthand for `text-emphasis-style`, `text-emphasis-color`                                                          |               |
+| `text-emphasis-color`       | `<color>`                                                                                                           |               |
+| `text-emphasis-position`    | `left`, `over`, `right`, `under`                                                                                    |               |
+| `text-emphasis-style`       | `<string>`, `circle`, `dot`, `double-circle`, `filled`, `none`, `open`, `sesame`, `triangle`                        |               |
+| `text-shadow`               | `<color>`, `<length>`, `none`                                                                                       |               |
+| `text-underline-offset`     | `<length-percentage>`, `auto`                                                                                       |               |
+| `text-underline-position`   | `auto`, `from-font`, `left`, `right`, `under`                                                                       |               |
 
 ## CSS Transforms
 

@@ -371,7 +371,7 @@ internal fun insetRadii(outer: FloatArray, edges: FloatArray): FloatArray =
     max(0f, outer[7] - edges[2]),
   )
 
-private fun blur(sigma: Float): BlurMaskFilter? =
+internal fun blur(sigma: Float): BlurMaskFilter? =
   if (sigma <= 0.5f) null else BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL)
 
 internal fun Canvas.drawOuterShadows(shadows: List<Shadow>, w: Float, h: Float, radii: FloatArray, density: Float, paint: Paint) {

@@ -55,7 +55,7 @@ private struct TranslationSheet: View {
 final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionDelegate {
   var emit: (String, Dictionary<String, Any>) -> String = { _, _ in "" }
   var presenter: () -> UIViewController? = { nil }
-  var fragment: (UInt32) -> Node? = { _ in nil }
+  var fragment: (UInt32) -> (node: Node, paint: TextPaint?)? = { _ in nil }
   var engine: TextEngine?
   private var highlights: Array<UIView> = []
   private let start = SelectionHandle(isStart: true)
@@ -104,11 +104,14 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
         } else {
           tintColor.withAlphaComponent(0.2)
         }
-      if let engine, let node = fragment(UInt32(number("fragment"))), let tint = color(piece["color"]) {
+      if let engine, let found = fragment(UInt32(number("fragment"))), let tint = color(piece["color"]) {
         let text = TextLayer()
         text.contentsScale = window?.screen.scale ?? traitCollection.displayScale
-        let content = CGRect(origin: CGPoint(x: number("left") - frame.minX, y: number("top") - frame.minY), size: node.frame.size)
-        text.show(node, engine: engine, color: tint, in: content)
+        let content = CGRect(
+          origin: CGPoint(x: number("left") - frame.minX, y: number("top") - frame.minY), size: found.node.frame.size)
+        var paint = found.paint
+        paint?.shadows = []
+        text.show(found.node, engine: engine, color: tint, paint: paint, in: content)
         view.layer.addSublayer(text)
       }
       insertSubview(view, at: 0)

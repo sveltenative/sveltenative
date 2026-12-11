@@ -16,3 +16,7 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame
 - `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`
 - a custom element's `formStateRestoreCallback` never runs, because nothing restores form state
+
+## Text
+
+- when emphasis marks (`text-emphasis`) reach past the first or last line of a block, the block grows to fit them, while Chromium lets them hang into the space before or after the block, or into the margins above it (the block's own padding absorbs them on both sides).
