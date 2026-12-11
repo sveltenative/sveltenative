@@ -49,12 +49,17 @@ export const OPERATIONS = {
   type: {
     args: "<selector> <text...>",
     summary:
-      "Types text into the matched input or textarea, where `\\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
+      "Types text into the matched input, textarea, or editable element, where `\\n` starts a new line. Text for an editable element goes in through the platform keyboard's input path. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
+  },
+  compose: {
+    args: "<selector> <text> [marked...]",
+    summary:
+      "Composes text in the matched editable element through the platform's input method, the way a Japanese, Chinese, or Korean keyboard does. Each `marked` string replaces the marked text in turn, and then `text` commits the composition.",
   },
   key: {
-    args: "<Enter | Space | Tab> [shift]",
+    args: "<Enter | Space | Tab | Backspace | Undo | Redo> [shift]",
     summary:
-      "Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling.",
+      "Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling. In an editable element, `Backspace`, `Undo`, and `Redo` go through the platform keyboard's input path and its undo manager.",
   },
   scroll: {
     args: "[selector] [dx] [dy]",

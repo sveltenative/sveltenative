@@ -116,6 +116,18 @@ export interface Headless {
   ): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
+  editor(): {
+    text: string;
+    start: number;
+    end: number;
+    composition: [number, number] | null;
+    inputmode?: string | null;
+    enterkeyhint?: string | null;
+    autocapitalize?: string | null;
+    autocorrect?: string | null;
+    spellcheck?: string | null;
+  } | null;
+  ime(op: string, detail?: Record<string, unknown>): unknown;
   textMenu(action: string): void;
   textSelection(): {
     pieces: Array<{
@@ -134,6 +146,7 @@ export interface Headless {
     handles: [[number, number, number], [number, number, number]] | null;
     menu: Array<string> | null;
     text: string;
+    caret?: [number, number, number, number, string];
   } | null;
   selectionPaint(): Array<
     | {

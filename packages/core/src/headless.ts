@@ -97,6 +97,19 @@ type TextSelectionState = {
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
+  caret?: [number, number, number, number, string];
+};
+
+type HeadlessEditor = {
+  text: string;
+  start: number;
+  end: number;
+  composition: [number, number] | null;
+  inputmode?: string | null;
+  enterkeyhint?: string | null;
+  autocapitalize?: string | null;
+  autocorrect?: string | null;
+  spellcheck?: string | null;
 };
 
 type SelectionPaint =
@@ -775,6 +788,22 @@ class Headless {
     this.settle();
     this.internal.web.emit("languages", 0, { languages });
     this.settle();
+  }
+
+  editor(): HeadlessEditor | null {
+    this.settle();
+    flushTextSelection();
+    return this.internal.web.editor as HeadlessEditor | null;
+  }
+
+  ime(op: string, detail: Record<string, unknown> = {}): unknown {
+    this.settle();
+    const result = this.internal.web.emit(`editor.${op}`, 0, detail);
+    const { editor } = this.internal.web;
+    if (editor != null && result != null && !Array.isArray(result))
+      this.internal.web.editor = { ...editor, ...result };
+    this.settle();
+    return result;
   }
 
   textMenu(action: string): void {

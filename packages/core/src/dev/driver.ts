@@ -3,6 +3,7 @@ import type { Rect } from "#a11y";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
+import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
 import { hasHistoryEntry } from "#dom/window";
 import { host } from "#host";
@@ -396,11 +397,20 @@ const KEY_NAMES: Record<string, string> = {
   Tab: "Tab",
 };
 
+const EDITOR_KEYS = new Set(["Backspace", "Undo", "Redo"]);
+
 function press(args: Array<string>): unknown {
   const native = host();
   const [name = "", modifier] = args;
   const key = KEY_NAMES[name];
-  if (key == null) throw new Error("key takes Enter, Space, or Tab");
+  if (key == null) {
+    const focused = activeElement();
+    if (focused !== body && EDITOR_KEYS.has(name) && isContentEditable(focused))
+      return driveEditor(focused, { text: "", key: name });
+    throw new Error(
+      "key takes Enter, Space, or Tab, and Backspace, Undo, or Redo in an editable element",
+    );
+  }
   const isShift = modifier === "shift";
   if (native.press == null) {
     didHostKey(key, true, isShift);
@@ -426,12 +436,34 @@ function type(args: Array<string>): unknown {
     native.type(slots(element).nodeId, text);
     return null;
   }
+  if (isContentEditable(element)) return driveEditor(element, { text });
   if (!isTextControl(element))
     throw new Error(`<${slots(element).tag}> does not take text`);
   if (native.type == null) emulateTyping(element, text, settle);
   else native.type(slots(element).nodeId, text);
   settle();
   return { value: element.value };
+}
+
+function driveEditor(
+  element: SNElement,
+  detail: { text: string; marked?: Array<string>; key?: string },
+): unknown {
+  if (activeElement() !== element && !element.contains(activeElement()))
+    element.focus();
+  settle();
+  callHost("editor.drive", 0, detail);
+  settle();
+  return { html: element.getHTML() };
+}
+
+function compose(args: Array<string>): unknown {
+  const [selector = "", text = "", ...marked] = args;
+  const element = find(selector);
+  actionable(element);
+  if (!isContentEditable(element))
+    throw new Error(`<${slots(element).tag}> is not editable`);
+  return driveEditor(element, { text, marked });
 }
 
 const BASE64 = new Map(
@@ -657,6 +689,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "type": {
       return type(args);
+    }
+    case "compose": {
+      return compose(args);
     }
     case "key": {
       return press(args);
