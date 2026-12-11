@@ -807,8 +807,14 @@ function invokeStep(
   invoke(step.item, event, slot, phase);
 }
 
+export const timedDispatch: {
+  observe: ((event: Event, start: number, end: number) => void) | null;
+} = { observe: null };
+
 export function dispatch(target: EventTarget, event: Event): void {
   const slot = eventSlot(event);
+  const observe = slot.isTrusted ? timedDispatch.observe : null;
+  const start = observe == null ? 0 : performance.now();
   if (isActivating(event, slot)) {
     const state = activation();
     state.hasBeenActive = true;
@@ -840,6 +846,7 @@ export function dispatch(target: EventTarget, event: Event): void {
   slot.isDispatching = false;
   slot.isStopped = false;
   slot.isImmediateStopped = false;
+  observe?.(event, start, performance.now());
 }
 
 export function family<T extends object>(

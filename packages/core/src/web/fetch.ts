@@ -4,6 +4,7 @@ import type {
 } from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
+import type { ResourceRecord } from "./performance.ts";
 import { resolveBlobURL } from "./blob-url.ts";
 import {
   Blob,
@@ -16,6 +17,12 @@ import {
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
 import { isPartLoaded, part } from "./parts.ts";
+import {
+  currentTime,
+  finishResource,
+  respondResource,
+  startResource,
+} from "./performance.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
 export type BodyInit =
@@ -50,6 +57,12 @@ export type SyncFetch = {
 };
 
 const sync: { fetch: SyncFetch | null } = { fetch: null };
+
+const initiators = new WeakMap<Request, string>();
+
+export function setInitiator(request: Request, type: string): void {
+  initiators.set(request, type);
+}
 
 export function synchronousFetch(): SyncFetch | null {
   return sync.fetch;
@@ -1285,6 +1298,7 @@ type Pending = {
   resolve: (wire: Wire) => void;
   reject: (error: unknown) => void;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
+  resource: ResourceRecord;
 };
 
 export function createFetch(
@@ -1310,6 +1324,7 @@ export function createFetch(
   native.responded = (id, status, statusText, url, headers) => {
     const entry = pending.get(id);
     if (entry == null) return;
+    respondResource(entry.resource, status, url, headers);
     const body = NULL_BODY_STATUS.has(status)
       ? null
       : new (part("streams").ReadableStream)<Uint8Array>({
@@ -1332,13 +1347,17 @@ export function createFetch(
     });
   };
   native.received = (id, chunk) => {
-    pending.get(id)?.controller?.enqueue(new Uint8Array(chunk));
+    const entry = pending.get(id);
+    if (entry == null) return;
+    entry.resource.size += chunk.byteLength;
+    entry.controller?.enqueue(new Uint8Array(chunk));
   };
   native.completed = (id, error) => {
     const entry = pending.get(id);
     if (entry == null) return;
     pending.delete(id);
     if (error == null) {
+      finishResource(entry.resource);
       entry.controller?.close();
       return;
     }
@@ -1397,6 +1416,10 @@ export function createFetch(
           (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
     const current = { id: 0 };
+    const resource = startResource(
+      request.url,
+      (input instanceof Request ? initiators.get(input) : null) ?? "fetch",
+    );
     signal?.addEventListener(
       "abort",
       () => {
@@ -1415,7 +1438,8 @@ export function createFetch(
       current.id = id;
       const headers = outgoing(hop.headers);
       return new Promise<Wire>((resolve, reject) => {
-        pending.set(id, { resolve, reject, controller: null });
+        resource.requestStart = currentTime();
+        pending.set(id, { resolve, reject, controller: null, resource });
         if (hop.stream != null) {
           upload(id, hop, headers, hop.stream);
           return;
