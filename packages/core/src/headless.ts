@@ -79,6 +79,7 @@ import { transformModule } from "./web/module-transform.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage } from "./web/storage.ts";
+import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -367,7 +368,12 @@ class Headless {
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
-    scriptHost.tools = { analyze: analyzeScript, transformModule };
+    scriptHost.tools = {
+      analyze: analyzeScript,
+      transformModule,
+      syntaxFailure,
+      functionFailure,
+    };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);

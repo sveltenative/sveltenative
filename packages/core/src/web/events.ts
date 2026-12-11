@@ -2055,7 +2055,9 @@ function original(
 
 export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
   const stack = error instanceof Error ? (error.stack ?? "") : "";
-  const found = /((?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(stack);
+  const found = /((?:blob:)?(?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(
+    stack,
+  );
   let at = found?.index ?? stack.length;
   let [, filename, line, column] = found ?? [];
   const keys = evaluatedSources.keys();

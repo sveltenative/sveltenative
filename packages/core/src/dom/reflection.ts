@@ -3,6 +3,7 @@ import {
   computedOf,
   createText,
   document,
+  during,
   formOwner,
   handlerDescriptors,
   interfaces,
@@ -906,7 +907,14 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
         writeAttribute(element, "async", flag(value, "", null));
       },
     ),
-    text: accessor(childText, replaceText),
+    text: accessor(childText, (element, value) => {
+      during(
+        "Failed to set the 'text' property on 'HTMLScriptElement': ",
+        () => {
+          replaceText(element, value);
+        },
+      );
+    }),
     innerText: accessor(
       (element) =>
         Reflect.get(

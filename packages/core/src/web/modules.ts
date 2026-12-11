@@ -172,13 +172,19 @@ function createRecord(
   url: string,
   evaluatedAs: string,
   source: string,
+  context = "",
 ): ModuleRecord {
   const transform = loadScriptTools()?.transformModule;
   if (transform == null)
     throw new Error("module scripts need the script parser, which didn't load");
   const result = transform(source, IMPORT_FUNCTION);
   if ("error" in result)
-    throw syntaxError(result.error, url, result.line, result.column);
+    throw syntaxError(
+      `${context}${result.error}`,
+      url,
+      result.line,
+      result.column,
+    );
   registerSource(evaluatedAs, url, result.mappings);
   return {
     url,
@@ -199,12 +205,17 @@ function createRecord(
   };
 }
 
-export function inlineModule(source: string, url: string): ModuleRecord {
+export function inlineModule(
+  source: string,
+  url: string,
+  context = "",
+): ModuleRecord {
   inline.count += 1;
   return createRecord(
     url,
     `${url.split("#", 1)[0]}#module${inline.count}`,
     source,
+    context,
   );
 }
 

@@ -319,7 +319,22 @@ export const scriptHooks = {
   cloned: (_from: SNElement, _to: SNElement): void => {},
 };
 
-const insertion = { depth: 0, isScriptable: false };
+const insertion = { depth: 0, isScriptable: false, context: "" };
+
+export function scriptContext(): string {
+  return insertion.context;
+}
+
+export function during<T>(context: string, run: () => T): T {
+  if (context !== "" && insertion.context !== "") return run();
+  const previous = insertion.context;
+  insertion.context = context;
+  try {
+    return run();
+  } finally {
+    insertion.context = previous;
+  }
+}
 
 function inserting<T>(run: () => T): T {
   return reacting(() => {
@@ -743,7 +758,7 @@ export function insertChecked(
   context: string,
 ): void {
   assertInsertable(parent, items, context);
-  insertNodes(parent, items, anchor);
+  during(context, () => insertNodes(parent, items, anchor));
 }
 
 function setting(property: string, owner: string): string {
@@ -1161,10 +1176,10 @@ export abstract class SNNode extends EventTarget {
       this.data = text;
       return;
     }
-    replaceAll(
-      asParent(this, "textContent"),
-      text === "" ? [] : [createText(text)],
-    );
+    const parent = asParent(this, "textContent");
+    during(setting("textContent", "HTMLScriptElement"), () => {
+      replaceAll(parent, text === "" ? [] : [createText(text)]);
+    });
   }
 
   get nodeValue(): string | null {
@@ -1312,7 +1327,9 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
       );
-    replaceNode(parent, [node], old);
+    during(executing("replaceChild", "Node"), () => {
+      replaceNode(parent, [node], old);
+    });
     return old;
   }
 
@@ -1363,7 +1380,9 @@ export abstract class SNNode extends EventTarget {
       items,
       executing("replaceWith", interfaceOf(this)),
     );
-    replaceNode(parent, items, asChild(this));
+    during(executing("replaceWith", interfaceOf(this)), () => {
+      replaceNode(parent, items, asChild(this));
+    });
   }
 
   get children(): HTMLCollection {
@@ -1417,7 +1436,9 @@ export abstract class SNNode extends EventTarget {
     const items = convertNodes(nodes);
     const context = executing("replaceChildren", interfaceOf(this));
     assertInsertable(asParent(this, "replaceChildren"), items, context);
-    replaceAll(asParent(this, "replaceChildren"), items);
+    during(context, () => {
+      replaceAll(asParent(this, "replaceChildren"), items);
+    });
   }
 
   querySelector(selector: string): SNElement | null {
@@ -1882,7 +1903,9 @@ export class SNElement extends SNNode {
   }
 
   set innerText(value: string) {
-    replaceAll(this, textWithBreaks(value));
+    during(setting("innerText", "HTMLScriptElement"), () => {
+      replaceAll(this, textWithBreaks(value));
+    });
   }
 
   get content(): SNFragment | undefined {
@@ -1894,9 +1917,11 @@ export class SNElement extends SNNode {
   }
 
   set innerHTML(value: string) {
-    replaceAll(templateContent(this) ?? this, [
-      markupFragment(this, this, value, setting("innerHTML", "Element")),
-    ]);
+    const context = setting("innerHTML", "Element");
+    const fragment = markupFragment(this, this, value, context);
+    during(context, () => {
+      replaceAll(templateContent(this) ?? this, [fragment]);
+    });
   }
 
   getHTML(options?: HTMLOptions): string {
@@ -2013,7 +2038,9 @@ export class SNElement extends SNNode {
   insertAdjacentText(position: string, data: unknown): void {
     const place = adjacentPlace(this, position, "insertAdjacentText");
     if (place != null)
-      insertNode(place.parent, createText(String(data)), place.anchor);
+      during(executing("insertAdjacentText", "Element"), () => {
+        insertNode(place.parent, createText(String(data)), place.anchor);
+      });
   }
 
   getAttribute(name: string): string | null {
