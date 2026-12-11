@@ -17,6 +17,7 @@ use crate::tree::NodeId;
 use crate::vector::{self, DisplayList};
 
 const GLYPH_EDGE: f32 = 1.5;
+const MAX_SIDE: f32 = 4096.0;
 
 pub struct Painted {
     pub pixmap: Pixmap,
@@ -548,8 +549,27 @@ impl Painter<'_> {
 
     fn picture(&mut self, command: &SnSvgCommand, matrix: Transform) {
         let href = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
-        let decoded = crate::canvas::image::data_url(&href)
-            .and_then(|data| crate::canvas::image::decode(&data));
+        let data = crate::canvas::image::data_url(&href);
+        if let Some(data) = &data
+            && let Some(intrinsic) = crate::svg_image::intrinsic(data)
+        {
+            let matrix = matrix.pre_concat(affine(command.path.transform));
+            let [_, _, w, h] = command.rect;
+            let viewport = if command.align == 0 {
+                intrinsic.concrete([None, None], [w, h])
+            } else {
+                [w, h]
+            };
+            let side = |length: f32, x: f32, y: f32| {
+                (length * x.hypot(y)).ceil().clamp(1.0, MAX_SIDE) as u32
+            };
+            let pixels = [side(w, matrix.sx, matrix.ky), side(h, matrix.kx, matrix.sy)];
+            if let Some(bitmap) = crate::svg_image::render(data, viewport, pixels) {
+                self.bitmap(&bitmap, command.rect, matrix);
+            }
+            return;
+        }
+        let decoded = data.and_then(|data| crate::canvas::image::decode(&data));
         let Some(bitmap) = decoded.or_else(|| {
             (command.align != 0)
                 .then(|| crate::canvas::image::data_url(crate::parts::BROKEN_IMAGE))

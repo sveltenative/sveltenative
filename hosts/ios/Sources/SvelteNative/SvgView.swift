@@ -71,17 +71,14 @@ enum SvgCommand {
   case text(String, TextStyle, CGPoint, CGAffineTransform, fill: SvgPaint, stroke: SvgPaint, width: CGFloat)
 }
 
+struct SvgPicture {
+  let image: CGImage
+  let isVector: Bool
+}
+
 struct SvgDrawing {
   var key: UInt64
   var commands: Array<SvgCommand>
-
-  var hrefs: Set<String> {
-    var out: Set<String> = []
-    for command in commands {
-      if case .picture(let href, _, _, _, _) = command { out.insert(href) }
-    }
-    return out
-  }
 
   init(_ svg: SnSvg) {
     key = svg.key
@@ -256,7 +253,7 @@ final class SvgLayer: CALayer {
   var drawing: SvgDrawing? {
     didSet { setNeedsDisplay() }
   }
-  var pictures: Dictionary<String, CGImage> = [:] {
+  var pictures: Dictionary<Int, SvgPicture> = [:] {
     didSet { setNeedsDisplay() }
   }
   weak var text: TextEngine?
@@ -284,9 +281,9 @@ final class SvgLayer: CALayer {
 }
 
 extension SvgDrawing {
-  func draw(in context: CGContext, pictures: Dictionary<String, CGImage> = [:], text: TextEngine? = nil) {
+  func draw(in context: CGContext, pictures: Dictionary<Int, SvgPicture> = [:], text: TextEngine? = nil) {
     var layers: Array<Bool> = []
-    for command in commands {
+    for (index, command) in commands.enumerated() {
       switch command {
       case .fill(let path, let transform, let paint, let evenOdd):
         context.saveGState()
@@ -362,12 +359,14 @@ extension SvgDrawing {
         }
         context.restoreGState()
       case .picture(let href, let rect, let transform, let align, let slice):
-        guard let image = pictures[href], image.width > 0, image.height > 0, align != 0 || image !== Images.broken
+        guard let picture = pictures[index], picture.image.width > 0, picture.image.height > 0,
+          align != 0 || picture.image !== Images.broken
         else { continue }
+        let image = picture.image
         context.saveGState()
         context.concatenate(transform)
         var target = rect
-        if align != 0 {
+        if align != 0, !picture.isVector {
           let width = CGFloat(image.width)
           let height = CGFloat(image.height)
           let scale =
@@ -477,7 +476,8 @@ extension SvgDrawing {
 
 extension NodeView {
   func showSvg(
-    _ node: Node, scale: CGFloat, text: TextEngine, load: () -> SvgDrawing, picture: (String) -> CGImage?
+    _ node: Node, scale: CGFloat, text: TextEngine, load: () -> SvgDrawing,
+    picture: (String, CGRect, CGAffineTransform, UInt8) -> SvgPicture?
   ) {
     guard node.visible, node.svg != 0 else {
       vector?.removeFromSuperlayer()
@@ -497,10 +497,15 @@ extension NodeView {
     drawn.origin = content.origin
     drawn.text = text
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
-    var found: Dictionary<String, CGImage> = [:]
-    for href in drawn.drawing?.hrefs ?? [] {
-      if let image = picture(href) { found[href] = image }
+    var found: Dictionary<Int, SvgPicture> = [:]
+    for (index, command) in (drawn.drawing?.commands ?? []).enumerated() {
+      guard case .picture(let href, let rect, let transform, let align, _) = command else { continue }
+      if let image = picture(href, rect, transform, align) { found[index] = image }
     }
-    if Set(found.keys) != Set(drawn.pictures.keys) { drawn.pictures = found }
+    if found.count != drawn.pictures.count
+      || found.contains(where: { drawn.pictures[$0.key]?.image !== $0.value.image })
+    {
+      drawn.pictures = found
+    }
   }
 }

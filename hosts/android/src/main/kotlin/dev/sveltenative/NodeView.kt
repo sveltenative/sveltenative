@@ -390,11 +390,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     svg = drawing
     svgJobs =
       drawing?.hrefs?.map { href ->
-        root.images.background(
+        root.images.picture(
           href,
           onError = {
             root.images.broken?.let { drawing.pictures[href] = it }
             drawing.broken.add(href)
+            invalidate()
+          },
+          onVector = { vector ->
+            drawing.place(href, vector, root.density)
             invalidate()
           },
         ) { bitmap ->

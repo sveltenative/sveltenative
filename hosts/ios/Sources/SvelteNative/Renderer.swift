@@ -513,7 +513,7 @@ final class Renderer {
     view.embed(owner.natives.view(for: node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
-    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, for: node.id) })
+    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     }
@@ -557,10 +557,21 @@ final class Renderer {
     }
   }
 
-  private func svgPicture(_ source: String, for id: UInt32) -> CGImage? {
-    if let image = backgroundImage(source, for: id) { return image }
+  private func svgPicture(
+    _ source: String, rect: CGRect, transform: CGAffineTransform, align: UInt8, for id: UInt32
+  ) -> SvgPicture? {
+    if let url = imageURL(source), case .vector(let vector) = images.background(url) {
+      let pixels = CGSize(
+        width: rect.width * hypot(transform.a, transform.b) * scale,
+        height: rect.height * hypot(transform.c, transform.d) * scale)
+      let size = align == 0 ? vector.concrete(rect.size) : rect.size
+      let (image, isReady) = images.raster(vector, url: url, size: size, pixels: pixels)
+      if !isReady { waiting[url, default: []].insert(id) }
+      return image.map { SvgPicture(image: $0, isVector: true) }
+    }
+    if let image = backgroundImage(source, for: id) { return SvgPicture(image: image, isVector: false) }
     guard let url = imageURL(source), images.didFail(url) else { return nil }
-    return Images.broken
+    return Images.broken.map { SvgPicture(image: $0, isVector: false) }
   }
 
   private func insert(_ entry: Entry, _ view: NodeView) {
