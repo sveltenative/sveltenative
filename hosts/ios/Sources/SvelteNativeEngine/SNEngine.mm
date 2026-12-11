@@ -191,6 +191,47 @@ sveltenative::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, 
   }
 }
 
+extern "C" size_t sn_ios_subtle(const char *op, const uint8_t *input, size_t length, uint8_t **output);
+
+sveltenative::SubtleReply subtleThroughSwift(const std::string &op, const std::vector<std::vector<uint8_t>> &args) {
+  std::vector<uint8_t> input;
+  auto word = [&input](size_t value) {
+    for (int shift = 0; shift < 32; shift += 8) input.push_back(static_cast<uint8_t>(value >> shift));
+  };
+  word(args.size());
+  for (const auto &arg : args) {
+    word(arg.size());
+    input.insert(input.end(), arg.begin(), arg.end());
+  }
+  uint8_t *output = nullptr;
+  size_t size = sn_ios_subtle(op.c_str(), input.data(), input.size(), &output);
+  sveltenative::subtle::wipe(input);
+  sveltenative::SubtleReply reply;
+  if (output == nullptr || size == 0) {
+    reply.error = "OperationError";
+  } else if (output[0] != 0) {
+    reply.error.assign(reinterpret_cast<const char *>(output + 1), size - 1);
+  } else {
+    size_t index = 1;
+    auto read = [&]() {
+      size_t value = 0;
+      for (int shift = 0; shift < 32 && index < size; shift += 8) value |= static_cast<size_t>(output[index++]) << shift;
+      return value;
+    };
+    size_t count = read();
+    for (size_t i = 0; i < count; i++) {
+      size_t part = std::min(read(), size - index);
+      reply.results.emplace_back(output + index, output + index + part);
+      index += part;
+    }
+  }
+  if (output != nullptr) {
+    std::fill(output, output + size, 0);
+    free(output);
+  }
+  return reply;
+}
+
 std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "ios";
@@ -207,6 +248,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
   platform->random = [](uint8_t *bytes, size_t length) {
     return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
   };
+  platform->subtle = subtleThroughSwift;
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""

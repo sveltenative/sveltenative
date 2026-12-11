@@ -450,6 +450,7 @@ class BlockingFetch {
     jclass type = env->GetObjectClass(owner);
     method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
     request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
+    subtle_ = env->GetMethodID(type, "subtle", "(Ljava/lang/String;[[B)[[B");
     intlData_ = env->GetMethodID(type, "intlData", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     env->DeleteLocalRef(type);
   }
@@ -489,6 +490,49 @@ class BlockingFetch {
     env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
     env->DeleteLocalRef(bytes);
     return out;
+  }
+
+  sveltenative::SubtleReply subtle(const std::string& op, const std::vector<std::vector<uint8_t>>& args) const {
+    sveltenative::SubtleReply reply;
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+      reply.error = "OperationError";
+      return reply;
+    }
+    jclass bytesType = env->FindClass("[B");
+    jobjectArray input = env->NewObjectArray(static_cast<jsize>(args.size()), bytesType, nullptr);
+    env->DeleteLocalRef(bytesType);
+    for (size_t i = 0; i < args.size(); i++) {
+      jbyteArray item = env->NewByteArray(static_cast<jsize>(args[i].size()));
+      env->SetByteArrayRegion(item, 0, static_cast<jsize>(args[i].size()), reinterpret_cast<const jbyte*>(args[i].data()));
+      env->SetObjectArrayElement(input, static_cast<jsize>(i), item);
+      env->DeleteLocalRef(item);
+    }
+    jstring name = env->NewStringUTF(op.c_str());
+    auto output = static_cast<jobjectArray>(env->CallObjectMethod(owner_, subtle_, name, input));
+    env->DeleteLocalRef(name);
+    env->DeleteLocalRef(input);
+    if (env->ExceptionCheck() || output == nullptr) {
+      env->ExceptionClear();
+      reply.error = "OperationError";
+      return reply;
+    }
+    std::vector<std::vector<uint8_t>> parts;
+    jsize count = env->GetArrayLength(output);
+    for (jsize i = 0; i < count; i++) {
+      auto item = static_cast<jbyteArray>(env->GetObjectArrayElement(output, i));
+      std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(item)));
+      env->GetByteArrayRegion(item, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+      env->DeleteLocalRef(item);
+      parts.push_back(std::move(bytes));
+    }
+    env->DeleteLocalRef(output);
+    if (parts.empty() || parts[0].empty() || parts[0][0] != 0) {
+      reply.error = parts.size() >= 2 ? std::string(parts[1].begin(), parts[1].end()) : "OperationError";
+      return reply;
+    }
+    reply.results.assign(std::make_move_iterator(parts.begin() + 1), std::make_move_iterator(parts.end()));
+    return reply;
   }
 
   std::u16string intlData(const std::string& kind, const std::string& tag, const std::string& request) const {
@@ -564,6 +608,7 @@ class BlockingFetch {
   jobject owner_ = nullptr;
   jmethodID method_ = nullptr;
   jmethodID request_ = nullptr;
+  jmethodID subtle_ = nullptr;
   jmethodID intlData_ = nullptr;
 };
 
@@ -589,6 +634,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::sh
     }
     return true;
   };
+  platform->subtle = [scripts](const std::string& op, const std::vector<std::vector<uint8_t>>& args) { return scripts->subtle(op, args); };
   platform->intlData = [scripts](const std::string& kind, const std::string& tag, const std::string& request) {
     return scripts->intlData(kind, tag, request);
   };

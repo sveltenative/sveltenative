@@ -78,6 +78,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
 
+  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
+
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
   fun receive(text: String) = nativeReceive(handle, text)

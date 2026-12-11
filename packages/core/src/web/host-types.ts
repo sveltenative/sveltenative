@@ -1,0 +1,30 @@
+export type HostHook = {
+  name: string;
+  matches: (value: object) => boolean;
+  clone?: (value: object) => Array<number>;
+  transfer?: (value: object) => Array<number>;
+  isDetached?: (value: object) => boolean;
+  create: (values: Array<number>) => object;
+};
+
+const hostHooks = new Map<string, HostHook>();
+
+const lazyHostTypes = new Map<string, () => unknown>();
+
+export function registerHostType(hook: HostHook): void {
+  hostHooks.set(hook.name, hook);
+}
+
+export function registerLazyHostType(name: string, load: () => unknown): void {
+  lazyHostTypes.set(name, load);
+}
+
+export function hostHookOf(value: object): HostHook | null {
+  for (const hook of hostHooks.values()) if (hook.matches(value)) return hook;
+  return null;
+}
+
+export function hostHookNamed(name: string): HostHook | undefined {
+  if (!hostHooks.has(name)) lazyHostTypes.get(name)?.();
+  return hostHooks.get(name);
+}

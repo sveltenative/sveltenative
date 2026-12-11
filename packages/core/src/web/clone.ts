@@ -1,5 +1,6 @@
 import { DOMException, Event, EventTarget } from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
+import { hostHookNamed, hostHookOf } from "./host-types.ts";
 import { fromCodeUnits } from "./keys.ts";
 
 const Tag = {
@@ -43,26 +44,6 @@ const registry: { hooks: PortHooks | null } = { hooks: null };
 
 export function setPortHooks(next: PortHooks): void {
   registry.hooks = next;
-}
-
-export type HostHook = {
-  name: string;
-  matches: (value: object) => boolean;
-  clone?: (value: object) => Array<number>;
-  transfer?: (value: object) => Array<number>;
-  isDetached?: (value: object) => boolean;
-  create: (values: Array<number>) => object;
-};
-
-const hostHooks = new Map<string, HostHook>();
-
-export function registerHostType(hook: HostHook): void {
-  hostHooks.set(hook.name, hook);
-}
-
-function hostHookOf(value: object): HostHook | null {
-  for (const hook of hostHooks.values()) if (hook.matches(value)) return hook;
-  return null;
 }
 
 type ViewConstructor = new (
@@ -154,6 +135,8 @@ function cloneError(prefix: string, message: string): DOMException {
   return new DOMException(`${prefix}${message}`, "DataCloneError");
 }
 
+const detachedBuffers = new WeakSet<ArrayBuffer>();
+
 function isDetached(buffer: ArrayBuffer): boolean {
   const detached: unknown = Reflect.get(buffer, "detached");
   return detached === true;
@@ -163,8 +146,49 @@ function detach(buffer: ArrayBuffer): void {
   const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
   const native: unknown =
     hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");
-  if (typeof native === "function") Reflect.apply(native, undefined, [buffer]);
-  else buffer.transfer();
+  if (typeof native !== "function") {
+    buffer.transfer();
+    return;
+  }
+  Reflect.apply(native, undefined, [buffer]);
+  detachedBuffers.add(buffer);
+}
+
+export function installTransfer(): void {
+  if ("transfer" in ArrayBuffer.prototype) return;
+  const methods = {
+    transfer(this: ArrayBuffer, newLength?: number): ArrayBuffer {
+      if (detachedBuffers.has(this))
+        throw new TypeError(
+          "Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer",
+        );
+      const length =
+        newLength === undefined ? this.byteLength : Math.trunc(newLength);
+      if (!(length >= 0 && length <= Number.MAX_SAFE_INTEGER))
+        throw new RangeError("Invalid array buffer length");
+      const out = new ArrayBuffer(length);
+      new Uint8Array(out).set(
+        new Uint8Array(this, 0, Math.min(length, this.byteLength)),
+      );
+      detach(this);
+      return out;
+    },
+    transferToFixedLength(this: ArrayBuffer, newLength?: number): ArrayBuffer {
+      return methods.transfer.call(this, newLength);
+    },
+  };
+  for (const [name, value] of Object.entries(methods))
+    Reflect.defineProperty(ArrayBuffer.prototype, name, {
+      value,
+      writable: true,
+      configurable: true,
+    });
+  Reflect.defineProperty(ArrayBuffer.prototype, "detached", {
+    get(this: ArrayBuffer): boolean {
+      return detachedBuffers.has(this);
+    },
+    configurable: true,
+  });
 }
 
 function isIterable(value: object): boolean {
@@ -650,7 +674,7 @@ class Reader {
         return this.keep(new DOMException(this.string(), name));
       }
       case Tag.Host: {
-        const hook = hostHooks.get(this.string());
+        const hook = hostHookNamed(this.string());
         const count = this.u32();
         const values: Array<number> = [];
         for (let index = 0; index < count; index++) values.push(this.f64());
