@@ -39,8 +39,7 @@ pub enum ListStyle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Counter {
     pub name: Rc<str>,
-    pub value: Option<i32>,
-    pub reversed: bool,
+    pub value: i32,
 }
 
 pub type Quotes = Vec<(Rc<str>, Rc<str>)>;
@@ -298,7 +297,7 @@ fn parse_quotes(value: &str) -> Option<Option<Quotes>> {
     (!pairs.is_empty()).then_some(Some(pairs))
 }
 
-fn parse_counters(value: &str, default: i32, allows_reversed: bool) -> Option<Vec<Counter>> {
+fn parse_counters(value: &str, default: i32) -> Option<Vec<Counter>> {
     let mut input = Parser::new(value);
     if input
         .try_parse(|input| {
@@ -311,33 +310,15 @@ fn parse_counters(value: &str, default: i32, allows_reversed: bool) -> Option<Ve
     }
     let mut out = Vec::new();
     while !input.is_exhausted() {
-        let reversed = allows_reversed
-            && input
-                .try_parse(|input| input.expect_function_matching("reversed"))
-                .is_ok();
-        let name = if reversed {
-            input
-                .parse_nested_block(|inner| {
-                    let name = ident(inner)?;
-                    inner.expect_exhausted()?;
-                    Ok::<_, Fail>(name)
-                })
-                .ok()?
-        } else {
-            ident(&mut input).ok()?
-        };
+        let name = ident(&mut input).ok()?;
         if matches!(
             &*name.to_ascii_lowercase(),
             "none" | "initial" | "inherit" | "unset"
         ) {
             return None;
         }
-        let value = input.try_parse(Parser::expect_integer).ok();
-        out.push(Counter {
-            name,
-            value: value.or((!reversed).then_some(default)),
-            reversed,
-        });
+        let value = input.try_parse(Parser::expect_integer).unwrap_or(default);
+        out.push(Counter { name, value });
     }
     Some(out)
 }
@@ -359,14 +340,12 @@ pub fn set(generated: &mut Generated, name: &str, value: &str) -> bool {
         "content" => parse_content(value).map(|content| generated.content = content),
         "quotes" => parse_quotes(value).map(|quotes| generated.quotes = quotes),
         "counter-reset" => {
-            parse_counters(value, 0, true).map(|counters| generated.counter_reset = counters)
+            parse_counters(value, 0).map(|counters| generated.counter_reset = counters)
         }
         "counter-increment" => {
-            parse_counters(value, 1, false).map(|counters| generated.counter_increment = counters)
+            parse_counters(value, 1).map(|counters| generated.counter_increment = counters)
         }
-        "counter-set" => {
-            parse_counters(value, 0, false).map(|counters| generated.counter_set = counters)
-        }
+        "counter-set" => parse_counters(value, 0).map(|counters| generated.counter_set = counters),
         "list-style-type" => {
             parse_list_style_type(value).map(|kind| generated.list_style_type = kind)
         }
@@ -437,17 +416,7 @@ fn counters_css(counters: &[Counter]) -> String {
     }
     let parts: Vec<String> = counters
         .iter()
-        .map(|counter| {
-            let name = if counter.reversed {
-                format!("reversed({})", counter.name)
-            } else {
-                counter.name.to_string()
-            };
-            match counter.value {
-                Some(value) => format!("{name} {value}"),
-                None => name,
-            }
-        })
+        .map(|counter| format!("{} {}", counter.name, counter.value))
         .collect();
     parts.join(" ")
 }

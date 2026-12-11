@@ -14,6 +14,7 @@ export type Area = (typeof AREAS)[number];
 type Exclusion = "PRINT" | "PREFIX" | "FLAG" | "PLATFORM";
 type Status =
   | "supported"
+  | "extra"
   | "gap"
   | "unshipped"
   | "disagree"
@@ -145,6 +146,7 @@ const WARNED =
   /^(?:selector|at-rule|media-feature|container-feature|element|attribute|attribute-value):/;
 const SILENT = new Set<Status>([
   "supported",
+  "extra",
   "unshipped",
   "disagree",
   "unprobed",
@@ -238,8 +240,9 @@ function classify(
   core: boolean | null,
   scope: Scope,
 ): Status {
-  if (core === true) return "supported";
+  if (core === true && isShipped) return "supported";
   if (bcd != null && bcd !== isShipped) return "disagree";
+  if (core === true) return "extra";
   if (!isShipped) return "unshipped";
   if (core == null) return "unprobed";
   return scope[id]?.class ?? "gap";

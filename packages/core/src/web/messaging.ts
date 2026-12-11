@@ -482,7 +482,6 @@ function workerNetwork(worker: Worker, event: Array<unknown>): void {
 
 export class Worker extends EventTarget {
   declare onmessage: ((event: MessageEvent) => void) | null;
-  declare onmessageerror: ((event: MessageEvent) => void) | null;
   declare onerror: ((event: Event) => void) | null;
 
   constructor(url: unknown, options: WorkerOptions = {}) {
@@ -552,7 +551,7 @@ export class Worker extends EventTarget {
     slot.requests.clear();
   }
 }
-withEventHandlers(Worker, ["message", "messageerror", "error"]);
+withEventHandlers(Worker, ["message", "error"]);
 idl(Worker);
 
 export function connectMessaging(native: Host): void {
