@@ -1,7 +1,8 @@
 import type { Change } from "#renderer";
-import { journal, document as root, SNElement } from "#renderer";
+import { journal, SNElement } from "#renderer";
 import { dispatch, InputEvent, trust } from "#web/events";
 import { isContentEditable } from "./document-members.ts";
+import { page } from "./edit-tree.ts";
 
 export type EditKind = "typing" | "ime" | "compose" | "command";
 
@@ -21,11 +22,6 @@ const history: {
   open: Step | null;
   last: Mark;
 } = { undo: [], redo: [], open: null, last: null };
-
-function page(): Document {
-  const value: unknown = root;
-  return value as Document;
-}
 
 function asNode(value: object): Node {
   const node: unknown = value;

@@ -4,6 +4,7 @@ import {
   addStyle,
   beforeFlush,
   document,
+  frameRootOf,
   interfaces,
   removeStyle,
   scheduleFlush,
@@ -89,14 +90,15 @@ const mediaOwners = new WeakMap<object, object>();
 const quiet = { depth: 0 };
 const installed = { isDone: false };
 
-function scopeOf(key: ScopeKey): Scope {
+function scopeOf(key: ScopeKey, isFrame = false): Scope {
   const known = scopes.get(key);
   if (known != null) return known;
   const isRendered = typeof key !== "object";
   const scope: Scope = {
     id: typeof key === "number" ? key : undefined,
     isRendered,
-    isDocument: isRendered ? key === undefined : key instanceof SNDocument,
+    isDocument:
+      isFrame || (isRendered ? key === undefined : key instanceof SNDocument),
     owners: new Set(),
     ordered: null,
     adopted: [],
@@ -108,6 +110,12 @@ function scopeOf(key: ScopeKey): Scope {
 
 function keyOf(root: object): ScopeKey {
   if (root === document) return undefined;
+  if (root instanceof SNDocument) {
+    const frame = frameRootOf(root);
+    if (frame == null) return root;
+    scopeOf(frame, true);
+    return frame;
+  }
   if (root instanceof SNShadowRoot && root.host.ownerDocument === document)
     return slots(root).nodeId;
   return root;

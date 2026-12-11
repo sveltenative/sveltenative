@@ -96,7 +96,7 @@ When you drive a device from a script, [`drive choose`](driver#choose) completes
 
 ## Frames
 
-On iOS and Android, an `<iframe>` is a native web view (`WKWebView` on iOS or Android's `WebView`). Because the core places it in the iframe's box, it scrolls with the page and follows the clipping, `border-radius`, transforms, and opacity of the elements around it. Inside it, the frame's page runs in the platform's real browser engine, and screen readers reach its content. If the rest of the script's code uses only the DOM APIs that the facade has, a script that injects an iframe (a YouTube embed or a payment form, for example) works without changes.
+On iOS and Android, an `<iframe>` that loads a URL is a native web view (`WKWebView` on iOS or Android's `WebView`). Because the core places it in the iframe's box, it scrolls with the page and follows the clipping, `border-radius`, transforms, and opacity of the elements around it. Inside it, the frame's page runs in the platform's real browser engine, and screen readers reach its content. If the rest of the script's code uses only the DOM APIs that the facade has, a script that injects an iframe (a YouTube embed or a payment form, for example) works without changes.
 
 `src`, `srcdoc`, `name`, `sandbox`, `allow`, `referrerpolicy`, and `loading="lazy"` behave as they do in a browser. The iframe, which defaults to 300×150 until you give it another size, fires `load` when its page loads. `contentWindow` is the frame's cross-origin window, so `postMessage` works in both directions:
 
@@ -124,7 +124,9 @@ On iOS and Android, an `<iframe>` is a native web view (`WKWebView` on iOS or An
 
 Messages use the structured clone algorithm. The `event.origin` and `event.source` you get are what a browser would give you. A message that the frame posts to `window.parent` reaches the `message` listeners on your page. Links and `window.open` calls inside the frame that open a new window go to the system, as other links do. A frame that navigates the top-level page navigates your app.
 
-Frames share one cookie store with `fetch` and `document.cookie`, as in a browser, so a cookie that one of them sets is visible to the others. A frame keeps its other storage per origin in the platform's web data store. `contentDocument` is always `null`, even for a `srcdoc` frame, because the frame's document lives in another engine.
+Frames share one cookie store with `fetch` and `document.cookie`, as in a browser: a cookie that one of them sets is visible to the others. A frame keeps its other storage per origin in the platform's web data store. `contentDocument` is `null` for a frame that loads a URL, because the frame's document lives in another engine.
+
+An iframe with no `src`, with `src="about:blank"`, or with a `srcdoc` that has no scripts doesn't need a web view. The app renders the frame's document itself, the same way it renders your page, which is why `contentDocument` and `contentWindow` give you the frame's document and window. You can fill the frame with `innerHTML` or `document.write`, turn on `designMode` to build an editor, and measure what's inside. The frame's styles stay separate from your page's. As in Chromium, an `about:blank` frame fires `load` while it's inserted, and a `srcdoc` frame fires it in a later task. Scripts don't run in these frames yet, so a `srcdoc` that contains scripts still loads in a web view.
 
 In the headless host, an iframe takes up its box and fires `load`, but no page runs inside it.
 

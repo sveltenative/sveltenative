@@ -88,6 +88,7 @@ pub mod op {
     pub const SET_TOP_LAYER: u32 = 23;
     pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const SET_INTRINSIC_SIZE: u32 = 25;
+    pub const ATTACH_FRAME: u32 = 26;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -1173,6 +1174,7 @@ impl Core {
                 | op::SET_LABEL
                 | op::ADD_SHEET
                 | op::ATTACH_SHADOW
+                | op::ATTACH_FRAME
                 | op::ASSIGN_SLOT
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA => 2,
@@ -1441,6 +1443,13 @@ impl Core {
                         return Err(OpError::MissingNode(args[0], at));
                     }
                     self.tree.attach_shadow(args[0], args[1]);
+                }
+                op::ATTACH_FRAME => {
+                    if self.tree.get(args[0]).is_none() {
+                        return Err(OpError::MissingNode(args[0], at));
+                    }
+                    self.tree
+                        .attach_frame(args[0], (args[1] != op::NONE).then_some(args[1]));
                 }
                 op::ASSIGN_SLOT => {
                     let nodes = self.slots.entry(args[0]).or_default();
@@ -1747,7 +1756,7 @@ impl Core {
         }
         self.styler.begin_restyle();
         let initial = ComputedStyle::initial(&self.env);
-        let mut rem = self.styles[HTML]
+        let mut main_rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial_line = self.initial_line();
@@ -1760,8 +1769,10 @@ impl Core {
             false,
             op::NONE,
             None::<Rc<style::ChangedVars>>,
+            main_rem,
         )];
-        while let Some((id, forced, reset, parent_hidden, surface, inherited)) = stack.pop() {
+        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem)) = stack.pop() {
+            let is_root = id == HTML || self.tree.is_document_root(id);
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -1790,7 +1801,7 @@ impl Core {
             }
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 self.layout.stats.restyled += 1;
-                let parent = self.tree.node(id).parent.filter(|_| id != HTML);
+                let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
                     Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
                     None => &initial,
@@ -1832,7 +1843,7 @@ impl Core {
                         let units = values::Units {
                             medium: self.env.medium(),
                             em: base.font_size,
-                            rem: if id == HTML { base.font_size } else { rem },
+                            rem: if is_root { base.font_size } else { rem },
                             vw: viewport[0],
                             vh: viewport[1],
                             cqw: viewport[0],
@@ -1935,8 +1946,10 @@ impl Core {
                         false
                     }
                 };
-                if id == HTML && style.font_size != rem {
-                    rem = style.font_size;
+                if is_root && style.font_size != rem {
+                    if id == HTML {
+                        main_rem = style.font_size;
+                    }
                     force_children = true;
                 }
                 if id == HTML {
@@ -2064,6 +2077,13 @@ impl Core {
                 || changed_vars.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
             {
+                let rem = if is_root {
+                    self.styles[id]
+                        .as_ref()
+                        .map_or(rem, |style| style.font_size)
+                } else {
+                    rem
+                };
                 stack.extend(self.tree.element_children(id).map(|child| {
                     (
                         child,
@@ -2072,12 +2092,13 @@ impl Core {
                         hidden,
                         surface,
                         changed_vars.clone(),
+                        rem,
                     )
                 }));
             }
         }
         self.number();
-        self.sync_letters(rem, &initial);
+        self.sync_letters(main_rem, &initial);
     }
 
     fn inherit_vars(
