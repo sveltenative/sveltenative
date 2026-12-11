@@ -152,6 +152,7 @@ type EventSlot = {
   isStopped: boolean;
   isImmediateStopped: boolean;
   isDispatching: boolean;
+  isInitialized: boolean;
   isPassive: boolean;
   dispatchTarget: EventTarget | null;
   path: Array<EventTarget>;
@@ -272,6 +273,7 @@ export class Event {
       isStopped: false,
       isImmediateStopped: false,
       isDispatching: false,
+      isInitialized: true,
       isPassive: false,
       dispatchTarget: null,
       path: [],
@@ -355,6 +357,7 @@ export class Event {
       );
     const slot = eventSlot(this);
     if (slot.isDispatching) return;
+    slot.isInitialized = true;
     slot.type = String(type);
     slot.bubbles = Boolean(isBubbling);
     slot.cancelable = Boolean(isCancelable);
@@ -698,6 +701,11 @@ export class EventTarget {
     if (slot.isDispatching)
       throw new DOMException(
         "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.",
+        "InvalidStateError",
+      );
+    if (!slot.isInitialized)
+      throw new DOMException(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': The event provided is uninitialized.",
         "InvalidStateError",
       );
     slot.isTrusted = false;
