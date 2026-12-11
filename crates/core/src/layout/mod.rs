@@ -72,6 +72,7 @@ pub enum Paint {
         gaps: Rc<[(u32, f32)]>,
         opacity: f32,
         line: [f32; 2],
+        scale: f32,
     },
 }
 
@@ -940,6 +941,7 @@ pub struct Layout<'a> {
     measurer: &'a dyn TextMeasurer,
     profile: crate::style::Profile,
     dropped: Vec<NodeId>,
+    text_scale: f32,
 }
 
 fn is_out_of_flow(style: &ComputedStyle) -> bool {
@@ -961,6 +963,7 @@ impl<'a> Layout<'a> {
             measurer,
             profile,
             dropped: Vec::new(),
+            text_scale: 1.0,
         }
     }
 

@@ -1328,6 +1328,8 @@ fn shift(
 }
 
 struct Placed {
+    flexible: f32,
+    total: f32,
     height: f32,
     space: f32,
     baseline: f32,
@@ -2669,6 +2671,13 @@ impl Layout<'_> {
             oof: OofCandidates::new(),
         };
         let count = lines.len();
+        let scales = match style.text.text_fit {
+            Some(fit) if inline.floats.is_empty() => {
+                self.fit_scales(inline, &lines, fit, width, indent, &atomics)
+            }
+            _ => Vec::new(),
+        };
+        let reusable = reusable && scales.is_empty();
         let mut top = 0.0;
         let marked = inline
             .boxes
@@ -2686,13 +2695,17 @@ impl Layout<'_> {
             } else {
                 Truncate::No
             };
+            let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+            let scale = scales.get(index).copied().unwrap_or(1.0);
+            let saved = (scale != 1.0).then(|| self.scale_boxes(inline, scale));
+            self.text_scale = scale;
             let placed = self.place_line(
                 inline,
                 line,
                 index + 1 == count,
                 width,
                 [0.0, width],
-                indent.at(index == 0, index > 0 && lines[index - 1].hard),
+                line_indent,
                 &atomics,
                 top,
                 emit,
@@ -2702,6 +2715,20 @@ impl Layout<'_> {
                 (marked || index + 1 == count).then_some(space),
                 &mut arranged.oof,
             );
+            self.text_scale = 1.0;
+            if let Some(saved) = saved {
+                for (inline_box, metrics) in inline.boxes.iter_mut().zip(saved) {
+                    [
+                        inline_box.ascent,
+                        inline_box.descent,
+                        inline_box.leading,
+                        inline_box.line_height,
+                        inline_box.x_height,
+                        inline_box.font_size,
+                    ] = metrics.0;
+                    inline_box.marks = metrics.1;
+                }
+            }
             if placed.content && (marked || index + 1 == count) {
                 space = placed.space;
                 arranged.end = space;
@@ -2734,6 +2761,119 @@ impl Layout<'_> {
             end: arranged.end,
         });
         arranged
+    }
+
+    fn scale_boxes(&mut self, inline: &mut Inline, scale: f32) -> Vec<([f32; 6], [f32; 2])> {
+        let mut saved = Vec::with_capacity(inline.boxes.len());
+        for index in 0..inline.boxes.len() {
+            let fixed = self
+                .style(inline.boxes[index].element)
+                .is_some_and(|style| matches!(style.line_height, LineHeight::Px(_)));
+            let inline_box = &mut inline.boxes[index];
+            saved.push((
+                [
+                    inline_box.ascent,
+                    inline_box.descent,
+                    inline_box.leading,
+                    inline_box.line_height,
+                    inline_box.x_height,
+                    inline_box.font_size,
+                ],
+                inline_box.marks,
+            ));
+            let scaled = |value: f32| crate::device::trunc_unit(value * scale);
+            inline_box.ascent = scaled(inline_box.ascent);
+            inline_box.descent = scaled(inline_box.descent);
+            if !fixed {
+                inline_box.line_height = scaled(inline_box.line_height);
+            }
+            inline_box.leading = crate::device::floor(
+                (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
+            );
+            inline_box.x_height *= scale;
+            inline_box.font_size *= scale;
+            inline_box.marks = inline_box.marks.map(scaled);
+        }
+        saved
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_scales(
+        &mut self,
+        inline: &mut Inline,
+        lines: &[LineSpan],
+        fit: crate::typography::TextFit,
+        width: f32,
+        indent: Indent,
+        atomics: &[Atomic],
+    ) -> Vec<f32> {
+        let count = lines.len();
+        let mut measured = Vec::with_capacity(count);
+        let mut oof = OofCandidates::new();
+        for (index, line) in lines.iter().enumerate() {
+            let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+            let placed = self.place_line(
+                inline,
+                line,
+                index + 1 == count,
+                width,
+                [0.0, width],
+                line_indent,
+                atomics,
+                0.0,
+                false,
+                false,
+                Truncate::No,
+                (0.0, 0.0),
+                None,
+                &mut oof,
+            );
+            measured.push((
+                placed.flexible,
+                placed.total,
+                line_indent,
+                line.hard || index + 1 == count,
+            ));
+        }
+        let epsilon = 2.0 / crate::device::scale();
+        let scale_of = |flexible: f32, total: f32| {
+            let remaining = width - total;
+            (flexible > 0.0 && remaining.abs() >= epsilon && remaining + flexible > 0.0)
+                .then(|| (remaining + flexible) / flexible)
+        };
+        match fit.target {
+            crate::typography::FitTarget::Consistent => {
+                let overflows = measured
+                    .iter()
+                    .any(|&(_, total, _, _)| width - total <= -epsilon);
+                if overflows == fit.grow {
+                    return Vec::new();
+                }
+                let scale = measured
+                    .iter()
+                    .filter_map(|&(flexible, total, _, _)| scale_of(flexible, total))
+                    .fold(f32::INFINITY, f32::min);
+                if !scale.is_finite() {
+                    return Vec::new();
+                }
+                vec![fit.restrict(scale); count]
+            }
+            target => measured
+                .iter()
+                .map(|&(flexible, total, indent, last)| {
+                    let diff = width - total - indent;
+                    if diff.abs() < epsilon
+                        || (diff > 0.0) != fit.grow
+                        || flexible <= 0.0
+                        || (last && target == crate::typography::FitTarget::PerLine)
+                    {
+                        return 1.0;
+                    }
+                    let fixed = total - flexible;
+                    fit.restrict((width - fixed) / flexible)
+                })
+                .collect(),
+        }
     }
 
     fn arrange_around(
@@ -3251,9 +3391,35 @@ impl Layout<'_> {
                 });
             }
         }
-        for unit in &mut units {
+        let text_scale = self.text_scale;
+        let spacings: Vec<f32> = units
+            .iter()
+            .map(|unit| {
+                let item = inline.items[unit.item as usize];
+                if item.kind != ItemKind::Text {
+                    return 0.0;
+                }
+                self.style(item.style_of).map_or(0.0, |style| {
+                    style.letter_spacing * unit.graphemes as f32
+                        + style.word_spacing * unit.spaces as f32
+                })
+            })
+            .collect();
+        let fixed_spacing = spacings.iter().any(|&spacing| spacing != 0.0);
+        let mut flexible = 0.0;
+        for (unit, &spacing) in units.iter_mut().zip(&spacings) {
             if inline.items[unit.item as usize].kind == ItemKind::Text {
                 unit.width = ceil64(unit.acc);
+                if !unit.hang {
+                    flexible += unit.width - spacing;
+                }
+                if text_scale != 1.0 {
+                    unit.width = if fixed_spacing {
+                        ceil64(f64::from(unit.width - spacing) * f64::from(text_scale)) + spacing
+                    } else {
+                        crate::device::trunc_unit(unit.width * text_scale)
+                    };
+                }
             }
         }
         if line.hyphen
@@ -3299,6 +3465,7 @@ impl Layout<'_> {
                 content |= edge > 0.0;
             }
         }
+        let measured_total = total - indent;
         let root_style = self.style(inline.boxes[0].element).expect("styled");
         let rtl = inline.rtl;
         let align = line_align(root_style, last || line.hard);
@@ -3777,6 +3944,7 @@ impl Layout<'_> {
                                         owner_box.opacity
                                     },
                                     line: [owner_box.ascent - base_of(owner), height],
+                                    scale: text_scale,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -3829,6 +3997,7 @@ impl Layout<'_> {
                                     gaps: Rc::from([]),
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
+                                    scale: text_scale,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -3869,6 +4038,7 @@ impl Layout<'_> {
                                 gaps: Rc::from([]),
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
+                                scale: text_scale,
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -3975,6 +4145,7 @@ impl Layout<'_> {
                         gaps: Rc::from([]),
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
+                        scale: text_scale,
                     },
                     hidden,
                     margin: [0.0; 4],
@@ -3983,6 +4154,8 @@ impl Layout<'_> {
             }
         }
         Placed {
+            flexible,
+            total: measured_total,
             height,
             space,
             baseline,

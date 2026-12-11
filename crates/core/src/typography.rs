@@ -46,6 +46,72 @@ const MARKS: [[char; 2]; 5] = [
     ['\u{FE45}', '\u{FE46}'],
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitTarget {
+    Consistent,
+    PerLine,
+    PerLineAll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFit {
+    pub grow: bool,
+    pub target: FitTarget,
+    pub limit: Option<f32>,
+}
+
+impl TextFit {
+    pub fn restrict(&self, scale: f32) -> f32 {
+        match self.limit {
+            None => scale,
+            Some(limit) if self.grow => scale.min(limit.max(1.0)),
+            Some(limit) => scale.max(limit.min(1.0)),
+        }
+    }
+}
+
+fn text_fit(value: &str, units: &Units) -> Option<Option<TextFit>> {
+    let words: Vec<&str> = values::split_top_level(value.trim(), ' ')
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect();
+    let lower: Vec<String> = words.iter().map(|word| word.to_ascii_lowercase()).collect();
+    let grow = match lower.first().map(String::as_str)? {
+        "grow" => Some(true),
+        "shrink" => Some(false),
+        "none" => None,
+        _ => return None,
+    };
+    let mut at = 1;
+    let target = match lower.get(1).map(String::as_str) {
+        Some("consistent") => FitTarget::Consistent,
+        Some("per-line") => FitTarget::PerLine,
+        Some("per-line-all") => FitTarget::PerLineAll,
+        _ => {
+            at = 0;
+            FitTarget::Consistent
+        }
+    };
+    at += 1;
+    let limit = match words.get(at) {
+        None => None,
+        Some(word) => {
+            let is_percent = word.ends_with('%') || lower[at].starts_with("calc(");
+            let len = values::length(word, units).filter(|len| is_percent && len.px == 0.0)?;
+            if len.pct < 0.0 {
+                return None;
+            }
+            at += 1;
+            Some(len.pct / 100.0)
+        }
+    };
+    (at == words.len()).then_some(grow.map(|grow| TextFit {
+        grow,
+        target,
+        limit,
+    }))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Emphasis {
     None,
@@ -87,6 +153,7 @@ pub struct Typography {
     pub hyphenate_character: Option<Rc<str>>,
     pub hyphenate_limits: [u8; 3],
     pub math_depth: i32,
+    pub text_fit: Option<TextFit>,
 }
 
 impl Default for Typography {
@@ -104,11 +171,12 @@ impl Default for Typography {
             hyphenate_character: None,
             hyphenate_limits: [0; 3],
             math_depth: 0,
+            text_fit: None,
         }
     }
 }
 
-pub const INHERITED: [&str; 19] = [
+pub const INHERITED: [&str; 20] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -128,6 +196,7 @@ pub const INHERITED: [&str; 19] = [
     "math-style",
     "math-shift",
     "math-depth",
+    "text-fit",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -150,6 +219,7 @@ impl Typography {
             || self.keywords[2..] != other.keywords[2..]
             || self.hyphenate_character != other.hyphenate_character
             || self.hyphenate_limits != other.hyphenate_limits
+            || self.text_fit != other.text_fit
     }
 }
 
@@ -171,6 +241,9 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
         return true;
     }
     match name {
+        "text-fit" => text_fit(value, units)
+            .map(|fit| text.text_fit = fit)
+            .is_some(),
         "tab-size" => {
             let size = match values::number_or_length(value, units) {
                 Some(Ok(spaces)) if spaces >= 0.0 => TabSize::Spaces(spaces),
@@ -366,6 +439,7 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
                 .clone_from(&from.hyphenate_character),
             "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
             "math-depth" => text.math_depth = from.math_depth,
+            "text-fit" => text.text_fit = from.text_fit,
             _ => {}
         }
     }
@@ -397,6 +471,18 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         }
         "math-depth" => text.math_depth.to_string(),
+        "text-fit" => text.text_fit.map_or("none".to_owned(), |fit| {
+            let mut value = if fit.grow { "grow" } else { "shrink" }.to_owned();
+            match fit.target {
+                FitTarget::Consistent => {}
+                FitTarget::PerLine => value.push_str(" per-line"),
+                FitTarget::PerLineAll => value.push_str(" per-line-all"),
+            }
+            if let Some(limit) = fit.limit {
+                value.push_str(&format!(" {}%", serialize_number(limit * 100.0)));
+            }
+            value
+        }),
         "text-shadow" if text.shadows.is_empty() => "none".to_owned(),
         "text-shadow" => text
             .shadows
