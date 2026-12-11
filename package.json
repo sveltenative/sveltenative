@@ -24,6 +24,7 @@
     "format": "oxfmt --check && cargo fmt --check",
     "format:fix": "oxfmt && cargo fmt",
     "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
+    "schema": "node scripts/schema.ts",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
     "capture-platform": "node scripts/capture-platform.ts"
   },
@@ -62,6 +63,7 @@
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "svelte-eslint-parser": "^1.13.0",
+    "ts-json-schema-generator": "2.10.0",
     "typescript": "6.0.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

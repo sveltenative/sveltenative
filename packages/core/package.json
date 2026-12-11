@@ -30,7 +30,8 @@
     "./internal/specs": "./src/native/codegen.ts",
     "./internal/a11y": "./src/a11y.ts",
     "./internal/binding": "./src/binding.ts",
-    "./internal/dev": "./src/dev/index.ts"
+    "./internal/dev": "./src/dev/index.ts",
+    "./schema.json": "./schema.json"
   },
   "peerDependencies": {
     "@sveltejs/kit": "^3.4.1",
@@ -100,6 +101,7 @@
     "@sveltenative/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
+    "schema.json",
     "src"
   ],
   "publishConfig": {

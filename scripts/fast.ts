@@ -63,10 +63,9 @@ function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
-const generated = path.join(
-  mkdtempSync(path.join(os.tmpdir(), "sveltenative-header-")),
-  "sveltenative.h",
-);
+const scratch = mkdtempSync(path.join(os.tmpdir(), "sveltenative-generated-"));
+const generated = path.join(scratch, "sveltenative.h");
+const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const results = await Promise.all([
   didPassInOrder([
@@ -92,6 +91,20 @@ const results = await Promise.all([
         "--exit-code",
         "crates/core/include/sveltenative.h",
         generated,
+      ],
+    },
+  ]),
+  didPassInOrder([
+    { name: "schema", command: "node", args: ["scripts/schema.ts", schema] },
+    {
+      name: "schema matches",
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        "packages/core/schema.json",
+        schema,
       ],
     },
   ]),

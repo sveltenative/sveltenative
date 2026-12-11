@@ -2,7 +2,6 @@ import type {
   AppConfig,
   Capabilities,
   KotlinView,
-  NativeConfig,
   Spec,
   SwiftView,
 } from "@sveltenative/core/internal/specs";
@@ -17,7 +16,7 @@ import {
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Merged, Source } from "./config.ts";
-import { mergeConfig } from "./config.ts";
+import { mergeConfig, nativeConfig } from "./config.ts";
 
 type Implementers = { ios: string | null; android: string | null };
 
@@ -217,7 +216,7 @@ export function hasNativeCode(
 type Manifest = {
   name?: string;
   dependencies?: Record<string, string>;
-  sveltenative?: NativeConfig;
+  sveltenative?: unknown;
 };
 
 function read(file: string): Manifest {
@@ -334,8 +333,10 @@ function linkPackage(
   isRoot: boolean,
   capabilities: Capabilities | null,
 ): LinkedPackage | null {
-  const own = read(path.join(directory, "package.json"));
-  const native = own.sveltenative;
+  const file = path.join(directory, "package.json");
+  const own = read(file);
+  const native =
+    own.sveltenative == null ? undefined : nativeConfig(own.sveltenative, file);
   if (native == null && !isRoot) return null;
   const specs = moduleSpecs(directory);
   if (native == null && specs.length === 0) return null;

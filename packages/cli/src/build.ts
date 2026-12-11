@@ -151,7 +151,7 @@ async function pluginApi(plugins: PluginOption): Promise<NativeApi | null> {
   return (Reflect.get(resolved, "api") as NativeApi | undefined) ?? null;
 }
 
-async function loadConfig(root: string): Promise<AppConfig> {
+export async function loadConfig(root: string): Promise<AppConfig> {
   const loaded = await loadConfigFromFile(
     { command: "serve", mode: "development" },
     undefined,

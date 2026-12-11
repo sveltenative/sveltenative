@@ -7,9 +7,36 @@ import type {
   NativeConfig,
   PlistValue,
 } from "@sveltenative/core/internal/specs";
+import type { ErrorObject } from "ajv";
 import { FAMILIES } from "@sveltenative/core/internal/specs";
+import schema from "@sveltenative/core/schema.json" with { type: "json" };
+import { Ajv } from "ajv";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+
+const isNativeConfig = new Ajv({ allErrors: true }).compile<NativeConfig>(
+  schema,
+);
+
+function problem({
+  instancePath,
+  keyword,
+  params,
+  message = "is invalid",
+}: ErrorObject): string {
+  const at = `sveltenative${instancePath.replaceAll("/", ".")}`;
+  if (keyword === "additionalProperties")
+    return `${at}.${String(params.additionalProperty)} isn't a setting`;
+  return `${at} ${message}`;
+}
+
+export function nativeConfig(value: unknown, file: string): NativeConfig {
+  if (isNativeConfig(value)) return value;
+  const problems = (isNativeConfig.errors ?? []).map((error) => problem(error));
+  throw new Error(
+    `${file} has an invalid sveltenative config:\n  ${problems.join("\n  ")}`,
+  );
+}
 
 export type Source = {
   origin: string;
