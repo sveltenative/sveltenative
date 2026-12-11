@@ -32,7 +32,7 @@
     "./internal/dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
-    "@sveltejs/kit": "^3.4.0",
+    "@sveltejs/kit": "^3.4.1",
     "svelte": "^5.60.0",
     "vite": "^8.4.1"
   },
