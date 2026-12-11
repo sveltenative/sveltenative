@@ -84,7 +84,12 @@ async function buildRuntime(
       sourcemap: isRelease,
       rolldownOptions: {
         input,
-        output: { format: "iife", strict: true, codeSplitting: false },
+        output: {
+          format: "iife",
+          strict: true,
+          codeSplitting: false,
+          keepNames: true,
+        },
       },
     },
   });
