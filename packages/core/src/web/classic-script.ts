@@ -2,6 +2,8 @@ import type { Host } from "#host";
 import { host } from "#host";
 import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
+import type { SyntaxFailure } from "./syntax-error.ts";
+import { looksNative } from "./idl.ts";
 
 export const PARSER_PATH = "/__sveltenative/script-parser.js";
 
@@ -10,6 +12,8 @@ type Access = (...args: [string] | [string, unknown]) => unknown;
 export type ScriptTools = {
   analyze: (source: string) => ScriptAnalysis | null;
   transformModule: (source: string, importName: string) => ModuleTransform;
+  syntaxFailure: (source: string, isModule: boolean) => SyntaxFailure | null;
+  functionFailure: (parameters: string, body: string) => string;
 };
 
 export const scriptHost: {
@@ -19,6 +23,7 @@ export const scriptHost: {
 
 const LEXICAL = /\b(?:let|const|class)\b/;
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
+const REDECLARED = /^Identifier '(.+)' has already been declared$/;
 export const IMPORT_FUNCTION = "$snimp";
 const declared = new Set<string>();
 const pending: Array<ScriptAnalysis["lexical"]> = [];
@@ -161,7 +166,43 @@ function isAnalyzed(source: string, isScoped: boolean): boolean {
   return isScoped && (declared.size > 0 || LEXICAL.test(source));
 }
 
-export function runClassicScript(source: string, url: string): void {
+export function runClassicScript(
+  source: string,
+  url: string,
+  context = "",
+): void {
+  try {
+    runScript(source, url);
+  } catch (error) {
+    throw error instanceof SyntaxError
+      ? compileError(error, source, url, context)
+      : error;
+  }
+}
+
+function compileError(
+  error: SyntaxError,
+  source: string,
+  url: string,
+  context: string,
+): SyntaxError {
+  const tools = loadScriptTools();
+  const failure = tools?.syntaxFailure(source, false);
+  if (failure != null)
+    return syntaxError(
+      `${context}${failure.message}`,
+      url,
+      failure.line,
+      failure.column,
+    );
+  const name = REDECLARED.exec(error.message)?.[1];
+  const lexical = name == null ? [] : (tools?.analyze(source)?.lexical ?? []);
+  if (lexical.some(([lexicalName]) => lexicalName === name))
+    error.message = `${context}${error.message}`;
+  return error;
+}
+
+function runScript(source: string, url: string): void {
   const evaluate = evaluator();
   const native = nativeHost();
   const isScoped =
@@ -196,3 +237,48 @@ export function runClassicScript(source: string, url: string): void {
     if (pending.at(-1) === analysis.lexical) pending.pop();
   }
 }
+
+function rebuilt(
+  args: Array<unknown>,
+  target: unknown,
+  error: SyntaxError,
+): unknown {
+  const texts = args.map(String);
+  const parameters = texts.slice(0, -1).join(",");
+  const body = texts.at(-1) ?? "";
+  const message = loadScriptTools()?.functionFailure(parameters, body);
+  if (message == null) throw error;
+  if (message !== "") throw new SyntaxError(message);
+  const made: unknown = evaluateIndirectly(
+    `(function anonymous(${parameters}\n) {\n${body}\n})`,
+    "",
+  );
+  if (typeof target === "function" && typeof made === "function")
+    Object.setPrototypeOf(made, target.prototype as object);
+  return made;
+}
+
+function installFunction(): void {
+  const Native = globalThis.Function;
+  function Function(...args: Array<unknown>): unknown {
+    const target: unknown = new.target;
+    try {
+      return typeof target === "function"
+        ? Reflect.construct(Native, args, target)
+        : Reflect.apply(Native, undefined, args);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return rebuilt(args, target, error);
+    }
+  }
+  Object.defineProperties(Function, {
+    length: { value: 1 },
+    name: { value: "Function" },
+    prototype: { value: Native.prototype, writable: false },
+  });
+  Object.defineProperty(Native.prototype, "constructor", { value: Function });
+  Object.defineProperty(globalThis, "Function", { value: Function });
+  looksNative(Function, "Function");
+}
+
+if (Reflect.get(globalThis, "HermesInternal") != null) installFunction();

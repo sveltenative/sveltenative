@@ -2027,12 +2027,7 @@ export const interfaceProbes = {
         make("let probeVar = 2;"),
       );
       globalThis.removeEventListener("error", listener);
-      return [
-        reset(),
-        ...messages.map((message) =>
-          message.replace(/Failed to execute '\w+' on '\w+': /, ""),
-        ),
-      ].join("|");
+      return [reset(), ...messages].join("|");
     });
     await t("moduleScripts", async () => {
       const messages: Array<string> = [];
@@ -2094,6 +2089,58 @@ export const interfaceProbes = {
           .map((message) => message.replace(/'data:[^']*'/, "URL"))
           .toSorted(),
       ].join("|");
+    });
+    await t("moduleCycle", async () => {
+      const data = (code: string): string =>
+        `data:text/javascript,${encodeURIComponent(code)}`;
+      const first = data(
+        "import { fromSecond } from 'probe-cycle-b'; export function hoisted() { return 'hoisted' } export const viaSecond = fromSecond; __probeLog.push('a', fromSecond);",
+      );
+      const second = data(
+        "import { hoisted } from 'probe-cycle-a'; __probeLog.push('b', hoisted()); export const fromSecond = 'b';",
+      );
+      add(
+        make(
+          JSON.stringify({
+            imports: { "probe-cycle-a": first, "probe-cycle-b": second },
+          }),
+          { type: "importmap" },
+        ),
+        make(
+          "import { viaSecond, hoisted } from 'probe-cycle-a'; __probeLog.push('main', viaSecond, hoisted())",
+          { type: "module" },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return reset();
+    });
+    await t("syntaxErrors", async () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(
+          `${event.message}@${event.lineno}:${event.colno}:${event.filename === document.URL || !event.message.includes("Failed to")}:${event.error instanceof SyntaxError}`,
+        );
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      const fresh = (): HTMLScriptElement => {
+        const script = make("");
+        add(script);
+        return script;
+      };
+      const box = document.createElement("div");
+      add(box);
+      box.appendChild(make("let probeOk = 1;\n\n  a b"));
+      fresh().text = "foo(1, 2";
+      fresh().textContent = "const probeMissing;";
+      fresh().insertAdjacentText("afterbegin", "x = {a: 1,, b}");
+      box.replaceChildren(make("'use strict'; with (a) {}"));
+      add(make("throw new SyntaxError('probe runtime')"));
+      add(make("let = ;", { type: "module" }));
+      add(make("class A {\n  #x;\n  #x;\n}", { type: "module" }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      globalThis.removeEventListener("error", listener);
+      return [reset(), ...messages].join("|");
     });
     await t("customElements", () => {
       customElements.define(

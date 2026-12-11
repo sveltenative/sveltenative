@@ -12,6 +12,7 @@ import type {
 import { parse } from "acorn";
 import MagicString from "magic-string";
 import { childrenOf } from "./script-parser.ts";
+import { syntaxFailure } from "./syntax-error.ts";
 
 export type ModuleTransform =
   | {
@@ -156,14 +157,12 @@ export function transformModule(
       sourceType: "module",
       locations: true,
     });
-  } catch (error) {
-    const { message, loc } = error as SyntaxError & {
-      loc?: { line: number; column: number };
-    };
+  } catch {
+    const failure = syntaxFailure(source, true);
     return {
-      error: message.replace(/ \(\d+:\d+\)$/, ""),
-      line: loc?.line ?? 1,
-      column: (loc?.column ?? 0) + 1,
+      error: failure?.message ?? "Unexpected token",
+      line: failure?.line ?? 1,
+      column: failure?.column ?? 1,
     };
   }
   const s = new MagicString(source);
@@ -388,7 +387,7 @@ export function transformModule(
     } else s.overwrite(id.start, id.end, binding);
   }
   const isAsync = isTopLevelAwait(program);
-  const header = `(${isAsync ? "async " : ""}function(__sn_import,__sn_export,$snmeta,${importName}){"use strict";${prologue.join("")}`;
+  const header = `(${isAsync ? "async function" : "function*"}(__sn_import,__sn_export,$snmeta,${importName},__sn_start){"use strict";${prologue.join("")}${isAsync ? "await __sn_start;" : "yield;"}`;
   s.prepend(header).append("\n})");
   return {
     code: s.toString(),
