@@ -175,6 +175,11 @@ run(
   ],
   root,
 );
+cpSync(
+  path.join(android, "hermes", "com"),
+  path.join(android, "maven", "com"),
+  { recursive: true },
+);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const directory of [

@@ -1,0 +1,325 @@
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+
+const VERSION = "260318099.0.9";
+const TAG = `hermes-v${VERSION}`;
+const REPOSITORY = "https://github.com/meta/hermes.git";
+const REMOTE = "muktedir";
+const REMOTE_ROOT = "sn-hermes-track";
+const JOBS = "8";
+const SLICES = [
+  { platform: "iphoneos", archs: "arm64", target: "15.1" },
+  { platform: "iphonesimulator", archs: "x86_64;arm64", target: "15.1" },
+  { platform: "macosx", archs: "x86_64;arm64", target: "10.15" },
+];
+
+const root = path.resolve(import.meta.dirname, "..");
+const patchDirectory = path.join(root, "hermes", "patches");
+const cache = path.join(os.homedir(), ".cache", "sveltenative", "hermes");
+const source = path.join(cache, "src");
+const builds = path.join(cache, "build");
+
+const INSTALLS: Array<{ stamp: string; files: Array<[string, string]> }> = [
+  {
+    stamp: "hosts/ios/Frameworks/hermes/KEY",
+    files: [
+      ["ios/hermesvm.xcframework", "hosts/ios/Frameworks/hermesvm.xcframework"],
+      ["ios/include", "hosts/ios/Frameworks/hermes/include"],
+      ["LICENSE", "hosts/ios/Frameworks/hermes/LICENSE"],
+    ],
+  },
+  {
+    stamp: "hosts/android/hermes/KEY",
+    files: [["android/maven", "hosts/android/hermes"]],
+  },
+  {
+    stamp: "packages/cli/hermesc/KEY",
+    files: [
+      ["macos/bin/hermesc", "packages/cli/hermesc/osx-bin/hermesc"],
+      ["linux/hermesc", "packages/cli/hermesc/linux64-bin/hermesc"],
+    ],
+  },
+];
+
+const REMOTE_SCRIPT = String.raw`
+set -euo pipefail
+root=~/${REMOTE_ROOT}
+export JAVA_HOME=$root/jdk17 ANDROID_HOME=$root/sdk ANDROID_SDK_ROOT=$root/sdk
+src=$root/src
+export HERMES_WS_DIR=$src
+[ -d "$src" ] || git clone -q "$root/hermes.git" "$src"
+git -C "$src" fetch -q origin build
+git -C "$src" checkout -q -f FETCH_HEAD
+podman image exists sn-hermes-ubuntu || podman build --quiet -t sn-hermes-ubuntu -f - "$root" <<'IMAGE'
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang-17 cmake ninja-build libicu-dev libreadline-dev python3 git zip ca-certificates && rm -rf /var/lib/apt/lists/*
+IMAGE
+mkdir -p "$root/build-linux"
+podman run --rm --userns=keep-id -v "$src:/work/src:z" -v "$root/build-linux:/work/build-linux:z" -w /work sn-hermes-ubuntu bash -c '
+  set -e
+  cmake -S src -B build-linux -G Ninja -DHERMES_STATIC_LINK=ON -DCMAKE_BUILD_TYPE=Release \
+    -DHERMES_ENABLE_TEST_SUITE=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=True \
+    -DCMAKE_CXX_FLAGS=-s -DCMAKE_C_FLAGS=-s \
+    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--whole-archive -lpthread -Wl,--no-whole-archive" > /dev/null
+  cmake --build build-linux --target hermesc'
+rm -rf /tmp/maven-local/com/facebook/hermes "$root/out"
+(cd "$src/android" && ./gradlew --no-daemon --quiet -PVERSION_NAME=${VERSION} :publishAllPublicationsToMavenTempLocalRepository)
+mkdir -p "$root/out"
+cp "$root/build-linux/bin/hermesc" "$root/out/hermesc"
+tar -C /tmp/maven-local -cf "$root/out/maven.tar" com/facebook/hermes
+rm -rf /tmp/maven-local/com/facebook/hermes
+`;
+
+function run(command: string, args: Array<string>, cwd = root): void {
+  execFileSync(command, args, { cwd, stdio: "inherit" });
+}
+
+function patches(): Array<string> {
+  if (!existsSync(patchDirectory)) return [];
+  return readdirSync(patchDirectory)
+    .filter((name) => name.endsWith(".patch"))
+    .toSorted((a, b) => a.localeCompare(b))
+    .map((name) => path.join(patchDirectory, name));
+}
+
+export function hermesKey(): string {
+  const hash = createHash("sha256");
+  for (const file of patches()) {
+    hash.update(path.basename(file));
+    hash.update("\0");
+    hash.update(readFileSync(file));
+  }
+  return `${VERSION}-${hash.digest("hex").slice(0, 12)}`;
+}
+
+function artifacts(): string {
+  return path.join(cache, hermesKey());
+}
+
+export function installHermes(): void {
+  const key = hermesKey();
+  const out = artifacts();
+  if (!existsSync(path.join(out, "DONE")))
+    throw new Error(`Hermes ${key} isn't built yet; run pnpm hermes`);
+  for (const { stamp, files } of INSTALLS) {
+    const stampPath = path.join(root, stamp);
+    if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === key)
+      continue;
+    for (const [from, to] of files) {
+      const target = path.join(root, to);
+      rmSync(target, { recursive: true, force: true });
+      mkdirSync(path.dirname(target), { recursive: true });
+      cpSync(path.join(out, from), target, { recursive: true });
+    }
+    writeFileSync(stampPath, key);
+  }
+}
+
+function prepareSource(): void {
+  if (!existsSync(source)) {
+    mkdirSync(cache, { recursive: true });
+    run("git", [
+      "clone",
+      "--quiet",
+      "--depth",
+      "1",
+      "--branch",
+      TAG,
+      REPOSITORY,
+      source,
+    ]);
+  }
+  run("git", ["checkout", "--quiet", "--force", "--detach", TAG], source);
+  const list = patches();
+  if (list.length > 0)
+    execFileSync("git", ["am", "--quiet", "--keep-cr", ...list], {
+      cwd: source,
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        GIT_COMMITTER_NAME: "Svelte Native",
+        GIT_COMMITTER_EMAIL: "hermes@sveltenative.dev",
+      },
+    });
+}
+
+function cmake(build: string, options: Record<string, string>): void {
+  run("cmake", [
+    "-S",
+    source,
+    "-B",
+    build,
+    "-G",
+    "Ninja",
+    "-Wno-dev",
+    "--log-level=ERROR",
+    ...Object.entries(options).map(([name, value]) => `-D${name}=${value}`),
+  ]);
+}
+
+function buildApple(out: string): void {
+  const host = path.join(builds, "host");
+  cmake(host, {
+    JSI_DIR: path.join(source, "API", "jsi"),
+    CMAKE_BUILD_TYPE: "Release",
+  });
+  run("cmake", ["--build", host, "--target", "hermesc", "-j", JOBS]);
+
+  for (const { platform, archs, target } of SLICES) {
+    const build = path.join(builds, platform);
+    cmake(build, {
+      HERMES_APPLE_TARGET_PLATFORM: platform,
+      CMAKE_OSX_ARCHITECTURES: archs,
+      CMAKE_OSX_DEPLOYMENT_TARGET: target,
+      HERMES_ENABLE_DEBUGGER: "false",
+      HERMES_ENABLE_INTL: "true",
+      HERMES_ENABLE_LIBFUZZER: "false",
+      HERMES_ENABLE_FUZZILLI: "false",
+      HERMES_ENABLE_TEST_SUITE: "false",
+      HERMES_ENABLE_BITCODE: "false",
+      HERMES_BUILD_APPLE_FRAMEWORK: "true",
+      HERMES_BUILD_SHARED_JSI: "false",
+      CMAKE_CXX_FLAGS: "-gdwarf",
+      CMAKE_C_FLAGS: "-gdwarf",
+      IMPORT_HOST_COMPILERS: path.join(host, "ImportHostCompilers.cmake"),
+      JSI_DIR: path.join(source, "API", "jsi"),
+      HERMES_RELEASE_VERSION: VERSION,
+      CMAKE_BUILD_TYPE: "MinSizeRel",
+    });
+    const targets =
+      platform === "macosx" ? ["hermesvm", "hermesc", "hermes"] : ["hermesvm"];
+    run("cmake", ["--build", build, "--target", ...targets, "-j", JOBS]);
+  }
+
+  rmSync(path.join(out, "ios"), { recursive: true, force: true });
+  rmSync(path.join(out, "macos"), { recursive: true, force: true });
+  run("xcodebuild", [
+    "-create-xcframework",
+    ...["iphoneos", "iphonesimulator"].flatMap((platform) => [
+      "-framework",
+      path.join(builds, platform, "lib", "hermesvm.framework"),
+    ]),
+    "-output",
+    path.join(out, "ios", "hermesvm.xcframework"),
+  ]);
+  const include = path.join(out, "ios", "include");
+  for (const [from, to] of [
+    ["public/hermes/Public", "hermes/Public"],
+    ["API/hermes", "hermes"],
+    ["API/hermes/cdp", "hermes/cdp"],
+    ["API/jsi/jsi", "jsi"],
+  ] as const) {
+    mkdirSync(path.join(include, to), { recursive: true });
+    const headers = readdirSync(path.join(source, from)).filter((name) =>
+      name.endsWith(".h"),
+    );
+    for (const name of headers)
+      cpSync(path.join(source, from, name), path.join(include, to, name));
+  }
+  const macos = path.join(out, "macos");
+  mkdirSync(path.join(macos, "bin"), { recursive: true });
+  cpSync(
+    path.join(builds, "macosx", "lib", "hermesvm.framework"),
+    path.join(macos, "hermesvm.framework"),
+    { recursive: true, verbatimSymlinks: true },
+  );
+  for (const tool of ["hermesc", "hermes"])
+    cpSync(
+      path.join(builds, "macosx", "bin", tool),
+      path.join(macos, "bin", tool),
+    );
+}
+
+function ssh(args: Array<string>, input?: string): void {
+  execFileSync("ssh", [REMOTE, ...args], {
+    input,
+    stdio: [input == null ? "ignore" : "pipe", "inherit", "inherit"],
+  });
+}
+
+async function startRemote(out: string): Promise<void> {
+  ssh(
+    [
+      `git init --quiet --bare ~/${REMOTE_ROOT}/hermes.git && git -C ~/${REMOTE_ROOT}/hermes.git config receive.shallowUpdate true && cat > ~/${REMOTE_ROOT}/build.sh`,
+    ],
+    REMOTE_SCRIPT,
+  );
+  run(
+    "git",
+    [
+      "push",
+      "--quiet",
+      "--force",
+      `${REMOTE}:${REMOTE_ROOT}/hermes.git`,
+      "HEAD:refs/heads/build",
+    ],
+    source,
+  );
+  mkdirSync(out, { recursive: true });
+  const log = path.join(out, "remote.log");
+  const descriptor = openSync(log, "w");
+  const child = spawn("ssh", [REMOTE, "bash", `${REMOTE_ROOT}/build.sh`], {
+    stdio: ["ignore", descriptor, descriptor],
+  });
+  return new Promise((resolve, reject) => {
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`the ${REMOTE} build failed; see ${log}`));
+    });
+  });
+}
+
+function collectRemote(out: string): void {
+  const android = path.join(out, "android", "maven");
+  const linux = path.join(out, "linux");
+  rmSync(android, { recursive: true, force: true });
+  mkdirSync(android, { recursive: true });
+  mkdirSync(linux, { recursive: true });
+  run("scp", [
+    "-q",
+    `${REMOTE}:${REMOTE_ROOT}/out/maven.tar`,
+    `${REMOTE}:${REMOTE_ROOT}/out/hermesc`,
+    out,
+  ]);
+  run("tar", ["-xf", path.join(out, "maven.tar"), "-C", android]);
+  rmSync(path.join(out, "maven.tar"));
+  cpSync(path.join(out, "hermesc"), path.join(linux, "hermesc"));
+  rmSync(path.join(out, "hermesc"));
+  ssh([`rm -rf ~/${REMOTE_ROOT}/out`]);
+}
+
+async function build(): Promise<void> {
+  const out = artifacts();
+  if (existsSync(path.join(out, "DONE"))) return;
+  prepareSource();
+  const remote = startRemote(out);
+  try {
+    buildApple(out);
+  } finally {
+    await remote;
+  }
+  collectRemote(out);
+  cpSync(path.join(source, "LICENSE"), path.join(out, "LICENSE"));
+  writeFileSync(path.join(out, "DONE"), `${hermesKey()}\n`);
+}
+
+if (import.meta.main) {
+  const isInstall = process.argv[2] === "install";
+  if (!isInstall) await build();
+  installHermes();
+  if (!isInstall)
+    process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
+}
