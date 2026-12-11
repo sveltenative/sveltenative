@@ -913,49 +913,59 @@ private let measure: SnMeasure = { context, text, font in
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
+  private var isCapsLocked = false
+
   public func enginePress(_ keys: String, held: Bool) {
     let codes = keys.split(separator: "+").map(String.init)
-    let modifiers: Int32 = codes.contains("ShiftLeft") ? 1 : 0
-    guard let code = codes.last else { return }
-    let key = code == "Space" ? " " : code
-    _ = engine?.hardwareKey(code, key: key, down: true, modifiers: modifiers, repeat: false)
-    _ = engine?.hardwareKey(code, key: key, down: false, modifiers: modifiers, repeat: false)
+    guard let main = codes.last else { return }
+    let modifierCodes = codes.dropLast()
+    if main == "CapsLock" { isCapsLocked.toggle() }
+    var modifiers: Int32 = isCapsLocked ? 16 : 0
+    func send(_ code: String, down: Bool, repeat isRepeat: Bool = false) {
+      let isUpper = modifiers & 1 != 0 || (code.hasPrefix("Key") && modifiers & 16 != 0)
+      let key = HardwareKeys.typedKey(code, isShift: isUpper)
+      _ = engine?.hardwareKey(code, key: key, down: down, modifiers: modifiers, repeat: isRepeat)
+    }
+    for code in modifierCodes {
+      modifiers |= HardwareKeys.held[code] ?? 0
+      send(code, down: true)
+    }
+    send(main, down: true)
+    if held { send(main, down: true, repeat: true) }
+    send(main, down: false)
+    for code in modifierCodes.reversed() {
+      modifiers &= ~(HardwareKeys.held[code] ?? 0)
+      send(code, down: false)
+    }
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
-  private func hardwareKey(_ press: UIPress, down: Bool) -> Bool {
-    guard let key = press.key, key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else { return false }
-    let name: String
-    switch key.keyCode {
-    case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
-    case .keyboardSpacebar: name = " "
-    case .keyboardLeftArrow: name = "ArrowLeft"
-    case .keyboardRightArrow: name = "ArrowRight"
-    case .keyboardUpArrow: name = "ArrowUp"
-    case .keyboardDownArrow: name = "ArrowDown"
-    case .keyboardPageUp: name = "PageUp"
-    case .keyboardPageDown: name = "PageDown"
-    case .keyboardHome: name = "Home"
-    case .keyboardEnd: name = "End"
-    default: return false
+  private var routedPresses = Set<ObjectIdentifier>()
+
+  func routeKey(_ press: UIPress, down: Bool) -> Bool {
+    guard let key = press.key else { return false }
+    let id = ObjectIdentifier(press)
+    if down {
+      guard routedPresses.insert(id).inserted else { return false }
+    } else {
+      guard routedPresses.remove(id) != nil else { return false }
     }
-    let code = name == " " ? "Space" : name
-    let modifiers: Int32 = key.modifierFlags.contains(.shift) ? 1 : 0
+    let (code, name, modifiers) = HardwareKeys.event(key)
     return engine?.hardwareKey(code, key: name, down: down, modifiers: modifiers, repeat: false) ?? false
   }
 
   override public func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: true) }
+    let rest = presses.filter { !routeKey($0, down: true) }
     if !rest.isEmpty { super.pressesBegan(rest, with: event) }
   }
 
   override public func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: false) }
+    let rest = presses.filter { !routeKey($0, down: false) }
     if !rest.isEmpty { super.pressesEnded(rest, with: event) }
   }
 
   override public func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: false) }
+    let rest = presses.filter { !routeKey($0, down: false) }
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 

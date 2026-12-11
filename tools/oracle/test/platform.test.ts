@@ -98,6 +98,7 @@ function keyOf(code: string, state: number, hasNumLock: boolean): string {
   const pad = code === "NumpadDecimal" ? "." : /^Numpad(\d)$/.exec(code)?.[1];
   if (pad != null)
     return hasNumLock && (state & 32) === 0 ? "Unidentified" : pad;
+  if (code === "NumLock" && !hasNumLock) return "Clear";
   return MODIFIER_KEYS[code]?.[0] ?? code;
 }
 
@@ -184,6 +185,9 @@ const tools: Record<"android" | "ios", PlatformTools> = {
       );
       app.settle();
     },
+    strike(strokes, hold = 0) {
+      for (const stroke of strokes) strike("ios", stroke, hold);
+    },
   },
   android: {
     ...shared,
@@ -246,6 +250,28 @@ function portable(profile: "android" | "ios", rows: unknown): unknown {
   );
 }
 
+type KeyCapture = {
+  table: Array<Array<unknown>>;
+  behavior: Array<Array<unknown>>;
+  held: unknown;
+};
+
+const iosSource = JSON.parse(
+  readFileSync(new URL("../platform/ios-source.json", import.meta.url), "utf8"),
+) as Record<"table" | "behavior", Record<string, Array<unknown>>>;
+
+function caseKey(row: Array<unknown>): string {
+  return row.slice(0, 3).join("|");
+}
+
+function withIosSource({ table, behavior, held }: KeyCapture): KeyCapture {
+  return {
+    table: table.map((row) => iosSource.table[String(row[0])] ?? row),
+    behavior: behavior.map((row) => iosSource.behavior[caseKey(row)] ?? row),
+    held,
+  };
+}
+
 afterAll(async () => {
   await app.destroy();
 });
@@ -282,10 +308,29 @@ for (const profile of ["android", "ios"] as const) {
         app.prefer({ scale: SCALES[profile] });
         internals(app).web.system[profile] = systemOf(profile, capture);
         installWindow();
+        const expected =
+          profile === "ios" && name === "hardwareKeys"
+            ? withIosSource(probes[name] as KeyCapture)
+            : probes[name];
         expect(portable(profile, await probe(tools[profile]))).toEqual(
-          portable(profile, probes[name]),
+          portable(profile, expected),
         );
       });
+    it.runIf(profile === "ios" && probes.hardwareKeys !== undefined)(
+      "overrides WebKit's capture only where iOS runs other code",
+      () => {
+        const { table, behavior } = probes.hardwareKeys as KeyCapture;
+        const captured = new Map<string, unknown>([
+          ...table.map((row): [string, unknown] => [String(row[0]), row]),
+          ...behavior.map((row): [string, unknown] => [caseKey(row), row]),
+        ]);
+        const overrides = { ...iosSource.table, ...iosSource.behavior };
+        for (const [key, row] of Object.entries(overrides)) {
+          expect(captured.has(key), key).toBe(true);
+          expect(captured.get(key), key).not.toEqual(row);
+        }
+      },
+    );
     it("ends the user agent with a SvelteNative token", async () => {
       app.profile = profile;
       internals(app).web.system[profile] = systemOf(profile, capture);
