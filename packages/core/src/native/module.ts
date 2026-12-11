@@ -21,6 +21,7 @@ import {
   track,
   wrappers,
 } from "./objects.ts";
+import { registerPermissions, requiring } from "./permissions.ts";
 import { checkArguments } from "./validate.ts";
 import { Reader, Writer } from "./wire.ts";
 
@@ -439,17 +440,15 @@ export class ModuleState {
   }
 
   private checked(slot: SlotDescriptor, fn: Member): Member {
-    if (
-      !this.descriptor.isDev ||
-      slot.k !== "f" ||
-      slot.owner != null ||
-      slot.params.length === 0
-    )
-      return fn;
+    if (slot.k !== "f") return fn;
     const { descriptor } = this;
+    const isChecked =
+      descriptor.isDev && slot.owner == null && slot.params.length > 0;
+    if (!isChecked && slot.requires.length === 0) return fn;
+    const run = requiring(slot.requires, fn);
     return (...args: Array<never>) => {
-      checkArguments(descriptor, slot.name, slot.params, args);
-      return fn(...args);
+      if (isChecked) checkArguments(descriptor, slot.name, slot.params, args);
+      return run(...args);
     };
   }
 
@@ -1000,6 +999,7 @@ export function defineModule<Spec>(
     );
   const target: Record<string, unknown> = {};
   const state = new ModuleState(descriptor, target, options.web);
+  registerPermissions(descriptor, (member) => target[member], "denied");
   Object.defineProperties(target, {
     supported: { get: () => state.supported, enumerable: true },
     on: {

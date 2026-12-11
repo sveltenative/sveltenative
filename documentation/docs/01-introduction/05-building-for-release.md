@@ -176,6 +176,7 @@ export default defineConfig({
 `native.ios` takes these keys:
 
 - `info`, keys to merge into `Info.plist`
+- `purposes`, the `Info.plist` key for each permission that the package's specs declare, such as `{ "contacts": "NSContactsUsageDescription" }`
 - `entitlements`, the app's entitlements
 - `privacy`, which the build merges into the app's `PrivacyInfo.xcprivacy` (`tracking`, `trackingDomains`, `collectedDataTypes`, and `accessedApiTypes`, a list of `{ type, reasons }`)
 - `packages`, Swift packages to add (`url`, `from` or `exact`, and `products`)

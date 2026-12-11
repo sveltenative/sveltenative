@@ -66,6 +66,7 @@ When you call a method on the harness that `render` returns, the app settles bef
 
 ```ts
 export interface Headless {
+  readonly permissions: HeadlessPermissions;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -437,6 +438,7 @@ The options of `render`. `viewport` describes the screen, and `localStorage` bac
 
 ```ts
 export type HeadlessOptions = {
+  url?: string;
   viewport?: HeadlessViewport;
   profile?: "android" | "ios";
   localStorage?: Map<string, string>;
@@ -446,6 +448,32 @@ export type HeadlessOptions = {
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessPermissions
+
+`app.permissions` answers the app's permission checks and requests in a headless test.
+
+<!-- generated: headless-HeadlessPermissions -->
+
+```ts
+export interface HeadlessPermissions {
+  readonly prompted: Array<string>;
+  settingsOpened;
+  changed: ((name: string | null) => void) | null;
+  set(name: string, state: "granted" | "denied" | "prompt"): void;
+  state(
+    name: string,
+    fallback: "granted" | "denied" | "prompt",
+  ): "granted" | "denied" | "prompt";
+  request(
+    name: string,
+    fallback: "granted" | "denied" | "prompt",
+  ): "granted" | "denied" | "prompt";
+  openSettings(): void;
+}
 ```
 
 <!-- end generated -->

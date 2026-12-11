@@ -438,7 +438,7 @@ public abstract class NativeModule(public val nativeName: String, public val nat
 
 internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
   companion object {
-    val registered = LinkedHashMap<String, () -> NativeModule>()
+    val registered = linkedMapOf<String, () -> NativeModule>("sn.permissions" to ::PermissionsHost)
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 

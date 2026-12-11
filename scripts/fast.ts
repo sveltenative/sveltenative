@@ -133,6 +133,23 @@ const results = await Promise.all([
       ],
     },
   ]),
+  didPassInOrder([
+    { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
+    ...[
+      "hosts/ios/Sources/SvelteNative/Specs",
+      "hosts/android/src/main/kotlin/dev/sveltenative/specs",
+    ].map((folder) => ({
+      name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        folder,
+        path.join(scratch, folder),
+      ],
+    })),
+  ]),
   (async () => {
     const isReady = await didPassInOrder([
       { name: "build:node", command: "node", args: ["scripts/build-node.ts"] },

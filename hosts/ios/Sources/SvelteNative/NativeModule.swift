@@ -664,7 +664,7 @@ extension NativeModule {
 
 @MainActor
 final class NativeModules {
-  static var registered: Array<any NativeModule.Type> = []
+  static var registered: Array<any NativeModule.Type> = [PermissionsHost.self]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0
 

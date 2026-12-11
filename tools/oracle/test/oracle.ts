@@ -10,7 +10,7 @@ import {
 } from "@sveltenative/core/internal/headless";
 import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
 import process from "node:process";
-import { afterAll, expect, vi } from "vitest";
+import { afterAll, expect } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { supportedProperties } from "#css-probe";
 import { fixtureNames } from "#fixtures";
@@ -267,9 +267,7 @@ async function headlessMeasure(
   expected: Array<Measured> = [],
 ): Promise<Measurement> {
   const component = await isolatedFixture(name);
-  vi.stubGlobal("location", new URL(page.url()));
-  const app = render(component, { viewport: oracle.viewport });
-  vi.unstubAllGlobals();
+  const app = render(component, { url: page.url(), viewport: oracle.viewport });
   await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];

@@ -12,6 +12,10 @@ import { webView } from "./native/web-view.ts";
 
 export { NativeObject } from "./native/object.ts";
 export type {
+  PermissionDetails,
+  PermissionState,
+} from "./native/permissions.ts";
+export type {
   Bindable,
   Event,
   Int,
@@ -29,6 +33,11 @@ export type {
   WebValue,
 } from "./native/types.ts";
 export { defineModule } from "./native/web-module.ts";
+export {
+  openPermissionSettings,
+  permissionDetails,
+  requestPermission,
+} from "./native/web-permissions.ts";
 
 export function defineView<Spec extends ViewSpec>(
   name: string,

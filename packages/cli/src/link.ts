@@ -396,7 +396,12 @@ export function link(
   ]);
   const families =
     capabilities?.linked ?? FAMILIES.map((family) => family.name);
-  const merged = mergeConfig(sources, config, families, capabilities);
+  const declared: Record<string, string> = {};
+  for (const item of packages)
+    for (const { spec } of item.specs)
+      for (const { name, purpose } of spec.permissions)
+        declared[name] = purpose;
+  const merged = mergeConfig(sources, config, families, capabilities, declared);
   const linked: Linked = {
     ...merged,
     ios: {

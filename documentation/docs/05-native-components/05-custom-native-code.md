@@ -318,6 +318,41 @@ class Recorder(name: String) : RecorderSpec() {
 
 Each JavaScript runtime creates a module on first use and drops it when the runtime goes away (a reload in development, for example).
 
+### Permissions
+
+A module declares the permissions it needs in `permissions`, which maps each permission's name to its purpose string. A member whose doc comment has `@requires` and the name asks for that permission before it runs:
+
+```ts
+/// file: src/contacts.native.ts
+import { defineModule } from "@sveltenative/core/native";
+
+export interface Contacts {
+  /**
+   * Counts the people in the address book.
+   * @requires contacts
+   */
+  count(): Promise<number>;
+}
+
+export default defineModule<Contacts>("Contacts", {
+  permissions: { contacts: "Count the people in your address book" },
+});
+```
+
+The generated Swift protocol and Kotlin class get two more methods, `permissionState(name:)` and `requestPermission(name:)`. Both are asynchronous and return `granted`, `denied`, or `prompt`. When code calls a member that requires a permission (it must return a Promise), the runtime checks the permission's state and asks the user if it's `prompt`. If the permission still isn't granted, the call rejects with `NotAllowedError` and the member doesn't run.
+
+The web's permission list also includes these names: `navigator.permissions.query({ name: "contacts" })` answers from `permissionState`. Each `PermissionStatus` fires `change` when a request changes the state, or when the app comes back to the foreground with a different state. Because the TypeScript types of `PermissionName` can't be extended, you cast the name (`"contacts" as PermissionName`).
+
+For each permission in `ios.purposes` (such as `{ "contacts": "NSContactsUsageDescription" }`), the package's `package.json` names the `Info.plist` key. The build writes the purpose string under that key, which an app can replace through `permissions` in `sveltenative()`. On Android, the package lists the permission in `android.manifest.permissions`.
+
+On the web, a module's `web` implementation can answer with its own `permissionState` and `requestPermission` methods; without them, the runtime treats its permissions as granted.
+
+`@sveltenative/core/native` also exports three functions that work with these names and with the web's own:
+
+- `permissionDetails(name)` returns the state together with `canAsk`, `limited`, `provisional`, `precise`, and `background`
+- `requestPermission(name)` asks for a permission without calling the API that needs it and returns the new state
+- `openPermissionSettings()` opens the app's page in the system settings, where the user can change a permission they refused. On the web, it rejects with a `NotSupportedError`.
+
 ## Native views
 
 A native view is a spec too. You declare it in a `.native.ts` file with `defineView`, and its interface lists the view's props, events, and methods:
@@ -647,6 +682,8 @@ it("binds the slider and reads the battery", async () => {
 A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
 
 `app.natives.emit` and `app.natives.isObserved` also accept a native object, or the stub instance behind it, as in `app.natives.emit(recorder, "clipped", -3)`. Emitting the name of an `Observed` property tells the app that the object's value changed.
+
+Headless tests answer permissions themselves. Every permission starts as `prompt`, which a request leaves unchanged, as if the user dismissed the prompt, so a member that requires it rejects with `NotAllowedError`. `app.permissions.set("contacts", "granted")` changes a permission's state and fires `change` on its `PermissionStatus` objects. `app.permissions.prompted` lists the permissions that the app asked for, in order, and `app.permissions.settingsOpened` counts the calls to `openPermissionSettings()`.
 
 ## Accessibility
 

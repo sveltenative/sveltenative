@@ -32,6 +32,12 @@
             "$ref": "#/definitions/PlistValue"
           }
         },
+        "purposes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "entitlements": {
           "type": "object",
           "additionalProperties": {

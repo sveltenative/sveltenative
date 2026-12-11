@@ -1174,8 +1174,9 @@ export function parseSpec(
     workers,
     hash: "",
   };
-  const problem = placementProblem(spec);
+  const problem = placementProblem(spec) ?? permissionProblem(spec);
   if (problem != null) parser.fail(declaration, problem);
+  addPermissionMembers(spec);
   spec.hash = hashOf(spec);
   return {
     ...spec,
@@ -1309,6 +1310,57 @@ function membersProblem(prefix: string, members: Array<Member>): string | null {
     if (problem != null) return problem;
   }
   return null;
+}
+
+function permissionProblem(spec: Spec): string | null {
+  const declared = new Set(spec.permissions.map((each) => each.name));
+  const members = [
+    ...spec.members,
+    ...spec.classes.flatMap((owner) => owner.members),
+  ];
+  for (const member of members) {
+    if (member.kind !== "function") continue;
+    for (const name of member.requires) {
+      if (!declared.has(name))
+        return `${member.name} requires ${name}, which the spec doesn't declare in permissions`;
+      if (!member.isAsync)
+        return `${member.name} requires ${name}, so it must return a Promise`;
+    }
+  }
+  if (spec.view != null && declared.size > 0)
+    return "a view can't declare permissions; declare them on a module";
+  return null;
+}
+
+function addPermissionMembers(spec: Spec): void {
+  if (spec.permissions.length === 0) return;
+  const names = `${spec.interface}Permission`;
+  const states = `${spec.interface}PermissionState`;
+  spec.enums.push(
+    { name: names, values: spec.permissions.map((each) => each.name), doc: "" },
+    { name: states, values: ["granted", "denied", "prompt"], doc: "" },
+  );
+  const member = (name: string, doc: string): FunctionMember => ({
+    kind: "function",
+    name,
+    params: [
+      { name: "name", type: { kind: "enum", name: names }, optional: false },
+    ],
+    returns: { kind: "enum", name: states },
+    isAsync: true,
+    requires: [],
+    doc,
+  });
+  spec.members.push(
+    member(
+      "permissionState",
+      "The current state of one of the spec's permissions.",
+    ),
+    member(
+      "requestPermission",
+      "Asks the user for one of the spec's permissions and returns the new state.",
+    ),
+  );
 }
 
 function placementProblem(spec: Spec): string | null {
