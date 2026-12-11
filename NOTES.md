@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: the HTML entity tables are built on first use
+
+- entities 9 (which parse5 uses to decode character references) builds its hash tables for the 2,231 HTML entity names when its `decode.js` module loads. Before this change, that build added 1.5 to 2.5 ms to the startup of every native app, even in apps that never parse HTML at run time (templates don't go through parse5). Four runtime shims in `plugins.ts` turn the tables into variables. The function `loadHtmlDecode()` fills them in when it runs at the start of `decodeHtmlText` and when an `HtmlEntityDecoder` is created. The shims also run in the dev server's dependency optimizer, so that dev matches the build. `entities-shim.test.ts` loads the shimmed module, checks that loading it doesn't build the tables, and checks that both decoders still give the right text. If a new version of entities changes the shimmed lines, the test fails.
+
 ### 2026-12-10: the headless host builds the worker runtime off the page's thread
 
 - The headless host builds the worker runtime in a Node thread of its own (`headless-runtime.ts`). It used to import `vite-workers.ts` on the page's thread when the first worker started, which loaded Vite, the Svelte compiler, and their dependencies through vitest's module runner and then ran the build. That work held the page's thread for about 300 ms on an idle machine and for 1 to 4 s on a loaded one. It landed in whichever test happened to be running at the time. That was the Lab IndexedDB flake: Every Lab render starts a worker, so the build that the first test started stalled the notes test's one-second waits (and sometimes timed out the worker search test). With the build in its own thread, the page's thread is busy for less than 10 percent of a first worker start instead of about 57 percent. The Lab tests pass under a load that failed them before.

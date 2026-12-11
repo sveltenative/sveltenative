@@ -423,7 +423,7 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
-const RUNTIME_SHIMS: Array<[string, string, string]> = [
+const RUNTIME_SHIMS: Array<[string, string | RegExp, string]> = [
   [
     "/svelte/src/internal/client/dom/operations.js",
     "current_renderer.createElement(tag)",
@@ -434,7 +434,39 @@ const RUNTIME_SHIMS: Array<[string, string, string]> = [
     "node_name(element) === 'foreignObject'",
     "name === 'foreignObject'",
   ],
+  [
+    "/entities/dist/decode.js",
+    "const htmlDecode = /* #__PURE__ */ initDecodeData(htmlDecodeData);",
+    `let htmlDecode, htmlKeys, htmlBuckets, htmlSlotMidOff, htmlLengthBits, htmlMiddles, htmlSlotValue, htmlValues;
+function loadHtmlDecode() {
+  if (htmlDecode !== undefined) return;
+  htmlDecode = initDecodeData(htmlDecodeData);
+  ({ keys: htmlKeys, buckets: htmlBuckets, slotMidOff: htmlSlotMidOff, lengthBits: htmlLengthBits, middles: htmlMiddles, slotValue: htmlSlotValue, values: htmlValues } = htmlDecode);
+}`,
+  ],
+  [
+    "/entities/dist/decode.js",
+    "function decodeHtmlText(input, mode) {",
+    "function decodeHtmlText(input, mode) {\n    loadHtmlDecode();",
+  ],
+  [
+    "/entities/dist/decode.js",
+    "nameBuffer = new Uint8Array(32);",
+    "nameBuffer = (loadHtmlDecode(), new Uint8Array(32));",
+  ],
+  [
+    "/entities/dist/decode.js",
+    /^const html(?:Keys|Buckets|SlotMidOff|LengthBits|Middles|SlotValue|Values) = .*$/gm,
+    "",
+  ],
 ];
+
+export function shimRuntime(file: string, code: string): string {
+  let out = code;
+  for (const [suffix, from, to] of RUNTIME_SHIMS)
+    if (file.endsWith(suffix)) out = out.replace(from, () => to);
+  return out;
+}
 
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
@@ -451,11 +483,8 @@ function nativeSource(entry: string): Plugin {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
-      const shim = RUNTIME_SHIMS.find(
-        ([suffix, from]) => file.endsWith(suffix) && code.includes(from),
-      );
-      if (shim != null)
-        return { code: code.replace(shim[1], () => shim[2]), map: null };
+      const shimmed = shimRuntime(file, code);
+      if (shimmed !== code) return { code: shimmed, map: null };
       if (hasDriver && id === `\0${entry}`)
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
@@ -773,6 +802,13 @@ function native(
                             id === ABSENT_CSSSTYLE
                               ? "module.exports = {};"
                               : null,
+                        },
+                        {
+                          name: "sveltenative:runtime-shims",
+                          transform: (code, id) => {
+                            const shimmed = shimRuntime(id, code);
+                            return shimmed === code ? null : shimmed;
+                          },
                         },
                       ],
                     },
