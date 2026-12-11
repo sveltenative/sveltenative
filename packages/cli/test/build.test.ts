@@ -187,6 +187,34 @@ it("compiles a fresh binding for each loop iteration", () => {
   }
 });
 
+it("compiles v-flag and modifier regular expressions", () => {
+  const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
+  const patterns = [
+    String.raw`/[\p{L}--\p{Script=Latin}]/v`,
+    String.raw`/^[\q{abc|d}\p{RGI_Emoji}]+$/v`,
+    "/(?i:a)b/",
+  ];
+  try {
+    writeFileSync(
+      path.join(bundle, "main.js"),
+      `globalThis.patterns = [${patterns.join(", ")}];\n`,
+    );
+    writeFileSync(
+      path.join(bundle, "main.js.map"),
+      JSON.stringify({ version: 3, sources: [], names: [], mappings: "" }),
+    );
+    compile(bundle);
+    const dump = execFileSync(
+      hermesc(),
+      ["-dump-bytecode", path.join(bundle, "main.hbc")],
+      { encoding: "utf8" },
+    );
+    for (const pattern of patterns) expect(dump).toContain(pattern);
+  } finally {
+    rmSync(bundle, { recursive: true, force: true });
+  }
+});
+
 it("compiles listed workers with async break checks", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
   try {

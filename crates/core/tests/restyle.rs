@@ -343,3 +343,37 @@ fn root_custom_property_benchmark() {
         restyled as f64 / runs as f64
     );
 }
+
+#[test]
+fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
+    let (mut core, [first, _, _, grandchild, ..]) = family(
+        ".never::selection { color: red } \
+         span::selection { background-color: var(--c, blue) } \
+         body > div:first-child { width: var(--w, 1px) } \
+         p { --w: 2px } \
+         span { display: block; width: var(--w) }",
+    );
+    set_attribute(
+        &mut core,
+        sveltenative_core::tree::HTML,
+        "style",
+        "--w: 7px",
+    );
+    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
+    let background = |core: &mut Core| {
+        core.style(grandchild)
+            .and_then(|style| style.highlight.as_deref().copied())
+            .and_then(|[_, background]| background)
+            .map(|color| color.to_css())
+    };
+    assert_eq!(background(&mut core).as_deref(), Some("rgb(0, 0, 255)"));
+    set_attribute(
+        &mut core,
+        sveltenative_core::tree::HTML,
+        "style",
+        "--w: 7px; --c: red",
+    );
+    restyled(&mut core);
+    assert_eq!(background(&mut core).as_deref(), Some("rgb(255, 0, 0)"));
+}

@@ -50,6 +50,7 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
+import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
@@ -1105,6 +1106,7 @@ export function installWindow(): void {
   session.load(initialURL());
   installFrames();
   installNamedProperties();
+  exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
   installScripts();

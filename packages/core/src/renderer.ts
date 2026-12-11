@@ -126,6 +126,7 @@ import {
   consumeActivation,
   ContentVisibilityAutoStateChangeEvent,
   createSnapEvent,
+  CustomEvent,
   dispatch,
   DOMException,
   Event,
@@ -135,9 +136,11 @@ import {
   FocusEvent,
   FormDataEvent,
   handlerAccessor,
+  HashChangeEvent,
   InputEvent,
   KeyboardEvent,
   LISTENER_CHANGED,
+  MessageEvent,
   MouseEvent,
   operations,
   PointerEvent,
@@ -149,6 +152,7 @@ import {
   Touch,
   TouchEvent,
   trust,
+  UIEvent,
   userActivation,
 } from "./web/events.ts";
 import Files from "./web/files.native.ts";
@@ -164,6 +168,32 @@ import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import System from "./web/system.native.ts";
+
+const LEGACY_EVENTS = new Map<string, typeof Event | string>([
+  ["beforeunloadevent", "BeforeUnloadEvent"],
+  ["compositionevent", CompositionEvent],
+  ["customevent", CustomEvent],
+  ["devicemotionevent", "DeviceMotionEvent"],
+  ["deviceorientationevent", "DeviceOrientationEvent"],
+  ["dragevent", "DragEvent"],
+  ["event", Event],
+  ["events", Event],
+  ["focusevent", FocusEvent],
+  ["hashchangeevent", HashChangeEvent],
+  ["htmlevents", Event],
+  ["keyboardevent", KeyboardEvent],
+  ["keyboardevents", KeyboardEvent],
+  ["messageevent", MessageEvent],
+  ["mouseevent", MouseEvent],
+  ["mouseevents", MouseEvent],
+  ["storageevent", "StorageEvent"],
+  ["svgevents", Event],
+  ["textevent", "TextEvent"],
+  ["touchevent", TouchEvent],
+  ["transitionevent", "TransitionEvent"],
+  ["uievent", UIEvent],
+  ["uievents", UIEvent],
+]);
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -4562,11 +4592,23 @@ export class SNDocument extends EventTarget {
     return range;
   }
 
-  createEvent(): never {
-    throw new DOMException(
-      "createEvent is not supported; construct the event instead.",
-      "NotSupportedError",
-    );
+  createEvent(name: unknown): Event {
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to execute 'createEvent' on 'Document': 1 argument required, but only 0 present.",
+      );
+    const text = String(name);
+    const found = LEGACY_EVENTS.get(text.toLowerCase()) ?? "";
+    const type: unknown =
+      typeof found === "string" ? Reflect.get(globalThis, found) : found;
+    if (typeof type !== "function")
+      throw new DOMException(
+        `Failed to execute 'createEvent' on 'Document': The provided event type ('${text}') is invalid.`,
+        "NotSupportedError",
+      );
+    const event = Reflect.construct(type, [""]) as Event;
+    eventSlot(event).isInitialized = false;
+    return event;
   }
 
   override [EVENT_PARENT](event: Event): EventTarget | null {

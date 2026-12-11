@@ -796,6 +796,10 @@ impl VarsChange {
 }
 
 impl ChangedVars {
+    pub fn reads(&self, refs: VarRefs) -> bool {
+        self.refs.meets(refs)
+    }
+
     pub fn resets(&self) -> bool {
         self.resets
     }
@@ -5053,6 +5057,7 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     first_letter: bool,
+    highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
@@ -5491,6 +5496,7 @@ impl Styler {
             starting: false,
             highlights: false,
             first_letter: false,
+            highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
@@ -5762,6 +5768,7 @@ impl Styler {
         self.starting = false;
         self.highlights = false;
         self.first_letter = false;
+        self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 let agent = entry.origin == Origin::Agent;
@@ -5773,9 +5780,18 @@ impl Styler {
                     continue;
                 }
                 self.starting |= rule.starting;
-                self.highlights |= rule.selectors.iter().any(|selector| {
+                if rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::Selection)
-                });
+                }) {
+                    self.highlights = true;
+                    for declaration in &rule.declarations {
+                        if declaration.name.starts_with("--") {
+                            self.highlight_refs.add(&declaration.name);
+                        }
+                        self.highlight_refs
+                            .scan(&declaration.value, &HashMap::default());
+                    }
+                }
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
@@ -6088,6 +6104,10 @@ impl Styler {
 
     pub fn has_highlights(&self) -> bool {
         self.highlights
+    }
+
+    pub fn highlight_refs(&self) -> VarRefs {
+        self.highlight_refs
     }
 
     pub fn highlight(

@@ -354,7 +354,7 @@ function escapeString(value: string): string {
 }
 
 function flags(options: Options): string {
-  return options.ignoreCase === true ? "ui" : "u";
+  return options.ignoreCase === true ? "vi" : "v";
 }
 
 export function stringToRegexp(
