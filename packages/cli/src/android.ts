@@ -9,7 +9,15 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
+import {
+  DEV_APP,
+  escapeXml,
+  host,
+  lockHost,
+  run,
+  stage,
+  write,
+} from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
 
 const ABIS =
@@ -321,6 +329,15 @@ function generate(shell: Shell, android: Host, project: string): void {
 }
 
 export function buildAndroid(app: App): Array<string> {
+  const release = lockHost("android");
+  try {
+    return buildAndroidApp(app);
+  } finally {
+    release();
+  }
+}
+
+function buildAndroidApp(app: App): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".sveltenative", "android");
   generate(app, android, project);
@@ -344,6 +361,15 @@ export function buildAndroidDevApp(
   shell: Shell,
   abis: Array<string> = [],
 ): string {
+  const release = lockHost("android");
+  try {
+    return buildAndroidDevShell(shell, abis);
+  } finally {
+    release();
+  }
+}
+
+function buildAndroidDevShell(shell: Shell, abis: Array<string>): string {
   const android = host("android");
   const project = path.join(shell.root, ".sveltenative", "dev-android");
   generate(shell, android, project);
