@@ -183,10 +183,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   fun recycle() {
-    setSoftBlend(0)
-    for (job in backgroundJobs) job.dispose()
-    backgroundJobs = emptyList()
-    effects = Effects.NONE
+    flags = 0
+    blend = 0
+    applyEffects(Effects.NONE)
+    piecesKey = 0
+    pieces = null
+    clipKey = 0
+    clipPaths = null
+    maskKey = 0
+    mask = null
     decor = null
     ink = null
     inkKey = null
