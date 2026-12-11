@@ -93,8 +93,9 @@ final class TextEngine {
   func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {
     let style = TextStyle(font)
     let resolved = self.font(for: style)
-    let ascent = (CTFontGetAscent(resolved) * scale).rounded() / scale
-    let descent = (CTFontGetDescent(resolved) * scale).rounded() / scale
+    let (rawAscent, rawDescent, rawGap) = metrics(resolved)
+    let ascent = rawAscent / scale
+    let descent = rawDescent / scale
     let string = String(text)
     let built = string.isEmpty ? nil : line(string, style: style)
     let width = built.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
@@ -102,14 +103,25 @@ final class TextEngine {
     let isVertical = style.features.split(separator: ",").contains("vert=1")
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
-      line_height: Float(ascent + descent + (CTFontGetLeading(resolved) * scale).rounded() / scale),
+      line_height: Float(ascent + descent + rawGap / scale),
       x_height: Float(xHeight),
       avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
-      max_char_width: Float(ascent),
+      max_char_width: Float((CTFontGetAscent(resolved) * scale).rounded() / scale),
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
-      float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
+      float_ascent: Float(CTFontGetAscent(resolved) + (rawAscent - (CTFontGetAscent(resolved) * scale).rounded()) / scale), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
       underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)),
       used: built.map { used($0, fallback: resolved) } ?? (0, 0))
+  }
+
+  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica", "Courier"]
+
+  private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
+    var ascent = (CTFontGetAscent(font) * scale).rounded()
+    let descent = (CTFontGetDescent(font) * scale).rounded()
+    if Self.adjustedFamilies.contains(CTFontCopyFamilyName(font) as String) {
+      ascent += ((ascent + descent) * 0.15 + 0.5).rounded(.down)
+    }
+    return (ascent, descent, (CTFontGetLeading(font) * scale).rounded())
   }
 
   private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
@@ -121,9 +133,7 @@ final class TextEngine {
       let font = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? fallback
       guard !seen.contains(where: { CFEqual($0, font) }) else { continue }
       seen.append(font)
-      let ascent = (CTFontGetAscent(font) * scale).rounded()
-      let descent = (CTFontGetDescent(font) * scale).rounded()
-      let gap = (CTFontGetLeading(font) * scale).rounded()
+      let (ascent, descent, gap) = metrics(font)
       let top = ascent + (gap / 2).rounded(.down)
       above = max(above, top / scale)
       below = max(below, (ascent + descent + gap - top) / scale)

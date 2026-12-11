@@ -3411,12 +3411,18 @@ impl crate::canvas::text::GlyphSource for HostGlyphs {
         let family = crate::canvas::text::host_family(request.font);
         let mut features = Vec::new();
         if !request.kerning {
-            features.push("\"kern\" 0");
+            features.push("kern=0".to_owned());
         }
         if request.font.caps != 0 {
-            features.push("\"smcp\" 1");
+            features.push(format!("^{}", request.font.caps));
         }
-        let features = features.join(", ");
+        if request.font.stretch != 100.0 {
+            features.push(format!(
+                "wdth:{}",
+                crate::values::serialize_number(request.font.stretch)
+            ));
+        }
+        let features = features.join(",");
         let font = SnFont {
             family: SnStr::of(&family),
             size: request.font.size,

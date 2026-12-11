@@ -185,25 +185,16 @@ pub fn parse_font(value: &str, base: f32) -> Option<FontSpec> {
 
 pub fn serialize_font(font: &FontSpec) -> String {
     let mut out = Vec::new();
-    if font.italic {
+    if font.italic || font.oblique {
         out.push("italic".to_owned());
-    } else if font.oblique {
-        out.push("oblique".to_owned());
-    }
-    if font.caps == 1 {
-        out.push("small-caps".to_owned());
     }
     match font.weight {
         400 => {}
         700 => out.push("bold".to_owned()),
         weight => out.push(weight.to_string()),
     }
-    if font.stretch != 100.0
-        && let Some((name, _)) = crate::font::STRETCHES
-            .iter()
-            .find(|(_, percent)| *percent == font.stretch)
-    {
-        out.push((*name).to_owned());
+    if font.caps == 1 {
+        out.push("small-caps".to_owned());
     }
     out.push(format!("{}px", values::serialize_number(font.size)));
     out.push(font.family.clone());
