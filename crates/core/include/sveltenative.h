@@ -53,6 +53,7 @@ typedef struct {
   float float_ascent;
   float underline_position;
   float underline_thickness;
+  float cap_height;
 } SnMeasured;
 
 typedef struct {

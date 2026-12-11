@@ -87,6 +87,7 @@ pub struct SnMeasured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub type SnMeasure =
@@ -538,6 +539,7 @@ impl TextMeasurer for Callback {
             float_ascent: measured.float_ascent,
             underline_position: measured.underline_position,
             underline_thickness: measured.underline_thickness,
+            cap_height: measured.cap_height,
         }
     }
 }

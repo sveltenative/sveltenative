@@ -317,11 +317,14 @@ These properties are not supported:
 | `alignment-baseline` | `alphabetic`, `baseline`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
 | `baseline-shift`     | `<length-percentage>`, `sub`, `super`                                                   |               |
 | `line-height`        | `<length-percentage>`, `<number>`, `normal`                                             |               |
+| `text-box`           | `<'text-box-edge'>`, `<'text-box-trim'>`, `normal`                                      |               |
+| `text-box-edge`      | `alphabetic`, `auto`, `cap`, `ex`, `text`                                               |               |
+| `text-box-trim`      | `none`, `trim-both`, `trim-end`, `trim-start`                                           |               |
 | `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`                                    |               |
 
 These properties are not supported:
 
-`baseline-source`, `initial-letter`, `text-box`, `text-box-edge`, `text-box-trim`
+`baseline-source`, `initial-letter`
 
 ## CSS Lists and Counters
 

@@ -942,6 +942,7 @@ pub struct Layout<'a> {
     profile: crate::style::Profile,
     dropped: Vec<NodeId>,
     fit: inline::LineFit,
+    trims: Vec<(usize, [bool; 2])>,
 }
 
 fn is_out_of_flow(style: &ComputedStyle) -> bool {
@@ -964,11 +965,50 @@ impl<'a> Layout<'a> {
             profile,
             dropped: Vec::new(),
             fit: inline::LineFit::NONE,
+            trims: Vec::new(),
         }
     }
 
     fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
         self.styles.get(id).and_then(Option::as_ref)
+    }
+
+    fn text_box_trim(&self, b: usize) -> [bool; 2] {
+        let node = &self.state.boxes[b];
+        let own = node
+            .element
+            .and_then(|id| self.style(id))
+            .map_or([false; 2], |style| style.text_box_trim);
+        let Some(&(up, inherited)) = self.trims.last() else {
+            return own;
+        };
+        if inherited == [false; 2] {
+            return own;
+        }
+        let mut in_flow = self.state.boxes[up]
+            .children
+            .iter()
+            .copied()
+            .filter(|&child| {
+                let style = &self.state.boxes[child].style;
+                style.float == taffy::Float::None
+                    && !matches!(
+                        style.position,
+                        TaffyPosition::Absolute | TaffyPosition::Fixed
+                    )
+            });
+        let first = in_flow.next();
+        let last = in_flow.next_back().or(first);
+        let edges = self.style(node.style_of).map_or([0.0; 2], |style| {
+            [
+                style.border(0) + style.padding[0].px,
+                style.border(2) + style.padding[2].px,
+            ]
+        });
+        [
+            own[0] || inherited[0] && first == Some(b) && edges[0] == 0.0,
+            own[1] || inherited[1] && last == Some(b) && edges[1] == 0.0,
+        ]
     }
 
     fn clear(&mut self, b: usize) {
@@ -2433,6 +2473,24 @@ impl<'a> Layout<'a> {
     }
 
     fn algorithm_inner(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        let trim = self.text_box_trim(b);
+        let passes = matches!(self.state.boxes[b].content, Content::Flow | Content::Inline)
+            && !matches!(
+                self.state.boxes[b].style.display,
+                TaffyDisplay::Flex | TaffyDisplay::Grid
+            );
+        self.trims.push((b, if passes { trim } else { [false; 2] }));
+        let output = self.algorithm_content(b, inputs, block);
+        self.trims.pop();
+        output
+    }
+
+    fn algorithm_content(
         &mut self,
         b: usize,
         inputs: LayoutInput,

@@ -1611,6 +1611,13 @@ static SHORTHANDS: &[Shorthand] = &[
         [0, 1, 2, 3]
     ),
     sh!(
+        "text-box",
+        Parts,
+        ["text-box-trim", "text-box-edge"],
+        ["trim-both", "auto"],
+        [0, 1]
+    ),
+    sh!(
         "-webkit-text-stroke",
         Parts,
         ["-webkit-text-stroke-width", "-webkit-text-stroke-color"],
@@ -1814,6 +1821,12 @@ fn assign_parts(shorthand: &Shorthand, parts: &[String]) -> Option<Vec<Option<St
     {
         slots[2] = Some("none".to_owned());
         return Some(slots);
+    }
+    if shorthand.name == "text-box"
+        && let [only] = parts
+        && only.eq_ignore_ascii_case("normal")
+    {
+        return Some(vec![Some("none".to_owned()), Some("auto".to_owned())]);
     }
     while at < parts.len() {
         let mut matched = false;
@@ -2486,6 +2499,12 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 Some(values.join(" "))
             }
         }
+        Kind::Parts if shorthand.name == "text-box" => Some(match (values[0], values[1]) {
+            ("none", "auto") => "normal".to_owned(),
+            (trim, "auto") => trim.to_owned(),
+            ("trim-both", edge) => edge.to_owned(),
+            (trim, edge) => format!("{trim} {edge}"),
+        }),
         Kind::Parts => {
             let parts: Vec<&str> = values
                 .iter()

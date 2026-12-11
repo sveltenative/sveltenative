@@ -153,6 +153,7 @@ pub(super) struct Inline {
     pub changed: bool,
     pub height: Option<f32>,
     pub lead: f32,
+    pub trim: [bool; 2],
 }
 
 pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32 {
@@ -645,6 +646,7 @@ impl Layout<'_> {
             fragments: Vec::new(),
             height: None,
             lead: 0.0,
+            trim: [false; 2],
         };
         self.segment(&mut inline, base);
         Box::new(inline)
@@ -2762,6 +2764,9 @@ impl Layout<'_> {
             .iter()
             .any(|inline_box| inline_box.marks != [0.0; 2]);
         let mut space = style.padding[0].resolve(width) + inline.lead.max(0.0);
+        let edges = self.trim_edges(inline, style);
+        let mut trim_start = inline.trim[0];
+        let mut trimmed_end = 0.0;
         for (index, line) in lines.iter().enumerate() {
             let hidden = clamp.is_some_and(|clamp| index >= clamp);
             let truncate = if !emit || hidden {
@@ -2777,6 +2782,29 @@ impl Layout<'_> {
             let fit = fits.get(index).copied().unwrap_or(LineFit::NONE);
             let saved = (fit != LineFit::NONE).then(|| self.scale_boxes(inline, fit));
             self.fit = fit;
+            let mut line_top = top;
+            if trim_start && !hidden {
+                let probe = self.place_line(
+                    inline,
+                    line,
+                    index + 1 == count,
+                    width,
+                    [0.0, width],
+                    line_indent,
+                    &atomics,
+                    top,
+                    false,
+                    hidden,
+                    Truncate::No,
+                    origin,
+                    None,
+                    &mut OofCandidates::new(),
+                );
+                if probe.content {
+                    line_top = top + edges[0] - probe.baseline;
+                    trim_start = false;
+                }
+            }
             let placed = self.place_line(
                 inline,
                 line,
@@ -2785,7 +2813,7 @@ impl Layout<'_> {
                 [0.0, width],
                 line_indent,
                 &atomics,
-                top,
+                line_top,
                 emit,
                 hidden,
                 truncate,
@@ -2813,17 +2841,21 @@ impl Layout<'_> {
             }
             if placed.content && !hidden {
                 if arranged.first.is_none() {
-                    arranged.first = Some(top + placed.baseline);
+                    arranged.first = Some(line_top + placed.baseline);
                 }
-                arranged.last = Some(top + placed.baseline);
+                arranged.last = Some(line_top + placed.baseline);
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
-            top += placed.height;
+            top = line_top + placed.height;
             if !hidden {
                 arranged.height = top;
             }
+            if inline.trim[1] && index + 1 == count && placed.content && !hidden {
+                trimmed_end = placed.height - placed.baseline - edges[1];
+            }
         }
+        arranged.height -= trimmed_end;
         if marked && space < 0.0 {
             arranged.height -= (-space).min(style.padding[2].resolve(width));
         }
@@ -3091,6 +3123,19 @@ impl Layout<'_> {
         }
     }
 
+    fn trim_edges(&self, inline: &Inline, style: &ComputedStyle) -> [f32; 2] {
+        let metrics = self.state.fonts.metrics(inline.boxes[0].font);
+        let [over, under] = style.text_box_edge.unwrap_or([0, 0]);
+        [
+            match over {
+                1 => round64(metrics.cap_height),
+                2 => round64(metrics.x_height),
+                _ => metrics.ascent,
+            },
+            if under == 1 { 0.0 } else { metrics.descent },
+        ]
+    }
+
     fn arrange_around(
         &mut self,
         inline: &mut Inline,
@@ -3129,6 +3174,8 @@ impl Layout<'_> {
         let mut shapes: (usize, Vec<Exclusion>) = (usize::MAX, Vec::new());
         let guess = inline.boxes[0].line_height;
         let mut top = 0.0f32;
+        let edges = self.trim_edges(inline, style);
+        let mut trim_start = inline.trim[0];
         let mut index = 0;
         let mut cut = Cut {
             piece: 0,
@@ -3247,6 +3294,29 @@ impl Layout<'_> {
                 }
                 break (line, [x, y, room], last);
             };
+            let mut slot = slot;
+            if trim_start {
+                let probe = self.place_line(
+                    inline,
+                    &line,
+                    last,
+                    width,
+                    [slot[0], slot[2]],
+                    lead,
+                    &atomics,
+                    slot[1],
+                    false,
+                    false,
+                    Truncate::No,
+                    origin,
+                    None,
+                    &mut OofCandidates::new(),
+                );
+                if probe.content {
+                    slot[1] += edges[0] - probe.baseline;
+                    trim_start = false;
+                }
+            }
             let placed = self.place_line(
                 inline,
                 &line,
@@ -3273,6 +3343,9 @@ impl Layout<'_> {
             arranged.right = arranged.right.max(placed.right);
             top = slot[1] + placed.height;
             arranged.height = top;
+            if inline.trim[1] && last && placed.content {
+                arranged.height -= placed.height - placed.baseline - edges[1];
+            }
             cut = line.end;
             after_hard = line.hard;
             index += 1;
@@ -4418,6 +4491,14 @@ impl Layout<'_> {
         let lead = self.annotation_lead(b, basis);
         if lead != inline.lead {
             inline.lead = lead;
+            inline.arranged = None;
+        }
+        let trim = match self.trims.last() {
+            Some(&(top, trim)) if top == b => trim,
+            _ => [false; 2],
+        };
+        if trim != inline.trim {
+            inline.trim = trim;
             inline.arranged = None;
         }
         let style = std::mem::take(&mut self.state.boxes[b].style);

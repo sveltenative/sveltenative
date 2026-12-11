@@ -104,7 +104,7 @@ internal class TextLayout(
     }
     if (decor.mark.isNotEmpty() && decor.markSize > 0f) {
       val chosen = typesetter.paint(family, decor.markSize, weight, italic, 0f)
-      val measured = FloatArray(10)
+      val measured = FloatArray(11)
       typesetter.measure(decor.mark, family, decor.markSize, weight, italic, 0f, 0, "", measured)
       markWidth = measured[0] * d
       val centers = ArrayList<Float>()

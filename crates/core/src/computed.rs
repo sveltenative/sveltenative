@@ -479,6 +479,7 @@ pub fn is_shorthand(name: &str) -> bool {
             "text-decoration"
                 | "text-emphasis"
                 | "-webkit-text-stroke"
+                | "text-box"
                 | "font"
                 | "font-variant"
                 | "font-synthesis"
@@ -675,6 +676,15 @@ pub fn shorthand(
         "text-emphasis" => Some(read(&["text-emphasis-style", "text-emphasis-color"])?.join(" ")),
         "-webkit-text-stroke" => {
             Some(read(&["-webkit-text-stroke-width", "-webkit-text-stroke-color"])?.join(" "))
+        }
+        "text-box" => {
+            let values = read(&["text-box-trim", "text-box-edge"])?;
+            Some(match (values[0].as_str(), values[1].as_str()) {
+                ("none", "auto") => "normal".to_owned(),
+                (trim, "auto") => trim.to_owned(),
+                ("trim-both", edge) => edge.to_owned(),
+                (trim, edge) => format!("{trim} {edge}"),
+            })
         }
         "text-decoration" => {
             let values = read(&[
