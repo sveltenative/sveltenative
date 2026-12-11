@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
+import { lazyPartsModule } from "./vite-parts.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
 type Bundle = {
@@ -47,7 +48,10 @@ async function buildRuntime(
   const output = await build({
     configFile: false,
     logLevel: "silent",
-    plugins: [lowerAsyncGenerators()],
+    plugins: [
+      lowerAsyncGenerators(),
+      ...(isRelease ? [lazyPartsModule()] : []),
+    ],
     build: {
       write: false,
       target: TARGET,

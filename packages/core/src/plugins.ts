@@ -31,6 +31,7 @@ import {
   TRANSITION_MARKER,
 } from "./special.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
+import { lazyParts } from "./vite-parts.ts";
 import {
   emitWorkers,
   serveWorkers,
@@ -974,6 +975,7 @@ export function nativePlugins({
       [
         ...(ui ? [uiAliases()] : []),
         intlPolyfills(intl, TARGET),
+        lazyParts(TARGET, [lowerAsyncGenerators()]),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,

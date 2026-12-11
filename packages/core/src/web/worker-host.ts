@@ -26,6 +26,7 @@ function send(event: Array<unknown>): void {
 native.baseURL = settings.url;
 native.platform = settings.platform;
 native.languages = settings.languages;
+native.scriptBase = settings.runtime;
 native.request = (id, method, url, headers, body, hasCredentials) => {
   send(["request", id, method, url, headers, body, hasCredentials]);
 };

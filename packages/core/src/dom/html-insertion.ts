@@ -1,4 +1,4 @@
-import { WritableStream } from "web-streams-polyfill";
+import type { WritableStream } from "web-streams-polyfill";
 import type { SNChild, SNFragment, SNNode } from "#renderer";
 import {
   createFragment,
@@ -10,6 +10,7 @@ import {
   SNShadowRoot,
   templateContent,
 } from "#renderer";
+import { part } from "#web/parts";
 import { HTML_NAMESPACE, SVG_NAMESPACE } from "./interfaces.ts";
 import { method } from "./node-members.ts";
 import { invoke, safeConfig, sanitize, sanitizerConfig } from "./sanitizer.ts";
@@ -131,7 +132,7 @@ function streamInto(
   let buffer = "";
   let inserted: Array<SNNode> = [];
   let anchor: { parent: SNNode; next: SNNode | null } | null = null;
-  return new WritableStream<unknown>({
+  return new (part("streams").WritableStream)<unknown>({
     write(chunk: unknown): void {
       buffer += String(chunk);
       const fragment = build(target, where, buffer, options, isSafe, member);

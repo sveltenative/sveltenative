@@ -1,5 +1,7 @@
-import type { ReadableStreamDefaultController } from "web-streams-polyfill";
-import { ReadableStream, TransformStream } from "web-streams-polyfill";
+import type {
+  ReadableStream,
+  ReadableStreamDefaultController,
+} from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
 import { resolveBlobURL } from "./blob-url.ts";
@@ -13,6 +15,7 @@ import {
   join,
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { isPartLoaded, part } from "./parts.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
 export type BodyInit =
@@ -203,8 +206,14 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
   return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
 }
 
+function isStream(value: unknown): value is ReadableStream<Uint8Array> {
+  return (
+    isPartLoaded("streams") && value instanceof part("streams").ReadableStream
+  );
+}
+
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
-  return new ReadableStream({
+  return new (part("streams").ReadableStream)({
     start(controller) {
       if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
       controller.close();
@@ -407,7 +416,7 @@ export class Request {
     let stream: ReadableStream<Uint8Array> | null = null;
     let payload: Uint8Array<ArrayBuffer> | null = null;
     let type: string | null = null;
-    if (init.body instanceof ReadableStream) {
+    if (isStream(init.body)) {
       if (init.duplex !== "half")
         throw new TypeError(
           `${CONSTRUCT_REQUEST}The \`duplex\` member must be specified for a request with a streaming body`,
@@ -421,7 +430,7 @@ export class Request {
         throw new TypeError(
           `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
         );
-      stream = from.stream.pipeThrough(new TransformStream());
+      stream = from.stream.pipeThrough(new (part("streams").TransformStream)());
       payload = payloads.get(input as Request) ?? null;
     }
     const headers = new Headers(init.headers ?? from?.headers);
@@ -585,7 +594,7 @@ export class Response {
   constructor(body?: BodyInit, init: ResponseInit = {}) {
     let stream: ReadableStream<Uint8Array> | null = null;
     let type: string | null = null;
-    if (body instanceof ReadableStream) stream = body;
+    if (isStream(body)) stream = body;
     else if (body != null) {
       const extracted = bytesOf(body);
       type = extracted.type;
@@ -1248,7 +1257,7 @@ export function createFetch(
     if (entry == null) return;
     const body = NULL_BODY_STATUS.has(status)
       ? null
-      : new ReadableStream<Uint8Array>({
+      : new (part("streams").ReadableStream)<Uint8Array>({
           start(controller) {
             entry.controller = controller;
           },

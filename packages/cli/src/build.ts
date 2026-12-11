@@ -1,7 +1,13 @@
 import type { NativeApi } from "@sveltenative/core/internal/dev";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -105,14 +111,20 @@ export function compile(bundle: string): void {
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
-  if (!existsSync(manifest)) return;
-  const workers = JSON.parse(readFileSync(manifest, "utf8")) as Array<string>;
+  const workers = existsSync(manifest)
+    ? (JSON.parse(readFileSync(manifest, "utf8")) as Array<string>)
+    : [];
+  rmSync(manifest, { force: true });
   for (const worker of workers) {
     const source = path.join(bundle, worker);
     compileFile(source, ["-emit-async-break-check"]);
     rmSync(source);
   }
-  rmSync(manifest);
+  const internal = path.join(bundle, path.dirname(WORKERS));
+  if (!existsSync(internal)) return;
+  for (const file of readdirSync(internal))
+    if (file.endsWith(".js"))
+      compileFile(path.join(internal, file), ["-emit-async-break-check"]);
 }
 
 export function devShell(root: string, platform: NativePlatform): Shell {

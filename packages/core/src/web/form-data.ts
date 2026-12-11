@@ -1,5 +1,6 @@
-import { ReadableStream } from "web-streams-polyfill";
+import type { ReadableStream } from "web-streams-polyfill";
 import { idl, slotted } from "./idl.ts";
+import { part } from "./parts.ts";
 
 type BlobPart = string | ArrayBuffer | ArrayBufferView | Blob;
 type FormDataValue = string | File;
@@ -92,7 +93,7 @@ export class Blob {
 
   stream(): ReadableStream<Uint8Array> {
     const { bytes } = blobs.slot(this);
-    return new ReadableStream({
+    return new (part("streams").ReadableStream)({
       start(controller) {
         if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
         controller.close();

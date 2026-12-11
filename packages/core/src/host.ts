@@ -199,6 +199,7 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  scriptBase?: string;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };
