@@ -357,6 +357,12 @@ export function looksNative(value: object, name: string): void {
   interfaceNames.set(value, name);
 }
 
+const sourceTexts = new WeakMap<object, string>();
+
+export function withSourceText(value: object, text: string): void {
+  sourceTexts.set(value, text);
+}
+
 function installToString(): void {
   const descriptor = Object.getOwnPropertyDescriptor(
     Function.prototype,
@@ -365,11 +371,11 @@ function installToString(): void {
   const native: unknown = descriptor?.value;
   if (typeof native !== "function" || interfaceNames.has(native)) return;
   const toString = function toString(this: unknown): string {
-    const name =
-      typeof this === "function" ? interfaceNames.get(this) : undefined;
-    return name == null
-      ? String(Reflect.apply(native, this, []))
-      : `function ${name}() { [native code] }`;
+    if (typeof this !== "function")
+      return String(Reflect.apply(native, this, []));
+    const name = interfaceNames.get(this);
+    if (name != null) return `function ${name}() { [native code] }`;
+    return sourceTexts.get(this) ?? String(Reflect.apply(native, this, []));
   };
   interfaceNames.set(toString, "toString");
   Reflect.defineProperty(Function.prototype, "toString", {

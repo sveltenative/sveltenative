@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: inline event handler attributes
+
+- Setting an `on*` content attribute on an HTML, SVG, or MathML element stores the source; the handler compiles the first time something reads the property or an event reaches it, as in Chromium. A handler on an element whose document has no window compiles to `null`. On `<body>` and `<frameset>`, the window's handlers (`onload`, `onresize`, `onerror`, and the rest) go to `window`, where `onerror` takes `event, source, lineno, colno, error`. SVG handlers name their argument `evt`.
+- Hermes has no `with` statement, so the script parser's `transformHandler` (in `web/handler-transform.ts`) rewrites every free name in the body into a call to a resolver. The resolver looks the name up on the element, then its form owner, then the document, and honors `Symbol.unscopables`, before it falls back to the global scope. Reads and calls of global names go through small accessor objects compiled once per name with indirect `eval`, so that they reach a classic script's `let` and `const` bindings, keep `this` undefined for global calls, and make a missing name throw V8's `ReferenceError`. The module transform and the handler transform now share `walkScopes`. The compiled factory is cached per name, parameter list, and body, and registered as a source so that error positions map back to the attribute text. Rewritten names map to their own start so that a `ReferenceError` reports the name's column, even though Hermes reports a call at its parenthesis.
+- A syntax error is reported when the handler compiles, with Chromium's operation prefix: reading the property, or `click`, `focus`, `blur`, `requestSubmit`, or `dispatchEvent` when one of them fires the event. Listeners now run with the operation context cleared.
+- Event handler properties are listeners now, as the spec describes. The first non-null value adds a listener at that point in the list, later values keep its place, and `null` or removing the attribute takes it out. A handler cancels the event when it returns `false`, or `window.onerror` on `true`. `events.ts` keeps every handler, `IDBTransaction`'s and `MessagePort.onmessage` included, behind `getHandler` and `setHandler`.
+- `window.event` returns the event that is being dispatched, and `Element`, `Document`, `DocumentFragment`, `CharacterData`, and `DocumentType` have Chromium's `Symbol.unscopables`.
+- The `inlineHandlers` interface probe compares all of this with Chromium. The headless host and iOS match it, apart from the column of an error that `new Error()` creates, which Hermes puts at the parenthesis.
+
 ### 2026-12-10: the native layer and Intl data
 
 - The owner accepted the native layer design, including every recommendation on its open questions:
@@ -995,7 +1004,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
-- Event handler content attributes (`onclick="..."`) aren't compiled, so they never run and their syntax errors aren't reported.
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
 - Runtime error messages come from Hermes (`Property 'b' doesn't exist` where V8 says `b is not defined`), and Hermes accepts `({ ...a, } = b)`, which V8 rejects.

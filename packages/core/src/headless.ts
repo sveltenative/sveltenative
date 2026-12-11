@@ -68,6 +68,7 @@ import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
+import { transformHandler } from "./web/handler-transform.ts";
 import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -373,6 +374,7 @@ class Headless {
       transformModule,
       syntaxFailure,
       functionFailure,
+      transformHandler,
     };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);

@@ -1,6 +1,7 @@
 import vm from "node:vm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { runClassicScript } from "#web/classic-script";
+import { transformHandler } from "#web/handler-transform";
 import { transformModule } from "#web/module-transform";
 import { analyzeScript } from "#web/script-parser";
 import { functionFailure, syntaxFailure } from "#web/syntax-error";
@@ -17,6 +18,7 @@ beforeAll(() => {
       transformModule,
       syntaxFailure,
       functionFailure,
+      transformHandler,
     },
     evaluate: (source: string, url: string): unknown =>
       vm.runInThisContext(`{${source}\n}`, { filename: url }),
