@@ -40,6 +40,7 @@ import {
   installEditor,
   syncEditor,
 } from "./editor.ts";
+import { didRedo, didUndo, recordEdit } from "./history.ts";
 import {
   Range,
   selectByUser,
@@ -74,6 +75,30 @@ type Piece = {
   baseline: number;
   text: string;
 };
+
+const TYPING = new Set([
+  "inserttext",
+  "delete",
+  "forwarddelete",
+  "insertparagraph",
+  "insertlinebreak",
+]);
+const UNRECORDED = new Set(["copy", "selectall", "unselect"]);
+const DELETIONS = new Map<string, "backward" | "forward">([
+  ["delete", "backward"],
+  ["forwarddelete", "forward"],
+]);
+
+function editingHostOf(element: SNElement): Element | null {
+  let host: unknown = null;
+  for (
+    let at: SNElement | null = element;
+    at != null && isContentEditable(at);
+    at = at.parentElement
+  )
+    host = at;
+  return host as Element | null;
+}
 
 const MENUS: Record<Profile, Array<string>> = {
   ios: ["copy", "lookUp", "translate", "share"],
@@ -771,8 +796,21 @@ export function installTextSelection(): void {
     const active = document.activeElement;
     if (isTextControl(active))
       return editControl(active, command, value) ?? false;
+    if (command === "undo") return didUndo();
+    if (command === "redo") return didRedo();
     if (isContentEditable(active)) {
-      const edited = editContent(active, command, value, didCopy);
+      const host = editingHostOf(active);
+      const edit = (): boolean | null =>
+        editContent(active, command, value, didCopy);
+      const edited =
+        host == null || UNRECORDED.has(command)
+          ? edit()
+          : recordEdit(
+              host,
+              TYPING.has(command) ? "typing" : "command",
+              edit,
+              DELETIONS.get(command),
+            );
       if (edited != null) return edited;
     }
     if (command === "copy") return didCopy();

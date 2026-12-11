@@ -15,6 +15,7 @@ import {
   KeyboardEvent,
   trust,
 } from "#web/events";
+import type { EditKind } from "./history.ts";
 import { isContentEditable } from "./document-members.ts";
 import {
   deleteRange,
@@ -24,6 +25,7 @@ import {
   insertParagraph,
   insertText,
 } from "./editing.ts";
+import { canRedo, canUndo, didRedo, didUndo, recordEdit } from "./history.ts";
 
 type Segment = {
   kind: "text" | "break" | "object" | "block";
@@ -891,11 +893,35 @@ export function syncEditor(): void {
   if (!session.isEditing) sendState();
 }
 
-function run(body: () => void): EditorState | null {
+const KEY_DELETIONS = new Map<string, "backward" | "forward">([
+  ["Backspace", "backward"],
+  ["Delete", "forward"],
+]);
+
+function platformHistory(inputType: string, isDone: () => boolean): void {
+  if (didFireInput("beforeinput", inputType, null)) isDone();
+}
+
+function platformUndo(): void {
+  platformHistory("historyUndo", didUndo);
+}
+
+function platformRedo(): void {
+  platformHistory("historyRedo", didRedo);
+}
+
+function run(
+  body: () => void,
+  kind?: EditKind,
+  deleted?: "backward" | "forward",
+): EditorState | null {
   session.isEditing = true;
   try {
     syncEditor();
-    if (session.host != null) body();
+    const { host } = session;
+    if (host != null && kind == null) body();
+    else if (host != null && kind != null)
+      recordEdit(host, kind, body, deleted);
   } finally {
     session.isEditing = false;
   }
@@ -949,9 +975,12 @@ export function editorFocused(focused: SNElement | null): void {
 export function installEditor(): void {
   onHostEvent("editor.state", () => run(() => {}));
   onHostEvent("editor.insert", (_id, detail) =>
-    run(() => {
-      insert(string(detail, "text"));
-    }),
+    run(
+      () => {
+        insert(string(detail, "text"));
+      },
+      profile() === "android" || session.composition != null ? "ime" : "typing",
+    ),
   );
   onHostEvent("editor.mark", (_id, detail) =>
     run(() => {
@@ -960,37 +989,48 @@ export function installEditor(): void {
         number(detail, "start"),
         number(detail, "end"),
       );
-    }),
+    }, "compose"),
   );
-  onHostEvent("editor.unmark", () => run(unmark));
+  onHostEvent("editor.unmark", () => run(unmark, "ime"));
+  onHostEvent("editor.history", () => ({ undo: canUndo(), redo: canRedo() }));
+  onHostEvent("editor.undo", () => run(platformUndo));
+  onHostEvent("editor.redo", () => run(platformRedo));
   onHostEvent("editor.region", (_id, detail) =>
     run(() => {
       setRegion(number(detail, "start"), number(detail, "end"));
     }),
   );
   onHostEvent("editor.key", (_id, detail) =>
-    run(() => {
-      const key = string(detail, "key");
-      switch (key) {
-        case "Enter": {
-          enter(detail.shift === true);
-          break;
+    run(
+      () => {
+        const key = string(detail, "key");
+        switch (key) {
+          case "Enter": {
+            enter(detail.shift === true);
+            break;
+          }
+          case "Backspace": {
+            backspace();
+            break;
+          }
+          case "Delete": {
+            forwardDelete();
+            break;
+          }
         }
-        case "Backspace": {
-          backspace();
-          break;
-        }
-        case "Delete": {
-          forwardDelete();
-          break;
-        }
-      }
-    }),
+      },
+      "typing",
+      KEY_DELETIONS.get(string(detail, "key")),
+    ),
   );
   onHostEvent("editor.surrounding", (_id, detail) =>
-    run(() => {
-      deleteSurrounding(number(detail, "before"), number(detail, "after"));
-    }),
+    run(
+      () => {
+        deleteSurrounding(number(detail, "before"), number(detail, "after"));
+      },
+      "ime",
+      "backward",
+    ),
   );
   onHostEvent("editor.select", (_id, detail) =>
     run(() => {
@@ -1006,7 +1046,7 @@ export function installEditor(): void {
         number(detail, "end"),
         string(detail, "text"),
       );
-    }),
+    }, "command"),
   );
   onHostEvent("editor.rects", (_id, detail) => {
     const model = currentModel();

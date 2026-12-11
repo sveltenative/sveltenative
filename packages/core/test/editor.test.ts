@@ -11,6 +11,8 @@ type Step =
   | ["mark", string, number, number]
   | ["region", number, number, string, number, number]
   | ["key", string]
+  | ["exec", string]
+  | ["select", number, number]
   | ["blur"];
 type Case = { name: string; markup: string; steps: Array<Step> };
 
@@ -82,6 +84,22 @@ function prepare(markup: string): void {
     });
 }
 
+function exec(command: string): void {
+  const editable = document as { execCommand: (name: string) => boolean };
+  const isDone = editable.execCommand(command);
+  (Reflect.get(globalThis, "editorLog") as Array<unknown>).push([
+    "exec",
+    command,
+    isDone,
+  ]);
+}
+
+function selectText([start, end]: [number, number]): void {
+  const text = document.querySelector("#editor")?.firstChild;
+  if (text != null)
+    document.getSelection()?.setBaseAndExtent(text, start, text, end);
+}
+
 function blur(): void {
   document.querySelector<HTMLElement>("#editor")?.blur();
 }
@@ -137,6 +155,14 @@ async function chromiumRun({ markup, steps }: Case): Promise<unknown> {
         await page.keyboard.press(step[1]);
         break;
       }
+      case "exec": {
+        await page.evaluate(exec, step[1]);
+        break;
+      }
+      case "select": {
+        await page.evaluate(selectText, [step[1], step[2]] as [number, number]);
+        break;
+      }
       case "blur": {
         await page.evaluate(blur);
       }
@@ -167,6 +193,16 @@ function nativeRun(view: Headless, { markup, steps }: Case): unknown {
           key: step[1].replace("Shift+", ""),
           shift: step[1].startsWith("Shift+"),
         });
+        break;
+      }
+      case "exec": {
+        exec(step[1]);
+        view.settle();
+        break;
+      }
+      case "select": {
+        selectText([step[1], step[2]]);
+        view.settle();
         break;
       }
       case "blur": {
@@ -251,6 +287,17 @@ const CASES: Array<Case> = [
       ["insert", "글"],
     ],
   },
+  {
+    name: "turns a trailing space back into a plain space",
+    markup: "O|",
+    steps: [
+      ["insert", " "],
+      ["insert", "h"],
+      ["insert", " "],
+      ["insert", " "],
+      ["insert", "i"],
+    ],
+  },
   { name: "presses Enter", markup: "abc|", steps: [["key", "Enter"]] },
   {
     name: "presses Enter mid-word",
@@ -279,7 +326,108 @@ const CASES: Array<Case> = [
   },
 ];
 
-describe("iME input on Android matches Chromium", () => {
+const HISTORY: Array<Case> = [
+  {
+    name: "undoes and redoes each IME commit",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      ["insert", "b"],
+      ["insert", "c"],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "joins an IME commit to an open paragraph step",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      ["insert", "b"],
+      ["key", "Enter"],
+      ["insert", "c"],
+      ["insert", "d"],
+      ["exec", "undo"],
+      ["exec", "undo"],
+      ["exec", "undo"],
+    ],
+  },
+  {
+    name: "selects the text an undone Backspace restores",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      ["insert", "b"],
+      ["key", "Backspace"],
+      ["exec", "undo"],
+      ["exec", "undo"],
+    ],
+  },
+  {
+    name: "coalesces Backspace presses",
+    markup: "xabc|",
+    steps: [
+      ["key", "Backspace"],
+      ["key", "Backspace"],
+      ["exec", "undo"],
+      ["exec", "undo"],
+    ],
+  },
+  {
+    name: "undoes a format command and keeps the selection",
+    markup: "x|yz",
+    steps: [
+      ["select", 0, 2],
+      ["exec", "bold"],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "drops the redo steps on a new edit",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      ["insert", "b"],
+      ["exec", "undo"],
+      ["insert", "c"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "undoes a committed composition",
+    markup: "x|",
+    steps: [
+      ["mark", "に", 1, 1],
+      ["mark", "にほ", 2, 2],
+      ["insert", "日本"],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "reports nothing to undo",
+    markup: "x|",
+    steps: [
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+];
+
+describe("undo and redo on Android match Chromium", () => {
+  for (const sample of HISTORY)
+    it(sample.name, async () => {
+      const view = render(Counter, { profile: "android" });
+      apps.push(view);
+      const expected = await chromiumRun(sample);
+      expect(withoutImeKeys(nativeRun(view, sample))).toEqual(
+        withoutImeKeys(expected),
+      );
+    });
+});
+
+describe("keyboard input on Android matches Chromium", () => {
   for (const sample of CASES)
     it(sample.name, async () => {
       const view = render(Counter, { profile: "android" });
@@ -450,6 +598,28 @@ describe("the editing bridge", () => {
     expect(view.textSelection()?.caret?.slice(0, 4)).toEqual(
       view.ime("caret", { offset: 3 }),
     );
+  });
+
+  it("runs the platform's undo and redo with a cancelable beforeinput", () => {
+    const view = open("android", "ab|");
+    view.ime("insert", { text: "c" });
+    expect(view.ime("history")).toEqual({ undo: true, redo: false });
+    log().length = 0;
+    view.ime("undo");
+    expect(view.editor()).toMatchObject({ text: "ab", start: 2 });
+    expect(view.ime("history")).toEqual({ undo: false, redo: true });
+    document
+      .querySelector("#editor")
+      ?.addEventListener("beforeinput", (event) => {
+        event.preventDefault();
+      });
+    view.ime("redo");
+    expect(view.editor()).toMatchObject({ text: "ab" });
+    expect(log()).toEqual([
+      ["beforeinput", "historyUndo", null, true, false],
+      ["input", "historyUndo", null, false, false],
+      ["beforeinput", "historyRedo", null, true, false],
+    ]);
   });
 
   it("tells the host when focus leaves the editing host", () => {

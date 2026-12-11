@@ -379,27 +379,76 @@ function placeholderOf(node: Node, host: Element): ChildNode | null {
   return leaves.length === 1 && tagOf(only) === "br" ? (only ?? null) : null;
 }
 
+function isEdge(text: Text, host: Element, isForward: boolean): boolean {
+  for (let at: Node = text; at !== host;) {
+    const sibling = isForward ? at.nextSibling : at.previousSibling;
+    if (sibling != null)
+      return tagOf(sibling) === "br" || BLOCKS.has(tagOf(sibling));
+    const parent = at.parentNode;
+    if (parent == null || BLOCKS.has(tagOf(parent))) return true;
+    at = parent;
+  }
+  return true;
+}
+
+function isSpace(character: string | undefined): boolean {
+  return character === " " || character === "\u{A0}";
+}
+
+function balanceRun(
+  characters: Array<string>,
+  start: number,
+  end: number,
+  isLast: boolean,
+): void {
+  for (let index = end - 1; index >= start; index--)
+    characters[index] =
+      ((end - 1 - index) % 2 === 0) === isLast ? "\u{A0}" : " ";
+}
+
+function rebalance(text: Text, from: number, to: number, host: Element): void {
+  const characters = text.data.split("");
+  let start = from;
+  while (start > 0 && isSpace(characters[start - 1])) start--;
+  let end = to;
+  while (end < characters.length && isSpace(characters[end])) end++;
+  for (let at = start; at < end; at++) {
+    if (!isSpace(characters[at])) continue;
+    let last = at;
+    while (last < end && isSpace(characters[last])) last++;
+    const isLast = last === characters.length && isEdge(text, host, true);
+    balanceRun(characters, at, last, isLast);
+    at = last;
+  }
+  if (start === 0 && characters[0] === " " && isEdge(text, host, false))
+    characters[0] = "\u{A0}";
+  const next = characters.join("");
+  if (next !== text.data) text.replaceData(0, text.length, next);
+}
+
 export function insertText(range: Range, host: Element, value: string): void {
   const point = caretAfterDelete(range, host);
   placeholderOf(point.node, host)?.remove();
   const { node, offset } = point;
-  const isAtEnd =
-    !isText(node) || (offset === node.data.length && node.nextSibling == null);
-  const text = isAtEnd ? value.replace(/ $/, "\u{A0}") : value;
+  let target: Text;
+  let at: number;
   if (isText(node)) {
-    node.insertData(offset, text);
-    collapse(node, offset + text.length);
-    return;
+    target = node;
+    at = offset;
+  } else {
+    const before = node.childNodes[offset - 1] ?? null;
+    if (isText(before)) {
+      target = before;
+      at = before.data.length;
+    } else {
+      target = page().createTextNode("");
+      insertAt(point, target);
+      at = 0;
+    }
   }
-  const before = node.childNodes[offset - 1] ?? null;
-  if (isText(before)) {
-    before.appendData(text);
-    collapse(before, before.data.length);
-    return;
-  }
-  const created = page().createTextNode(text);
-  insertAt(point, created);
-  collapse(created, created.data.length);
+  target.insertData(at, value);
+  rebalance(target, at, at + value.length, host);
+  collapse(target, at + value.length);
 }
 
 export function insertLineBreak(range: Range, host: Element): void {
