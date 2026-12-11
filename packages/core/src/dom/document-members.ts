@@ -420,7 +420,11 @@ function write(owner: SNDocument, method: string, text: string): void {
   renderDocument(owner, state.buffer);
 }
 
-export function renderDocument(owner: SNDocument, markup: string): void {
+export function renderDocument(
+  owner: SNDocument,
+  markup: string,
+  isDeclarative = false,
+): void {
   const parsed = parse(markup);
   if (owner === document) {
     const html = document.documentElement;
@@ -438,7 +442,7 @@ export function renderDocument(owner: SNDocument, markup: string): void {
   setQuirky(owner, parsed.mode === "quirks");
   const holder = owner.createDocumentFragment();
   createdIn(owner, () =>
-    reacting(() => buildInto(holder, parsed.childNodes, false)),
+    reacting(() => buildInto(holder, parsed.childNodes, isDeclarative)),
   );
   const doctype = parsed.childNodes.find(
     (node) => node.nodeName === "#documentType",

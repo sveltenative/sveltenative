@@ -1,5 +1,5 @@
-import type { DefaultTreeAdapterMap } from "parse5";
-import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
+import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
+import { defaultTreeAdapter, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
@@ -4684,12 +4684,12 @@ export function parseHTML(
   fallback = "body",
   isDeclarative = false,
 ): SNFragment {
-  const namespace =
-    context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
   const parsed = parseFragment(
     defaultTreeAdapter.createElement(
       slots(context)?.tag ?? fallback,
-      namespace,
+      (context == null
+        ? HTML_NAMESPACE
+        : (context.namespaceURI ?? "")) as parse5.NS,
       [],
     ),
     markup,
@@ -4758,11 +4758,12 @@ function fromParsed(
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const customName =
     node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
+  const namespace: string = node.namespaceURI;
   const element = createElement(
     node.tagName,
     false,
     customName,
-    node.namespaceURI,
+    namespace === "" ? null : namespace,
   );
   if (!insertion.isScriptable) {
     watched.get("script")?.delete(element);

@@ -1427,6 +1427,121 @@ export const interfaceProbes = {
     });
     return out;
   },
+  htmlParsing() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const serialize = (node: Node): string =>
+      new XMLSerializer().serializeToString(node);
+    const xhtml = (): Element =>
+      new DOMParser()
+        .parseFromString(
+          "<r xmlns='http://www.w3.org/1999/xhtml'><div id='d'/></r>",
+          "application/xml",
+        )
+        .querySelector("div") ?? document.createElement("missing");
+    const call = (
+      target: object,
+      name: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const parse = (name: string, ...args: Array<unknown>): Document =>
+      call(Document, name, ...args) as Document;
+    t("xhtmlElement", () => {
+      const element = xhtml();
+      element.setHTMLUnsafe("<p>a<b>b</p><br>x &amp; <i>");
+      return [serialize(element), element.firstElementChild?.namespaceURI];
+    });
+    t("plainElement", () => {
+      const element =
+        new DOMParser()
+          .parseFromString("<r><x/></r>", "application/xml")
+          .querySelector("x") ?? document.createElement("missing");
+      element.setHTMLUnsafe("<p>a</p><Q>b</Q>");
+      return [
+        serialize(element),
+        Array.from(element.children, (child) => child.namespaceURI),
+      ];
+    });
+    t("xmlShadow", () => {
+      const root = xhtml().attachShadow({ mode: "open" });
+      root.setHTMLUnsafe("<p>a<b>b</p>");
+      return [root.childNodes.length, root.getHTML()];
+    });
+    t("parseHTMLUnsafe", () => {
+      const d = parse(
+        "parseHTMLUnsafe",
+        "<p>a<template shadowrootmode=open><i>s</i></template></p><script>window.__parsedScript = 1</script>",
+      );
+      return [
+        d.contentType,
+        d.URL,
+        d.compatMode,
+        d.body.getHTML(),
+        d.querySelector("p")?.shadowRoot != null,
+        typeof Reflect.get(globalThis, "__parsedScript"),
+        d.defaultView,
+        d.readyState,
+      ];
+    });
+    t("parseHTML", () => {
+      const d = parse(
+        "parseHTML",
+        "<p onclick=x>a<script>1</script><template shadowrootmode=open><i>s</i></template></p>",
+      );
+      return [d.body.getHTML(), d.querySelector("p")?.shadowRoot != null];
+    });
+    t("parseSanitizer", () =>
+      parse("parseHTMLUnsafe", "<p onclick=x>a<b>b</b></p>", {
+        sanitizer: { removeElements: ["b"] },
+      }).body.getHTML(),
+    );
+    t("parseMembers", () => [
+      Object.keys(Document).join(","),
+      Reflect.get(Document, "parseHTMLUnsafe").length,
+      String(Reflect.get(Document, "parseHTML")),
+    ]);
+    t("parseArguments", () => parse("parseHTMLUnsafe"));
+    const presets: Array<unknown> = [];
+    const host = document.createElement("p");
+    const element = host.appendChild(document.createElement("div"));
+    for (const name of [
+      "setHTMLUnsafe",
+      "beforeHTML",
+      "appendHTMLUnsafe",
+      "streamHTMLUnsafe",
+      "streamAppendHTML",
+    ])
+      try {
+        if (name.startsWith("stream"))
+          call(element, name, { sanitizer: "nope" });
+        else call(element, name, "x", { sanitizer: "nope" });
+        presets.push("ok");
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    for (const name of ["parseHTML", "parseHTMLUnsafe"])
+      try {
+        parse(name, "x", { sanitizer: "nope" });
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    out.push(["presets", presets]);
+    return out;
+  },
   documentClones() {
     const out: Array<unknown> = [];
     const t = (label: string, run: () => unknown): void => {
