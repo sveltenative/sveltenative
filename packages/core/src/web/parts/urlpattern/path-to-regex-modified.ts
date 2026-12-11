@@ -97,12 +97,13 @@ export function lexer(str: string, isLenient = false): Array<LexToken> {
       let name = "";
       let j = i + 1;
       while (j < str.length) {
-        const code = str.slice(j, j + 1);
+        const code = String.fromCodePoint(str.codePointAt(j) ?? 0);
         if (
           (j === i + 1 && regexIdentifierStart.test(code)) ||
           (j !== i + 1 && regexIdentifierPart.test(code))
         ) {
-          name += at(j++);
+          name += code;
+          j += code.length;
           continue;
         }
         break;
