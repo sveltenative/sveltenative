@@ -374,7 +374,6 @@ export const PAINT_FIXTURES = [
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],
-  MaskHtml: [2.625],
   TextDecorationPaint: [3],
 };
 export const HIT_STEP = 5;
