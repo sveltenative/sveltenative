@@ -209,6 +209,30 @@ export type DOMRectLike = {
 export type SNParent = SNElement | SNFragment;
 export type SNChild = SNElement | SNText | SNComment;
 export type SNDocumentChild = SNChild | SNDocumentType;
+export type Change =
+  | {
+      kind: "tree";
+      node: SNChild;
+      parent: SNParent;
+      next: SNChild | null;
+      isInsert: boolean;
+    }
+  | {
+      kind: "text";
+      node: SNCharacterData;
+      offset: number;
+      removed: string;
+      added: string;
+    }
+  | {
+      kind: "attribute";
+      element: SNElement;
+      name: string;
+      old: string | null;
+      value: string | null;
+    };
+
+export const journal: { log: Array<Change> | null } = { log: null };
 
 const connection: { host: Host | null } = { host: null };
 
@@ -3589,6 +3613,13 @@ export function replaceData(
   const end = Math.min(offset + count, previous.length);
   const next = previous.slice(0, offset) + data + previous.slice(end);
   queueCharacterData(node, previous);
+  journal.log?.push({
+    kind: "text",
+    node,
+    offset,
+    removed: previous.slice(offset, end),
+    added: data,
+  });
   state.characters = next;
   rangesReplaced(node, offset, end - offset, data.length);
   if (next === previous || state.kind !== "text") return;
@@ -5915,8 +5946,11 @@ function writeRawAttribute(
   text: string | null,
   isRecorded: boolean,
 ): void {
-  if (isRecorded && (text != null || slots(element).attributes.has(name)))
-    queueAttribute(element, name, slots(element).attributes.get(name) ?? null);
+  const old = slots(element).attributes.get(name) ?? null;
+  if (isRecorded && (text != null || old != null))
+    queueAttribute(element, name, old);
+  if (old !== text)
+    journal.log?.push({ kind: "attribute", element, name, old, value: text });
   if (text == null) {
     if (!slots(element).attributes.has(name)) return;
     slots(element).attributes.delete(name);
@@ -6314,6 +6348,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
+  journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
   if (prev == null) slots(parent).first = next;
@@ -6339,6 +6374,13 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   if (anchor == null) container.last = node;
   else slots(anchor).prev = node;
   slotTreeChanged(parent);
+  journal.log?.push({
+    kind: "tree",
+    node,
+    parent,
+    next: anchor,
+    isInsert: true,
+  });
 }
 
 export const moving = { isActive: false };

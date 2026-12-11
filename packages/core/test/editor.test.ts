@@ -13,6 +13,7 @@ type Step =
   | ["key", string]
   | ["exec", string]
   | ["select", number, number]
+  | ["script", () => void]
   | ["blur"];
 type Case = { name: string; markup: string; steps: Array<Step> };
 
@@ -163,6 +164,10 @@ async function chromiumRun({ markup, steps }: Case): Promise<unknown> {
         await page.evaluate(selectText, [step[1], step[2]] as [number, number]);
         break;
       }
+      case "script": {
+        await page.evaluate(step[1]);
+        break;
+      }
       case "blur": {
         await page.evaluate(blur);
       }
@@ -202,6 +207,11 @@ function nativeRun(view: Headless, { markup, steps }: Case): unknown {
       }
       case "select": {
         selectText([step[1], step[2]]);
+        view.settle();
+        break;
+      }
+      case "script": {
+        step[1]();
         view.settle();
         break;
       }
@@ -401,6 +411,82 @@ const HISTORY: Array<Case> = [
       ["mark", "に", 1, 1],
       ["mark", "にほ", 2, 2],
       ["insert", "日本"],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "keeps a node a script adds between edits",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      ["insert", "b"],
+      [
+        "script",
+        () =>
+          document
+            .querySelector("#editor")
+            ?.append(document.createElement("hr")),
+      ],
+      ["exec", "undo"],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "keeps an attribute a script sets on a formatted node",
+    markup: "x|yz",
+    steps: [
+      ["select", 0, 2],
+      ["exec", "bold"],
+      [
+        "script",
+        () => document.querySelector("#editor b")?.setAttribute("title", "t"),
+      ],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "keeps coalescing Backspace across a script change elsewhere",
+    markup: "xabc|",
+    steps: [
+      ["key", "Backspace"],
+      ["script", () => document.querySelector("#editor")?.prepend("p")],
+      ["key", "Backspace"],
+      ["exec", "undo"],
+    ],
+  },
+  {
+    name: "undoes by offset after a script edits the same text",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      [
+        "script",
+        () =>
+          (
+            document.querySelector("#editor")?.firstChild as Text | null
+          )?.insertData(0, "q"),
+      ],
+      ["exec", "undo"],
+      ["exec", "redo"],
+    ],
+  },
+  {
+    name: "skips an undo step whose text a script removed",
+    markup: "x|",
+    steps: [
+      ["insert", "a"],
+      [
+        "script",
+        () => {
+          const editor = document.querySelector("#editor");
+          editor?.replaceChildren("new");
+          if (editor?.firstChild != null)
+            document.getSelection()?.collapse(editor.firstChild, 2);
+        },
+      ],
       ["exec", "undo"],
       ["exec", "redo"],
     ],
