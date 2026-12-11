@@ -36,7 +36,9 @@ export function editContent([command, value, markup]: EditCase): unknown {
   };
   document.addEventListener("beforeinput", log);
   document.addEventListener("input", log);
-  const isDone = document.execCommand(command, false, value);
+  let isDone = false;
+  for (const name of command.split("+"))
+    isDone = document.execCommand(name, false, value);
   document.removeEventListener("beforeinput", log);
   document.removeEventListener("input", log);
   const selection = getSelection();
