@@ -171,9 +171,8 @@ enum CanvasText {
     }
     let weight = UIFont.Weight(rawValue: (CGFloat(style.weight) - 400) / 500)
     let system = UIFont.systemFont(ofSize: style.size, weight: weight)
-    guard let name, !name.isEmpty, UIFont.familyNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
-    else { return system }
-    return CTFontCreateWithName(name as CFString, style.size, nil)
+    guard let name, let installed = TextEngine.installedFamilies[name.lowercased()] else { return system }
+    return CTFontCreateWithName(installed as CFString, style.size, nil)
   }
 
   private static func line(_ text: String, _ style: TextStyle, rtl: Bool) -> (CTLine, CTFont) {
