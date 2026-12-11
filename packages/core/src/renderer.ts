@@ -304,6 +304,25 @@ export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
 }
 
+export const scriptHooks = {
+  inserted: (): void => {},
+  cloned: (_from: SNElement, _to: SNElement): void => {},
+};
+
+const insertion = { depth: 0, isScriptable: false };
+
+function inserting<T>(run: () => T): T {
+  return reacting(() => {
+    insertion.depth += 1;
+    try {
+      return run();
+    } finally {
+      insertion.depth -= 1;
+      if (insertion.depth === 0) scriptHooks.inserted();
+    }
+  });
+}
+
 export function reacting<T>(run: () => T): T {
   const { hooks } = custom;
   if (hooks == null) return run();
@@ -4607,13 +4626,19 @@ selectionHooks.fragment = (start, markup) => {
           reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
         )
       : element;
-  return slots(owner).contentType === "text/html"
-    ? parseHTML(context, markup)
-    : parseXMLFragment(
-        context,
-        markup,
-        executing("createContextualFragment", "Range"),
-      );
+  if (slots(owner).contentType === "text/html") {
+    insertion.isScriptable = true;
+    try {
+      return parseHTML(context, markup);
+    } finally {
+      insertion.isScriptable = false;
+    }
+  }
+  return parseXMLFragment(
+    context,
+    markup,
+    executing("createContextualFragment", "Range"),
+  );
 };
 
 export function parseHTML(
@@ -4702,8 +4727,10 @@ function fromParsed(
     customName,
     node.namespaceURI,
   );
-  watched.get("script")?.delete(element);
-  if (node.tagName === "script") parserCreated(element);
+  if (!insertion.isScriptable) {
+    watched.get("script")?.delete(element);
+    if (node.tagName === "script") parserCreated(element);
+  }
   parsedAttributes(element, node.attrs);
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
@@ -4787,6 +4814,7 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     for (const [name, value] of slots(node).attributes.entries())
       writeAttribute(copy, name, value);
     copyControlState(node, copy);
+    scriptHooks.cloned(node, copy);
     const { shadow } = slots(node);
     if (shadow?.clonable === true) {
       const root = attachShadow(copy, shadow);
@@ -6357,7 +6385,7 @@ export function insertNodes(
   anchor: SNChild | null,
   isRecorded = true,
 ): Array<SNChild> {
-  return reacting(() => insertNodesNow(parent, items, anchor, isRecorded));
+  return inserting(() => insertNodesNow(parent, items, anchor, isRecorded));
 }
 
 function insertNodesNow(
@@ -6397,7 +6425,7 @@ export function replaceAll(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
 ): void {
-  reacting(() => {
+  inserting(() => {
     const removed = [...nodesOf(parent)];
     for (const child of removed) removeNode(child, false);
     const added = insertNodes(parent, items, null, false);
@@ -6410,7 +6438,7 @@ function replaceNode(
   items: Array<SNChild | SNFragment>,
   old: SNChild,
 ): void {
-  reacting(() => {
+  inserting(() => {
     const { prev } = slots(old);
     let anchor = slots(old).next;
     while (anchor != null && items.includes(anchor))

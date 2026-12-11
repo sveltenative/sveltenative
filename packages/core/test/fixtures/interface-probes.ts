@@ -1829,4 +1829,213 @@ export const interfaceProbes = {
     });
     return out;
   },
+  async inlineScripts() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const log: Array<unknown> = [];
+    Reflect.set(globalThis, "__probeLog", log);
+    const added: Array<Node> = [];
+    const add = (...nodes: Array<Node>): void => {
+      for (const node of nodes) {
+        added.push(
+          ...(node instanceof DocumentFragment ? node.childNodes : [node]),
+        );
+        document.body.append(node);
+      }
+    };
+    const make = (
+      code: string,
+      attributes: Record<string, string> = {},
+    ): HTMLScriptElement => {
+      const script = document.createElement("script");
+      for (const [name, value] of Object.entries(attributes))
+        script.setAttribute(name, value);
+      script.textContent = code;
+      return script;
+    };
+    const reset = (): string => {
+      const result = log.join(",");
+      log.length = 0;
+      return result;
+    };
+    await t("append", () => {
+      add(
+        make("__probeLog.push('ran', document.currentScript.id)", {
+          id: "probe-a",
+        }),
+      );
+      log.push("after");
+      return reset();
+    });
+    await t("emptyThenText", () => {
+      const script = document.createElement("script");
+      add(script);
+      log.push("inserted");
+      script.append("__probeLog.push('text')");
+      script.append("__probeLog.push('again')");
+      return reset();
+    });
+    await t("textProperty", () => {
+      const script = document.createElement("script");
+      add(script);
+      script.text = "__probeLog.push('text')";
+      return reset();
+    });
+    await t("parsed", () => {
+      const holder = document.createElement("div");
+      holder.innerHTML = "<script>__probeLog.push('inner')<\/script>";
+      add(holder);
+      holder.insertAdjacentHTML(
+        "beforeend",
+        "<script>__probeLog.push('adjacent')<\/script>",
+      );
+      const parsed = new DOMParser().parseFromString(
+        "<script>__probeLog.push('parsed')<\/script>",
+        "text/html",
+      );
+      const script = parsed.querySelector("script");
+      if (script != null) add(document.importNode(script, true), script);
+      return reset() || "none";
+    });
+    await t("contextual", () => {
+      const range = document.createRange();
+      range.selectNodeContents(document.body);
+      const fragment = range.createContextualFragment(
+        "<script>__probeLog.push('contextual')<\/script>",
+      );
+      log.push("made", (fragment.firstChild as HTMLScriptElement).async);
+      add(fragment);
+      return reset();
+    });
+    await t("order", () => {
+      const fragment = document.createDocumentFragment();
+      fragment.append(
+        make(
+          "__probeLog.push('one', document.getElementById('probe-two') != null)",
+        ),
+        make("__probeLog.push('two')", { id: "probe-two" }),
+      );
+      const holder = document.createElement("div");
+      holder.append(make("__probeLog.push('nested')"));
+      add(fragment, holder);
+      return reset();
+    });
+    await t("clones", () => {
+      const ran = make("__probeLog.push('ran')");
+      add(ran);
+      add(ran.cloneNode(true));
+      add(make("__probeLog.push('fresh')").cloneNode(true));
+      ran.remove();
+      add(ran);
+      ran.textContent = "__probeLog.push('changed')";
+      return reset();
+    });
+    await t("types", () => {
+      for (const type of [
+        "text/plain",
+        "TEXT/JAVASCRIPT",
+        " text/javascript ",
+        "application/x-javascript",
+        "",
+        "javascript1.5",
+      ])
+        add(make(`__probeLog.push(${JSON.stringify(type)})`, { type }));
+      add(make("__probeLog.push('vbscript')", { language: "vbscript" }));
+      add(make("__probeLog.push('nomodule')", { nomodule: "" }));
+      return reset();
+    });
+    await t("errors", () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(event.message);
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      add(make("throw new Error('boom')"));
+      add(make("syntax error here"));
+      globalThis.removeEventListener("error", listener);
+      return [messages.length, messages[0]].join(",");
+    });
+    await t("events", () => {
+      const script = make("__probeLog.push('ran')");
+      script.addEventListener("load", () => log.push("load"));
+      script.addEventListener("error", () => log.push("error"));
+      add(script);
+      return reset();
+    });
+    await t("otherDocuments", () => {
+      const other = document.implementation.createHTMLDocument("x");
+      const own = other.createElement("script");
+      own.textContent = "__probeLog.push('own')";
+      other.body.append(own);
+      add(own);
+      const moved = make("__probeLog.push('moved')");
+      other.body.append(moved);
+      add(moved);
+      return reset() || "none";
+    });
+    await t("shadowAndTemplate", () => {
+      const host = document.createElement("div");
+      add(host);
+      host
+        .attachShadow({ mode: "open" })
+        .append(make("__probeLog.push('shadow', document.currentScript)"));
+      const template = document.createElement("template");
+      template.content.append(make("__probeLog.push('template')"));
+      add(template);
+      log.push("between");
+      add(template.content.cloneNode(true));
+      return reset();
+    });
+    await t("scope", () => {
+      add(
+        make(
+          "__probeLog.push(this === window, (function () { return this === window; })())",
+        ),
+      );
+      return reset();
+    });
+    await t("customElements", () => {
+      customElements.define(
+        "probe-script-element",
+        class extends HTMLElement {
+          connectedCallback(): void {
+            log.push("connected");
+          }
+        },
+      );
+      const fragment = document.createDocumentFragment();
+      fragment.append(
+        document.createElement("probe-script-element"),
+        make("__probeLog.push('script')"),
+      );
+      add(fragment);
+      log.push("after");
+      return reset();
+    });
+    await t("mutations", async () => {
+      const counts: Array<number> = [];
+      const observer = new MutationObserver((records) =>
+        counts.push(records.length),
+      );
+      observer.observe(document.body, { childList: true });
+      add(make("document.body.append(document.createElement('i'))"));
+      await Promise.resolve();
+      observer.disconnect();
+      document.body.lastElementChild?.remove();
+      return counts.join(",");
+    });
+    for (const node of added) node.parentNode?.removeChild(node);
+    Reflect.deleteProperty(globalThis, "__probeLog");
+    return out;
+  },
 };
