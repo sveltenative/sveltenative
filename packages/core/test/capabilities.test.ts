@@ -35,6 +35,15 @@ it("finds API families through globals, members, and elements", () => {
   ]);
 });
 
+it("finds media through its elements and globals", () => {
+  expect(families('document.createElement("video");')).toEqual(["media"]);
+  expect(
+    families("var root = $.from_html(`<audio controls></audio>`);"),
+  ).toEqual(["media"]);
+  expect(families('new Audio("tone.mp3");')).toEqual(["media"]);
+  expect(families("dom instanceof HTMLMediaElement;")).toEqual([]);
+});
+
 it("finds WebGL through getContext and its globals", () => {
   expect(families('canvas.getContext("webgl2");')).toEqual(["gl"]);
   expect(families("canvas.getContext(`experimental-webgl`);")).toEqual(["gl"]);
