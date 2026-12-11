@@ -28,6 +28,7 @@ import {
 import { DOMException } from "#web/events";
 import type { HTMLCollection } from "./lists.ts";
 import { createCData, isSecondary, setQuirky } from "./documents.ts";
+import { formatBlockValue, isCommandOn } from "./formatting.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
 import { getter, invalidCharacter, method, required } from "./node-members.ts";
@@ -334,9 +335,12 @@ function styleOf(element: SNElement): CSSStyleDeclaration {
 function commandValue(command: string): string {
   if (!COMMANDS.has(command)) return "";
   if (command === "defaultparagraphseparator") return "div";
-  if (STYLE_COMMANDS.has(command)) return "false";
   const host = editingHost();
+  if (STYLE_COMMANDS.has(command))
+    return String(host != null && isCommandActive(command));
   if (host == null) return "";
+  if (command === "formatblock")
+    return isTextControl(host) ? "" : formatBlockValue(asElement(host));
   if (JUSTIFY.has(command)) return "left";
   const style = styleOf(host);
   switch (command) {
@@ -360,8 +364,17 @@ function commandValue(command: string): string {
   }
 }
 
+function asElement(host: SNElement): Element {
+  const value: unknown = host;
+  return value as Element;
+}
+
 function isCommandActive(command: string): boolean {
-  return command === "justifyleft" && editingHost() != null;
+  const host = editingHost();
+  if (host == null) return false;
+  if (command === "justifyleft") return true;
+  if (isTextControl(host)) return false;
+  return isCommandOn(command, asElement(host));
 }
 
 function elementsFromPoint(

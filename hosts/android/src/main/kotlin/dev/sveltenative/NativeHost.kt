@@ -265,8 +265,12 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun wantImages(urls: String) {
     for (url in urls.split('\n')) {
-      view.images.background(url) { bitmap ->
-        if (handle == 0L) return@background
+      view.images.picture(
+        url,
+        onError = {},
+        onVector = { vector -> if (handle != 0L) nativeSetImageData(handle, url, vector.data) },
+      ) { bitmap ->
+        if (handle == 0L) return@picture
         val pixels = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
         val buffer = ByteBuffer.allocate(pixels.width * pixels.height * 4)
         pixels.copyPixelsToBuffer(buffer)
@@ -340,6 +344,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
+
+  private external fun nativeSetImageData(handle: Long, url: String, data: ByteArray)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray

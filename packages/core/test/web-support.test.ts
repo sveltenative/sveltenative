@@ -109,17 +109,13 @@ it("warns about attributes and static attribute values the core lacks", () => {
 it("checks a stylesheet such as Tailwind's output once per feature", () => {
   expect(
     unsupportedStylesheet(`
-@layer base {
-  html { text-wrap: balance; }
-  pre { text-wrap: balance; }
-}
 @layer utilities {
   .a:target { color: red; }
   .b:target { color: red; }
   @media (scripting: enabled) { .c { color: red; } }
 }
 `).map(({ feature }) => feature),
-  ).toEqual(["text-wrap: balance", ":target", "@media (scripting)"]);
+  ).toEqual([":target", "@media (scripting)"]);
 });
 
 it("warns about vertical writing modes that can reach HTML elements or SVG text spans", () => {

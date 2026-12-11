@@ -248,7 +248,11 @@ impl GlyphSource for AhemGlyphs {
         let size = request.font.size;
         let mut builder = PathBuilder::new();
         let mut x = 0.0;
-        for c in request.text.chars() {
+        for c in request
+            .text
+            .chars()
+            .filter(|&c| !crate::text::is_invisible(c))
+        {
             if c != ' '
                 && c != '\u{a0}'
                 && !c.is_control()

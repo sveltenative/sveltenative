@@ -13,7 +13,7 @@ const NO_GENERATED: [&str; 12] = [
     "object", "wbr",
 ];
 
-const MARKER_PROPERTIES: [&str; 14] = [
+const MARKER_PROPERTIES: [&str; 15] = [
     "color",
     "font-size",
     "font-weight",
@@ -23,7 +23,8 @@ const MARKER_PROPERTIES: [&str; 14] = [
     "font-feature-settings",
     "letter-spacing",
     "word-spacing",
-    "white-space",
+    "white-space-collapse",
+    "text-wrap-mode",
     "text-transform",
     "unicode-bidi",
     "direction",
@@ -393,7 +394,7 @@ impl Core {
                     value.margin = [Some(Len::px(1.0)); 4];
                     value.margin[start] = Some(Len::px(4.0));
                     value.margin[end] = Some(Len::px(24.0));
-                    value.white_space = WhiteSpace::Pre;
+                    value.white_space = WhiteSpace::PRE;
                 }
                 Some(value)
             }

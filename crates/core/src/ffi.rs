@@ -843,16 +843,24 @@ fn node_of(
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
-    let (text, baseline, rtl, word_spacing, text_opacity) = match &node.paint {
+    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity) = match &node.paint {
         Paint::Text {
             text,
             baseline,
             rtl,
             word_spacing,
+            letter_spacing,
             opacity,
             ..
-        } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
-        _ => (None, 0.0, false, 0.0, 1.0),
+        } => (
+            Some(&**text),
+            *baseline,
+            *rtl,
+            *word_spacing,
+            *letter_spacing,
+            *opacity,
+        ),
+        _ => (None, 0.0, false, 0.0, 0.0, 1.0),
     };
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
@@ -1006,7 +1014,10 @@ fn node_of(
         rtl: rtl || menu && style.rtl,
         word_spacing,
         color: style.color.into(),
-        font: font_of(style),
+        font: SnFont {
+            letter_spacing: style.letter_spacing + letter_spacing,
+            ..font_of(style)
+        },
         text_align: match style.text_align {
             TextAlign::Center | TextAlign::WebkitCenter => 1,
             TextAlign::Right | TextAlign::WebkitRight | TextAlign::End => 2,
@@ -2163,6 +2174,24 @@ pub unsafe extern "C" fn sn_core_set_image(
         })
         .flatten();
     core.core.set_image(&url, image);
+}
+
+/// # Safety
+/// `core` must be live, `url` valid, and `data` must point to `len` readable bytes of an encoded
+/// image, or be null when the image failed to load.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_image_data(
+    core: *mut SnCore,
+    url: SnStr,
+    data: *const u8,
+    len: usize,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    let picture = (!data.is_null())
+        .then(|| crate::mask::Picture::decode(unsafe { std::slice::from_raw_parts(data, len) }))
+        .flatten();
+    core.core.set_picture(&url, picture);
 }
 
 /// # Safety

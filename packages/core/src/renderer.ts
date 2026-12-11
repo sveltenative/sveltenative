@@ -2709,7 +2709,7 @@ export class SNElement extends SNNode {
     const raw = slots(this).attributes.get("tabindex")?.trim() ?? "";
     const value = raw === "" ? NaN : Number(raw);
     if (Number.isSafeInteger(value)) return value;
-    return isFocusable(this) ? 0 : -1;
+    return isFocusable(this) && !isEditingHost(this) ? 0 : -1;
   }
 
   set tabIndex(value: number) {

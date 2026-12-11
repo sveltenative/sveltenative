@@ -229,10 +229,16 @@ fn decorate(applied: &Applied, frame: [f32; 5], skip: u8, out: &mut Vec<Line>) {
         }
         match applied.style {
             1 => {
+                let mut both = line.clone();
+                both.rect[1] += double.min(0.0);
+                both.rect[3] += double.abs();
+                let band = bounded(both).band;
                 for dy in [0.0, double] {
-                    let mut line = snapped(line.clone(), top);
+                    let mut line = line.clone();
                     line.rect[1] += dy;
-                    out.push(bounded(line));
+                    let mut line = snapped(line, top);
+                    line.band = band;
+                    out.push(line);
                 }
             }
             2 | 3 => out.push(bounded(stroked(line, applied.style == 3, top))),
@@ -241,11 +247,15 @@ fn decorate(applied: &Applied, frame: [f32; 5], skip: u8, out: &mut Vec<Line>) {
                 let clamped = thickness.max(1.0);
                 let wavelength = 1.0 + 2.0 * (2.0 * clamped + 0.5).round();
                 let distance = 0.5 + (3.0 * clamped + 0.5).round();
-                let center = y + wavy;
-                let phase = (left + x).round() - left - x - wavelength;
-                out.push(wave(line, wavelength, distance, phase, center));
+                let phase = (left + x - 0.5).ceil() - left - x - wavelength;
+                out.push(tiled(line, wavelength, distance, phase, y + wavy, top));
             }
-            _ => out.push(bounded(snapped(line, top))),
+            _ => {
+                let band = bounded(line.clone()).band;
+                let mut line = snapped(line, top);
+                line.band = band;
+                out.push(line);
+            }
         }
     }
 }
@@ -339,6 +349,18 @@ fn best_gap(length: f32, dash: f32, gap: f32) -> f32 {
     } else {
         large
     }
+}
+
+fn tiled(line: Line, wavelength: f32, distance: f32, phase: f32, base: f32, top: f32) -> Line {
+    let reach = distance * 3.0_f32.sqrt() / 6.0 + line.thickness / 2.0;
+    let bounds = (0.5 - reach).floor();
+    let height = (0.5 + reach).ceil() - bounds;
+    let center = (top + base - 0.5).ceil() + 0.5 - top;
+    let mut line = wave(line, wavelength, distance, phase, center);
+    line.rect[1] = base + bounds;
+    line.rect[3] = height;
+    line.band = [line.rect[1] + 0.5, line.rect[1] + height - 0.5];
+    line
 }
 
 fn wave(mut line: Line, wavelength: f32, distance: f32, phase: f32, center: f32) -> Line {

@@ -21,7 +21,10 @@ export function selected(): Selection {
   return selection;
 }
 
-export const editing: { target: SNElement | null } = { target: null };
+export const editing: {
+  target: SNElement | null;
+  input: { inputType: string; data: string | null } | null;
+} = { target: null, input: null };
 
 export function isText(node: Node | null | undefined): node is Text {
   return node?.nodeType === 3;
@@ -93,8 +96,8 @@ export function fireInput(
   const event = new InputEvent("input", {
     bubbles: true,
     composed: true,
-    inputType,
-    data,
+    inputType: editing.input?.inputType ?? inputType,
+    data: editing.input == null ? data : editing.input.data,
   });
   trust(event);
   if (editing.target != null) dispatch(editing.target, event);

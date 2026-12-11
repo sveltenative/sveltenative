@@ -539,20 +539,31 @@ These properties are not supported:
 
 ## CSS Text
 
-| Property         | Values                                          | Not supported          |
-| ---------------- | ----------------------------------------------- | ---------------------- |
-| `letter-spacing` | `<length-percentage>`, `normal`                 |                        |
-| `overflow-wrap`  | `anywhere`, `break-word`, `normal`              |                        |
-| `tab-size`       | `<length>`, `<number>`                          |                        |
-| `text-align`     | `start`                                         |                        |
-| `text-indent`    | `<length-percentage>`                           | `each-line`, `hanging` |
-| `word-break`     | `break-all`, `break-word`, `keep-all`, `normal` | `auto-phrase`          |
-| `word-spacing`   | `<length-percentage>`, `normal`                 |                        |
-| `word-wrap`      | `normal`                                        |                        |
+| Property                | Values                                                       | Not supported          |
+| ----------------------- | ------------------------------------------------------------ | ---------------------- |
+| `hyphenate-character`   | `<string>`, `auto`                                           |                        |
+| `hyphenate-limit-chars` | `<integer>`, `auto`                                          |                        |
+| `hyphens`               | `auto`, `manual`, `none`                                     |                        |
+| `letter-spacing`        | `<length-percentage>`, `normal`                              |                        |
+| `line-break`            | `anywhere`, `auto`, `loose`, `normal`, `strict`              |                        |
+| `overflow-wrap`         | `anywhere`, `break-word`, `normal`                           |                        |
+| `tab-size`              | `<length>`, `<number>`                                       |                        |
+| `text-align`            | Shorthand for `text-align-last`                              |                        |
+| `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start` |                        |
+| `text-indent`           | `<length-percentage>`                                        | `each-line`, `hanging` |
+| `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`              |                        |
+| `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`            |                        |
+| `text-wrap-mode`        | `nowrap`, `wrap`                                             |                        |
+| `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                        |                        |
+| `white-space`           | Shorthand for `white-space-collapse`, `text-wrap-mode`       |                        |
+| `white-space-collapse`  | `break-spaces`, `collapse`, `preserve`, `preserve-breaks`    |                        |
+| `word-break`            | `break-all`, `break-word`, `keep-all`, `normal`              | `auto-phrase`          |
+| `word-spacing`          | `<length-percentage>`, `normal`                              |                        |
+| `word-wrap`             | `normal`                                                     |                        |
 
 These properties are not supported:
 
-`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
+`text-autospace`, `text-fit`, `text-spacing-trim`
 
 ## CSS Text Decoration
 
@@ -668,6 +679,7 @@ These properties are not supported:
 | Property                   | Values                   | Not supported |
 | -------------------------- | ------------------------ | ------------- |
 | `-webkit-font-smoothing`   | Accepted, with no effect |               |
+| `-webkit-line-break`       | `auto`                   |               |
 | `-webkit-text-orientation` | `vertical-right`         |               |
 | `-webkit-writing-mode`     | `horizontal-tb`          |               |
 
@@ -794,6 +806,7 @@ These properties are not supported:
 | `-webkit-transition-duration`        | `1s`                                                                                                                                                                                                                          |               |
 | `-webkit-transition-property`        | `all`                                                                                                                                                                                                                         |               |
 | `-webkit-transition-timing-function` | `linear`                                                                                                                                                                                                                      |               |
+| `-webkit-user-modify`                | `read-only`                                                                                                                                                                                                                   |               |
 | `-webkit-user-select`                | `all`, `auto`, `none`, `text`                                                                                                                                                                                                 |               |
 
 ## Left out on purpose

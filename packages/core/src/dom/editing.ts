@@ -1,4 +1,5 @@
 import type { SNElement } from "#renderer";
+import { profile } from "#profile";
 import { dispatch, InputEvent, trust } from "#web/events";
 import type { Point } from "./edit-tree.ts";
 import type { Command } from "./formatting.ts";
@@ -618,6 +619,39 @@ const COMMANDS = new Map<string, Command>([
 
 for (const [command, run] of FORMATTING) COMMANDS.set(command, run);
 
+const SAFARI_INPUT = new Map<string, string>([
+  ["inserttext", "insertText"],
+  ["inserthtml", "insertText"],
+  ["delete", "deleteContentBackward"],
+  ["forwarddelete", "deleteContentForward"],
+  ["insertparagraph", "insertParagraph"],
+  ["insertlinebreak", "insertLineBreak"],
+  ["bold", "formatBold"],
+  ["italic", "formatItalic"],
+  ["underline", "formatUnderline"],
+  ["strikethrough", "formatStrikeThrough"],
+  ["subscript", "formatSubscript"],
+  ["superscript", "formatSuperscript"],
+  ["forecolor", "formatFontColor"],
+  ["insertorderedlist", "insertOrderedList"],
+  ["insertunorderedlist", "insertUnorderedList"],
+  ["indent", "formatIndent"],
+  ["outdent", "formatOutdent"],
+  ["createlink", "insertLink"],
+  ["transpose", "insertTranspose"],
+]);
+const SAFARI_DATA = new Set(["inserttext", "forecolor", "createlink"]);
+
+function safariInput(
+  command: string,
+  value: string,
+): { inputType: string; data: string | null } {
+  return {
+    inputType: SAFARI_INPUT.get(command) ?? "",
+    data: SAFARI_DATA.has(command) ? value : null,
+  };
+}
+
 export function editContent(
   target: SNElement,
   command: string,
@@ -638,5 +672,24 @@ export function editContent(
     fireInput(host, "deleteByCut");
     return true;
   }
-  return COMMANDS.get(command)?.(range, host, value) ?? null;
+  const run = COMMANDS.get(command);
+  if (run == null) return null;
+  if (command === "transpose" || profile() !== "ios")
+    return run(range, host, value);
+  const input = safariInput(command, value);
+  const before = new InputEvent("beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    ...input,
+  });
+  trust(before);
+  dispatch(target, before);
+  if (before.defaultPrevented) return true;
+  editing.input = input;
+  try {
+    return run(range, host, value);
+  } finally {
+    editing.input = null;
+  }
 }

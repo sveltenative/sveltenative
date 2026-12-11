@@ -9,12 +9,21 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 2] = [
+const KEYWORDS: [(&str, &[&str]); 5] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
     ),
     ("text-decoration-skip-ink", &["auto", "none", "all"]),
+    ("hyphens", &["manual", "none", "auto"]),
+    (
+        "text-align-last",
+        &["auto", "start", "end", "left", "right", "center", "justify"],
+    ),
+    (
+        "text-justify",
+        &["auto", "none", "inter-word", "inter-character"],
+    ),
 ];
 
 pub const FROM_FONT: u8 = 1;
@@ -68,6 +77,8 @@ pub struct Typography {
     pub emphasis_color: ColorValue,
     pub emphasis_under: bool,
     pub emphasis_left: bool,
+    pub hyphenate_character: Option<Rc<str>>,
+    pub hyphenate_limits: [u8; 3],
 }
 
 impl Default for Typography {
@@ -82,11 +93,13 @@ impl Default for Typography {
             emphasis_color: ColorValue::Current,
             emphasis_under: false,
             emphasis_left: false,
+            hyphenate_character: None,
+            hyphenate_limits: [0; 3],
         }
     }
 }
 
-pub const INHERITED: [&str; 9] = [
+pub const INHERITED: [&str; 14] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -96,6 +109,11 @@ pub const INHERITED: [&str; 9] = [
     "text-emphasis-style",
     "text-emphasis-color",
     "text-emphasis-position",
+    "hyphens",
+    "hyphenate-character",
+    "hyphenate-limit-chars",
+    "text-align-last",
+    "text-justify",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -108,9 +126,25 @@ impl Typography {
             KEYWORDS[slot].1[usize::from(self.keywords[slot])]
         })
     }
+
+    pub fn hyphen(&self) -> &str {
+        self.hyphenate_character.as_deref().unwrap_or("\u{2010}")
+    }
+
+    pub fn affects_layout(&self, other: &Self) -> bool {
+        self.tab_size != other.tab_size
+            || self.keywords[2..] != other.keywords[2..]
+            || self.hyphenate_character != other.hyphenate_character
+            || self.hyphenate_limits != other.hyphenate_limits
+    }
 }
 
 pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: bool) -> bool {
+    let value = if name == "text-justify" && value.eq_ignore_ascii_case("distribute") {
+        "inter-character"
+    } else {
+        value
+    };
     if let Some(slot) = keyword_slot(name) {
         let Some(index) = KEYWORDS[slot]
             .1
@@ -156,6 +190,18 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
                 .is_some()
         }
         "text-emphasis-style" => emphasis(value).map(|style| text.emphasis = style).is_some(),
+        "hyphenate-character" => {
+            if value.eq_ignore_ascii_case("auto") {
+                text.hyphenate_character = None;
+                return true;
+            }
+            string(value)
+                .map(|hyphen| text.hyphenate_character = Some(hyphen.into()))
+                .is_some()
+        }
+        "hyphenate-limit-chars" => hyphenate_limits(value)
+            .map(|limits| text.hyphenate_limits = limits)
+            .is_some(),
         "text-emphasis-color" => values::color(value, Rgba::TRANSPARENT, dark)
             .map(|color| text.emphasis_color = color)
             .is_some(),
@@ -205,20 +251,42 @@ fn underline_position(value: &str) -> Option<u8> {
     (bits != 0).then_some(bits)
 }
 
+fn string(value: &str) -> Option<String> {
+    cssparser::Parser::new(value)
+        .parse_entirely(|input| {
+            input
+                .expect_string()
+                .map(|text| text.as_ref().to_owned())
+                .map_err(cssparser::ParseError::<()>::from)
+        })
+        .ok()
+}
+
+fn hyphenate_limits(value: &str) -> Option<[u8; 3]> {
+    let mut limits = [0; 3];
+    let words: Vec<&str> = value.split_whitespace().collect();
+    if words.is_empty() || words.len() > 3 {
+        return None;
+    }
+    for (slot, word) in limits.iter_mut().zip(&words) {
+        if word.eq_ignore_ascii_case("auto") {
+            continue;
+        }
+        let number: u8 = word.parse().ok()?;
+        if number == 0 {
+            return None;
+        }
+        *slot = number;
+    }
+    Some(limits)
+}
+
 fn emphasis(value: &str) -> Option<Emphasis> {
     if value.eq_ignore_ascii_case("none") {
         return Some(Emphasis::None);
     }
     if value.starts_with(['"', '\'']) {
-        let text = cssparser::Parser::new(value)
-            .parse_entirely(|input| {
-                input
-                    .expect_string()
-                    .map(|text| text.as_ref().to_owned())
-                    .map_err(cssparser::ParseError::<()>::from)
-            })
-            .ok()?;
-        return Some(Emphasis::Text(text.into()));
+        return Some(Emphasis::Text(string(value)?.into()));
     }
     let (mut open, mut shape) = (None, None);
     for word in value.split_whitespace() {
@@ -253,6 +321,10 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
                 text.emphasis_under = from.emphasis_under;
                 text.emphasis_left = from.emphasis_left;
             }
+            "hyphenate-character" => text
+                .hyphenate_character
+                .clone_from(&from.hyphenate_character),
+            "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
             _ => {}
         }
     }
@@ -303,6 +375,28 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         },
         "text-emphasis-color" => text.emphasis_color.resolve(current).to_css(),
+        "hyphenate-character" => text
+            .hyphenate_character
+            .as_deref()
+            .map_or("auto".to_owned(), crate::generated::quoted),
+        "hyphenate-limit-chars" => {
+            let kept = text
+                .hyphenate_limits
+                .iter()
+                .rposition(|&limit| limit != 0)
+                .map_or(1, |last| last + 1);
+            text.hyphenate_limits[..kept]
+                .iter()
+                .map(|&limit| {
+                    if limit == 0 {
+                        "auto".to_owned()
+                    } else {
+                        limit.to_string()
+                    }
+                })
+                .collect::<Vec<String>>()
+                .join(" ")
+        }
         "text-emphasis-position" => {
             let side = if text.emphasis_under { "under" } else { "over" };
             if text.emphasis_left {

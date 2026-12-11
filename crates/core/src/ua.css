@@ -708,6 +708,23 @@ textarea:disabled {
   }
 }
 
+[contenteditable=""],
+[contenteditable="true" i] {
+  -webkit-user-modify: read-write;
+  overflow-wrap: break-word;
+  -webkit-line-break: after-white-space;
+}
+
+[contenteditable="plaintext-only" i] {
+  -webkit-user-modify: read-write-plaintext-only;
+  overflow-wrap: break-word;
+  -webkit-line-break: after-white-space;
+}
+
+[contenteditable="false" i] {
+  -webkit-user-modify: read-only;
+}
+
 textarea {
   padding: 2px;
   border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133));

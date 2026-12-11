@@ -526,6 +526,8 @@ void sn_core_set_image(SnCore *core,
                        uint32_t height,
                        const uint8_t *pixels);
 
+void sn_core_set_image_data(SnCore *core, SnStr url, const uint8_t *data, size_t len);
+
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);

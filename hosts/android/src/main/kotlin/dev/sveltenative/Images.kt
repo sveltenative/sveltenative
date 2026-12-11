@@ -271,7 +271,7 @@ internal class Images(
   }
 }
 
-internal class Vector private constructor(private val data: ByteArray, size: FloatArray) : Image {
+internal class Vector private constructor(val data: ByteArray, size: FloatArray) : Image {
   val naturalWidth = size[0]
   val naturalHeight = size[1]
   val intrinsic = floatArrayOf(size[2], size[3], size[4])
