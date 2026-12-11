@@ -21,3 +21,15 @@ it("reports the screen scale and updates it with resolution queries", () => {
   expect(changes).toEqual([false]);
   expect(matchMedia("(min-resolution: 3dppx)").matches).toBe(true);
 });
+
+it("keeps the user-agent sheet's internal media features out of author queries", () => {
+  render(Counter, { profile: "android" });
+  installWindow();
+  expect(matchMedia("(-internal-profile: android)").matches).toBe(false);
+  expect(matchMedia("not (-internal-profile: ios)").matches).toBe(false);
+  expect(matchMedia("(-internal-profile: android)").media).toBe(
+    "(-internal-profile: android)",
+  );
+  expect(CSS.supports("(-internal-profile: android)")).toBe(false);
+  expect(CSS.supports("-internal-profile", "android")).toBe(false);
+});
