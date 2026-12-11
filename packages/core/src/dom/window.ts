@@ -863,8 +863,9 @@ export function getComputedStyle(
       return colors?.[slot] ?? null;
     }
     const node = tag == null ? null : pseudoNodeOf(element, tag);
+    const property = tag != null && node == null ? `${tag} ${name}` : name;
     return (
-      nativeHost()?.computed?.(node ?? slots(element).nodeId, name) ?? null
+      nativeHost()?.computed?.(node ?? slots(element).nodeId, property) ?? null
     );
   });
 }

@@ -26,9 +26,11 @@ const HTML_PIXELS = new Set([
   "MaskCompositeLegacy",
   "MaskHtml",
   "MulticolPaint",
+  "RoundedBleed",
   "TextDecorationPaint",
   "TextEmphasisPaint",
   "TextStroke",
+  "WritingModesPaint",
 ]);
 const oracle = await startOracle({ scale: SCALE });
 const { fails, group, test } = sharded();

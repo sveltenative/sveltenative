@@ -10,6 +10,7 @@ mod limits;
 mod phrase;
 mod table;
 mod wrap;
+pub mod writing;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
@@ -85,6 +86,7 @@ pub enum Paint {
         opacity: f32,
         line: [f32; 2],
         scale: f32,
+        orientation: u8,
     },
 }
 
@@ -603,6 +605,8 @@ struct BoxNode {
     measured: Size<f32>,
     lend: f32,
     columns: Option<Box<columns::Columns>>,
+    item: Option<Box<Style>>,
+    cross: bool,
 }
 
 impl BoxNode {
@@ -646,6 +650,8 @@ impl BoxNode {
             measured: Size::ZERO,
             lend: 0.0,
             columns: None,
+            item: None,
+            cross: false,
         }
     }
 }
@@ -716,6 +722,8 @@ pub struct LayoutState {
     shape_pictures: HashMap<Rc<str>, ShapePicture>,
     shape_rows: HashMap<String, Rc<Vec<Option<[i32; 2]>>>>,
     fragmented: bool,
+    vertical: bool,
+    icb: [f32; 2],
     cuts: HashMap<NodeId, u8>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
@@ -978,6 +986,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.multicol != b.multicol
         || taffy_style(a) != taffy_style(b)
         || holds_fixed(a) != holds_fixed(b)
+        || a.svg.text_orientation != b.svg.text_orientation
+        || a.svg.text_combine != b.svg.text_combine
 }
 
 pub fn holds_fixed(style: &ComputedStyle) -> bool {
@@ -992,6 +1002,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.position != b.position
         || a.multicol.is_container() != b.multicol.is_container()
         || a.skipped != b.skipped
+        || a.svg.writing_mode != b.svg.writing_mode
 }
 
 pub struct Layout<'a> {
@@ -1030,7 +1041,50 @@ impl<'a> Layout<'a> {
     }
 
     fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
+        self.physical(id)
+            .map(|style| style.flow.0.as_deref().unwrap_or(style))
+    }
+
+    fn physical(&self, id: NodeId) -> Option<&'a ComputedStyle> {
         self.styles.get(id).and_then(Option::as_ref)
+    }
+
+    fn item_style(&self, b: usize) -> &Style {
+        let node = &self.state.boxes[b];
+        node.item.as_deref().unwrap_or(&node.style)
+    }
+
+    fn outer_edges(&self, id: NodeId, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let Some(style) = self.physical(id) else {
+            return ([0.0; 4], [0.0; 4], [0.0; 4]);
+        };
+        let mode = self.outer_mode(id);
+        let (padding, border) = edges(style, basis);
+        (
+            mode.logical(std::array::from_fn(|side| {
+                style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
+            })),
+            mode.logical(padding),
+            mode.logical(border),
+        )
+    }
+
+    fn outer_mode(&self, id: NodeId) -> writing::Mode {
+        let mut parent = self.tree.node(id).parent;
+        while let Some(node) = parent {
+            match self.physical(node) {
+                Some(style) if style.display == Display::Contents => {}
+                Some(style) => return writing::Mode::of(style),
+                None => break,
+            }
+            parent = self.tree.node(node).parent;
+        }
+        writing::Mode::Horizontal
+    }
+
+    fn mode(&self, id: NodeId) -> writing::Mode {
+        self.physical(id)
+            .map_or(writing::Mode::Horizontal, writing::Mode::of)
     }
 
     fn text_box_trim(&self, b: usize) -> [bool; 2] {
@@ -1360,7 +1414,19 @@ impl<'a> Layout<'a> {
         let marker = self
             .outside_marker(id)
             .and_then(|marker| self.build_marker(marker));
+        let own = self.mode(id);
+        let outer = self.outer_mode(id);
+        if own != outer && node_style.display == TaffyDisplay::Block {
+            node_style.display = TaffyDisplay::FlowRoot;
+        }
+        self.state.vertical |= own.vertical();
         let node = &mut self.state.boxes[b];
+        node.item = (own != outer).then(|| {
+            let mut item = writing::reframe(&node_style, own, outer);
+            item.item_is_table |= own.vertical() != outer.vertical();
+            Box::new(item)
+        });
+        node.cross = own.vertical() != outer.vertical();
         node.part = part;
         node.element = Some(id);
         node.style_of = id;
@@ -2031,10 +2097,13 @@ impl<'a> Layout<'a> {
         basis: f32,
         order: u32,
     ) {
-        let (padding, border) = self.state.boxes[child]
-            .element
-            .and_then(|element| self.style(element))
-            .map_or(([0.0; 4], [0.0; 4]), |style| edges(style, basis));
+        let (padding, border) =
+            self.state.boxes[child]
+                .element
+                .map_or(([0.0; 4], [0.0; 4]), |element| {
+                    let (_, padding, border) = self.outer_edges(element, basis);
+                    (padding, border)
+                });
         let rect = |values: [f32; 4]| Rect {
             top: values[0],
             right: values[1],
@@ -2618,6 +2687,85 @@ impl<'a> Layout<'a> {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, node);
         }
+        if self.state.boxes[b].cross {
+            let inputs = self.orthogonal(b, inputs.transpose());
+            return self.compute_own(b, inputs, None).transpose();
+        }
+        self.compute_own(b, inputs, block)
+    }
+
+    fn orthogonal(&mut self, b: usize, mut inputs: LayoutInput) -> LayoutInput {
+        use taffy::util::{MaybeResolve, ResolveOrZero};
+        if inputs.known_dimensions.width.is_some() {
+            return inputs;
+        }
+        let node = &self.state.boxes[b];
+        let vertical = self.mode(node.style_of).vertical();
+        let fallback = self.state.icb[usize::from(vertical)];
+        let basis = inputs.parent_size.width.unwrap_or(fallback);
+        let style = &node.style;
+        let margin = [style.margin.left, style.margin.right]
+            .map(|side| side.resolve_or_zero(Some(basis), resolve_calc));
+        let available = (basis - margin[0] - margin[1]).max(0.0);
+        inputs.available_space.width = AvailableSpace::Definite(available);
+        let fits = style.size.width.is_auto()
+            && self
+                .tree
+                .node(node.style_of)
+                .parent
+                .and_then(|parent| self.physical(parent))
+                .is_none_or(|parent| {
+                    !matches!(
+                        parent.display,
+                        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                    )
+                });
+        if fits {
+            let min = style
+                .min_size
+                .width
+                .maybe_resolve(Some(basis), resolve_calc);
+            let max = style
+                .max_size
+                .width
+                .maybe_resolve(Some(basis), resolve_calc);
+            let [least, most] =
+                [AvailableSpace::MinContent, AvailableSpace::MaxContent].map(|space| {
+                    self.compute_own(
+                        b,
+                        LayoutInput {
+                            run_mode: RunMode::ComputeSize,
+                            axis: taffy::RequestedAxis::Horizontal,
+                            available_space: Size {
+                                width: space,
+                                ..inputs.available_space
+                            },
+                            ..inputs
+                        },
+                        None,
+                    )
+                    .size
+                    .width
+                });
+            let mut width = most.min(least.max(available));
+            if let Some(max) = max {
+                width = width.min(max);
+            }
+            if let Some(min) = min {
+                width = width.max(min);
+            }
+            inputs.known_dimensions.width = Some(width);
+        }
+        inputs
+    }
+
+    fn compute_own(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        let node = taffy::NodeId::from(b);
         if block
             .as_ref()
             .is_some_and(|block| block.has_floats() || self.state.boxes[b].floats)
@@ -2876,6 +3024,7 @@ impl<'a> Layout<'a> {
         previous: Option<(&mut Vec<RenderNode>, &HashMap<NodeId, usize>)>,
     ) -> Laid {
         self.state.pass = self.state.pass.wrapping_add(1).max(1);
+        self.state.icb = [width, height];
         self.state.of.ensure(self.tree, VACANT);
         let is_main = self.state.root.is_none() || self.state.flags(HTML) != 0;
         let html = if is_main { self.visit(HTML) } else { None };
@@ -2952,7 +3101,10 @@ impl<'a> Layout<'a> {
             let restructured = std::mem::take(&mut self.state.restructured);
             let patched = match previous {
                 Some((render, index))
-                    if !restructured && !render.is_empty() && !self.state.fragmented =>
+                    if !restructured
+                        && !render.is_empty()
+                        && !self.state.fragmented
+                        && !self.state.vertical =>
                 {
                     self.patch(root, HTML, [width, height], render, index, &mut laid)
                 }
@@ -3267,7 +3419,7 @@ impl<'a> Layout<'a> {
                 fresh.push((
                     element,
                     b,
-                    self.box_node(b, element, x, y, viewport_content),
+                    self.box_node(b, node.layout, element, x, y, viewport_content),
                 ));
             }
             if let Some(inline) = &node.inline {
@@ -3280,7 +3432,17 @@ impl<'a> Layout<'a> {
                     {
                         return false;
                     }
-                    fresh.push((fragment.node, b, fragment_node(fragment, x, y, node.hidden)));
+                    fresh.push((
+                        fragment.node,
+                        b,
+                        fragment_node(
+                            fragment,
+                            x,
+                            y,
+                            node.hidden,
+                            (writing::Mode::Horizontal, [0.0; 2]),
+                        ),
+                    ));
                 }
                 fresh[from..].sort_by_key(|&(node, _, _)| node);
             }
@@ -3566,12 +3728,12 @@ impl<'a> Layout<'a> {
     fn box_node(
         &self,
         b: usize,
+        used: taffy::Layout,
         element: NodeId,
         x: f32,
         y: f32,
         viewport: [f32; 3],
     ) -> RenderNode {
-        let used = self.state.boxes[b].layout;
         let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
         let (w, h) = (used.size.width, used.size.height);
         let reversed = used.scrollable_overflow_rect.is_reversed();
@@ -3661,11 +3823,18 @@ impl<'a> Layout<'a> {
             self.state.epoch = self.state.epoch.wrapping_add(1).max(1);
         }
         let epoch = if is_main { self.state.epoch } else { 0 };
-        let mut stack: Vec<(usize, f32, f32, Option<columns::Frag>)> = vec![(root, 0.0, 0.0, None)];
-        while let Some((b, px, py, frag)) = stack.pop() {
+        let mut stack: Vec<(usize, f32, f32, Option<columns::Frag>, Frame2)> =
+            vec![(root, 0.0, 0.0, None, (writing::Mode::Horizontal, [0.0; 2]))];
+        while let Some((b, px, py, frag, (mode, size))) = stack.pop() {
             let before = out.len();
             let node = &self.state.boxes[b];
-            let used = node.layout;
+            let inner = if b == root {
+                writing::Mode::Horizontal
+            } else {
+                self.mode(node.style_of)
+            };
+            let used = writing::physical_layout(node.layout, mode, size);
+            let own = (inner, [used.size.width, used.size.height]);
             let (x, y) = (px + used.location.x, py + used.location.y);
             let mut shift = (0.0, 0.0);
             let mut pin = None;
@@ -3676,7 +3845,7 @@ impl<'a> Layout<'a> {
                         frag.pieces(columns, x, y, used.size.height)
                     });
                     if let Some(element) = node.element {
-                        let base = self.box_node(b, element, x, y, viewport_content);
+                        let base = self.box_node(b, used, element, x, y, viewport_content);
                         let lines = node
                             .inline
                             .as_deref()
@@ -3709,7 +3878,7 @@ impl<'a> Layout<'a> {
                     }
                     if let Some(inline) = &node.inline {
                         for fragment in &inline.fragments {
-                            let mut placed = fragment_node(fragment, x, y, node.hidden);
+                            let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
                                 frag.with_pin(pin)
                                     .pieces(columns, placed.frame.x, placed.frame.y, 0.0)
@@ -3740,12 +3909,12 @@ impl<'a> Layout<'a> {
                 }
                 None => {
                     if let Some(element) = node.element {
-                        out.push(self.box_node(b, element, x, y, viewport_content));
+                        out.push(self.box_node(b, used, element, x, y, viewport_content));
                         tags.push((columns::UNTAGGED, 0, Vec::new()));
                     }
                     if let Some(inline) = &node.inline {
                         for fragment in &inline.fragments {
-                            out.push(fragment_node(fragment, x, y, node.hidden));
+                            out.push(fragment_node(fragment, x, y, node.hidden, own));
                             tags.push((columns::UNTAGGED, 0, Vec::new()));
                         }
                     }
@@ -3772,12 +3941,12 @@ impl<'a> Layout<'a> {
             for &child in node.children.iter().rev() {
                 let position = self.state.boxes[child].style.position;
                 if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
-                    stack.push((child, x, y, inner(child)));
+                    stack.push((child, x, y, inner(child), own));
                 }
             }
             let hoisted_from = stack.len();
             for &child in node.hoisted.iter().rev() {
-                stack.push((child, x, y, inner(child)));
+                stack.push((child, x, y, inner(child), own));
             }
             if is_main {
                 let node = &mut self.state.boxes[b];
@@ -3785,7 +3954,7 @@ impl<'a> Layout<'a> {
                     node.adopted = node.hoisted.clone();
                 }
             }
-            for (index, &(child, _, _, _)) in stack.iter().enumerate().skip(from) {
+            for (index, &(child, _, _, _, _)) in stack.iter().enumerate().skip(from) {
                 self.state.boxes[child].up = b;
                 if is_main && index >= hoisted_from {
                     self.state.hoisted.push(child);
@@ -3947,23 +4116,47 @@ fn inline_nodes(inline: Option<&Inline>) -> Vec<NodeId> {
     out
 }
 
-fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32, hidden: bool) -> RenderNode {
+type Frame2 = (writing::Mode, [f32; 2]);
+
+fn fragment_node(
+    fragment: &inline::Fragment,
+    x: f32,
+    y: f32,
+    hidden: bool,
+    (mode, size): Frame2,
+) -> RenderNode {
+    let [fx, fy, width, height] = mode.place(
+        [fragment.x, fragment.y, fragment.width, fragment.height],
+        size,
+    );
+    let mut paint = fragment.paint.clone();
+    match &mut paint {
+        Paint::Inline { cut } => *cut = mode.cut(*cut),
+        Paint::Text { orientation, .. } if mode.vertical() && *orientation == 0 => {
+            *orientation = if mode == writing::Mode::SidewaysLr {
+                2
+            } else {
+                1
+            };
+        }
+        _ => {}
+    }
     RenderNode {
         id: fragment.node,
         node: fragment.node,
         parent: None,
         frame: Frame {
-            x: x + fragment.x,
-            y: y + fragment.y,
-            width: fragment.width,
-            height: fragment.height,
+            x: x + fx,
+            y: y + fy,
+            width,
+            height,
         },
         style_of: fragment.style_of,
-        margin: fragment.margin,
-        padding: fragment.padding,
-        content: [fragment.width, fragment.height],
+        margin: mode.physical(fragment.margin),
+        padding: mode.physical(fragment.padding),
+        content: [width, height],
         origin: [0.0, 0.0],
-        paint: fragment.paint.clone(),
+        paint,
         hidden: hidden || fragment.hidden,
     }
 }
@@ -4190,7 +4383,7 @@ impl LayoutContainingBlock for Layout<'_> {
         Self: 'b;
 
     fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
-        &self.state.boxes[usize::from(node)].style
+        self.item_style(usize::from(node))
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
@@ -4231,7 +4424,7 @@ impl LayoutBlockContainer for Layout<'_> {
     }
 
     fn get_block_child_style(&self, child: taffy::NodeId) -> Self::BlockItemStyle<'_> {
-        &self.state.boxes[usize::from(child)].style
+        self.item_style(usize::from(child))
     }
 
     fn compute_block_child_layout(
@@ -4259,7 +4452,7 @@ impl LayoutFlexboxContainer for Layout<'_> {
     }
 
     fn get_flexbox_child_style(&self, child: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
-        &self.state.boxes[usize::from(child)].style
+        self.item_style(usize::from(child))
     }
 }
 
@@ -4278,7 +4471,7 @@ impl LayoutGridContainer for Layout<'_> {
     }
 
     fn get_grid_child_style(&self, child: taffy::NodeId) -> Self::GridItemStyle<'_> {
-        &self.state.boxes[usize::from(child)].style
+        self.item_style(usize::from(child))
     }
 
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {

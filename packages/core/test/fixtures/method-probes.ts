@@ -1,4 +1,98 @@
 export const methodProbes: Record<string, () => unknown> = {
+  collapsedWhiteSpaceRects() {
+    const span =
+      (from: number, to: number, child = 0) =>
+      (root: HTMLElement): Range => {
+        const range = document.createRange();
+        const node = root.childNodes.item(child);
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        return range;
+      };
+    const contents =
+      (isInner: boolean) =>
+      (root: HTMLElement): Range => {
+        const range = document.createRange();
+        const node = root.childNodes.item(1);
+        range.selectNodeContents(isInner ? (node.firstChild ?? node) : node);
+        return range;
+      };
+    const cases: Array<[string, (root: HTMLElement) => Range]> = [
+      ["a <span> </span>b", contents(true)],
+      ["a<span>   </span>b", contents(true)],
+      ["a  b", span(2, 3)],
+      ["a b ", span(3, 4)],
+      [" a", span(0, 1)],
+      ["<p>a</p> <p>b</p>", contents(false)],
+      ["a<br> b", span(0, 1, 2)],
+      ["a  b", span(2, 2)],
+    ];
+    const out: Array<unknown> = [];
+    for (const [html, make] of cases) {
+      const root = document.createElement("div");
+      root.style.width = "200px";
+      root.style.lineHeight = "20px";
+      root.innerHTML = html;
+      document.body.append(root);
+      const range = make(root);
+      const rects = [...range.getClientRects()];
+      const box = range.getBoundingClientRect();
+      const top = root.getBoundingClientRect().top;
+      out.push([
+        rects.map((rect) => [
+          rect.width === 0,
+          Math.floor((rect.top - top) / 20),
+          rect.height > 0,
+        ]),
+        box.width === 0,
+        box.height > 0,
+      ]);
+      root.remove();
+    }
+    return out;
+  },
+  pseudoStylesWithoutBoxes() {
+    const sheet = document.createElement("style");
+    sheet.textContent =
+      ".pz { color: rgb(1, 2, 3); font-size: 20px; } .pz::before { color: rgb(9, 8, 7); margin-left: 3px; width: 10px; padding: 1px 2px; } .pz::after { content: none; padding-top: 2em; } .pz::marker { color: rgb(4, 4, 4); } .pz::first-letter { color: rgb(5, 5, 5); } li.pz::marker { font-size: 10px; }";
+    document.head.append(sheet);
+    const block = document.createElement("div");
+    block.className = "pz";
+    block.textContent = "text";
+    const list = document.createElement("ul");
+    const item = document.createElement("li");
+    item.className = "pz";
+    list.append(item);
+    document.body.append(block, list);
+    const names = [
+      "color",
+      "margin-left",
+      "width",
+      "padding",
+      "padding-top",
+      "display",
+      "content",
+      "font-size",
+      "margin-inline-start",
+    ];
+    const read = (element: Element, pseudo: string): Array<string> => {
+      const computed = getComputedStyle(element, pseudo);
+      return names.map((name) => computed.getPropertyValue(name));
+    };
+    const out = [
+      read(block, "::before"),
+      read(block, ":before"),
+      read(block, "::after"),
+      read(block, "::marker"),
+      read(block, "::first-letter"),
+      read(item, "::before"),
+      read(list, "::after"),
+    ];
+    block.remove();
+    list.remove();
+    sheet.remove();
+    return out;
+  },
   documentNodeMembers() {
     const documentErrors: Array<string> = [];
     const attempt = (run: () => unknown): unknown => {
