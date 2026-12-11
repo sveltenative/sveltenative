@@ -217,7 +217,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("text-emphasis-color", "currentcolor"),
     ("text-emphasis-position", "over"),
     ("text-emphasis-style", "none"),
-    ("text-fit", "none"),
     ("text-justify", "auto"),
     ("text-shadow", "none"),
     ("text-underline-offset", "auto"),

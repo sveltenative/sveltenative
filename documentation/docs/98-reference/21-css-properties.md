@@ -550,33 +550,30 @@ These properties are not supported:
 
 ## CSS Text
 
-| Property                | Values                                                         | Not supported |
-| ----------------------- | -------------------------------------------------------------- | ------------- |
-| `hyphenate-character`   | `<string>`, `auto`                                             |               |
-| `hyphenate-limit-chars` | `<integer>`, `auto`                                            |               |
-| `hyphens`               | `auto`, `manual`, `none`                                       |               |
-| `letter-spacing`        | `<length-percentage>`, `normal`                                |               |
-| `line-break`            | `anywhere`, `auto`, `loose`, `normal`, `strict`                |               |
-| `overflow-wrap`         | `anywhere`, `break-word`, `normal`                             |               |
-| `tab-size`              | `<length>`, `<number>`                                         |               |
-| `text-align`            | Shorthand for `text-align-last`                                |               |
-| `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start`   |               |
-| `text-autospace`        | `no-autospace`, `normal`                                       |               |
-| `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                  |               |
-| `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`                |               |
-| `text-spacing-trim`     | `space-all`, `space-first`, `trim-start`                       |               |
-| `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`              |               |
-| `text-wrap-mode`        | `nowrap`, `wrap`                                               |               |
-| `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                          |               |
-| `white-space`           | Shorthand for `white-space-collapse`, `text-wrap-mode`         |               |
-| `white-space-collapse`  | `break-spaces`, `collapse`, `preserve`, `preserve-breaks`      |               |
-| `word-break`            | `auto-phrase`, `break-all`, `break-word`, `keep-all`, `normal` |               |
-| `word-spacing`          | `<length-percentage>`, `normal`                                |               |
-| `word-wrap`             | `normal`                                                       |               |
-
-These properties are not supported:
-
-`text-fit`
+| Property                | Values                                                                             | Not supported |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------- |
+| `hyphenate-character`   | `<string>`, `auto`                                                                 |               |
+| `hyphenate-limit-chars` | `<integer>`, `auto`                                                                |               |
+| `hyphens`               | `auto`, `manual`, `none`                                                           |               |
+| `letter-spacing`        | `<length-percentage>`, `normal`                                                    |               |
+| `line-break`            | `anywhere`, `auto`, `loose`, `normal`, `strict`                                    |               |
+| `overflow-wrap`         | `anywhere`, `break-word`, `normal`                                                 |               |
+| `tab-size`              | `<length>`, `<number>`                                                             |               |
+| `text-align`            | Shorthand for `text-align-last`                                                    |               |
+| `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start`                       |               |
+| `text-autospace`        | `no-autospace`, `normal`                                                           |               |
+| `text-fit`              | `<percentage>`, `consistent`, `grow`, `none`, `per-line`, `per-line-all`, `shrink` |               |
+| `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                                      |               |
+| `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`                                    |               |
+| `text-spacing-trim`     | `space-all`, `space-first`, `trim-start`                                           |               |
+| `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`                                  |               |
+| `text-wrap-mode`        | `nowrap`, `wrap`                                                                   |               |
+| `text-wrap-style`       | `auto`, `balance`, `pretty`, `stable`                                              |               |
+| `white-space`           | Shorthand for `white-space-collapse`, `text-wrap-mode`                             |               |
+| `white-space-collapse`  | `break-spaces`, `collapse`, `preserve`, `preserve-breaks`                          |               |
+| `word-break`            | `auto-phrase`, `break-all`, `break-word`, `keep-all`, `normal`                     |               |
+| `word-spacing`          | `<length-percentage>`, `normal`                                                    |               |
+| `word-wrap`             | `normal`                                                                           |               |
 
 ## CSS Text Decoration
 

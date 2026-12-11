@@ -846,25 +846,28 @@ fn node_of(
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
-    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity) = match &node.paint {
-        Paint::Text {
-            text,
-            baseline,
-            rtl,
-            word_spacing,
-            letter_spacing,
-            opacity,
-            ..
-        } => (
-            Some(&**text),
-            *baseline,
-            *rtl,
-            *word_spacing,
-            *letter_spacing,
-            *opacity,
-        ),
-        _ => (None, 0.0, false, 0.0, 0.0, 1.0),
-    };
+    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity, text_scale) =
+        match &node.paint {
+            Paint::Text {
+                text,
+                baseline,
+                rtl,
+                word_spacing,
+                letter_spacing,
+                opacity,
+                scale,
+                ..
+            } => (
+                Some(&**text),
+                *baseline,
+                *rtl,
+                *word_spacing,
+                *letter_spacing,
+                *opacity,
+                *scale,
+            ),
+            _ => (None, 0.0, false, 0.0, 0.0, 1.0, 1.0),
+        };
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
             element
@@ -1018,6 +1021,7 @@ fn node_of(
         word_spacing,
         color: style.color.into(),
         font: SnFont {
+            size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
             ..font_of(style)
         },
