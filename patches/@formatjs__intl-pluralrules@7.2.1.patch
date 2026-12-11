@@ -1,0 +1,21 @@
+diff --git a/polyfill-force.js b/polyfill-force.js
+index f879be11dfbede2dce6544f2f3be3ce682a0d508..f776409b784623737355f362ea1327fe514b2178 100755
+--- a/polyfill-force.js
++++ b/polyfill-force.js
+@@ -1335,7 +1335,6 @@ function ResolvePluralRange(pluralRules, x, y, { getInternalSlots, PluralRuleSel
+ 		getInternalSlots,
+ 		PluralRuleSelect
+ 	});
+-	if (xp.formattedString === yp.formattedString) return xp.pluralCategory;
+ 	const { localeData, type } = internalSlots;
+ 	return PluralRuleSelectRange(localeData, type, xp.pluralCategory, yp.pluralCategory);
+ }
+@@ -1367,7 +1366,7 @@ function PluralRuleSelectRange(localeData, type, xp, yp) {
+ 	const ranges = localeData && HasOwnProperty(localeData, "pluralRanges") ? localeData.pluralRanges : void 0;
+ 	const rangeData = ranges && HasOwnProperty(ranges, type) ? ranges[type] : void 0;
+ 	const key = `${xp}_${yp}`;
+-	return rangeData && HasOwnProperty(rangeData, key) ? rangeData[key] ?? yp : yp;
++	return rangeData && HasOwnProperty(rangeData, key) ? rangeData[key] ?? "other" : "other";
+ }
+ let defaultLocale = "";
+ function getDefaultLocale() {
