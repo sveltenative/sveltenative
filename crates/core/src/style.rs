@@ -4503,6 +4503,116 @@ fn table_hints(
     }
 }
 
+fn legacy_color(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
+    let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+    if value.eq_ignore_ascii_case("transparent") {
+        return None;
+    }
+    if matches!(value.len(), 4 | 7)
+        && value.starts_with('#')
+        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Some(value.to_ascii_lowercase());
+    }
+    if !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_alphabetic())
+        && !value.eq_ignore_ascii_case("currentcolor")
+        && values::color(value, Rgba::rgb8(0, 0, 0), false).is_some()
+    {
+        return Some(value.to_ascii_lowercase());
+    }
+    let mut digits: Vec<char> = value
+        .chars()
+        .flat_map(|c| {
+            if u32::from(c) > 0xFFFF {
+                vec!['0', '0']
+            } else {
+                vec![c]
+            }
+        })
+        .take(128)
+        .collect();
+    if digits.first() == Some(&'#') {
+        digits.remove(0);
+    }
+    for digit in &mut digits {
+        if !digit.is_ascii_hexdigit() {
+            *digit = '0';
+        }
+    }
+    while digits.is_empty() || !digits.len().is_multiple_of(3) {
+        digits.push('0');
+    }
+    let size = digits.len() / 3;
+    let parts: Vec<&[char]> = digits.chunks(size).collect();
+    let mut start = size.saturating_sub(8);
+    let mut length = size.min(8);
+    while length > 2 && parts.iter().all(|part| part[start] == '0') {
+        start += 1;
+        length -= 1;
+    }
+    let length = length.min(2);
+    let channel = |part: &[char]| {
+        let text: String = part[start..start + length].iter().collect();
+        u8::from_str_radix(&text, 16).unwrap_or(0)
+    };
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(parts[0]),
+        channel(parts[1]),
+        channel(parts[2])
+    ))
+}
+
+fn legacy_font_size(value: &str) -> Option<&'static str> {
+    let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let (sign, rest) = match value.chars().next()? {
+        '+' => (1, &value[1..]),
+        '-' => (-1, &value[1..]),
+        _ => (0, value),
+    };
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let number = digits.parse::<i64>().unwrap_or(i64::MAX);
+    let size = match sign {
+        1 => 3_i64.saturating_add(number),
+        -1 => 3_i64.saturating_sub(number),
+        _ => number,
+    };
+    Some(match size.clamp(1, 7) {
+        1 => "x-small",
+        2 => "small",
+        3 => "medium",
+        4 => "large",
+        5 => "x-large",
+        6 => "xx-large",
+        _ => "xxx-large",
+    })
+}
+
+fn font_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "font" {
+        return;
+    }
+    if let Some(color) = element.attr("color").and_then(legacy_color) {
+        css.push_str(&format!("color: {color};"));
+    }
+    if let Some(face) = element
+        .attr("face")
+        .filter(|face| !face.trim().is_empty() && !face.contains([';', '{', '}']))
+    {
+        css.push_str(&format!("font-family: {face};"));
+    }
+    if let Some(size) = element.attr("size").and_then(legacy_font_size) {
+        css.push_str(&format!("font-size: {size};"));
+    }
+}
+
 fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let Some(element) = tree.element(id) else {
         return Vec::new();
@@ -4539,6 +4649,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     }
     if !element.svg {
         list_hints(element, &mut css);
+        font_hints(element, &mut css);
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }

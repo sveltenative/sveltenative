@@ -28,7 +28,7 @@ import {
 import { DOMException } from "#web/events";
 import type { HTMLCollection } from "./lists.ts";
 import { createCData, isSecondary, setQuirky } from "./documents.ts";
-import { formatBlockValue, isCommandOn } from "./formatting.ts";
+import { formatBlockValue, isCommandOn, styleValue } from "./formatting.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
 import { getter, invalidCharacter, method, required } from "./node-members.ts";
@@ -316,22 +316,6 @@ function isCommandEnabled(command: string): boolean {
   return !RICH_DISABLED.has(command);
 }
 
-const LEGACY_SIZES = [10, 13, 16, 18, 24, 32, 48];
-
-function legacySize(pixels: number): string {
-  let best = 0;
-  for (const [index, size] of LEGACY_SIZES.entries())
-    if (Math.abs(size - pixels) < Math.abs((LEGACY_SIZES[best] ?? 0) - pixels))
-      best = index;
-  return String(best + 1);
-}
-
-function styleOf(element: SNElement): CSSStyleDeclaration {
-  const compute: unknown = Reflect.get(globalThis, "getComputedStyle");
-  if (typeof compute !== "function") throw new TypeError("no window");
-  return Reflect.apply(compute, globalThis, [element]) as CSSStyleDeclaration;
-}
-
 function commandValue(command: string): string {
   if (!COMMANDS.has(command)) return "";
   if (command === "defaultparagraphseparator") return "div";
@@ -342,26 +326,7 @@ function commandValue(command: string): string {
   if (command === "formatblock")
     return isTextControl(host) ? "" : formatBlockValue(asElement(host));
   if (JUSTIFY.has(command)) return "left";
-  const style = styleOf(host);
-  switch (command) {
-    case "backcolor": {
-      return style.backgroundColor;
-    }
-    case "forecolor": {
-      return style.color;
-    }
-    case "fontname": {
-      return (style.fontFamily.split(",", 1)[0] ?? "")
-        .trim()
-        .replaceAll(/^["']|["']$/g, "");
-    }
-    case "fontsize": {
-      return legacySize(Number(style.fontSize.replace("px", "")));
-    }
-    default: {
-      return "";
-    }
-  }
+  return styleValue(command, asElement(host));
 }
 
 function asElement(host: SNElement): Element {
