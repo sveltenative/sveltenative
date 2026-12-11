@@ -66,6 +66,7 @@ const MAX_SAMPLES: u32 = 0x8D57;
 const PIXEL_PACK_BUFFER_BINDING: u32 = 0x88ED;
 const PIXEL_UNPACK_BUFFER_BINDING: u32 = 0x88EF;
 const PIXEL_PACK_BUFFER: u32 = 0x88EB;
+const PIXEL_UNPACK_BUFFER: u32 = 0x88EC;
 const PACK_ALIGNMENT: u32 = 0x0D05;
 const MAP_READ_BIT: u32 = 0x0001;
 
@@ -364,6 +365,8 @@ fn save(api: &Api, version: u32) -> Saved {
         (api.disable)(SCISSOR_TEST);
         if es3 {
             (api.disable)(RASTERIZER_DISCARD);
+            (api.bind_buffer)(PIXEL_PACK_BUFFER, 0);
+            (api.bind_buffer)(PIXEL_UNPACK_BUFFER, 0);
         }
     }
     saved
@@ -377,8 +380,8 @@ fn restore(api: &Api, version: u32, saved: &Saved) {
             if saved.discard {
                 (api.enable)(RASTERIZER_DISCARD);
             }
-            (api.bind_buffer)(0x88EB, saved.pack as u32);
-            (api.bind_buffer)(0x88EC, saved.unpack as u32);
+            (api.bind_buffer)(PIXEL_PACK_BUFFER, saved.pack as u32);
+            (api.bind_buffer)(PIXEL_UNPACK_BUFFER, saved.unpack as u32);
         } else {
             (api.bind_framebuffer)(FRAMEBUFFER, saved.draw as u32);
         }

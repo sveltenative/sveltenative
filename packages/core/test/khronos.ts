@@ -176,15 +176,6 @@ export function khronosCase(root: string, page: string): string {
     notifyFinished: finish,
   };
   document.body.innerHTML = ${JSON.stringify(markup)};
-  for (const element of document.querySelectorAll("[id]"))
-    if (!(element.id in window)) window[element.id] = element;
-  if (typeof window.postMessage !== "function")
-    window.postMessage = (data) =>
-      timers.setTimeout.call(window, () =>
-        window.dispatchEvent(
-          Object.assign(new Event("message"), { data, source: window }),
-        ),
-      );
   for (const source of ${JSON.stringify(scripts)}) {
     try {
       (0, eval)(source);
