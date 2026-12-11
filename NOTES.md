@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: the console namespace
+
+- Each host installs only five printers on `console` (`log`, `info`, `debug`, `warn`, and `error`), in the window and in workers. `web/console.ts` replaces that object with Chromium's whole namespace, built in JavaScript on top of those printers. It has the same members in the same order, with Chromium's lengths and descriptors, plus `console.context()`, `console.createTask()`, and the `memory` accessor. Counters, timers, and failed assertions print Chromium's messages. The runtime applies the format specifiers (`%s`, `%d`, `%i`, `%f`, `%o`, `%O`, and `%c`) before a line reaches the host. Each open group indents the output by two spaces. `table` and `dir` print their first argument the way `log` does, because the host's log has no table view.
+
 ### 2026-12-11: CloseWatcher
 
 - `CloseWatcher` follows the HTML spec and Chromium's `close_watcher.cc`. A manager keeps watchers in groups, with one more group for each user activation. A close request gets a cancelable `cancel` event only while the page has history-action activation, which is a plain boolean since whatwg/html#11454. Modal dialogs and auto popovers register their own watchers with the same manager, so Escape and the Android back gesture close the topmost one, and a dialog's `requestClose()` goes through its watcher.
