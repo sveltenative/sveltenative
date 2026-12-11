@@ -38,6 +38,8 @@ pub struct Env {
     pub hover: bool,
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
+    pub more_contrast: bool,
+    pub reduced_transparency: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
     pub profile: Profile,
@@ -68,6 +70,8 @@ impl Default for Env {
             hover: false,
             coarse_pointer: true,
             reduced_motion: false,
+            more_contrast: false,
+            reduced_transparency: false,
             safe_area: [0.0; 4],
             scale: 1.0,
             profile: if cfg!(target_os = "ios") {
@@ -4616,9 +4620,22 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
             }),
             false,
         ),
-        "prefers-contrast" | "prefers-reduced-transparency" => {
-            (MediaValue::Ident("no-preference"), false)
-        }
+        "prefers-contrast" => (
+            MediaValue::Ident(if env.more_contrast {
+                "more"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
+        "prefers-reduced-transparency" => (
+            MediaValue::Ident(if env.reduced_transparency {
+                "reduce"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
         "scripting" => (MediaValue::Ident("enabled"), false),
         "forced-colors" => (MediaValue::Ident("none"), false),
         "hover" | "any-hover" => (

@@ -21,7 +21,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `device-width`, `device-height`, and `device-aspect-ratio` report the viewport, because an app fills the screen.
 - `-webkit-transform-3d` matches. The fixed values follow the oracle's Chromium: `color` is 8, `color-index`, `monochrome`, and `grid` are 0, `update` is `fast`, `overflow-block` and `overflow-inline` are `scroll`, `color-gamut` is `srgb`, `dynamic-range` is `standard`, with each viewport segment count at 1.
 - `display-mode` is `standalone`, because an app shows no browser UI. Only this value differs from Chromium in a tab, which reports `browser`.
-- `prefers-contrast` and `prefers-reduced-transparency` are always `no-preference`, because the hosts don't pass the system settings yet. `scan` never matches, because Chromium applies it only to TV media.
+- `prefers-contrast` and `prefers-reduced-transparency` follow the system settings that Chrome reads. On Android, both turn on with high contrast text, and on Android 14 and later also with the high contrast level, as Chrome on Android does. On iOS, `prefers-contrast: more` follows Increase Contrast, and `prefers-reduced-transparency: reduce` follows Reduce Transparency, which Chrome reads on macOS. `scan` never matches, because Chromium applies it only to TV media.
 
 ### 2026-12-11: WebGL and WebGPU run on ANGLE and Dawn
 

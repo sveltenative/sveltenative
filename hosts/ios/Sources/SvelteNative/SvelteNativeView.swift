@@ -133,9 +133,13 @@ private let measure: SnMeasure = { context, text, font in
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
-    center.addObserver(
-      self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification,
-      object: nil)
+    for name in [
+      UIAccessibility.reduceMotionStatusDidChangeNotification,
+      UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
+      UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+    ] {
+      center.addObserver(self, selector: #selector(accessibilityChanged), name: name, object: nil)
+    }
     center.addObserver(self, selector: #selector(willUndo(_:)), name: .NSUndoManagerWillUndoChange, object: nil)
     center.addObserver(self, selector: #selector(willRedo(_:)), name: .NSUndoManagerWillRedoChange, object: nil)
     center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
@@ -156,7 +160,7 @@ private let measure: SnMeasure = { context, text, font in
     _ = engine?.action(control.nodeID, name: "history", value: kind)
   }
 
-  @objc private func reduceMotionChanged() {
+  @objc private func accessibilityChanged() {
     syncEnv()
   }
 
@@ -263,6 +267,8 @@ private let measure: SnMeasure = { context, text, font in
       hover: false,
       coarse_pointer: true,
       reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
+      more_contrast: UIAccessibility.isDarkerSystemColorsEnabled,
+      reduced_transparency: UIAccessibility.isReduceTransparencyEnabled,
       safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)),
       scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
@@ -1294,6 +1300,7 @@ extension SnEnv {
   fileprivate func matches(_ other: SnEnv) -> Bool {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
       && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
+      && more_contrast == other.more_contrast && reduced_transparency == other.reduced_transparency
       && safe_area == other.safe_area && scale == other.scale
   }
 }
