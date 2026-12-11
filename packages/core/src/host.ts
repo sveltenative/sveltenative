@@ -170,15 +170,20 @@ export type Host = Backend & {
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
-  nativeObserve?: (id: number, isActive: boolean) => void;
+  nativeObserve?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,
     value: unknown,
     message?: string,
   ) => void;
-  nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
-  nativeControl?: (id: number, op: number) => void;
+  nativeEmit?: (
+    id: number,
+    data: ArrayBuffer | null,
+    object?: number,
+  ) => unknown;
+  nativeControl?: (id: number, op: number) => number | undefined;
+  nativeMemory?: (object: object, bytes: number) => void;
   nativeStream?: (
     stream: number,
     state: number,

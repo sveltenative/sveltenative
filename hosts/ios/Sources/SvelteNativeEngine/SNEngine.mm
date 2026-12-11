@@ -776,14 +776,18 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                 jsi::String::createFromUtf8(rt, message));
     throw jsi::JSError(rt, std::move(error));
   });
-  method(host, "nativeObserve", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeObserve != nullptr)
-      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool());
+      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                             args[2].asNumber());
     return jsi::Value::undefined();
   });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    if (engine->_nativeControl != nullptr)
-      engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber()));
+    if (engine->_nativeControl == nullptr) return jsi::Value(0);
+    return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+  });
+  method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
     return jsi::Value::undefined();
   });
   method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1075,11 +1079,11 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
 }
 
-- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+- (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
   NSData *out = nil;
   enter(self, [&](jsi::Runtime &rt) {
     jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
-    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data));
+    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
     if (result.isNumber() && _scratch != nullptr) {
       auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
       out = [NSData dataWithBytes:_scratch->data() length:size];

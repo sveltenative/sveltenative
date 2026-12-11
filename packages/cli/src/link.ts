@@ -31,11 +31,12 @@ type LinkedAndroid = {
   compose: boolean;
 };
 
-export type LinkedSpec = {
+type Implementers = { ios: string | null; android: string | null };
+
+export type LinkedSpec = Implementers & {
   spec: Spec;
   file: string;
-  ios: string | null;
-  android: string | null;
+  classes: Record<string, Implementers>;
 };
 
 export type Linked = {
@@ -84,24 +85,37 @@ const SWIFT_CLASS = (type: string): RegExp =>
   new RegExp(String.raw`class\s+(\w+)\s*:[^{]*\b${type}\b`);
 const KOTLIN_CLASS = (type: string): RegExp =>
   new RegExp(String.raw`class\s+(\w+)[^:{]*:\s*${type}\s*\(\s*\)`);
+const SWIFT_OBJECT = (name: string): RegExp =>
+  new RegExp(String.raw`class\s+(${name})\s*:[^{]*\b${name}Spec\b`);
+const KOTLIN_OBJECT = (name: string): RegExp =>
+  new RegExp(String.raw`class\s+(${name})\b[^{]*:\s*${name}Spec\s*\(\s*\)`);
 
-function missing(spec: LinkedSpec, platform: "iOS" | "Android"): Error {
-  const type = `${pascal(spec.spec.name)}Spec`;
-  const language = platform === "iOS" ? "Swift" : "Kotlin";
-  return new Error(
-    `the native module ${spec.spec.name} (${spec.file}) has no ${platform} implementation; add a ${language} class that implements ${type} to the package's ${platform === "iOS" ? "ios" : "android"} sources`,
-  );
+function missing(spec: LinkedSpec, platform: "ios" | "android"): Error | null {
+  const label = platform === "ios" ? "iOS" : "Android";
+  const language = platform === "ios" ? "Swift" : "Kotlin";
+  const where = `to the package's ${platform} sources`;
+  if (spec[platform] == null)
+    return new Error(
+      `the native module ${spec.spec.name} (${spec.file}) has no ${label} implementation; add a ${language} class that implements ${pascal(spec.spec.name)}Spec ${where}`,
+    );
+  for (const [name, found] of Object.entries(spec.classes))
+    if (found[platform] == null)
+      return new Error(
+        `the native class ${name} (${spec.file}) has no ${label} implementation; add a ${language} class named ${name} that implements ${name}Spec ${where}`,
+      );
+  return null;
 }
 
 export function swiftSpecs(
   linked: Linked,
 ): Array<{ name: string; text: string; type: string }> {
   return linked.specs.map((entry) => {
-    if (entry.ios == null) throw missing(entry, "iOS");
+    const problem = missing(entry, "ios");
+    if (problem != null) throw problem;
     return {
       name: `${pascal(entry.spec.name)}Spec.swift`,
       text: generateSwift(entry.spec, path.basename(entry.file)),
-      type: entry.ios,
+      type: entry.ios ?? "",
     };
   });
 }
@@ -110,11 +124,15 @@ export function kotlinSpecs(
   linked: Linked,
 ): Array<{ name: string; text: string; type: string; module: string }> {
   return linked.specs.map((entry) => {
-    if (entry.android == null) throw missing(entry, "Android");
+    const problem = missing(entry, "android");
+    if (problem != null) throw problem;
+    const implementers: Record<string, string> = {};
+    for (const [name, found] of Object.entries(entry.classes))
+      implementers[name] = found.android ?? name;
     return {
       name: `${KOTLIN_PACKAGE.replaceAll(".", "/")}/${pascal(entry.spec.name)}Spec.kt`,
-      text: generateKotlin(entry.spec, path.basename(entry.file)),
-      type: entry.android,
+      text: generateKotlin(entry.spec, path.basename(entry.file), implementers),
+      type: entry.android ?? "",
       module: entry.spec.name,
     };
   });
@@ -241,11 +259,18 @@ function addSpecs(
       throw new Error(
         `two native modules are named ${spec.name}; ${file} is the second`,
       );
+    const classes: Record<string, Implementers> = {};
+    for (const owner of spec.classes)
+      classes[owner.name] = {
+        ios: implementer(swift, ".swift", SWIFT_OBJECT, owner.name),
+        android: implementer(kotlin, ".kt", KOTLIN_OBJECT, owner.name),
+      };
     linked.specs.push({
       spec,
       file,
       ios: implementer(swift, ".swift", SWIFT_CLASS, type),
       android: implementer(kotlin, ".kt", KOTLIN_CLASS, type),
+      classes,
     });
   }
 }

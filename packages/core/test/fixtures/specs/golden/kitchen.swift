@@ -3,80 +3,80 @@
 import Foundation
 import SvelteNative
 
-public enum Mode: String, NativeEnum {
+enum Mode: String, NativeEnum {
   case fast = "fast"
   case slowMotion = "slow-motion"
 }
 
-public struct Point: Sendable, Equatable {
-  public var x: Double
-  public var y: Double
+struct Point: Sendable, Equatable {
+  var x: Double
+  var y: Double
 
-  public init(x: Double, y: Double) {
+  init(x: Double, y: Double) {
     self.x = x
     self.y = y
   }
 }
 
 extension Point: NativeRecord {
-  public init(reading r: inout NativeReader) throws {
+  init(reading r: inout NativeReader) throws {
     x = try r.f64()
     y = try r.f64()
   }
 
-  public func write(to w: inout NativeWriter) throws {
+  func write(to w: inout NativeWriter) throws {
     w.f64(x)
     w.f64(y)
   }
 }
 
-public struct ShapeCircle: Sendable, Equatable {
-  public var center: Point
-  public var radius: Double
+struct ShapeCircle: Sendable, Equatable {
+  var center: Point
+  var radius: Double
 
-  public init(center: Point, radius: Double) {
+  init(center: Point, radius: Double) {
     self.center = center
     self.radius = radius
   }
 }
 
 extension ShapeCircle: NativeRecord {
-  public init(reading r: inout NativeReader) throws {
+  init(reading r: inout NativeReader) throws {
     center = try Point(reading: &r)
     radius = try r.f64()
   }
 
-  public func write(to w: inout NativeWriter) throws {
+  func write(to w: inout NativeWriter) throws {
     try center.write(to: &w)
     w.f64(radius)
   }
 }
 
-public struct ShapeSquare: Sendable, Equatable {
-  public var side: Double
+struct ShapeSquare: Sendable, Equatable {
+  var side: Double
 
-  public init(side: Double) {
+  init(side: Double) {
     self.side = side
   }
 }
 
 extension ShapeSquare: NativeRecord {
-  public init(reading r: inout NativeReader) throws {
+  init(reading r: inout NativeReader) throws {
     side = try r.f64()
   }
 
-  public func write(to w: inout NativeWriter) throws {
+  func write(to w: inout NativeWriter) throws {
     w.f64(side)
   }
 }
 
-public enum Shape: Sendable, Equatable {
+enum Shape: Sendable, Equatable {
   case circle(ShapeCircle)
   case square(ShapeSquare)
 }
 
 extension Shape: NativeRecord {
-  public init(reading r: inout NativeReader) throws {
+  init(reading r: inout NativeReader) throws {
     switch try r.u8() {
     case 0: self = .circle(try ShapeCircle(reading: &r))
     case 1: self = .square(try ShapeSquare(reading: &r))
@@ -84,7 +84,7 @@ extension Shape: NativeRecord {
     }
   }
 
-  public func write(to w: inout NativeWriter) throws {
+  func write(to w: inout NativeWriter) throws {
     switch self {
     case .circle(let value):
       w.u8(0)
@@ -96,7 +96,7 @@ extension Shape: NativeRecord {
   }
 }
 
-public enum KitchenObservable: Sendable {
+enum KitchenObservable: Sendable {
   case level
   case moved
   case ready
@@ -104,7 +104,7 @@ public enum KitchenObservable: Sendable {
 
 /// Exercises every type the generators handle.
 @MainActor
-public protocol KitchenSpec: NativeModule {
+protocol KitchenSpec: NativeModule {
   /// Adds two numbers.
   func add(a: Double, b: Double) throws -> Double
   func count(items: [String]) throws -> Int
@@ -113,7 +113,7 @@ public protocol KitchenSpec: NativeModule {
   func area(shape: Shape) throws -> Double
   func shapes() throws -> [Shape]
   func lookup(table: [String: Double], key: String?) throws -> Double?
-  func bytes(data: Data) throws -> Data
+  func bytes(data: RawSpan) throws -> Data
   func echo(value: JSONValue) throws -> JSONValue
   @concurrent func load(url: String) async throws -> [Point]
   @concurrent func pause(ms: Double) async throws
@@ -122,6 +122,9 @@ public protocol KitchenSpec: NativeModule {
   func each(items: [String], isKept: JSFunction<String, Bool>) throws -> Int
   @concurrent func ping(done: JSFunction<Void, Void>) async throws
   func big(value: Int64) throws -> Int64
+  func `open`(name: String) throws -> Session
+  func join(first: Session, second: Session?) throws -> Int
+  @concurrent func stamp(file: BlobRef, when: Date, at: URL) async throws -> BlobRef
   var version: String { get }
   var volume: Double { get set }
   var level: Double { get }
@@ -129,32 +132,11 @@ public protocol KitchenSpec: NativeModule {
 }
 
 extension KitchenSpec {
-  public static var nativeName: String { "Kitchen" }
+  static var nativeName: String { "Kitchen" }
 
-  public static var nativeHash: String { "2f5b688380b5be10" }
+  static var nativeHash: String { "143bf86ced1174f4" }
 
-  public func observe(_ member: KitchenObservable, active: Bool) {}
-
-  public func levelDidChange() {
-    nativeEmit(20, nil)
-  }
-
-  public func emitMoved(_ detail: Point) {
-    var w = NativeWriter()
-    do {
-      try detail.write(to: &w)
-    } catch {
-      nativeFailed(error)
-      return
-    }
-    nativeEmit(21, w)
-  }
-
-  public func emitReady() {
-    nativeEmit(22, nil)
-  }
-
-  public func nativeSlots() -> [NativeSlot] {
+  func nativeSlots() -> [NativeSlot] {
     [
     .sync { a in
       let p0 = try a.number(0)
@@ -196,8 +178,7 @@ extension KitchenSpec {
       return .bytes(w.bytes)
     },
     .sync { a in
-      let p0 = try a.buffer(0)
-      let value = try self.bytes(data: p0)
+      let value = try a.withSpan(0) { p0 in try self.bytes(data: p0) }
       var w = NativeWriter()
       w.buffer(value)
       return .bytes(w.bytes)
@@ -261,6 +242,27 @@ extension KitchenSpec {
       w.i64(value)
       return .bytes(w.bytes)
     },
+    .sync { a in
+      let p0 = try a.string(0)
+      return .number(try self.nativeSend(try self.`open`(name: p0)))
+    },
+    .sync { a in
+      let p0 = try a.object(0, Session.self)
+      let p1 = try a.optionalObject(1, Session.self)
+      return .number(Double(try self.join(first: p0, second: p1)))
+    },
+    .async { a in
+      var r = a.reader
+      let p0 = try r.file()
+      let p1 = try r.date()
+      let p2 = try r.url()
+      return {
+        let value = try await self.stamp(file: p0, when: p1, at: p2)
+        var w = NativeWriter()
+        w.file(value)
+        return .bytes(w.bytes)
+      }
+    },
     .sync { _ in
       return .string(self.version)
     },
@@ -274,9 +276,121 @@ extension KitchenSpec {
     .sync { _ in
       return .number(self.level)
     },
-    .event { active in self.observe(.level, active: active) },
-    .event { active in self.observe(.moved, active: active) },
-    .event { active in self.observe(.ready, active: active) },
+    .event { active, _ in self.observe(.level, active: active) },
+    .event { active, _ in self.observe(.moved, active: active) },
+    .event { active, _ in self.observe(.ready, active: active) },
+    .sync { a in
+      var r = a.reader
+      let p0 = try a.string(0)
+      let p1 = try r.optional { (r: inout NativeReader) throws in try r.int() }
+      let type: any SessionSpec.Type = Session.self
+      return .number(try self.nativeSend(try type.init(name: p0, limit: p1)))
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      return .string(o.name)
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      return .number(o.rate)
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      o.rate = try a.number(1)
+      return .void
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      return .number(Double(o.state.nativeIndex))
+    },
+    .event { active, o in (o as? Session)?.observe(.state, active: active) },
+    .event { active, o in (o as? Session)?.observe(.level, active: active) },
+    .async { a in
+      let o: any SessionSpec = try a.object(1, Session.self)
+      var r = a.reader
+      let p0 = try r.buffer()
+      return {
+        try await o.start(data: p0)
+        return .void
+      }
+    },
+    .async { a in
+      let o: any SessionSpec = try a.object(1, Session.self)
+      return {
+        let value = try await o.stop()
+        var w = NativeWriter()
+        w.blob(value)
+        return .bytes(w.bytes)
+      }
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      return .number(try self.nativeSend(try o.next()))
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      try o.close()
+      return .void
+    },
     ]
+  }
+
+  func observe(_ member: KitchenObservable, active: Bool) {}
+
+  func levelDidChange() {
+    nativeEmit(23, nil)
+  }
+
+  func emitMoved(_ detail: Point) {
+    var w = NativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(24, w)
+  }
+
+  func emitReady() {
+    nativeEmit(25, nil)
+  }
+}
+
+enum SessionObservable: Sendable {
+  case state
+  case level
+}
+
+/// A recording session.
+@MainActor
+protocol SessionSpec: NativeObject {
+  init(name: String, limit: Int?) throws
+  var name: String { get }
+  var rate: Double { get set }
+  var state: Mode { get }
+  @concurrent func start(data: Data) async throws
+  @concurrent func stop() async throws -> BlobRef
+  func next() throws -> Session?
+  func close() throws
+  func observe(_ member: SessionObservable, active: Bool)
+}
+
+extension SessionSpec {
+  func observe(_ member: SessionObservable, active: Bool) {}
+
+  func stateDidChange() {
+    nativeEmit(31, nil)
+  }
+
+  func emitLevel(_ detail: Double) {
+    var w = NativeWriter()
+    do {
+      w.f64(detail)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(32, w)
   }
 }

@@ -2,10 +2,12 @@
 package dev.sveltenative.specs
 
 import androidx.annotation.Keep
+import dev.sveltenative.BlobRef
 import dev.sveltenative.DOMException
 import dev.sveltenative.JSFunction
 import dev.sveltenative.JSONValue
 import dev.sveltenative.NativeModule
+import dev.sveltenative.NativeObject
 import dev.sveltenative.NativeReader
 import dev.sveltenative.NativeRecord
 import dev.sveltenative.NativeResult
@@ -87,7 +89,7 @@ enum class KitchenObservable {
 }
 
 /** Exercises every type the generators handle. */
-abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
+abstract class KitchenSpec : NativeModule("Kitchen", "143bf86ced1174f4") {
   /** Adds two numbers. */
   abstract fun add(a: Double, b: Double): Double
 
@@ -103,7 +105,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
 
   abstract fun lookup(table: Map<String, Double>, key: String?): Double?
 
-  abstract fun bytes(data: ByteArray): ByteArray
+  abstract fun bytes(data: java.nio.ByteBuffer): ByteArray
 
   abstract fun echo(value: JSONValue): JSONValue
 
@@ -121,6 +123,12 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
 
   abstract fun big(value: Long): Long
 
+  abstract fun open(name: String): SessionSpec
+
+  abstract fun join(first: SessionSpec, second: SessionSpec?): Int
+
+  abstract suspend fun stamp(file: BlobRef, `when`: java.util.Date, at: java.net.URI): BlobRef
+
   abstract val version: String
 
   abstract var volume: Double
@@ -130,7 +138,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
   open fun observe(member: KitchenObservable, active: Boolean) {}
 
   fun levelDidChange() {
-    nativeEmit(20, null)
+    nativeEmit(23, null)
   }
 
   fun emitMoved(detail: Point) {
@@ -141,20 +149,22 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
       nativeFailed(error)
       return
     }
-    nativeEmit(21, w)
+    nativeEmit(24, w)
   }
 
   fun emitReady() {
-    nativeEmit(22, null)
+    nativeEmit(25, null)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("(DD)D", "()I", "()I", "(IZ)V", "()D", "()[B", "()[B", "([B)[B", "()[B", "(DLjava/lang/String;)V", "(DD)V", "(DD)V", "(D)V", "(D)I", "(DD)V", "()[B", "()Ljava/lang/String;", "()D", "(D)V", "()D", "", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("(DD)D", "()I", "()I", "(IZ)V", "()D", "()[B", "()[B", "(Ljava/nio/ByteBuffer;)[B", "()[B", "(DLjava/lang/String;)V", "(DD)V", "(DD)V", "(D)V", "(D)I", "(DD)V", "()[B", "(Ljava/lang/String;)D", "(DD)I", "(D)V", "()Ljava/lang/String;", "()D", "(D)V", "()D", "", "", "", "(Ljava/lang/String;)D", "(D)Ljava/lang/String;", "(D)D", "(DD)V", "(D)I", "", "", "(DD)V", "(DD)V", "(D)D", "(D)V")
 
-  final override fun nativeObserve(slot: Int, active: Boolean) {
+  final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      20 -> observe(KitchenObservable.Level, active)
-      21 -> observe(KitchenObservable.Moved, active)
-      22 -> observe(KitchenObservable.Ready, active)
+      23 -> observe(KitchenObservable.Level, active)
+      24 -> observe(KitchenObservable.Moved, active)
+      25 -> observe(KitchenObservable.Ready, active)
+      31 -> nativeObject<SessionSpec>(target)?.observe(SessionObservable.State, active)
+      32 -> nativeObject<SessionSpec>(target)?.observe(SessionObservable.Level, active)
     }
   }
 
@@ -207,7 +217,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
   }
 
   @Keep
-  protected fun __sn7(a0: ByteArray): ByteArray {
+  protected fun __sn7(a0: java.nio.ByteBuffer): ByteArray {
     val value = bytes(a0)
     val w = NativeWriter()
     w.buffer(value)
@@ -285,22 +295,148 @@ abstract class KitchenSpec : NativeModule("Kitchen", "2f5b688380b5be10") {
   }
 
   @Keep
-  protected fun __sn16(): String {
+  protected fun __sn16(a0: String): Double {
+    return nativeSend(open(a0))
+  }
+
+  @Keep
+  protected fun __sn17(a0: Double, a1: Double): Int {
+    val b0 = nativeRequire<SessionSpec>(a0)
+    val b1 = nativeObject<SessionSpec>(a1)
+    return join(b0, b1)
+  }
+
+  @Keep
+  protected fun __sn18(call: Double) {
+    val r = nativeReader()
+    val a0 = r.file()
+    val a1 = r.date()
+    val a2 = r.url()
+    nativeLaunch(call) {
+      val value = stamp(a0, a1, a2)
+      val w = NativeWriter()
+      w.file(value)
+      NativeResult.Bytes(w.bytes())
+    }
+  }
+
+  @Keep
+  protected fun __sn19(): String {
     return version
   }
 
   @Keep
-  protected fun __sn17(): Double {
+  protected fun __sn20(): Double {
     return volume
   }
 
   @Keep
-  protected fun __sn18(value: Double) {
+  protected fun __sn21(value: Double) {
     volume = value
   }
 
   @Keep
-  protected fun __sn19(): Double {
+  protected fun __sn22(): Double {
     return level
+  }
+
+  @Keep
+  protected fun __sn26(a0: String): Double {
+    val r = nativeReader()
+    val a1 = r.optional { this.int() }
+    return nativeSend(Session(a0, a1))
+  }
+
+  @Keep
+  protected fun __sn27(o: Double): String {
+    return nativeRequire<SessionSpec>(o).name
+  }
+
+  @Keep
+  protected fun __sn28(o: Double): Double {
+    return nativeRequire<SessionSpec>(o).rate
+  }
+
+  @Keep
+  protected fun __sn29(o: Double, value: Double) {
+    nativeRequire<SessionSpec>(o).rate = value
+  }
+
+  @Keep
+  protected fun __sn30(o: Double): Int {
+    return nativeRequire<SessionSpec>(o).state.ordinal
+  }
+
+  @Keep
+  protected fun __sn33(call: Double, o: Double) {
+    val self = nativeRequire<SessionSpec>(o)
+    val r = nativeReader()
+    val a0 = r.buffer()
+    nativeLaunch(call) {
+      self.start(a0)
+      NativeResult.Void
+    }
+  }
+
+  @Keep
+  protected fun __sn34(call: Double, o: Double) {
+    val self = nativeRequire<SessionSpec>(o)
+    nativeLaunch(call) {
+      val value = self.stop()
+      val w = NativeWriter()
+      w.blob(value)
+      NativeResult.Bytes(w.bytes())
+    }
+  }
+
+  @Keep
+  protected fun __sn35(o: Double): Double {
+    val self = nativeRequire<SessionSpec>(o)
+    return nativeSend(self.next())
+  }
+
+  @Keep
+  protected fun __sn36(o: Double) {
+    val self = nativeRequire<SessionSpec>(o)
+    self.close()
+  }
+}
+
+enum class SessionObservable {
+  State,
+  Level,
+}
+
+/** A recording session. */
+abstract class SessionSpec : NativeObject() {
+  abstract val name: String
+
+  abstract var rate: Double
+
+  abstract val state: Mode
+
+  abstract suspend fun start(data: ByteArray)
+
+  abstract suspend fun stop(): BlobRef
+
+  abstract fun next(): SessionSpec?
+
+  abstract fun close()
+
+  open fun observe(member: SessionObservable, active: Boolean) {}
+
+  fun stateDidChange() {
+    nativeEmit(31, null)
+  }
+
+  fun emitLevel(detail: Double) {
+    val w = NativeWriter()
+    try {
+      w.f64(detail)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(32, w)
   }
 }

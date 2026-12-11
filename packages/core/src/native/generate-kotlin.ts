@@ -1,12 +1,14 @@
 import type {
   FunctionMember,
+  Member,
+  OwnedSlot,
+  Param,
   PropertyMember,
-  Slot,
   Spec,
   SpecType,
 } from "./spec.ts";
-import { isDeferred, isDirect } from "./generate-js.ts";
-import { pascal, slotsOf } from "./spec.ts";
+import { isDeferred, isDirect, objectOf } from "./generate-js.ts";
+import { allSlots, pascal } from "./spec.ts";
 
 export const KOTLIN_PACKAGE = "dev.sveltenative.specs";
 
@@ -59,10 +61,16 @@ export function kotlinType(type: SpecType): string {
     case "buffer": {
       return "ByteArray";
     }
+    case "blob":
+    case "file": {
+      return "BlobRef";
+    }
+    case "object": {
+      return `${type.name}Spec`;
+    }
     case "enum":
     case "record":
-    case "union":
-    case "object": {
+    case "union": {
       return type.name;
     }
     case "array": {
@@ -122,6 +130,10 @@ function read(type: SpecType, r = "r"): string {
     case "buffer": {
       return `${r}.buffer()`;
     }
+    case "blob":
+    case "file": {
+      return `${r}.${type.kind}()`;
+    }
     case "enum": {
       return `nativeEnum(${type.name}.entries, ${r}.u8())`;
     }
@@ -176,6 +188,10 @@ function write(type: SpecType, value: string, w = "w"): string {
     case "buffer": {
       return `${w}.buffer(${value})`;
     }
+    case "blob":
+    case "file": {
+      return `${w}.${type.kind}(${value})`;
+    }
     case "enum": {
       return `${w}.u8(${value}.ordinal)`;
     }
@@ -208,6 +224,7 @@ function write(type: SpecType, value: string, w = "w"): string {
 }
 
 function jni(type: SpecType): string {
+  if (objectOf(type) != null) return "D";
   switch (type.kind) {
     case "number": {
       return "D";
@@ -237,8 +254,12 @@ function jni(type: SpecType): string {
   }
 }
 
+function isBorrowed(type: SpecType, member: FunctionMember): boolean {
+  return type.kind === "buffer" && !isDeferred(member);
+}
+
 function jvm(type: SpecType): string {
-  if (type.kind === "callback") return "Double";
+  if (type.kind === "callback" || objectOf(type) != null) return "Double";
   return type.kind === "enum" ? "Int" : kotlinType(type);
 }
 
@@ -251,6 +272,9 @@ function argument(type: SpecType, value: string): string {
       type.returns.kind === "void" ? "{}" : `{ ${read(type.returns, "this")} }`;
     return `${kotlinType(type).replace("JSFunction", "nativeCallback")}(${value}, ${encode}, ${decode})`;
   }
+  const object = objectOf(type);
+  if (object != null)
+    return `${type.kind === "optional" ? "nativeObject" : "nativeRequire"}<${object}Spec>(${value})`;
   return type.kind === "enum"
     ? `nativeEnum(${type.name}.entries, ${value})`
     : value;
@@ -260,6 +284,8 @@ function result(
   type: SpecType,
   value: string,
 ): { returns: string; body: string } {
+  if (objectOf(type) != null)
+    return { returns: ": Double", body: `return nativeSend(${value})` };
   switch (type.kind) {
     case "void": {
       return { returns: "", body: value };
@@ -283,6 +309,8 @@ function result(
 }
 
 function asyncResult(type: SpecType, value: string): string {
+  if (objectOf(type) != null)
+    return `NativeResult.Number(nativeSendLater(${value}))`;
   switch (type.kind) {
     case "void": {
       return `${value}\n      NativeResult.Void`;
@@ -308,79 +336,172 @@ function asyncResult(type: SpecType, value: string): string {
   }
 }
 
+function decodeArguments(
+  params: Array<Param>,
+  isDeferredCall: boolean,
+  owner: string | null,
+  canBorrow: boolean,
+): {
+  params: Array<string>;
+  descriptors: Array<string>;
+  lines: Array<string>;
+  labels: Array<string>;
+} {
+  const out = {
+    params: [] as Array<string>,
+    descriptors: [] as Array<string>,
+    lines: [] as Array<string>,
+    labels: [] as Array<string>,
+  };
+  if (isDeferredCall) {
+    out.params.push("call: Double");
+    out.descriptors.push("D");
+  }
+  if (owner != null) {
+    out.params.push("o: Double");
+    out.descriptors.push("D");
+    out.lines.push(`val self = nativeRequire<${owner}Spec>(o)`);
+  }
+  const kept = params.filter((param) => !isSignal(param.type));
+  if (kept.some((param) => !isDirect(param.type, isDeferredCall)))
+    out.lines.push("val r = nativeReader()");
+  for (const [position, param] of kept.entries()) {
+    if (!isDeferredCall && canBorrow && param.type.kind === "buffer") {
+      out.params.push(`a${position}: java.nio.ByteBuffer`);
+      out.descriptors.push("Ljava/nio/ByteBuffer;");
+      out.labels.push(`a${position}`);
+    } else if (objectOf(param.type) != null) {
+      out.params.push(`a${position}: Double`);
+      out.descriptors.push("D");
+      out.lines.push(
+        `val b${position} = ${argument(param.type, `a${position}`)}`,
+      );
+      out.labels.push(`b${position}`);
+    } else if (isDirect(param.type, isDeferredCall)) {
+      out.params.push(`a${position}: ${jvm(param.type)}`);
+      out.descriptors.push(jni(param.type));
+      out.labels.push(argument(param.type, `a${position}`));
+    } else {
+      out.lines.push(`val a${position} = ${read(param.type)}`);
+      out.labels.push(`a${position}`);
+    }
+  }
+  return out;
+}
+
+function thunk(
+  index: number,
+  params: Array<string>,
+  returns: string,
+  body: string,
+): string {
+  return `  @Keep\n  protected fun __sn${index}(${params.join(", ")})${returns} {\n${body}\n  }`;
+}
+
 function functionThunk(
   member: FunctionMember,
   index: number,
+  owner: string | null,
 ): { thunk: string; signature: string } {
-  const params: Array<string> = [];
-  const descriptors: Array<string> = [];
-  const lines: Array<string> = [];
-  const labels: Array<string> = [];
-  const isDeferredCall = isDeferred(member);
-  if (isDeferredCall) {
-    params.push("call: Double");
-    descriptors.push("D");
-  }
-  const kept = member.params.filter((param) => !isSignal(param.type));
-  if (kept.some((param) => !isDirect(param.type, isDeferredCall)))
-    lines.push("val r = nativeReader()");
-  for (const [position, param] of kept.entries()) {
-    if (isDirect(param.type, isDeferredCall)) {
-      params.push(`a${position}: ${jvm(param.type)}`);
-      descriptors.push(jni(param.type));
-      labels.push(argument(param.type, `a${position}`));
-    } else {
-      lines.push(`val a${position} = ${read(param.type)}`);
-      labels.push(`a${position}`);
-    }
-  }
-  const call = `${name(member.name)}(${labels.join(", ")})`;
+  const { params, descriptors, lines, labels } = decodeArguments(
+    member.params,
+    isDeferred(member),
+    owner,
+    true,
+  );
+  const call = `${owner == null ? "" : "self."}${name(member.name)}(${labels.join(", ")})`;
   const head = lines.map((line) => `    ${line}\n`).join("");
   const { returns: produced } = member;
   if (produced.kind === "stream")
     return {
       signature: `(${descriptors.join("")})V`,
-      thunk: `  @Keep\n  protected fun __sn${index}(${params.join(", ")}) {\n${head}    nativeStream(call, ${call}, ${produced.latest}) { item ->\n      ${asyncResult(produced.item, "item")}\n    }\n  }`,
+      thunk: thunk(
+        index,
+        params,
+        "",
+        `${head}    nativeStream(call, ${call}, ${produced.latest}) { item ->\n      ${asyncResult(produced.item, "item")}\n    }`,
+      ),
     };
   if (member.isAsync)
     return {
       signature: `(${descriptors.join("")})V`,
-      thunk: `  @Keep\n  protected fun __sn${index}(${params.join(", ")}) {\n${head}    nativeLaunch(call) {\n      ${asyncResult(member.returns, call)}\n    }\n  }`,
+      thunk: thunk(
+        index,
+        params,
+        "",
+        `${head}    nativeLaunch(call) {\n      ${asyncResult(member.returns, call)}\n    }`,
+      ),
     };
   const { returns, body } = result(member.returns, call);
   return {
     signature: `(${descriptors.join("")})${member.returns.kind === "void" ? "V" : jni(member.returns)}`,
-    thunk: `  @Keep\n  protected fun __sn${index}(${params.join(", ")})${returns} {\n${head}    ${body}\n  }`,
+    thunk: thunk(index, params, returns, `${head}    ${body}`),
   };
 }
 
 function slotThunk(
-  slot: Slot,
+  { slot, owner }: OwnedSlot,
   index: number,
+  implementers: Record<string, string>,
 ): { thunk: string | null; signature: string } {
+  const target = owner == null ? "" : `nativeRequire<${owner.name}Spec>(o).`;
+  const self = owner == null ? [] : ["o: Double"];
+  const selfJni = owner == null ? "" : "D";
   switch (slot.kind) {
+    case "construct": {
+      const { params, descriptors, lines, labels } = decodeArguments(
+        slot.owner.constructor,
+        false,
+        null,
+        false,
+      );
+      const head = lines.map((line) => `    ${line}\n`).join("");
+      const type = implementers[slot.owner.name] ?? slot.owner.name;
+      return {
+        signature: `(${descriptors.join("")})D`,
+        thunk: thunk(
+          index,
+          params,
+          ": Double",
+          `${head}    return nativeSend(${type}(${labels.join(", ")}))`,
+        ),
+      };
+    }
     case "function": {
-      return functionThunk(slot.member, index);
+      return functionThunk(slot.member, index, owner?.name ?? null);
     }
     case "get": {
       const { type } = slot.member;
-      const { returns, body } = result(type, name(slot.member.name));
+      const { returns, body } = result(
+        type,
+        `${target}${name(slot.member.name)}`,
+      );
       return {
-        signature: `()${jni(type)}`,
-        thunk: `  @Keep\n  protected fun __sn${index}()${returns} {\n    ${body}\n  }`,
+        signature: `(${selfJni})${jni(type)}`,
+        thunk: thunk(index, self, returns, `    ${body}`),
       };
     }
     case "set": {
       const { type } = slot.member;
-      const target = name(slot.member.name);
+      const assign = `${target}${name(slot.member.name)}`;
       if (isDirect(type))
         return {
-          signature: `(${jni(type)})V`,
-          thunk: `  @Keep\n  protected fun __sn${index}(value: ${jvm(type)}) {\n    ${target} = ${argument(type, "value")}\n  }`,
+          signature: `(${selfJni}${jni(type)})V`,
+          thunk: thunk(
+            index,
+            [...self, `value: ${jvm(type)}`],
+            "",
+            `    ${assign} = ${argument(type, "value")}`,
+          ),
         };
       return {
-        signature: "()V",
-        thunk: `  @Keep\n  protected fun __sn${index}() {\n    val r = nativeReader()\n    ${target} = ${read(type)}\n  }`,
+        signature: `(${selfJni})V`,
+        thunk: thunk(
+          index,
+          self,
+          "",
+          `    val r = nativeReader()\n    ${assign} = ${read(type)}`,
+        ),
       };
     }
     default: {
@@ -392,7 +513,10 @@ function slotThunk(
 function signatureOf(member: FunctionMember): string {
   const params = member.params
     .filter((param) => !isSignal(param.type))
-    .map((param) => `${name(param.name)}: ${kotlinType(param.type)}`)
+    .map(
+      (param) =>
+        `${name(param.name)}: ${isBorrowed(param.type, member) ? "java.nio.ByteBuffer" : kotlinType(param.type)}`,
+    )
     .join(", ");
   const returns =
     member.returns.kind === "void" ? "" : `: ${kotlinType(member.returns)}`;
@@ -457,17 +581,23 @@ function changer(property: PropertyMember, index: number): string {
   return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativeEmit(${index}, null)\n  }`;
 }
 
-export function generateKotlin(spec: Spec, source: string): string {
-  const type = `${pascal(spec.name)}Spec`;
-  const observableType = `${pascal(spec.name)}Observable`;
-  const events = spec.members.filter(
-    (member) =>
-      member.kind === "event" ||
-      (member.kind === "property" && member.isObserved),
-  );
-  const slots = slotsOf(spec.members);
+function emitter(slot: OwnedSlot["slot"], index: number): string {
+  if (slot.kind === "observe") return changer(slot.member, index);
+  if (slot.kind !== "event") return "";
+  const { member } = slot;
+  const method = `emit${pascal(member.name)}`;
+  return member.detail.kind === "void"
+    ? `${comment(member.doc, "  ")}  fun ${method}() {\n    nativeEmit(${index}, null)\n  }`
+    : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)}) {\n    val w = NativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)\n  }`;
+}
+
+function declarations(
+  type: string,
+  members: Array<Member>,
+  slots: Array<{ slot: OwnedSlot; index: number }>,
+): { body: Array<string>; observable: string | null } {
   const body: Array<string> = [];
-  for (const member of spec.members) {
+  for (const member of members) {
     if (member.kind === "function")
       body.push(`${comment(member.doc, "  ")}  ${signatureOf(member)}`);
     else if (member.kind === "property")
@@ -475,52 +605,81 @@ export function generateKotlin(spec: Spec, source: string): string {
         `${comment(member.doc, "  ")}  abstract ${member.isReadonly ? "val" : "var"} ${name(member.name)}: ${kotlinType(member.type)}`,
       );
   }
-  if (events.length > 0)
-    body.push(
-      `  open fun observe(member: ${observableType}, active: Boolean) {}`,
-    );
+  const events = members.filter(
+    (member) =>
+      member.kind === "event" ||
+      (member.kind === "property" && member.isObserved),
+  );
+  if (events.length === 0) return { body, observable: null };
+  body.push(
+    `  open fun observe(member: ${type}Observable, active: Boolean) {}`,
+  );
+  for (const { slot, index } of slots) {
+    const code = emitter(slot.slot, index);
+    if (code !== "") body.push(code);
+  }
+  return {
+    body,
+    observable: `enum class ${type}Observable {\n${events.map((member) => `  ${pascal(member.name)},`).join("\n")}\n}`,
+  };
+}
+
+export function generateKotlin(
+  spec: Spec,
+  source: string,
+  implementers: Record<string, string> = {},
+): string {
+  const type = pascal(spec.name);
+  const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
+  const module = declarations(
+    type,
+    spec.members,
+    slots.filter(({ slot }) => slot.owner == null),
+  );
   const signatures: Array<string> = [];
   const thunks: Array<string> = [];
   const observed: Array<string> = [];
-  for (const [index, slot] of slots.entries()) {
-    const { signature, thunk } = slotThunk(slot, index);
+  for (const { slot, index } of slots) {
+    const { signature, thunk: code } = slotThunk(slot, index, implementers);
     signatures.push(JSON.stringify(signature));
-    if (thunk != null) thunks.push(thunk);
-    if (slot.kind !== "event" && slot.kind !== "observe") continue;
+    if (code != null) thunks.push(code);
+    if (slot.slot.kind !== "event" && slot.slot.kind !== "observe") continue;
+    const target = slot.owner == null ? type : slot.owner.name;
+    const call = `observe(${target}Observable.${pascal(slot.slot.member.name)}, active)`;
     observed.push(
-      `      ${index} -> observe(${observableType}.${pascal(slot.member.name)}, active)`,
-    );
-    if (slot.kind === "observe") {
-      body.push(changer(slot.member, index));
-      continue;
-    }
-    const member = slot.member;
-    const method = `emit${pascal(member.name)}`;
-    body.push(
-      member.detail.kind === "void"
-        ? `${comment(member.doc, "  ")}  fun ${method}() {\n    nativeEmit(${index}, null)\n  }`
-        : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)}) {\n    val w = NativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)\n  }`,
+      slot.owner == null
+        ? `      ${index} -> ${call}`
+        : `      ${index} -> nativeObject<${target}Spec>(target)?.${call}`,
     );
   }
-  body.push(
+  const body = [
+    ...module.body,
     `  final override val nativeSignatures: Array<String> = arrayOf(${signatures.join(", ")})`,
-  );
+  ];
   if (observed.length > 0)
     body.push(
-      `  final override fun nativeObserve(slot: Int, active: Boolean) {\n    when (slot) {\n${observed.join("\n")}\n    }\n  }`,
+      `  final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {\n    when (slot) {\n${observed.join("\n")}\n    }\n  }`,
     );
   body.push(...thunks);
   const parts = [
     `// Generated from ${source} by Svelte Native. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
-    "import androidx.annotation.Keep\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+    "import androidx.annotation.Keep\nimport dev.sveltenative.BlobRef\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeObject\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
     ...types(spec),
   ];
-  if (events.length > 0)
-    parts.push(
-      `enum class ${observableType} {\n${events.map((member) => `  ${pascal(member.name)},`).join("\n")}\n}`,
-    );
+  if (module.observable != null) parts.push(module.observable);
   parts.push(
-    `${comment(spec.doc)}abstract class ${type} : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}) {\n${body.join("\n\n")}\n}`,
+    `${comment(spec.doc)}abstract class ${type}Spec : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}) {\n${body.join("\n\n")}\n}`,
   );
+  for (const owner of spec.classes) {
+    const declared = declarations(
+      owner.name,
+      owner.members,
+      slots.filter(({ slot }) => slot.owner === owner),
+    );
+    if (declared.observable != null) parts.push(declared.observable);
+    parts.push(
+      `${comment(owner.doc)}abstract class ${owner.name}Spec : NativeObject() {\n${declared.body.join("\n\n")}\n}`,
+    );
+  }
   return `${parts.join("\n\n")}\n`;
 }

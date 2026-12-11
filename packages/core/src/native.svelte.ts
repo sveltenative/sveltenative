@@ -37,6 +37,7 @@ export type {
   NativeViewRef,
 } from "./native-types.ts";
 export { defineModule } from "./native/module.ts";
+export { NativeObject } from "./native/object.ts";
 export type {
   Event,
   Int,

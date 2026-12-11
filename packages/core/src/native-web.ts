@@ -21,6 +21,7 @@ export type {
   NativeViewProps,
   NativeViewRef,
 } from "./native-types.ts";
+export { NativeObject } from "./native/object.ts";
 export type {
   Event,
   Int,

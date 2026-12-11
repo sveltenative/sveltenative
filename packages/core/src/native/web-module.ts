@@ -1,5 +1,6 @@
 import { createSubscriber } from "svelte/reactivity";
 import type { Descriptor, ModuleOptions, NativeModule } from "./types.ts";
+import { NativeObject } from "./object.ts";
 
 type Loaded = Record<string, unknown> & {
   observe?: (type: string, emit: (detail: unknown) => unknown) => () => void;
@@ -9,6 +10,33 @@ function implementationOf(web: unknown): Loaded | null {
   if (typeof web !== "object" || web == null) return null;
   const found: unknown = Reflect.get(web, "default");
   return typeof found === "object" && found != null ? (found as Loaded) : null;
+}
+
+function defineClasses(
+  web: unknown,
+  descriptor: Descriptor | undefined,
+  missing: (member: string) => DOMException,
+): void {
+  const slots = descriptor?.slots ?? [];
+  for (const slot of slots) {
+    if (slot.k !== "c") continue;
+    const found: unknown =
+      typeof web === "object" && web != null
+        ? Reflect.get(web, slot.name)
+        : undefined;
+    const owner = slot.name;
+    descriptor?.define?.(
+      owner,
+      typeof found === "function"
+        ? found
+        : class extends NativeObject {
+            constructor() {
+              super();
+              throw missing(owner);
+            }
+          },
+    );
+  }
 }
 
 export function defineModule<Spec>(
@@ -63,9 +91,12 @@ export function defineModule<Spec>(
       },
     },
   });
+  defineClasses(web, descriptor, missing);
   const slots = descriptor?.slots ?? [];
   for (const slot of slots) {
     if (
+      slot.owner != null ||
+      slot.k === "c" ||
       slot.k === "e" ||
       slot.k === "s" ||
       slot.k === "o" ||
