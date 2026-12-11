@@ -117,6 +117,7 @@ async function sweepInPage([selector, dy, milliseconds]: readonly [
     longFrames: long,
     droppedFrames: dropped,
     longestFrameMilliseconds: sorted.at(-1) ?? 0,
+    p50FrameMilliseconds: sorted[Math.floor(sorted.length / 2)] ?? 0,
     p95FrameMilliseconds:
       sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
       0,

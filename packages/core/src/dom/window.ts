@@ -2,6 +2,7 @@ import type { Host } from "#host";
 import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
+import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { profile } from "#profile";
 import {
   beginFrame,
@@ -96,6 +97,7 @@ import {
   shouldWatchPaint,
   visibilityChanged,
 } from "#web/performance";
+import { installPermissions } from "#web/permissions";
 import { installSharing } from "#web/share";
 import { StorageEvent } from "#web/storage";
 import {
@@ -1122,6 +1124,7 @@ export function installWindow(): void {
             stage: stagedHtml,
           })),
         ...installStorageManager(),
+        ...installPermissions(),
       }),
     ),
   );
@@ -1274,7 +1277,9 @@ export function installWindow(): void {
   };
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
+  setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
+    if (!isHidden) permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
     visibilityChanged(isHidden ? "hidden" : "visible");
     const event = new Event("visibilitychange", { bubbles: true });

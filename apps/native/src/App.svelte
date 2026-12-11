@@ -1,4 +1,9 @@
 <script lang="ts">
+  import {
+    openPermissionSettings,
+    permissionDetails,
+  } from "@sveltenative/core/native";
+  import Contacts from "./contacts.native.ts";
   import Device, { Probe } from "./device.native.ts";
   import Lab from "./lab.native.ts";
   import { MeterView } from "./meter.native.ts";
@@ -18,6 +23,17 @@
   let stepped = $state<number | null>(null);
   let probed = $state("idle");
   let stamped = $state("idle");
+  let people = $state("idle");
+  let access = $state("unknown");
+
+  async function countPeople() {
+    try {
+      people = String(await Contacts.count());
+    } catch (error) {
+      people = error instanceof Error ? error.name : String(error);
+    }
+    access = (await permissionDetails("contacts")).state;
+  }
 
   async function later() {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -102,6 +118,25 @@
   }
 
   $effect(() => {
+    let watched: PermissionStatus | null = null;
+    navigator.permissions.query({ name: "contacts" as PermissionName }).then(
+      (status) => {
+        watched = status;
+        access = status.state;
+        status.onchange = () => {
+          access = status.state;
+        };
+      },
+      async () => {
+        access = (await permissionDetails("contacts")).state;
+      },
+    );
+    return () => {
+      if (watched != null) watched.onchange = null;
+    };
+  });
+
+  $effect(() => {
     if (!isTicking) return;
     return Device.on("tick", (detail) => {
       ticks = detail.count;
@@ -163,6 +198,10 @@
     <button onclick={probe}>Probe</button>
     <button onclick={stamp}>Stamp</button>
   </div>
+  <div class="actions">
+    <button onclick={countPeople}>People</button>
+    <button onclick={() => openPermissionSettings()}>Settings</button>
+  </div>
   <p class="battery">
     Battery {battery == null ? "unknown" : `${Math.round(battery * 100)}%`}
   </p>
@@ -173,6 +212,7 @@
   <p class="stepped">Steps {stepped ?? "none"}</p>
   <p class="probed">Probed {probed}</p>
   <p class="stamped">Stamped {stamped}</p>
+  <p class="people">People {people}, contacts {access}</p>
 </main>
 
 <style>

@@ -1,6 +1,7 @@
 import { createSubscriber } from "svelte/reactivity";
 import type { Descriptor, ModuleOptions, NativeModule } from "./types.ts";
 import { NativeObject } from "./object.ts";
+import { registerPermissions, requiring } from "./permissions.ts";
 
 type Loaded = Record<string, unknown> & {
   observe?: (type: string, emit: (detail: unknown) => unknown) => () => void;
@@ -92,6 +93,15 @@ export function defineModule<Spec>(
     },
   });
   defineClasses(web, descriptor, missing);
+  if (descriptor != null)
+    registerPermissions(
+      descriptor,
+      (member) => {
+        const found: unknown = implementation?.[member];
+        return typeof found === "function" ? found.bind(implementation) : null;
+      },
+      "granted",
+    );
   const slots = descriptor?.slots ?? [];
   for (const slot of slots) {
     if (
@@ -129,7 +139,10 @@ export function defineModule<Spec>(
           return value;
         }
         if (typeof value === "function")
-          return value.bind(implementation) as unknown;
+          return requiring(
+            slot.k === "f" ? slot.requires : [],
+            value.bind(implementation) as () => unknown,
+          );
         return isAsync
           ? async () => {
               throw missing(slot.name);

@@ -397,33 +397,44 @@ func shrink(_ radii: Array<CGSize>, by edges: UIEdgeInsets) -> Array<CGSize> {
 }
 
 final class ShadowLayer: CALayer {
-  var shadows: Array<Shadow> = []
-  var box = CGRect.zero
-  var radii = Array(repeating: CGSize.zero, count: 4)
-
-  override init() {
-    super.init()
-  }
-
-  override init(layer: Any) {
-    super.init(layer: layer)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) is not supported")
-  }
+  nonisolated(unsafe) private static let patches = NSCache<NSString, CGImage>()
 
   func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
     let reach = shadows.map(\.reach).max() ?? 0
-    self.shadows = shadows
-    self.radii = radii
     frame = area.insetBy(dx: -reach, dy: -reach)
-    box = CGRect(origin: CGPoint(x: reach, y: reach), size: area.size)
-    setNeedsDisplay()
+    let corner = radii.map { max($0.width, $0.height) }.max() ?? 0
+    let blur = shadows.map(\.blur).max() ?? 0
+    let edge = ceil(corner + reach + blur / 2) + 1
+    let stretchesX = area.width > edge * 2 + 4
+    let stretchesY = area.height > edge * 2 + 4
+    let size = CGSize(width: stretchesX ? edge * 2 + 2 : area.width, height: stretchesY ? edge * 2 + 2 : area.height)
+    let box = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    let bounds = CGRect(x: 0, y: 0, width: size.width + reach * 2, height: size.height + reach * 2)
+    contents = Self.patch(shadows, radii: radii, box: box, bounds: bounds, scale: contentsScale)
+    contentsCenter = CGRect(
+      x: stretchesX ? (reach + edge) / bounds.width : 0, y: stretchesY ? (reach + edge) / bounds.height : 0,
+      width: stretchesX ? 2 / bounds.width : 1, height: stretchesY ? 2 / bounds.height : 1)
   }
 
-  override func draw(in context: CGContext) {
+  private static func patch(
+    _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect, scale: CGFloat
+  ) -> CGImage? {
+    let key = "\(shadows) \(radii) \(box) \(bounds.size) \(scale)" as NSString
+    if let image = patches.object(forKey: key) { return image }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+    format.preferredRange = .standard
+    let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
+      paint(renderer.cgContext, shadows, radii: radii, box: box, bounds: bounds)
+    }.cgImage
+    if let image { patches.setObject(image, forKey: key) }
+    return image
+  }
+
+  private static func paint(
+    _ context: CGContext, _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect
+  ) {
     let outline = roundedPath(box, radii: radii)
     context.addRect(bounds)
     context.addPath(outline)

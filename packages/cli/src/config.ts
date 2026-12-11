@@ -2,7 +2,6 @@ import type {
   AndroidConfig,
   AppConfig,
   Capabilities,
-  Family,
   IosConfig,
   NativeConfig,
   PlistValue,
@@ -157,23 +156,23 @@ function purposeError(
 
 function purposeStrings(
   app: AppConfig,
-  families: Array<Family>,
+  purposes: Array<{ permission: string; key: string; family: string | null }>,
+  declared: Record<string, string>,
   capabilities: Capabilities | null,
 ): Pick<Merged, "localized"> & { info: Record<string, PlistValue> } {
   const info: Record<string, PlistValue> = {};
   const localized: Merged["localized"] = {};
-  for (const family of families)
-    for (const { permission, key } of family.purposes) {
-      const text = app.permissions?.[permission];
-      if (text == null && capabilities != null)
-        throw purposeError(family.name, permission, capabilities);
-      info[key] = baseText(
-        text ?? `The app you're developing uses ${permission}.`,
-      );
-      const translations = typeof text === "object" ? text : {};
-      for (const [locale, value] of Object.entries(translations))
-        (localized[locale] ??= {})[key] = value;
-    }
+  for (const { permission, key, family } of purposes) {
+    const text = app.permissions?.[permission] ?? declared[permission];
+    if (text == null && family != null && capabilities != null)
+      throw purposeError(family, permission, capabilities);
+    info[key] = baseText(
+      text ?? `The app you're developing uses ${permission}.`,
+    );
+    const translations = typeof text === "object" ? text : {};
+    for (const [locale, value] of Object.entries(translations))
+      (localized[locale] ??= {})[key] = value;
+  }
   return { info, localized };
 }
 
@@ -182,6 +181,7 @@ export function mergeConfig(
   app: AppConfig,
   names: Array<string>,
   capabilities: Capabilities | null,
+  declared: Record<string, string> = {},
 ): Merged {
   const tree: Tree = { ios: {}, android: {} };
   const owners = new Map<string, string>();
@@ -196,14 +196,30 @@ export function mergeConfig(
       origin: `the ${family.name} API family`,
       owners,
     });
-  const { info, localized } = purposeStrings(app, families, capabilities);
+  const ios = tree.ios as IosConfig;
+  const own = ios.purposes ?? {};
+  Reflect.deleteProperty(ios, "purposes");
+  const { info, localized } = purposeStrings(
+    app,
+    [
+      ...families.flatMap((family) =>
+        family.purposes.map((purpose) => ({ ...purpose, family: family.name })),
+      ),
+      ...Object.entries(own).map(([permission, key]) => ({
+        permission,
+        key,
+        family: null,
+      })),
+    ],
+    declared,
+    capabilities,
+  );
   if (Object.keys(info).length > 0)
     mergeInto(
       tree,
       { ios: { info } },
       { origin: "permissions in vite.config.ts", owners },
     );
-  const ios = tree.ios as IosConfig;
   const android = tree.android as AndroidConfig;
   return {
     ios: { ...ios, sources: [], modules: ios.modules ?? [] },

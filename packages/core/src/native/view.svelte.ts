@@ -13,6 +13,7 @@ import type {
   ViewSpec,
 } from "./types.ts";
 import { ModuleState } from "./module.ts";
+import { webView } from "./web-view.ts";
 
 type Props = Record<string, unknown>;
 type Size = { width: number; height: number };
@@ -53,7 +54,7 @@ export function defineView<Spec extends ViewSpec>(
 ): NativeView<Spec>;
 export function defineView<Spec extends ViewSpec>(
   name: string,
-  _options: ViewOptions<Spec>,
+  options: ViewOptions<Spec>,
   descriptor?: Descriptor,
   component?: ViewComponentModule<Spec>,
 ): NativeView<Spec> {
@@ -71,8 +72,10 @@ export function defineView<Spec extends ViewSpec>(
       },
     },
     {},
+    options.web,
   );
   module.define(view.instance);
+  const web = webView<Spec>(name, options.web);
   const pick = (props: object): Props => {
     const out: Props = {};
     for (const prop of view.props)
@@ -94,6 +97,7 @@ export function defineView<Spec extends ViewSpec>(
         );
         return;
       }
+      if (module.isWeb) return web(props, ref)(element);
       const node = nodeIdOf(element) ?? 0;
       element.setAttribute(VIEW_ATTRIBUTE, name);
       flush();

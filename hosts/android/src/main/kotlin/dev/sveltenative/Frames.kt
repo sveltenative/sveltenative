@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -112,6 +113,10 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
       resultMsg.sendToTarget()
       return true
     }
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (width > 0 && height > 0) super.draw(canvas)
   }
 
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

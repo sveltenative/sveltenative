@@ -318,6 +318,41 @@ class Recorder(name: String) : RecorderSpec() {
 
 Each JavaScript runtime creates a module on first use and drops it when the runtime goes away (a reload in development, for example).
 
+### Permissions
+
+A module declares the permissions it needs in `permissions`, which maps each permission's name to its purpose string. A member whose doc comment has `@requires` and the name asks for that permission before it runs:
+
+```ts
+/// file: src/contacts.native.ts
+import { defineModule } from "@sveltenative/core/native";
+
+export interface Contacts {
+  /**
+   * Counts the people in the address book.
+   * @requires contacts
+   */
+  count(): Promise<number>;
+}
+
+export default defineModule<Contacts>("Contacts", {
+  permissions: { contacts: "Count the people in your address book" },
+});
+```
+
+The generated Swift protocol and Kotlin class get two more methods, `permissionState(name:)` and `requestPermission(name:)`. Both are asynchronous and return `granted`, `denied`, or `prompt`. When code calls a member that requires a permission (it must return a Promise), the runtime checks the permission's state and asks the user if it's `prompt`. If the permission still isn't granted, the call rejects with `NotAllowedError` and the member doesn't run.
+
+The web's permission list also includes these names: `navigator.permissions.query({ name: "contacts" })` answers from `permissionState`. Each `PermissionStatus` fires `change` when a request changes the state, or when the app comes back to the foreground with a different state. Because the TypeScript types of `PermissionName` can't be extended, you cast the name (`"contacts" as PermissionName`).
+
+For each permission in `ios.purposes` (such as `{ "contacts": "NSContactsUsageDescription" }`), the package's `package.json` names the `Info.plist` key. The build writes the purpose string under that key, which an app can replace through `permissions` in `sveltenative()`. On Android, the package lists the permission in `android.manifest.permissions`.
+
+On the web, a module's `web` implementation can answer with its own `permissionState` and `requestPermission` methods; without them, the runtime treats its permissions as granted.
+
+`@sveltenative/core/native` also exports three functions that work with these names and with the web's own:
+
+- `permissionDetails(name)` returns the state together with `canAsk`, `limited`, `provisional`, `precise`, and `background`
+- `requestPermission(name)` asks for a permission without calling the API that needs it and returns the new state
+- `openPermissionSettings()` opens the app's page in the system settings, where the user can change a permission they refused. On the web, it rejects with a `NotSupportedError`.
+
 ## Native views
 
 A native view is a spec too. You declare it in a `.native.ts` file with `defineView`, and its interface lists the view's props, events, and methods:
@@ -574,7 +609,7 @@ For an `Observed` property, the web implementation has a getter. `observe` recei
 
 For a class, the web file also exports a class with the same name, which can extend `NativeObject` and implement `observe` for its events. Without one, `new` throws a `NotSupportedError`.
 
-The web build bundles this file, but native builds leave it out. Without a web implementation, `Device.supported` is `false` on the web, where a call throws a `NotSupportedError` naming the missing function.
+The web build bundles this file. Dev builds include it as well, since the headless device and headless tests run it, but release builds for iOS and Android leave it out. Without a web implementation, `Device.supported` is `false` on the web, where a call throws a `NotSupportedError` naming the missing function.
 
 Because there's no native code on the web, `defineView` requires a `web` component. The component or the attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
 
@@ -612,7 +647,7 @@ Because there's no native code on the web, `defineView` requires a `web` compone
 
 ## Testing
 
-[Headless tests](headless-tests) accept every native view and module without native code. They record each call in `app.natives.log` and accept stubs that answer for a module:
+[Headless tests](headless-tests) run each module and view on its web implementation, the same one the web build ships, unless the test passes a stub for it. A stub replaces the web implementation. The harness records each call to a stubbed module or view in `app.natives.log`. An empty stub, such as `views: { Slider: {} }`, records a view's props and calls without mounting its web component.
 
 ```ts
 /// file: src/App.test.ts
@@ -623,6 +658,7 @@ import App from "./App.svelte";
 it("binds the slider and reads the battery", async () => {
   const app = render(App, {
     modules: { Device: { battery: async () => 0.5 } },
+    views: { Slider: {} },
   });
 
   const slider = app.natives.view("Slider");
@@ -641,11 +677,13 @@ it("binds the slider and reads the battery", async () => {
 });
 ```
 
-`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. As in Swift and Kotlin, a view's method can change its props. The stub runs with `this` set to a `HeadlessViewContext`, which holds the view's current `props` and an `emit` function that fires the view's events, so that `reset() { this.emit("change", { value: this.props.min }) }` moves a bound value back to the minimum. The log also records each `update` of a view, with a bit mask of the props that changed and all of the props. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
+`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. If a module has no stub and no web implementation, its functions return `undefined`. Use `app.natives.isObserved("Device", "tick")` to find out whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. As in Swift and Kotlin, a view's method can change its props. The stub runs with `this` set to a `HeadlessViewContext`, which holds the view's current `props` and an `emit` function that fires the view's events, so that `reset() { this.emit("change", { value: this.props.min }) }` moves a bound value back to the minimum. The log also records each `update` of a view, with a bit mask of the props that changed and all of the props. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
 
 `app.natives.emit` and `app.natives.isObserved` also accept a native object, or the stub instance behind it, as in `app.natives.emit(recorder, "clipped", -3)`. Emitting the name of an `Observed` property tells the app that the object's value changed.
+
+Headless tests answer permissions themselves. Every permission starts as `prompt`, which a request leaves unchanged, as if the user dismissed the prompt, so a member that requires it rejects with `NotAllowedError`. `app.permissions.set("contacts", "granted")` changes a permission's state and fires `change` on its `PermissionStatus` objects. `app.permissions.prompted` lists the permissions that the app asked for, in order, and `app.permissions.settingsOpened` counts the calls to `openPermissionSettings()`.
 
 ## Accessibility
 

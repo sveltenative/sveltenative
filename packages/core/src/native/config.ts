@@ -36,6 +36,7 @@ export type IosConfig = {
   sources?: string;
   modules?: Array<string>;
   info?: Record<string, PlistValue>;
+  purposes?: Record<string, string>;
   entitlements?: Record<string, PlistValue>;
   privacy?: PrivacyConfig;
   packages?: Array<SwiftPackage>;
