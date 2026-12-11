@@ -173,28 +173,37 @@ function grouped(values: Array<[string, string]>): {
   return { entries: [...index.keys()], locales };
 }
 
+type PluralEntry = {
+  categories: unknown;
+  compactExponents: unknown;
+  fn: () => string;
+  pluralRanges: unknown;
+};
+
 function pluralTable(directory: string): string {
-  const values: Array<[string, string]> = [];
+  const data = new Map<string, PluralEntry>();
   for (const [locale, script] of localeFiles(directory)) {
-    const added: Array<{
-      data: { categories: unknown; fn: () => string; pluralRanges: unknown };
-    }> = [];
     runInNewContext(script, {
       Intl: {
         PluralRules: {
-          __addLocaleData: (entry: (typeof added)[number]) => {
-            added.push(entry);
+          __addLocaleData: (entry: { data: PluralEntry }) => {
+            data.set(locale, entry.data);
           },
         },
       },
       globalThis: {},
     });
-    const [entry] = added;
-    if (entry == null) continue;
-    const { categories, fn, pluralRanges } = entry.data;
+  }
+  const values: Array<[string, string]> = [];
+  for (const [locale, entry] of data) {
+    const { categories, compactExponents, fn } = entry;
+    const parent = data.get(
+      locale.slice(0, Math.max(0, locale.lastIndexOf("-"))),
+    );
+    const pluralRanges = entry.pluralRanges ?? parent?.pluralRanges;
     values.push([
       locale,
-      `{ categories: ${JSON.stringify(categories)}, pluralRanges: ${JSON.stringify(pluralRanges)}, fn: ${fn.toString()} }`,
+      `{ categories: ${JSON.stringify(categories)}, compactExponents: ${JSON.stringify(compactExponents)}, pluralRanges: ${JSON.stringify(pluralRanges)}, fn: ${fn.toString()} }`,
     ]);
   }
   const { entries, locales } = grouped(values);

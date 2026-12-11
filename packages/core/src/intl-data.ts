@@ -125,16 +125,34 @@ function maximize(tag: string): string {
   }
 }
 
-function lookup<T>(table: Lookup<T>, tag: string): T | undefined {
+function find<T>(
+  table: Lookup<T>,
+  tag: string,
+): { data: T; locale: string } | undefined {
   for (const candidate of chain(tag)) {
     const index = table.locales[candidate];
-    if (index != null) return table.entries[index];
+    if (index != null)
+      return { data: table.entries[index] as T, locale: candidate };
   }
   return undefined;
 }
 
+function lookup<T>(table: Lookup<T>, tag: string): T | undefined {
+  return find(table, tag)?.data;
+}
+
 export function pluralData(tables: Tables, tag: string): unknown {
   return lookup(tables.plurals(), tag) ?? null;
+}
+
+export function pluralEntry(
+  tables: Tables,
+  tag: string,
+): LocaleEntry | undefined {
+  const found = find(tables.plurals(), tag);
+  if (found == null) return undefined;
+  const isPrefix = `${tag}-`.startsWith(`${found.locale}-`);
+  return { data: found.data, locale: isPrefix ? found.locale : tag };
 }
 
 function dayPeriodRules(tables: Tables, tag: string): Array<DayPeriodRule> {

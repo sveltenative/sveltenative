@@ -17,7 +17,7 @@ import {
   formatsOf,
   HOSTED,
   isCyclic,
-  pluralData,
+  pluralEntry,
   ranksFor,
   requestOf,
   SYNTHESIZED,
@@ -318,6 +318,29 @@ function zoneRows(call: Call, zone: string): Array<ZoneRow> {
   ]);
 }
 
+function isSafari(): boolean {
+  return host()?.platform === "ios";
+}
+
+function byLookup(name: string, options: unknown): unknown {
+  if (name !== "PluralRules" || options === null || isSafari()) return options;
+  if (
+    typeof options === "object" &&
+    Reflect.get(options, "localeMatcher") !== undefined
+  )
+    return options;
+  if (options !== undefined && typeof options !== "object") return options;
+  return Object.create(options ?? null, {
+    localeMatcher: { value: "lookup" },
+  }) as object;
+}
+
+function dropAliases(installed: Polyfilled, keep: Set<string>): void {
+  const available = installed.availableLocales ?? new Set<string>();
+  for (const locale of available)
+    if (!keep.has(locale)) available.delete(locale);
+}
+
 function constructorOf(name: string): Polyfilled {
   return Reflect.get(Intl, name) as Polyfilled;
 }
@@ -511,10 +534,20 @@ export function installIntl(
   };
 
   const isSynthesized = (name: string, tag: string): boolean => {
-    const data =
-      name === "PluralRules"
-        ? pluralData(loaded().tables, tag)
-        : fromHost(name, tag);
+    if (name === "PluralRules") {
+      const entry = pluralEntry(loaded().tables, tag);
+      if (entry == null) return false;
+      const installed = constructorOf(name);
+      if (isSafari()) {
+        installed.__addLocaleData({ ...entry, locale: tag });
+        return true;
+      }
+      const keep = new Set(installed.availableLocales).add(entry.locale);
+      installed.__addLocaleData(entry);
+      dropAliases(installed, keep);
+      return true;
+    }
+    const data = fromHost(name, tag);
     if (data == null) return false;
     if (name !== "DateTimeFormat") {
       constructorOf(name).__addLocaleData({ data, locale: tag });
@@ -546,9 +579,10 @@ export function installIntl(
     if (cached != null) return cached;
     const isBundled = (): boolean =>
       hasLocale(name, tag) || isAliased(name, tag);
-    const isReady = HOSTED.has(name)
-      ? isSynthesized(name, tag) || isBundled()
-      : isBundled() || isSynthesized(name, tag);
+    const isReady =
+      name === "PluralRules" || HOSTED.has(name)
+        ? isSynthesized(name, tag) || isBundled()
+        : isBundled() || isSynthesized(name, tag);
     known.set(tag, isReady);
     return isReady;
   };
@@ -622,9 +656,11 @@ export function installIntl(
       withCalendar(args[0], args[1]);
       prepareFormats(dateTag(args[0]), requestOf(args[1], ...kind));
     }
-    if (locales === args[0]) return args;
+    const options = byLookup(name, args[1]);
+    if (locales === args[0] && options === args[1]) return args;
     const copy = [...args];
     copy[0] = locales;
+    if (options !== args[1]) copy[1] = options;
     return copy;
   };
 
@@ -720,6 +756,16 @@ export function installIntl(
     Reflect.set(installed, "tzData", zones);
   };
 
+  const adjust = (
+    name: string,
+    installed: Polyfilled,
+    locales: Set<string>,
+  ): void => {
+    if (name === "PluralRules" && !isSafari()) dropAliases(installed, locales);
+    else if (name === "DateTimeFormat") hostZones(installed);
+    else if (name === "ListFormat" && isSafari()) isolateLists(installed);
+  };
+
   const install = (name: string): void => {
     const polyfill = pending.get(name);
     if (polyfill == null) return;
@@ -753,9 +799,7 @@ export function installIntl(
     }
     for (const run of rest) run();
     if (typeof add === "function") installed.__addLocaleData = add;
-    if (name === "DateTimeFormat") hostZones(installed);
-    if (name === "ListFormat" && host()?.platform === "ios")
-      isolateLists(installed);
+    adjust(name, installed, new Set(bundled.get(name)?.keys()));
     if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
     if (name === "DateTimeFormat") unmarkDates();
     wrap(name);
