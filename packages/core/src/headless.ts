@@ -40,6 +40,7 @@ import renderer, {
   beginFrame,
   body,
   clear,
+  codeOfKey,
   connect,
   didHostKey,
   didPerformAction,
@@ -938,10 +939,12 @@ class Headless {
   }
 
   hardwareKey(key: string, { shiftKey = false } = {}): boolean {
+    const code = codeOfKey(key);
+    const modifiers = shiftKey ? 1 : 0;
     this.settle();
-    const isDone = didHostKey(key, true, shiftKey);
+    const isDone = didHostKey(code, key, true, modifiers);
     this.settle();
-    didHostKey(key, false, shiftKey);
+    didHostKey(code, key, false, modifiers);
     this.settle();
     return isDone;
   }

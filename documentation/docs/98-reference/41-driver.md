@@ -94,10 +94,10 @@ sveltenative drive compose <selector> <text> [marked...]
 
 ## key
 
-Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling. In an editable element, `Backspace`, `Undo`, and `Redo` go through the platform keyboard's input path and its undo manager.
+Presses keys on a hardware keyboard. Name a key (`Enter`, `Space`, or `Tab`, with Shift if you add `shift`), or join physical key codes with `+`, as in `ControlLeft+KeyA`, to hold the earlier keys while the last one is pressed. Add `hold` to hold the last key long enough to repeat. The keys go to the focused element through the host's own key handling. In an editable element, `Backspace`, `Undo`, and `Redo` go through the platform keyboard's input handling and its undo manager.
 
 ```sh
-sveltenative drive key <Enter | Space | Tab | Backspace | Undo | Redo> [shift]
+sveltenative drive key <Enter | Space | Tab | Backspace | Undo | Redo | Code+Code...> [shift | hold]
 ```
 
 ## scroll

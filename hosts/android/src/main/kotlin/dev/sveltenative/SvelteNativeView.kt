@@ -333,19 +333,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
     touch(target, down, MotionEvent.ACTION_UP, x, y)
   }
 
-  internal fun press(key: String, shift: Boolean) {
-    val code =
-      when (key) {
-        "Enter" -> KeyEvent.KEYCODE_ENTER
-        " " -> KeyEvent.KEYCODE_SPACE
-        else -> KeyEvent.KEYCODE_TAB
-      }
-    val meta = if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
-    val time = SystemClock.uptimeMillis()
-    for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-      val event = KeyEvent(time, time, action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
-      if (!rootView.dispatchKeyEvent(event)) hardwareKey(event)
-    }
+  internal fun press(spec: String, isHeld: Boolean) {
+    for (event in HardwareKeys.stroke(spec, isHeld)) if (!rootView.dispatchKeyEvent(event)) hardwareKey(event)
   }
 
   internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
@@ -483,25 +472,22 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private val keyListener = OnUnhandledKeyEventListener { _, event -> hardwareKey(event) }
 
+  private var lastKey: KeyEvent? = null
+  private var isLastHandled = false
+
   private fun hardwareKey(event: KeyEvent): Boolean {
-    val key =
-      when (event.keyCode) {
-        KeyEvent.KEYCODE_TAB -> "Tab"
-        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
-        KeyEvent.KEYCODE_SPACE -> " "
-        KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-        KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
-        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-        KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
-        KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
-        KeyEvent.KEYCODE_MOVE_HOME -> "Home"
-        KeyEvent.KEYCODE_MOVE_END -> "End"
-        else -> return false
-      }
-    if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.action == KeyEvent.ACTION_MULTIPLE) return false
-    val handled = host.hardwareKey(key, event.action == KeyEvent.ACTION_DOWN, event.isShiftPressed, event.repeatCount > 0)
-    return handled || key == "Tab"
+    if (event === lastKey) return isLastHandled
+    if (event.action == KeyEvent.ACTION_MULTIPLE || event.isSystem || event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return false
+    lastKey = event
+    isLastHandled =
+      host.hardwareKey(
+        HardwareKeys.code(event),
+        HardwareKeys.key(event),
+        event.action == KeyEvent.ACTION_DOWN,
+        HardwareKeys.modifiers(event),
+        event.repeatCount > 0,
+      )
+    return isLastHandled
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean = hardwareKey(event) || super.dispatchKeyEvent(event)

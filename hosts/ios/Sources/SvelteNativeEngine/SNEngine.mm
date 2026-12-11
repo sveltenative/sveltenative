@@ -662,7 +662,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value::undefined();
   });
   method(host, "press", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate enginePress:string(rt, args[0]) shift:args[1].getBool()];
+    [engine->_delegate enginePress:string(rt, args[0]) held:args[1].getBool()];
     return jsi::Value::undefined();
   });
   method(host, "drag", 5, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
@@ -962,11 +962,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return done;
 }
 
-- (BOOL)hardwareKey:(NSString *)key down:(BOOL)down shift:(BOOL)shift repeat:(BOOL)repeat {
+- (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
   bool done = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, key), static_cast<bool>(down), static_cast<bool>(shift),
-                                 static_cast<bool>(repeat));
+    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
+                                 static_cast<double>(modifiers), static_cast<bool>(repeat));
     done = result.isBool() && result.getBool();
   });
   return done;

@@ -1,6 +1,10 @@
 export type PlatformTools = {
   edit: (field: HTMLElement, text: string | null) => Promise<void> | void;
   press?: (key: string) => Promise<void> | void;
+  strike?: (
+    strokes: Array<Array<string>>,
+    hold?: number,
+  ) => Promise<void> | void;
   chooserText?: (field: HTMLInputElement) => Promise<string> | string;
 };
 
@@ -339,6 +343,299 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
         window.scrollTo(0, 0);
       }
       return out;
+    },
+    async hardwareKeys(tools) {
+      if (tools.strike == null) return;
+      const STATES = [
+        "Shift",
+        "Control",
+        "Alt",
+        "Meta",
+        "CapsLock",
+        "NumLock",
+        "ScrollLock",
+        "AltGraph",
+        "Fn",
+        "Symbol",
+        "Accel",
+        "OS",
+      ];
+      const root = document.createElement("div");
+      root.innerHTML =
+        '<button id="button">B</button><input id="input" value="ab"><textarea id="textarea">ab</textarea><div id="editor" contenteditable="">ab</div><input id="check" type="checkbox"><a id="link" href="#keys">L</a><select id="select"><option>1</option><option>2</option></select><div id="plain" tabindex="0">P</div><div style="height: 3000px"></div>';
+      document.body.append(root);
+      const log: Array<Array<unknown>> = [];
+      let cancel = ["", ""];
+      const nameOf = (target: EventTarget | null): string =>
+        target instanceof HTMLElement && target.id !== ""
+          ? target.id
+          : target === document.body
+            ? "body"
+            : String(target);
+      const listen = (event: Event): void => {
+        if (event instanceof KeyboardEvent)
+          log.push([
+            event.type,
+            nameOf(event.target),
+            event.key,
+            event.code,
+            Reflect.get(event, "keyCode"),
+            Reflect.get(event, "charCode"),
+            event.location,
+            event.repeat,
+            [
+              event.ctrlKey ? "c" : "",
+              event.shiftKey ? "s" : "",
+              event.altKey ? "a" : "",
+              event.metaKey ? "m" : "",
+            ].join(""),
+            STATES.filter((state) => event.getModifierState(state)).join(","),
+          ]);
+        else if (event instanceof InputEvent)
+          log.push([
+            event.type,
+            nameOf(event.target),
+            event.inputType,
+            event.data,
+          ]);
+        else log.push([event.type, nameOf(event.target)]);
+        if (event.type === "click" && nameOf(event.target) === "link")
+          event.preventDefault();
+        const [type, key] = cancel;
+        if (
+          type === event.type &&
+          (key === "" || key === Reflect.get(event, "key"))
+        )
+          event.preventDefault();
+      };
+      const types = [
+        "keydown",
+        "keypress",
+        "keyup",
+        "beforeinput",
+        "input",
+        "change",
+        "click",
+        "focusin",
+        "copy",
+        "cut",
+        "paste",
+      ];
+      for (const type of types)
+        document.addEventListener(type, listen, { capture: true });
+      const byId = <T extends HTMLElement>(id: string): T =>
+        root.querySelector<T>(`#${id}`)!;
+      const focusOn = (target: string): void => {
+        if (document.activeElement instanceof HTMLElement)
+          document.activeElement.blur();
+        byId<HTMLInputElement>("input").value = "ab";
+        byId<HTMLTextAreaElement>("textarea").value = "ab";
+        byId("editor").innerHTML = "ab";
+        byId<HTMLInputElement>("check").checked = false;
+        byId<HTMLSelectElement>("select").value = "1";
+        window.scrollTo(0, 0);
+        if (target === "body") return;
+        const element = byId(target);
+        element.focus();
+        if (target === "input" || target === "textarea")
+          (element as HTMLInputElement).setSelectionRange(2, 2);
+        const text = element.firstChild;
+        if (target === "editor" && text != null)
+          getSelection()?.collapse(text, 2);
+      };
+      const locks = async (): Promise<void> => {
+        focusOn("body");
+        log.length = 0;
+        await tools.strike?.([["ShiftLeft"]]);
+        const state = String(log[0]?.[9] ?? "");
+        for (const lock of ["CapsLock", "NumLock"])
+          if (state.includes(lock)) await tools.strike?.([[lock]]);
+        log.length = 0;
+      };
+      await locks();
+      const PLAIN = [
+        ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (letter) => `Key${letter}`),
+        ..."0123456789".split("").map((digit) => `Digit${digit}`),
+        "Minus",
+        "Equal",
+        "BracketLeft",
+        "BracketRight",
+        "Backslash",
+        "Semicolon",
+        "Quote",
+        "Backquote",
+        "Comma",
+        "Period",
+        "Slash",
+        "Space",
+        "Enter",
+        "Backspace",
+        "Delete",
+        "Insert",
+        "Escape",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "F1",
+        "F2",
+        "F12",
+        "Numpad0",
+        "Numpad5",
+        "NumpadDecimal",
+        "NumpadAdd",
+        "NumpadSubtract",
+        "NumpadMultiply",
+        "NumpadDivide",
+        "NumpadEnter",
+      ];
+      const MODIFIER_CODES = [
+        "ShiftLeft",
+        "ShiftRight",
+        "ControlLeft",
+        "ControlRight",
+        "AltLeft",
+        "AltRight",
+      ];
+      const table: Array<unknown> = [];
+      for (const shift of [[], ["ShiftLeft"]]) {
+        const codes =
+          shift.length === 0 ? [...PLAIN, ...MODIFIER_CODES] : PLAIN;
+        focusOn("body");
+        log.length = 0;
+        await tools.strike(codes.map((code) => [...shift, code]));
+        for (const code of codes) {
+          const events = log.filter((entry) => entry[3] === code);
+          const down = events.find((entry) => entry[0] === "keydown");
+          const press = events.find((entry) => entry[0] === "keypress");
+          table.push([
+            [...shift, code].join("+"),
+            down?.[2] ?? null,
+            down?.[4] ?? null,
+            down?.[6] ?? null,
+            press?.[5] ?? null,
+            events.map((entry) => entry[0]).join(","),
+          ]);
+        }
+      }
+      const cases: Array<[string, Array<Array<string>>, Array<string>]> = [
+        ["body", [["ShiftLeft"]], []],
+        ["body", [["ControlRight"]], []],
+        ["body", [["AltLeft"]], []],
+        ["body", [["ControlLeft", "ShiftLeft", "KeyA"]], []],
+        ["body", [["CapsLock"], ["KeyA"], ["CapsLock"], ["KeyA"]], []],
+        ["body", [["NumLock"], ["Numpad1"], ["NumLock"], ["Numpad1"]], []],
+        ["body", [["Tab"]], []],
+        ["body", [["ArrowDown"]], []],
+        ["body", [["Space"]], []],
+        ["body", [["PageDown"]], []],
+        ["body", [["End"]], []],
+        ["body", [["Enter"]], []],
+        ["body", [["Escape"]], []],
+        ["input", [["KeyA"]], []],
+        ["input", [["ShiftLeft", "KeyB"]], []],
+        ["input", [["Backspace"]], []],
+        ["input", [["Delete"]], []],
+        ["input", [["ArrowLeft"]], []],
+        ["input", [["Home"]], []],
+        ["input", [["ShiftLeft", "ArrowLeft"]], []],
+        ["input", [["Enter"]], []],
+        ["input", [["Tab"]], []],
+        ["input", [["ShiftLeft", "Tab"]], []],
+        ["input", [["Escape"]], []],
+        ["input", [["Space"]], []],
+        ["input", [["ControlLeft", "KeyA"]], []],
+        ["input", [["AltLeft", "KeyA"]], []],
+        ["input", [["Numpad1"]], []],
+        ["textarea", [["KeyA"]], []],
+        ["textarea", [["Enter"]], []],
+        ["textarea", [["Tab"]], []],
+        ["textarea", [["ArrowUp"]], []],
+        ["editor", [["KeyA"]], []],
+        ["editor", [["Enter"]], []],
+        ["editor", [["ShiftLeft", "Enter"]], []],
+        ["editor", [["Backspace"]], []],
+        ["editor", [["Tab"]], []],
+        ["editor", [["ControlLeft", "KeyB"]], []],
+        ["editor", [["ControlLeft", "KeyZ"]], []],
+        ["editor", [["ControlLeft", "KeyA"]], []],
+        ["button", [["Enter"]], []],
+        ["button", [["Space"]], []],
+        ["button", [["KeyA"]], []],
+        ["button", [["Tab"]], []],
+        ["button", [["ArrowDown"]], []],
+        ["check", [["Space"]], []],
+        ["check", [["Enter"]], []],
+        ["link", [["Enter"]], []],
+        ["link", [["Space"]], []],
+        ["select", [["ArrowDown"]], []],
+        ["plain", [["KeyA"]], []],
+        ["plain", [["Space"]], []],
+        ["plain", [["ShiftLeft", "Tab"]], []],
+        ["input", [["KeyA"]], ["keydown", ""]],
+        ["input", [["KeyA"]], ["keypress", ""]],
+        ["input", [["KeyA"]], ["keyup", ""]],
+        ["input", [["Backspace"]], ["keydown", ""]],
+        ["input", [["ShiftLeft", "KeyB"]], ["keydown", "Shift"]],
+        ["input", [["ControlLeft", "KeyA"]], ["keydown", "a"]],
+        ["input", [["Tab"]], ["keydown", "Tab"]],
+        ["body", [["Tab"]], ["keydown", "Tab"]],
+        ["body", [["Space"]], ["keydown", " "]],
+        ["editor", [["Enter"]], ["keydown", "Enter"]],
+        ["editor", [["ControlLeft", "KeyB"]], ["keydown", "b"]],
+        ["button", [["Space"]], ["keyup", " "]],
+        ["select", [["ArrowDown"]], ["keydown", "ArrowDown"]],
+      ];
+      if (!navigator.userAgent.includes("Android"))
+        cases.push(
+          ["input", [["MetaLeft", "KeyA"]], []],
+          ["editor", [["MetaLeft", "KeyB"]], []],
+          ["input", [["MetaLeft", "KeyA"]], ["keydown", "a"]],
+        );
+      const behavior: Array<unknown> = [];
+      for (const [target, strokes, prevent] of cases) {
+        focusOn(target);
+        log.length = 0;
+        cancel = prevent;
+        await tools.strike(strokes);
+        cancel = ["", ""];
+        const input = byId<HTMLInputElement>("input");
+        behavior.push([
+          target,
+          strokes.map((stroke) => stroke.join("+")).join(" "),
+          prevent.join(" "),
+          log.splice(0),
+          nameOf(document.activeElement),
+          input.value,
+          input.selectionStart,
+          input.selectionEnd,
+          byId<HTMLTextAreaElement>("textarea").value,
+          byId("editor").getHTML(),
+          byId<HTMLInputElement>("check").checked,
+          byId<HTMLSelectElement>("select").value,
+          window.scrollY > 0,
+        ]);
+      }
+      focusOn("body");
+      log.length = 0;
+      await tools.strike([["ArrowDown"]], 1000);
+      const downs = log.filter((entry) => entry[0] === "keydown");
+      const held = [
+        downs.length > 1,
+        [...new Set(downs.map((entry) => entry[7]))],
+        log.filter((entry) => entry[0] === "keyup").length,
+      ];
+      for (const type of types)
+        document.removeEventListener(type, listen, { capture: true });
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+      root.remove();
+      window.scrollTo(0, 0);
+      return { table, behavior, held };
     },
     async contentEditable(tools) {
       const host = document.createElement("div");

@@ -70,9 +70,10 @@ export type Host = Backend & {
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
   hardwareKey?: (
+    code: string,
     key: string,
     isDown: boolean,
-    isShift: boolean,
+    modifiers: number,
     isRepeat: boolean,
   ) => boolean;
   reader?: () => string;
@@ -151,7 +152,7 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
-  press?: (key: string, isShift: boolean) => void;
+  press?: (keys: string, isHeld: boolean) => void;
   drag?: (
     x: number,
     y: number,
