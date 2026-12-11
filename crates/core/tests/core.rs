@@ -2912,6 +2912,46 @@ fn font_variants_reach_the_host_as_features_and_directives() {
 }
 
 #[test]
+fn font_feature_values_resolve_for_each_family() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-feature-values Alt, \"Two Words\" { @stylistic { one: 1; Up: 2; } @stylistic { bad: 1 2; one: 9; } @styleset { nice: 2 21 3; } @swash { s: 2; } @character-variant { c: 4 2; } @character-variant { d: 100 1; } }
+         @font-feature-values alt { @swash { dropped: 1; bad: x; } }
+         @font-feature-values alt { @stylistic { one: 3; } @ornaments { o: 4; } @annotation { n: 5; } }
+         @font-feature-values Other { @stylistic { other: 2; } }",
+    );
+    let all = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: Other, ALT; font-variant-alternates: stylistic(one) styleset(nice, missing) swash(s) ornaments(o) annotation(n) character-variant(c) historical-forms",
+        )],
+    );
+    let case = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: 'two words'; font-variant-alternates: stylistic(up)",
+        )],
+    );
+    let child = b.element(all, "span", &[("style", "font-family: Alt")]);
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(
+        settings(all),
+        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+    assert_eq!(settings(case), "");
+    assert_eq!(
+        settings(child),
+        "hist=1,$alt:salt=3;swsh=2;cswh=2;ornm=4;nalt=5;ss02=1;ss03=1;cv04=2"
+    );
+}
+
+#[test]
 fn small_caps_synthesis_follows_blink() {
     use sveltenative_core::variant::{SMCP, synthesize};
     let parts = |text, caps, allowed, support| synthesize(text, caps, allowed, support);

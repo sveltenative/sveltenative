@@ -2320,6 +2320,9 @@ impl ComputedStyle {
         settings.extend(self.variant.caps_directive());
         settings.extend(self.variant.adjust_directive());
         settings.extend(self.variant.synthesis_directive());
+        if !self.variant.family_features.is_empty() {
+            settings.push(self.variant.family_features.to_string());
+        }
         if let Some(language) = self.variant.shaping_language() {
             settings.push(format!("&{language}"));
         }
@@ -4479,6 +4482,18 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     font_generation: u32,
+    feature_values: variant::FeatureValues,
+}
+
+fn register_feature_values(into: &mut variant::FeatureValues, sheet: &Sheet) {
+    for rule in &sheet.feature_values {
+        for family in &rule.families {
+            let defined = into.entry(family.clone()).or_default();
+            for (kind, name, numbers) in &rule.values {
+                defined.insert((*kind, name.clone()), numbers.clone());
+            }
+        }
+    }
 }
 
 const UA: &str = include_str!("ua.css");
@@ -4880,6 +4895,7 @@ impl Styler {
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
+            feature_values: variant::FeatureValues::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -4911,6 +4927,9 @@ impl Styler {
         }
         for (name, registration) in &sheet.properties {
             self.registered.insert(name.clone(), registration.clone());
+        }
+        if scope.is_none() {
+            register_feature_values(&mut self.feature_values, &sheet);
         }
         let ranks = sheet
             .rules
@@ -4970,7 +4989,11 @@ impl Styler {
     fn rank_entries(&mut self) {
         self.layers = Layers::default();
         self.registered.clear();
+        self.feature_values.clear();
         for entry in &mut self.entries {
+            if entry.scope.is_none() {
+                register_feature_values(&mut self.feature_values, &entry.sheet);
+            }
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -6008,6 +6031,13 @@ impl Styler {
             }
         }
         style.rtl = rtl;
+        let family_features = style
+            .variant
+            .resolve_alternates(&style.font_family, &self.feature_values);
+        if *style.variant.family_features != *family_features {
+            style.variant.family_features = Rc::from(family_features);
+            style.settle_font();
+        }
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {

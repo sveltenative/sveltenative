@@ -2173,7 +2173,7 @@
     "at-rule:@else": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@else {}"},
     "at-rule:@environment-map": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@environment-map {}"},
     "at-rule:@font-face": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@font-face {}"},
-    "at-rule:@font-feature-values": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@font-feature-values a {}"},
+    "at-rule:@font-feature-values": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@font-feature-values a {}"},
     "at-rule:@font-palette-values": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@font-palette-values --a {}"},
     "at-rule:@function": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@function --a() {}"},
     "at-rule:@historical-forms": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@historical-forms {}"},
