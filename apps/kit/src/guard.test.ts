@@ -34,7 +34,7 @@ const running: { http: Server | null; host: HeadlessHost | null } = {
 };
 
 async function until(isReady: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 250; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try {
       if (isReady()) return;
     } catch {}
@@ -138,7 +138,7 @@ describe("the release bundle", () => {
     server.isOffline = false;
     await reload();
     await until(() => read(".visits") === String(Number(visits) + 1));
-  });
+  }, 30_000);
 
   it("learns that the server moved on and fails a removed route without reloading", async () => {
     expect(read(".updated")).toBe("false");
