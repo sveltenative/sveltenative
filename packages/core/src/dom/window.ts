@@ -133,6 +133,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import type { SavedFormState } from "./form-state.ts";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -142,6 +143,7 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
+import { restoreFormState, saveFormState } from "./form-state.ts";
 import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -165,11 +167,13 @@ type Entry = {
   state: unknown;
   document: number;
   scrollRestoration: ScrollRestoration;
+  formState?: SavedFormState | undefined;
 };
 type Saved = {
   entries: Array<Omit<Entry, "url"> & { url: string }>;
   index: number;
   document: number;
+  isTraversal: boolean;
 };
 
 const SESSION_HISTORY = "sveltenative:history";
@@ -212,6 +216,7 @@ class SessionHistory {
   entries: Array<Entry> = [];
   index = 0;
   document = 0;
+  isTraversal = false;
 
   get current(): Entry {
     return (
@@ -284,7 +289,7 @@ class SessionHistory {
       ? Storage.session(SESSION_HISTORY).history
       : undefined;
     if (history != null) {
-      const { entries, index, document } = deserialize(
+      const { entries, index, document, isTraversal } = deserialize(
         Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
       ) as Saved;
       this.document = document + 1;
@@ -295,6 +300,7 @@ class SessionHistory {
       this.index = index;
       if (this.current.url.href === url.href) {
         this.current.document = this.document;
+        if (isTraversal) restoreFormState(this.current.formState);
         this.save();
         return;
       }
@@ -310,6 +316,7 @@ class SessionHistory {
       entries: this.entries.map((entry) => ({ ...entry, url: entry.url.href })),
       index: this.index,
       document: this.document,
+      isTraversal: this.isTraversal,
     };
     if (Storage.supported)
       Storage.setSession(
@@ -339,6 +346,7 @@ class SessionHistory {
       if (target.document !== this.document) {
         unload(target.url, () => {
           this.index = index;
+          this.isTraversal = true;
           this.save();
         });
         return;
@@ -427,6 +435,7 @@ function queueHashChange(oldURL: URL, newURL: URL): void {
 
 function unload(url: URL, commit: () => void): void {
   fireOnWindow(new Event("beforeunload", { cancelable: true }));
+  session.current.formState = saveFormState();
   commit();
   fireOnWindow(new PageTransitionEvent("pagehide", { persisted: false }));
   connected().reload?.(url.href);
