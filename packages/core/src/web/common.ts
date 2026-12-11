@@ -16,7 +16,12 @@ import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { installPerformance } from "./performance.ts";
-import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
+import {
+  CompressionStream,
+  DecompressionStream,
+  TextDecoderStream,
+  TextEncoderStream,
+} from "./streams.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {
@@ -54,14 +59,24 @@ define("Response", Response);
 defineFrom("streams", [
   "ReadableStream",
   "ReadableStreamDefaultReader",
+  "ReadableStreamDefaultController",
+  "ReadableStreamBYOBReader",
+  "ReadableStreamBYOBRequest",
   "ReadableByteStreamController",
   "WritableStream",
+  "WritableStreamDefaultWriter",
+  "WritableStreamDefaultController",
   "TransformStream",
+  "TransformStreamDefaultController",
   "ByteLengthQueuingStrategy",
   "CountQueuingStrategy",
 ]);
 define("TextDecoderStream", TextDecoderStream);
 define("TextEncoderStream", TextEncoderStream);
+if (native?.codec != null) {
+  define("CompressionStream", CompressionStream);
+  define("DecompressionStream", DecompressionStream);
+}
 define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);

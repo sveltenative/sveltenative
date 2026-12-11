@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
+import { codec, codecPush } from "./headless-codec.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
@@ -85,6 +86,8 @@ const context = vm.createContext({
 Object.assign(host, workers.host(), {
   randomBytes: randomBuffer,
   subtle,
+  codec,
+  codecPush,
   load: (url: string) => {
     const code = text(url);
     if (code == null) return false;
