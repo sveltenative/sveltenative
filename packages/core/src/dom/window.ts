@@ -136,7 +136,7 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
-import { installFrames } from "./frame.ts";
+import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
@@ -1241,6 +1241,7 @@ export function installWindow(): void {
     },
   );
   define("reportError", reportError);
+  define("postMessage", postMessage);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
