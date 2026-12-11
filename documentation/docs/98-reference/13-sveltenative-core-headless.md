@@ -70,6 +70,7 @@ export interface Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly contacts: HeadlessContacts;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -352,6 +353,61 @@ export type HeadlessCall = {
   method: string;
   args: Array<unknown>;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessContact
+
+A contact that `app.contacts.choose()` hands to the app. Each field is optional, and an address takes only the `ContactAddress` fields you set, with the rest left empty.
+
+<!-- generated: headless-HeadlessContact -->
+
+```ts
+export type HeadlessContact = {
+  name?: string;
+  email?: Array<string>;
+  tel?: Array<string>;
+  address?: Array<{
+    city?: string;
+    country?: string;
+    dependentLocality?: string;
+    organization?: string;
+    phone?: string;
+    postalCode?: string;
+    recipient?: string;
+    region?: string;
+    sortingCode?: string;
+    addressLine?: Array<string>;
+  }>;
+  icon?: Array<Blob>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessContacts
+
+`app.contacts` stands in for the contact picker in a headless test. When the app calls `navigator.contacts.select()`, `isOpen` turns `true` and `request` holds what the app asked for. `choose(contacts)` hands contacts to the app, `cancel()` closes the picker the way a user does (so `select()` resolves with an empty list), and `fail()` makes `select()` reject the way it does when the picker can't open.
+
+<!-- generated: headless-HeadlessContacts -->
+
+```ts
+export interface HeadlessContacts {
+  request: {
+    isMultiple: boolean;
+    hasNames: boolean;
+    hasEmails: boolean;
+    hasNumbers: boolean;
+    hasAddresses: boolean;
+    hasIcons: boolean;
+  } | null;
+  readonly isOpen: boolean;
+  choose(contacts: Array<HeadlessContact>): void;
+  cancel(): void;
+  fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
 ```
 
 <!-- end generated -->

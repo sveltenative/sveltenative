@@ -155,13 +155,23 @@ export function manifestOverlay(
   { manifest }: AndroidProject,
 ): string {
   const blocked = new Set(shell.linked.android.blockedPermissions);
+  const requested = new Map<string, number | undefined>();
+  const declared = manifest.permissions ?? [];
+  for (const permission of declared) {
+    const { name, maxSdkVersion } =
+      typeof permission === "string" ? { name: permission } : permission;
+    if (blocked.has(name)) continue;
+    const known = requested.get(name);
+    if (!requested.has(name)) requested.set(name, maxSdkVersion);
+    else if (known != null && maxSdkVersion != null)
+      requested.set(name, Math.max(known, maxSdkVersion));
+    else requested.set(name, undefined);
+  }
   const permissions = [
-    ...(manifest.permissions ?? [])
-      .filter((name) => !blocked.has(name))
-      .map(
-        (name) =>
-          `  <uses-permission${attributes({ "android:name": name })} />\n`,
-      ),
+    ...[...requested].map(
+      ([name, maxSdkVersion]) =>
+        `  <uses-permission${attributes({ "android:name": name, "android:maxSdkVersion": maxSdkVersion?.toString() })} />\n`,
+    ),
     ...[...blocked].map(
       (name) =>
         `  <uses-permission${attributes({ "android:name": name, "tools:node": "remove" })} />\n`,
