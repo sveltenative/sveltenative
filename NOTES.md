@@ -249,6 +249,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - We match Chromium's chunks: the header arrives with the first write, the rest when the stream closes, and output larger than 64 KB comes in 64 KB chunks. The formats, the constructor errors, and the `TypeError` messages for invalid, truncated, and trailing data are Chromium's. Chromium's own zlib fork produces different bytes than stock zlib for larger inputs, so only small outputs match Chromium byte for byte.
 - The streams part now also exports `ReadableStreamBYOBReader`, `ReadableStreamBYOBRequest`, `ReadableStreamDefaultController`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, and `TransformStreamDefaultController` from `web-streams-polyfill`.
 
+### 2026-12-11: URLPattern
+
+- `URLPattern` comes from `urlpattern-polyfill` 10.1.0, which loads on first use as its own part in the main runtime and in workers. Upstream hasn't released since May 2025, so a pnpm patch brings it up to the current spec: names in `:name` groups read whole code points, so names with characters outside the BMP work; a hostname drops tabs and newlines and stops at `/`, `?`, `#`, or `\`; and a port drops tabs and newlines and stops at the first character that isn't a digit.
+- With the patch, the WPT `urlpattern` directory (375 tests) matches Chromium on iOS, Android, and Node in all but 4 tests, which use set notation in a regular expression group and need the `v` flag that Hermes doesn't support. Without the patch, the polyfill passed 353.
+
 ### 2026-12-11: permissions
 
 - One registry in JavaScript (`native/permissions.ts`) holds a source for each permission name. A spec that declares `permissions` registers its names when `defineModule` runs. The source calls the spec's generated `permissionState` and `requestPermission` members, which the parser adds to every spec with permissions, along with the `<Interface>Permission` and `<Interface>PermissionState` enums. The parser rejects `@requires` names that the spec doesn't declare, members with `@requires` that don't return a Promise, and permissions on a view.

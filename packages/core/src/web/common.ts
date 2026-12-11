@@ -52,6 +52,7 @@ define("URL", URL);
 installObjectURLs(URL);
 if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
+defineFrom("urlpattern", ["URLPattern"]);
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);

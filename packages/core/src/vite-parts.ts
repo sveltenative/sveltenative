@@ -10,7 +10,14 @@ const source = (file: string): string =>
 const ROOT = normalizePath(fileURLToPath(new URL(".", import.meta.url)));
 const PARTS_MODULE = source("web/parts");
 const LOADER = source("web/part-loader");
-const PART_NAMES = ["eventsource", "streams", "subtle", "timing", "webgl"];
+const PART_NAMES = [
+  "eventsource",
+  "streams",
+  "subtle",
+  "timing",
+  "urlpattern",
+  "webgl",
+];
 const ENTRY = "\0sveltenative:part";
 
 type Built = { code: Map<string, string>; shared: Array<string> };
