@@ -105,4 +105,23 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
   expect(files.get("__sveltenative/subtle.js")).toContain(
     "__sveltenativeShared",
   );
+  expect(
+    runInContext(
+      `[String(performance), performance.now() >= 0, typeof PerformanceTiming]`,
+      context,
+    ),
+  ).toEqual(["[object Performance]", true, "undefined"]);
+  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
+  expect(
+    runInContext(
+      `[performance.mark("a").name, PerformanceObserver.supportedEntryTypes.join(), performance.getEntriesByType("mark").length, (() => { try { performance.measure("m", "navigationStart"); } catch (error) { return error.message; } })()]`,
+      context,
+    ),
+  ).toEqual([
+    "a",
+    "mark,measure,resource",
+    1,
+    "Failed to execute 'measure' on 'Performance': When converting a mark name ('navigationStart') to a timestamp given a name that is a read only attribute in the PerformanceTiming interface, the global object has to be a Window object.",
+  ]);
+  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/timing.js");
 }, 120_000);

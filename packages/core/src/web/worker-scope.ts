@@ -1,6 +1,7 @@
 import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
-import { define } from "./common.ts";
+import "./common.ts";
+import { define } from "./define.ts";
 import {
   dispatch,
   DOMException,

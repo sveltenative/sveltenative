@@ -1,6 +1,7 @@
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
-import { define, native } from "./common.ts";
+import { native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
+import { define } from "./define.ts";
 import { exposeInterfaces } from "./idl.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
