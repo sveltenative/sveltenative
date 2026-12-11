@@ -28,7 +28,7 @@ async function letters(): Promise<Array<unknown>> {
       });
     });
   const root = document.createElement("div");
-  root.innerHTML = `<style>.fl{font:16px/20px monospace;width:400px;margin:0}.fl::first-letter{font-size:40px;color:rgb(255 0 0)}</style><p class="fl">hello world</p>`;
+  root.innerHTML = `<style>.fl{font:16px/20px monospace;width:400px;margin:0}.fl::first-letter{font-size:40px;color:rgb(255 0 0);text-transform:uppercase}</style><p class="fl">hello world</p>`;
   document.body.append(root);
   const paragraph = root.querySelector("p");
   const text = paragraph?.firstChild;
@@ -59,6 +59,7 @@ async function letters(): Promise<Array<unknown>> {
       style.fontSize,
       style.color,
       getComputedStyle(paragraph, ":first-letter").fontSize,
+      Reflect.get(paragraph, "innerText"),
       caret?.offsetNode === text ? caret.offset : caret?.offsetNode.nodeName,
     ];
   };

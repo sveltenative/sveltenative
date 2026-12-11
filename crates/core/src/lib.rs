@@ -703,6 +703,16 @@ impl Core {
                 results.push(self.take_skips());
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("letters") {
+                let mut letters: Vec<_> = self
+                    .letters
+                    .values()
+                    .map(|letter| [letter.text, letter.units, letter.pseudo])
+                    .collect();
+                letters.sort_unstable();
+                results.push(serde_json::json!(letters));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("pseudo") {
                 let id = op.get("id").and_then(serde_json::Value::as_u64);
                 let tag = op.get("tag").and_then(serde_json::Value::as_str);

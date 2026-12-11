@@ -5913,12 +5913,20 @@ function transformed(data: string, transform: string): string {
   return data;
 }
 
+const letterSplits = new Map<number, [number, string]>();
+
 function collectTextNode(
   raw: string,
   out: TextBuilder,
   parent: SNElement,
+  split?: [number, string] | null,
 ): void {
-  const data = transformed(raw, computedOf(parent, "text-transform"));
+  const transform = computedOf(parent, "text-transform");
+  const data =
+    split == null || split[1] === "none" || split[1] === transform
+      ? transformed(raw, transform)
+      : transformed(raw.slice(0, split[0]), split[1]) +
+        transformed(raw.slice(split[0]), transform);
   if (computedOf(parent, "visibility") !== "visible") {
     out.invisible(data);
     return;
@@ -5954,8 +5962,9 @@ function collectTextData(
   parent: SNElement,
   range?: Range,
 ): void {
+  const split = range == null ? letterSplits.get(slots(node).nodeId) : null;
   const data = range == null ? node.data : rangeSlice(node, range);
-  if (data != null) collectTextNode(data, out, parent);
+  if (data != null) collectTextNode(data, out, parent, split);
 }
 
 function collectText(
@@ -6059,7 +6068,18 @@ selectionHooks.type = nodeTree.type;
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
   const out = new TextBuilder();
+  const found = askCore({ op: "letters" });
+  letterSplits.clear();
+  if (Array.isArray(found))
+    for (const [text, units, pseudo] of found as Array<
+      [number, number, number]
+    >)
+      letterSplits.set(text, [
+        units,
+        nativeHost()?.computed?.(pseudo, "text-transform") ?? "none",
+      ]);
   for (const child of nodesOf(element)) collectText(child, out, element);
+  letterSplits.clear();
   return out.text;
 }
 
