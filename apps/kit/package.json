@@ -3,7 +3,8 @@
   "type": "module",
   "private": true,
   "imports": {
-    "#lib/*": "./src/lib/*"
+    "#lib/*": "./src/lib/*",
+    "#test/*": "./test/*"
   },
   "scripts": {
     "dev": "sveltenative dev",

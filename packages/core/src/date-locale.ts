@@ -6,6 +6,8 @@ export type DateFormats = {
   timeWithSeconds: string;
   dateTime: string;
   dateTimeWithSeconds: string;
+  mediumDate: string;
+  mediumDateTime: string;
   month: string;
   months: Array<string>;
   shortMonths: Array<string>;
@@ -17,99 +19,94 @@ export type DateFormats = {
   isRtl: boolean;
 };
 
-export type DateLocale = DateFormats & {
-  day: string;
-  monthField: string;
-  year: string;
-  week: string;
+export type DateLocale = DateFormats & { week: string };
+
+const WEEKS: Record<string, string> = {
+  af: "Week $2, $1",
+  am: "ሳምንት $2፣ $1",
+  ar: "الأسبوع $2، $1",
+  as: "সপ্তাহ $2, $1",
+  az: "$2 həftə, $1",
+  be: "Тыдзень $2, $1",
+  bg: "Седмица $2, $1 г.",
+  bn: "$2 সপ্তাহ, $1",
+  bs: "$2. sedmica, $1.",
+  ca: "Setmana $2, $1",
+  cs: "$2. týden, $1",
+  cy: "Wythnos $2, $1",
+  da: "Uge $2, $1",
+  de: "Woche $2, $1",
+  el: "Εβδομάδα $2, $1",
+  "en-GB": "Week $2, $1",
+  "en-US": "Week $2, $1",
+  es: "Semana $2, $1",
+  "es-419": "Semana $2, $1",
+  et: "Nädal $2, $1",
+  eu: "$2. astea, $1",
+  fa: "هفته $2، $1",
+  fi: "Viikko $2, $1",
+  fil: "Linggo $2, $1",
+  fr: "Semaine $2, $1",
+  "fr-CA": "Semaine $2, $1",
+  gl: "Semana $2, $1",
+  gu: "અઠવાડિયું $2, $1",
+  hi: "हफ़्ता $2, $1",
+  hr: "$2. tjedan, $1. godina",
+  hu: "$2. hét, $1",
+  hy: "Շաբաթ $2, $1",
+  id: "Minggu $2, $1",
+  is: "Vika $2, $1",
+  it: "Settimana $2, $1",
+  iw: "שבוע $2\u{200F}, $1",
+  ja: "$1年第$2週",
+  ka: "კვირა $2, $1",
+  kk: "$2-апта, $1",
+  km: "សប្តាហ៍ $2, $1",
+  kn: "ವಾರ $2, $1",
+  ko: "$1, $2번째 주",
+  ky: "$2-апта, $1",
+  lo: "ອາ\u{200B}ທິດ $2, $1",
+  lt: "$1 m. $2 sav.",
+  lv: "$2.\u{A0}nedēļa, $1.\u{A0}gads",
+  mk: "$2 недела, $1",
+  ml: "ആഴ്\u{200C}ച $2, $1",
+  mn: "Долоо хоног $2 , $1",
+  mr: "आठवडा $2, $1",
+  ms: "Minggu $2, $1",
+  my: "အပတ် $2၊ $1",
+  ne: "हप्ता $2, $1",
+  nl: "Week $2, $1",
+  no: "Uke $2, $1",
+  or: "$2 ସପ୍ତାହ, $1",
+  pa: "ਹਫ਼ਤਾ $2, $1",
+  pl: "Tydzień $2, $1",
+  "pt-BR": "Semana $2, $1",
+  "pt-PT": "Semana $2, de $1",
+  ro: "Săptămâna $2, $1",
+  ru: "Неделя $2, $1",
+  si: "සතිය $2, $1",
+  sk: "$2. týždeň, $1",
+  sl: "$2. teden, $1",
+  sq: "Java $2, $1",
+  sr: "$2. недеља, $1.",
+  "sr-Latn": "$2. nedelja, $1.",
+  sv: "Vecka $2 $1",
+  sw: "Wiki $2, $1",
+  ta: "வாரம் $2, $1",
+  te: "$2వ వారం, $1",
+  th: "สัปดาห์ที่ $2, $1",
+  tr: "$2. hafta, $1",
+  uk: "Тиждень $2, $1 р.",
+  ur: "ہفتہ $2، $1",
+  uz: "$2-hafta , $1",
+  vi: "Tuần $2, $1",
+  "zh-CN": "$1 年第 $2 周",
+  "zh-HK": "$1 年，第 $2 週",
+  "zh-TW": "$1 年，第 $2 週",
+  zu: "Iviki elingu-$2, $1",
 };
 
-const STRINGS: Record<string, [string, string, string, string]> = {
-  af: ["dd", "mm", "jjjj", "Week $2, $1"],
-  am: ["ቀቀ", "ሚሜ", "ዓዓዓዓ", "ሳምንት $2፣ $1"],
-  ar: ["يوم", "شهر", "سنة", "الأسبوع $2، $1"],
-  as: ["dd", "মি.মি.", "yyyy", "সপ্তাহ $2, $1"],
-  az: ["dd", "mm", "yyyy", "$2 həftə, $1"],
-  be: ["дд", "мм", "гггг", "Тыдзень $2, $1"],
-  bg: ["дд", "мм", "гггг", "Седмица $2, $1 г."],
-  bn: ["dd", "মিমি", "yyyy", "$2 সপ্তাহ, $1"],
-  bs: ["dd", "mm", "gggg", "$2. sedmica, $1."],
-  ca: ["dd", "mm", "aaaa", "Setmana $2, $1"],
-  cs: ["dd", "mm", "rrrr", "$2. týden, $1"],
-  cy: ["dd", "mm", "bbbb", "Wythnos $2, $1"],
-  da: ["dd", "mm", "åååå", "Uge $2, $1"],
-  de: ["tt", "mm", "jjjj", "Woche $2, $1"],
-  el: ["ηη", "μμ", "εεεε", "Εβδομάδα $2, $1"],
-  "en-GB": ["dd", "mm", "yyyy", "Week $2, $1"],
-  "en-US": ["dd", "mm", "yyyy", "Week $2, $1"],
-  es: ["dd", "mm", "aaaa", "Semana $2, $1"],
-  "es-419": ["dd", "mm", "aaaa", "Semana $2, $1"],
-  et: ["pp", "kk", "aaaa", "Nädal $2, $1"],
-  eu: ["dd", "hh", "uuuu", "$2. astea, $1"],
-  fa: ["dd", "mm", "yyyy", "هفته $2، $1"],
-  fi: ["pp", "kk", "vvvv", "Viikko $2, $1"],
-  fil: ["dd", "mm", "yyyy", "Linggo $2, $1"],
-  fr: ["jj", "mm", "aaaa", "Semaine $2, $1"],
-  "fr-CA": ["jj", "mm", "aaaa", "Semaine $2, $1"],
-  gl: ["dd", "mm", "aaaa", "Semana $2, $1"],
-  gu: ["dd", "mm", "yyyy", "અઠવાડિયું $2, $1"],
-  hi: ["dd", "mm", "yyyy", "हफ़्ता $2, $1"],
-  hr: ["dd", "mm", "gggg", "$2. tjedan, $1. godina"],
-  hu: ["nn", "hh", "éééé", "$2. hét, $1"],
-  hy: ["օօ", "ամիս", "տտտտ", "Շաբաթ $2, $1"],
-  id: ["dd", "mm", "tttt", "Minggu $2, $1"],
-  is: ["dd", "mm", "áááá", "Vika $2, $1"],
-  it: ["gg", "mm", "aaaa", "Settimana $2, $1"],
-  iw: ["dd", "mm", "yyyy", "שבוע $2\u{200F}, $1"],
-  ja: ["日", "月", " 年 ", "$1年第$2週"],
-  ka: ["დდ", "თთ", "წწწწ", "კვირა $2, $1"],
-  kk: ["кк", "аа", "жжжж", "$2-апта, $1"],
-  km: ["dd", "mm", "yyyy", "សប្តាហ៍ $2, $1"],
-  kn: ["ದಿದಿ", "ಮಿಮೀ", "ವವವವ", "ವಾರ $2, $1"],
-  ko: ["일", "월", "연도", "$1, $2번째 주"],
-  ky: ["кк", "аа", "жжжж", "$2-апта, $1"],
-  lo: ["ວວ", "ມ\u{200B}ມ", "ປປປປ", "ອາ\u{200B}ທິດ $2, $1"],
-  lt: ["dd", "mm", "mmmm", "$1 m. $2 sav."],
-  lv: ["dd", "mm", "gggg", "$2.\u{A0}nedēļa, $1.\u{A0}gads"],
-  mk: ["дд", "mm", "yyyy", "$2 недела, $1"],
-  ml: ["തീയതി", "മാസം", "വർഷം", "ആഴ്\u{200C}ച $2, $1"],
-  mn: ["өө", "сс", "жжжж", "Долоо хоног $2 , $1"],
-  mr: ["dd", "mm", "yyyy", "आठवडा $2, $1"],
-  ms: ["dd", "mm", "yyyy", "Minggu $2, $1"],
-  my: ["နန", "mm", "yyyy", "အပတ် $2၊ $1"],
-  ne: ["dd", "mm", "yyyy", "हप्ता $2, $1"],
-  nl: ["dd", "mm", "jjjj", "Week $2, $1"],
-  no: ["dd", "mm", "åååå", "Uke $2, $1"],
-  or: ["ଦିନ", "mm", "ବର୍ଷ", "$2 ସପ୍ତାହ, $1"],
-  pa: ["dd", "mm", "yyyy", "ਹਫ਼ਤਾ $2, $1"],
-  pl: ["dd", "mm", "rrrr", "Tydzień $2, $1"],
-  "pt-BR": ["dd", "mm", "aaaa", "Semana $2, $1"],
-  "pt-PT": ["dd", "mm", "aaaa", "Semana $2, de $1"],
-  ro: ["zz", "ll", "aaaa", "Săptămâna $2, $1"],
-  ru: ["дд", "мм", "гггг", "Неделя $2, $1"],
-  si: ["dd", "මිමී", "අඅඅඅ", "සතිය $2, $1"],
-  sk: ["dd", "mm", "rrrr", "$2. týždeň, $1"],
-  sl: ["dd", "mm", "llll", "$2. teden, $1"],
-  sq: ["ditë", "mm", "vvvv", "Java $2, $1"],
-  sr: ["дд", "мм", "гггг", "$2. недеља, $1."],
-  "sr-Latn": ["dd", "mm", "gggg", "$2. nedelja, $1."],
-  sv: ["dd", "mm", "åååå", "Vecka $2 $1"],
-  sw: ["dd", "mm", "yyyy", "Wiki $2, $1"],
-  ta: ["dd", "mm", "yyyy", "வாரம் $2, $1"],
-  te: ["dd", "mm", "yyyy", "$2వ వారం, $1"],
-  th: ["วว", "ดด", "ปปปป", "สัปดาห์ที่ $2, $1"],
-  tr: ["gg", "aa", "yyyy", "$2. hafta, $1"],
-  uk: ["дд", "мм", "рррр", "Тиждень $2, $1 р."],
-  ur: ["dd", "mm", "yyyy", "ہفتہ $2، $1"],
-  uz: ["kk", "mm", "kkkk", "$2-hafta , $1"],
-  vi: ["dd", "mm", "yyyy", "Tuần $2, $1"],
-  "zh-CN": ["日", "月", " 年 ", "$1 年第 $2 周"],
-  "zh-HK": ["日", "月", "年", "$1 年，第 $2 週"],
-  "zh-TW": ["日", "月", " 年 ", "$1 年，第 $2 週"],
-  zu: ["i-dd", "mm", "yyyy", "Iviki elingu-$2, $1"],
-};
-
-export const MONTHS = [
+const MONTHS = [
   "January",
   "February",
   "March",
@@ -127,10 +124,12 @@ const SHORT_MONTHS = MONTHS.map((month) => month.slice(0, 3));
 
 const EN_US: DateFormats = {
   date: "M/d/yy",
-  time: "h:mm a",
-  timeWithSeconds: "h:mm:ss a",
-  dateTime: "M/d/yy, h:mm a",
-  dateTimeWithSeconds: "M/d/yy, h:mm:ss a",
+  time: "h:mm\u{202F}a",
+  timeWithSeconds: "h:mm:ss\u{202F}a",
+  dateTime: "M/d/yy, h:mm\u{202F}a",
+  dateTimeWithSeconds: "M/d/yy, h:mm:ss\u{202F}a",
+  mediumDate: "MMM d, y",
+  mediumDateTime: "MMM d, y 'at' h:mm\u{202F}a",
   month: "MMMM yyyy",
   months: MONTHS,
   shortMonths: SHORT_MONTHS,
@@ -208,7 +207,7 @@ function uiLanguage(tag: string): string {
     }
     default: {
       const key = ALIASES[language] ?? language;
-      return Object.hasOwn(STRINGS, key) ? key : "en-US";
+      return Object.hasOwn(WEEKS, key) ? key : "en-US";
     }
   }
 }
@@ -233,16 +232,9 @@ export function dateLocale(
   formats: DateFormats | null,
   language = "",
 ): DateLocale {
-  const [day, monthField, year, week] =
-    STRINGS[formats == null ? "en-US" : uiLanguage(language)] ??
-    STRINGS["en-US"]!;
-  return {
-    ...(formats ?? EN_US),
-    day,
-    monthField,
-    year,
-    week: weekPattern(week),
-  };
+  const week =
+    WEEKS[formats == null ? "en-US" : uiLanguage(language)] ?? WEEKS["en-US"]!;
+  return { ...EN_US, ...formats, week: weekPattern(week) };
 }
 
 export const EN_US_LOCALE = dateLocale(null, undefined);

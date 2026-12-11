@@ -143,10 +143,28 @@ export async function bundleApp(
   {
     hasDriver = false,
     hasBytecode = true,
-  }: { hasDriver?: boolean; hasBytecode?: boolean } = {},
+    outDir,
+  }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
-  const builder = await createBuilder({ root, mode: "production" });
+  const builder = await createBuilder({
+    root,
+    mode: "production",
+    ...(outDir != null && {
+      plugins: [
+        {
+          name: "sveltenative:out-dir",
+          enforce: "post",
+          config: () => ({
+            environments: {
+              client: { build: { outDir: path.join(outDir, "web") } },
+              native: { build: { outDir: path.join(outDir, "native") } },
+            },
+          }),
+        },
+      ],
+    }),
+  });
   const plugin = builder.config.plugins.find((item) => item.name === PLUGIN);
   const native = builder.environments.native;
   const api = plugin?.api as NativeApi | undefined;

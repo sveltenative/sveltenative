@@ -1,5 +1,5 @@
 use sveltenative_core::layout::Paint;
-use sveltenative_core::style::Env;
+use sveltenative_core::style::{Env, Profile};
 use sveltenative_core::text::Ahem;
 use sveltenative_core::tree::{BODY, Pseudo};
 use sveltenative_core::vector::Command;
@@ -141,36 +141,36 @@ fn textarea_value_defaults_to_its_child_text() {
     assert_eq!(core.attribute(area, "value").as_deref(), Some("typed"));
 }
 
+fn chooser_text(core: &mut Core, id: u32) -> Option<String> {
+    core.frame(id);
+    let value = core.tree().pseudo(id, Pseudo::Before)?;
+    core.tree()
+        .children(value)
+        .flat_map(|child| core.fragments(child).to_vec())
+        .find_map(|fragment| fragment.text().map(str::to_owned))
+}
+
 #[test]
-fn temporal_inputs_show_fields_and_draw_an_icon() {
+fn temporal_inputs_show_chooser_text_sized_per_profile() {
     let mut b = Builder::new();
     let date = b.element("input", &[("type", "date"), ("value", "2026-12-10")]);
     b.label(
         date,
-        "\u{1e}12\u{1e}mm\u{1e}12\u{1f}/\u{1f}\u{1e}10\u{1e}dd\u{1e}31\u{1f}/\u{1f}\u{1e}2026\u{1e}yyyy\u{1e}275760",
+        "12/10/2026\u{1e}0\u{1f}1\u{1f}2\u{1f}3\u{1f}4\u{1f}5\u{1f}6\u{1f}7\u{1f}8\u{1f}9\u{1e}Sep 19, 2025\u{1e}May 19, 2025",
     );
-    let time = b.element("input", &[("type", "time"), ("disabled", "")]);
-    b.label(
-        time,
-        "\u{1e}--\u{1e}--\u{1e}12\u{1f}:\u{1f}\u{1e}--\u{1e}--\u{1e}59\u{1f} \u{1f}\u{1e}--\u{1e}AM\u{1e}PM\u{1e}--",
-    );
+    let local = b.element("input", &[("type", "datetime-local")]);
     let mut core = b.core();
-    assert!((width(&mut core, date) - 188.328).abs() < 0.01);
-    assert_eq!(width(&mut core, time), 146.0);
-    core.frame(date);
-    let edit = core.tree().pseudo(date, Pseudo::Before).expect("edit");
-    let shown = core
-        .tree()
-        .children(edit)
-        .flat_map(|child| core.fragments(child).to_vec())
-        .find_map(|fragment| fragment.text().map(str::to_owned));
-    assert_eq!(shown.as_deref(), Some("12/10/2026"));
-    let icon = core.tree().pseudo(date, Pseudo::After).expect("icon");
-    assert_ne!(core.drawing_key(icon), 0);
-    let [left, top, right, bottom] = bounds(&mut core, icon);
-    assert!(left > 2.0 && top >= 2.0 && right <= 15.34 && bottom <= 15.34);
-    let clock = core.tree().pseudo(time, Pseudo::After).expect("clock");
-    assert!(!core.style(clock).expect("style").visible);
+    assert!((width(&mut core, date) - 139.333).abs() < 0.01);
+    assert!((width(&mut core, local) - 206.0).abs() < 0.01);
+    assert_eq!(chooser_text(&mut core, date).as_deref(), Some("12/10/2026"));
+    assert!(core.tree().pseudo(date, Pseudo::After).is_none());
+    core.set_env(Env {
+        profile: Profile::Ios,
+        ..core.env()
+    });
+    assert_eq!(width(&mut core, date), 144.0);
+    assert_eq!(core.absolute_frame(date).expect("frame").height, 22.0);
+    assert_eq!(chooser_text(&mut core, date).as_deref(), Some("12/10/2026"));
 }
 
 #[test]

@@ -11,6 +11,11 @@ import { attachChannel } from "#web/channel";
 import { createStorageManager, hostDataStore } from "#web/data-store";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 
+vi.stubGlobal("self", globalThis);
+const { CacheFirst, NetworkFirst, StaleWhileRevalidate } =
+  await import("workbox-strategies");
+vi.unstubAllGlobals();
+
 const counter = { hits: 0 };
 const server = createServer((request, response) => {
   counter.hits += 1;
@@ -232,8 +237,6 @@ it("serves Workbox's strategies from the cache", async () => {
   }
   vi.stubGlobal("ExtendableEvent", ExtendableEvent);
   vi.stubGlobal("FetchEvent", class FetchEvent extends ExtendableEvent {});
-  const { CacheFirst, NetworkFirst, StaleWhileRevalidate } =
-    await import("workbox-strategies");
   const event = new ExtendableEvent();
   const cacheFirst = new CacheFirst({ cacheName: "images" });
   const before = counter.hits;

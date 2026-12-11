@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -22,6 +23,7 @@ import {
 } from "@sveltenative/cli/internal/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
+const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
 
@@ -34,7 +36,8 @@ async function until(isReady: () => boolean): Promise<void> {
 }
 
 it("compiles the feed to bytecode and runs its release bundle strict from the bundled files", async () => {
-  const app = await bundleApp(feed);
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(feed, { outDir: out });
   expect(existsSync(path.join(app.bundle, "main.hbc"))).toBe(true);
   const map = JSON.parse(
     readFileSync(path.join(app.bundle, "main.hbc.map"), "utf8"),
@@ -79,9 +82,41 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   } finally {
     host.close();
     server.close();
-    rmSync(probe);
+    rmSync(out, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("compiles the main, Intl, worker runtime, and worker scripts as strict bytecode", async () => {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  try {
+    const app = await bundleApp(lab, { outDir: out });
+    const scripts = readdirSync(app.bundle, {
+      recursive: true,
+      encoding: "utf8",
+    }).filter((file) => file.endsWith(".hbc"));
+    expect(scripts).toEqual(
+      expect.arrayContaining([
+        "main.hbc",
+        "intl.hbc",
+        path.join("__sveltenative", "worker-runtime.hbc"),
+        expect.stringMatching(/items-worker-\w+\.hbc$/),
+      ]),
+    );
+    for (const file of scripts) {
+      const dump = execFileSync(
+        hermesc(),
+        ["-dump-bytecode", path.join(app.bundle, file)],
+        { encoding: "utf8", maxBuffer: 2 ** 30 },
+      );
+      expect({
+        file,
+        loose: [...new Set(dump.match(/^\s+[A-Z]\w*Loose\b/gm))],
+      }).toEqual({ file, loose: [] });
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 120_000);
 
 it("compiles a fresh binding for each loop iteration", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));

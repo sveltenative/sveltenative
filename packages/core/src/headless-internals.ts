@@ -4,6 +4,7 @@ import type { HeadlessNatives } from "./headless-natives.ts";
 import type { HeadlessWeb } from "./headless-web.ts";
 import type { HeadlessWorkers } from "./headless-workers.ts";
 import type { CoreStats, HostEnv } from "./host.ts";
+import type { Profile } from "./profile.ts";
 import { decode } from "./a11y.ts";
 import { activate, nativeHost, slots, SNElement } from "./renderer.ts";
 
@@ -32,7 +33,14 @@ export type SvgDrawing = { key: string; commands: Array<SvgCommand> };
 
 export type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
-  setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
+  setViewport: (
+    viewport: HostEnv & { width: number; height: number; profile?: Profile },
+  ) => void;
+  render: () => Array<{
+    id: number;
+    parent: number | null;
+    text: string | null;
+  }>;
   attribute: (id: number, name: string) => string | null;
   layout: () => Array<number>;
   press: (id: number | null) => void;
