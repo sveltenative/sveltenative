@@ -2165,6 +2165,7 @@ struct Host {
     }
     workers->install(rt, bridge);
     sveltenative::installUnit(rt, bridge, "gl", "libsveltenative_gl.so");
+    sveltenative::installUnit(rt, bridge, "webgpu", "libsveltenative_gpu.so");
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);

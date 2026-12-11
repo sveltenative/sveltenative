@@ -30,6 +30,7 @@ const GL_SLICES = [
   },
 ];
 const ANGLE = path.join(homedir(), ".cache", "sveltenative", "gpu");
+const DAWN = path.join(homedir(), ".cache", "sveltenative", "gpu-dawn");
 
 const root = path.resolve(import.meta.dirname, "..");
 const frameworks = path.join(root, "hosts", "ios", "Frameworks");
@@ -233,9 +234,98 @@ function buildGL(): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
+function buildGPU(): void {
+  const output = path.join(frameworks, "SvelteNativeGPU.xcframework");
+  if (
+    GL_SLICES.some(
+      (slice) => !existsSync(path.join(DAWN, slice.angle, "libwebgpu_dawn.a")),
+    )
+  ) {
+    rmSync(output, { recursive: true, force: true });
+    console.warn(
+      "Dawn isn't downloaded, so navigator.gpu is missing on iOS; run pnpm gpu:dawn devices",
+    );
+    return;
+  }
+  const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-gpu-"));
+  const built = GL_SLICES.map((slice) => {
+    run("cargo", [
+      "build",
+      "-p",
+      "sveltenative-gpu",
+      "--release",
+      "--target",
+      slice.rust,
+    ]);
+    const framework = path.join(
+      scratch,
+      slice.angle,
+      "SvelteNativeGPU.framework",
+    );
+    mkdirSync(framework, { recursive: true });
+    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
+      encoding: "utf8",
+    }).trim();
+    run("xcrun", [
+      "--sdk",
+      slice.sdk,
+      "clang++",
+      "-dynamiclib",
+      "-target",
+      slice.triple,
+      "-isysroot",
+      sdk,
+      "-std=c++20",
+      "-O2",
+      "-fvisibility=hidden",
+      "-I",
+      path.join(root, "crates", "gpu", "include"),
+      "-I",
+      path.join(hermes, "include"),
+      "-F",
+      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+      "-framework",
+      "hermesvm",
+      path.join(root, "crates", "gpu", "cpp", "sveltenative_gpu_unit.cpp"),
+      path.join(root, "target", slice.rust, "release", "libsveltenative_gpu.a"),
+      path.join(DAWN, slice.angle, "libwebgpu_dawn.a"),
+      "-framework",
+      "Metal",
+      "-framework",
+      "QuartzCore",
+      "-framework",
+      "IOSurface",
+      "-framework",
+      "CoreFoundation",
+      "-framework",
+      "Foundation",
+      "-framework",
+      "IOKit",
+      "-Wl,-dead_strip",
+      "-Wl,-exported_symbol,_sn_unit_install",
+      "-install_name",
+      "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU",
+      "-o",
+      path.join(framework, "SvelteNativeGPU"),
+    ]);
+    run("strip", ["-x", path.join(framework, "SvelteNativeGPU")]);
+    writeFileSync(
+      path.join(framework, "Info.plist"),
+      frameworkInfo(
+        "SvelteNativeGPU",
+        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+      ),
+    );
+    return framework;
+  });
+  xcframework("SvelteNativeGPU", built);
+  rmSync(scratch, { recursive: true, force: true });
+}
+
 export async function prepareFrameworks(): Promise<void> {
   mkdirSync(frameworks, { recursive: true });
   installHermes();
   buildCore();
   buildGL();
+  buildGPU();
 }

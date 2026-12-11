@@ -1,0 +1,444 @@
+import { chromium } from "playwright-core";
+import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
+import type { Headless } from "@sveltenative/core/headless";
+import { installWindow } from "#dom/window";
+import { headlessWebGPU } from "#headless-gl";
+import * as webgpu from "#web/parts/webgpu";
+import { render } from "@sveltenative/core/headless";
+import Canvas from "./fixtures/canvas/Canvas.svelte";
+
+installWindow();
+for (const name of ["GPUValidationError", "GPUPipelineError"] as const)
+  Reflect.set(globalThis, name, webgpu[name]);
+
+const { args, context: PHONE, meta: PHONE_META } = inject("phone");
+const ORIGIN = "https://app.test/";
+const browser = await chromium.launch({
+  args: [
+    ...args,
+    "--enable-unsafe-webgpu",
+    "--use-webgpu-adapter=swiftshader",
+    "--use-angle=swiftshader",
+  ],
+});
+const page = await browser.newPage(PHONE);
+await page.route(`${ORIGIN}**`, async (route) =>
+  route.fulfill({
+    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+    contentType: "text/html",
+  }),
+);
+await page.goto(ORIGIN);
+
+const session: { app: Headless | null } = { app: null };
+
+afterEach(async () => {
+  await session.app?.destroy();
+  session.app = null;
+});
+
+afterAll(async () => {
+  await browser.close();
+});
+
+async function compare(scenario: () => Promise<unknown>): Promise<unknown> {
+  session.app = render(Canvas);
+  const expected: unknown = await page.evaluate(scenario);
+  const actual: unknown = await scenario();
+  expect(actual).toEqual(expected);
+  return actual;
+}
+
+describe.skipIf(headlessWebGPU() == null)("webGPU against Chromium", () => {
+  it("reports the same adapter, device, and limits", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      if (adapter == null) return null;
+      const device = await adapter.requestDevice();
+      const limits = (source: GPUSupportedLimits): Record<string, number> => {
+        const values: Record<string, number> = {};
+        for (const key in source)
+          values[key] = Reflect.get(source, key) as number;
+        return values;
+      };
+      const stable = (names: Iterable<string>): Array<string> =>
+        [...names].filter((name) => !name.startsWith("chromium-")).sort();
+      const queue = device.queue;
+      return {
+        tag: Object.prototype.toString.call(gpu),
+        info: [
+          adapter.info.vendor,
+          adapter.info.architecture,
+          adapter.info.isFallbackAdapter,
+        ],
+        adapterFeatures: stable(adapter.features),
+        deviceFeatures: stable(device.features),
+        adapterLimits: limits(adapter.limits),
+        deviceLimits: limits(device.limits),
+        wgsl: [...gpu.wgslLanguageFeatures]
+          .filter(
+            (name) =>
+              ![
+                "buffer_view",
+                "fragment_depth",
+                "immediate_address_space",
+                "swizzle_assignment",
+              ].includes(name),
+          )
+          .sort(),
+        queue: queue === device.queue,
+        label: device.label,
+        compatibility:
+          (await gpu.requestAdapter({
+            featureLevel: "compatibility",
+          } as GPURequestAdapterOptions)) != null,
+        unknownLevel: await gpu.requestAdapter({
+          featureLevel: "nope",
+        } as GPURequestAdapterOptions),
+      };
+    });
+  });
+
+  it("runs a compute shader and maps the result", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const module = device.createShaderModule({
+        code: `@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+override scale: u32 = 3u;
+@compute @workgroup_size(4) fn main(@builtin(global_invocation_id) id: vec3u) { data[id.x] = id.x * scale + 1u; }`,
+      });
+      const pipeline = await device.createComputePipelineAsync({
+        layout: "auto",
+        compute: { module, constants: { scale: 5 } },
+      });
+      const storage = device.createBuffer({ size: 32, usage: 0x80 | 0x4 });
+      const read = device.createBuffer({ size: 32, usage: 0x1 | 0x8 });
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: storage } }],
+        }),
+      );
+      pass.dispatchWorkgroups(2);
+      pass.end();
+      encoder.copyBufferToBuffer(storage, read);
+      device.queue.submit([encoder.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const states = [read.mapState];
+      const mapped = read.mapAsync(1);
+      states.push(read.mapState);
+      await mapped;
+      states.push(read.mapState);
+      const range = read.getMappedRange(8, 16);
+      const values = [...new Uint32Array(range)];
+      read.unmap();
+      return {
+        values,
+        states,
+        detached: range.byteLength,
+        after: read.mapState,
+        usage: read.usage,
+        size: read.size,
+      };
+    });
+  });
+
+  it("writes buffers and textures through the queue", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const buffer = device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
+      device.queue.writeBuffer(
+        buffer,
+        4,
+        new Uint16Array([1, 2, 3, 4, 5]),
+        1,
+        4,
+      );
+      const texture = device.createTexture({
+        size: [2, 2],
+        format: "rgba8unorm",
+        usage: 0x2 | 0x1,
+      });
+      device.queue.writeTexture(
+        { texture },
+        new Uint8Array([...Array.from({ length: 16 }).keys()]),
+        { bytesPerRow: 8 },
+        { width: 2, height: 2 },
+      );
+      const out = device.createBuffer({ size: 512, usage: 0x1 | 0x8 });
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer(
+        { texture },
+        { buffer: out, bytesPerRow: 256 },
+        [2, 2],
+      );
+      device.queue.submit([encoder.finish()]);
+      await Promise.all([buffer.mapAsync(1), out.mapAsync(1)]);
+      const rows = new Uint8Array(out.getMappedRange());
+      return {
+        buffer: [...new Uint8Array(buffer.getMappedRange())],
+        texture: [...rows.slice(0, 8), ...rows.slice(256, 264)],
+        shape: [
+          texture.width,
+          texture.height,
+          texture.depthOrArrayLayers,
+          texture.format,
+          texture.dimension,
+          texture.mipLevelCount,
+        ],
+      };
+    });
+  });
+
+  it("reports errors like Chromium", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (adapter == null || device == null) return null;
+      const caught = (run: () => unknown): unknown => {
+        try {
+          run();
+          return "ok";
+        } catch (error) {
+          return [(error as Error).name, (error as Error).message];
+        }
+      };
+      const rejected = async (
+        run: () => Promise<unknown>,
+      ): Promise<unknown> => {
+        try {
+          await run();
+          return "ok";
+        } catch (error) {
+          return [(error as Error).name, (error as Error).message];
+        }
+      };
+      const createBuffer = Reflect.get(device, "createBuffer") as (
+        ...args: Array<unknown>
+      ) => unknown;
+      device.pushErrorScope("validation");
+      device.createBuffer({ size: 4, usage: 0xff_ff });
+      const scoped = await device.popErrorScope();
+      device.pushErrorScope("out-of-memory");
+      const nothing = await device.popErrorScope();
+      const shader = device.createShaderModule({ code: "fn main( {" });
+      const info = await shader.getCompilationInfo();
+      const pipeline = await rejected(async () =>
+        device.createComputePipelineAsync({
+          layout: "auto",
+          compute: { module: shader, entryPoint: "main" },
+        }),
+      );
+      return {
+        scoped: scoped?.constructor.name,
+        nothing,
+        messages: info.messages.map((message) => [
+          message.type,
+          message.lineNum,
+          message.linePos,
+        ]),
+        pipeline: Array.isArray(pipeline)
+          ? (pipeline as Array<unknown>)[0]
+          : pipeline,
+        limit: await rejected(async () =>
+          adapter.requestDevice({
+            requiredLimits: { maxTextureDimension1D: 1 << 20 },
+          }),
+        ),
+        unknownLimit: await rejected(async () =>
+          adapter.requestDevice({ requiredLimits: { nope: 1 } }),
+        ),
+        missing: caught(() => device.createBuffer({} as GPUBufferDescriptor)),
+        badEnum: caught(() =>
+          device.createTexture({
+            size: [1],
+            format: "nope" as GPUTextureFormat,
+            usage: 1,
+          }),
+        ),
+        badExtent: caught(() =>
+          device.createTexture({ size: [], format: "rgba8unorm", usage: 1 }),
+        ),
+        arguments: caught(() => Reflect.apply(createBuffer, device, [])),
+        illegal: caught(() => Reflect.apply(createBuffer, {}, [{}])),
+        constructor: caught(() => Reflect.construct(GPUValidationError, [])),
+        made: new GPUValidationError("x").message,
+        unaligned: caught(() =>
+          device.createBuffer({ size: 3, usage: 0x2, mappedAtCreation: true }),
+        ),
+        feature: await rejected(async () =>
+          adapter.requestDevice({
+            requiredFeatures: ["nope" as GPUFeatureName],
+          }),
+        ),
+        used: (
+          (await rejected(async () => adapter.requestDevice())) as Array<string>
+        )[0],
+        color: caught(() =>
+          device
+            .createCommandEncoder()
+            .beginRenderPass({
+              colorAttachments: [
+                {
+                  view: device
+                    .createTexture({
+                      size: [1, 1],
+                      format: "rgba8unorm",
+                      usage: 16,
+                    })
+                    .createView(),
+                  loadOp: "clear",
+                  storeOp: "store",
+                  clearValue: [1, 2],
+                },
+              ],
+            }),
+        ),
+        submit: caught(() => device.queue.submit([{} as GPUCommandBuffer])),
+        layout: caught(() =>
+          device.createBindGroup({
+            layout: {} as GPUBindGroupLayout,
+            entries: [],
+          }),
+        ),
+        mapUsage: await rejected(async () =>
+          device.createBuffer({ size: 16, usage: 0x1 }).mapAsync(2),
+        ),
+        aborted: await (async () => {
+          const buffer = device.createBuffer({ size: 16, usage: 0x1 });
+          const mapping = rejected(async () => buffer.mapAsync(1));
+          buffer.unmap();
+          return [await mapping, caught(() => buffer.getMappedRange())];
+        })(),
+      };
+    });
+  });
+
+  it("fires uncaptured errors and loses destroyed devices", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const events: Array<unknown> = [];
+      device.addEventListener("uncapturederror", (event) => {
+        const error = event.error;
+        events.push([
+          event.type,
+          event.isTrusted,
+          event.cancelable,
+          error.constructor.name,
+          Object.prototype.toString.call(event),
+        ]);
+        event.preventDefault();
+      });
+      device.createBuffer({ size: 4, usage: 0xff_ff });
+      device.destroy();
+      const lost = await device.lost;
+      return {
+        events,
+        lost: [lost.reason, Object.prototype.toString.call(lost)],
+        handler: device.onuncapturederror,
+      };
+    });
+  });
+
+  it("renders to a canvas", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const results: Array<unknown> = [];
+      for (const format of ["rgba8unorm", "bgra8unorm", "rgba16float"] as const)
+        for (const alphaMode of ["premultiplied", "opaque"] as const) {
+          const canvas = document.createElement("canvas");
+          canvas.width = 4;
+          canvas.height = 4;
+          document.body.append(canvas);
+          const context = canvas.getContext(
+            "webgpu",
+          ) as GPUCanvasContext | null;
+          if (context == null) return null;
+          context.configure({ device, format, alphaMode });
+          const module = device.createShaderModule({
+            code: `@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var p = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1));
+  return vec4f(p[i], 0, 1);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.25, 0.5, 0, 0.5); }`,
+          });
+          const pipeline = device.createRenderPipeline({
+            layout: "auto",
+            vertex: { module },
+            fragment: { module, targets: [{ format }] },
+          });
+          const texture = context.getCurrentTexture();
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginRenderPass({
+            colorAttachments: [
+              {
+                view: texture.createView(),
+                loadOp: "clear",
+                storeOp: "store",
+                clearValue: { r: 1, g: 0, b: 0.75, a: 1 },
+              },
+            ],
+          });
+          pass.setPipeline(pipeline);
+          pass.draw(3);
+          pass.end();
+          device.queue.submit([encoder.finish()]);
+          const configuration = context.getConfiguration();
+          const image = new Image();
+          image.src = canvas.toDataURL();
+          await new Promise((resolve) => {
+            image.addEventListener("load", resolve);
+          });
+          const check = document.createElement("canvas");
+          check.width = 4;
+          check.height = 4;
+          const twoD = check.getContext("2d");
+          twoD?.drawImage(image, 0, 0);
+          const pixels = [...(twoD?.getImageData(0, 0, 4, 4).data ?? [])];
+          results.push({
+            format,
+            alphaMode,
+            same: canvas.getContext("webgpu") === context,
+            other: canvas.getContext("2d"),
+            usage: texture.usage,
+            textureFormat: texture.format,
+            size: [texture.width, texture.height],
+            configuration: configuration && {
+              format: configuration.format,
+              alphaMode: configuration.alphaMode,
+              usage: configuration.usage,
+            },
+            corners: [pixels.slice(0, 4), pixels.slice(-4)],
+            unconfigured: (() => {
+              context.unconfigure();
+              try {
+                context.getCurrentTexture();
+                return "ok";
+              } catch (error) {
+                return (error as Error).name;
+              }
+            })(),
+          });
+        }
+      return results;
+    });
+  });
+});

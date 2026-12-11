@@ -120,6 +120,16 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
 }, 60_000);
 
+it("links the GPU unit only for an app that uses navigator.gpu", async () => {
+  const app = await build("webgpu");
+  expect(app.linked.families).toEqual(["webgpu"]);
+  expect(app.linked.units).toEqual({
+    ios: ["SvelteNativeGPU"],
+    android: ["gpu"],
+    modules: [],
+  });
+}, 60_000);
+
 it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contact Picker", async () => {
   const app = await build("contacts");
   expect(app.linked.families).toEqual(["contacts"]);
