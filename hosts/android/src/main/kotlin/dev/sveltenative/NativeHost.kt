@@ -17,7 +17,7 @@ import java.nio.ByteBuffer
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) : NativeSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(11)
+  private val measured = FloatArray(12)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)

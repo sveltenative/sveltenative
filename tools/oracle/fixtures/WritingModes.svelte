@@ -22,6 +22,11 @@
 <div class="rl-host">
   a<span class="chip h-chip">gh</span>b<span class="chip">ij</span>
 </div>
+<p
+  style="writing-mode: vertical-rl; height: 120px; width: 140px; margin: 0; border: 1px solid"
+>
+  wrapping vertical text over lines 一丁七万
+</p>
 
 <style>
   .row {

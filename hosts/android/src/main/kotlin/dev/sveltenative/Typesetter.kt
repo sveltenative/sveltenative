@@ -188,6 +188,21 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       var width = 0f
       for (segment in segments(text, paint, family, weight, italic)) width += advance(segment)
       out[0] = width / density
+      if (out.size > 11) {
+        out[11] = 0f
+        if (features.split(',').contains("vert=1")) {
+          val cell = cell(paint) / density
+          val breaker = BreakIterator.getCharacterInstance()
+          breaker.setText(text)
+          var start = breaker.first()
+          var end = breaker.next()
+          while (end != BreakIterator.DONE) {
+            out[11] += if (wide(text, start)) size else cell
+            start = end
+            end = breaker.next()
+          }
+        }
+      }
       return
     }
     paint.getFontMetrics(metrics)
@@ -252,7 +267,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   ) {
     paint.getFontMetrics(metrics)
     val descent = metrics.descent.roundToInt().toFloat()
-    val cell = (-metrics.ascent).roundToInt() + descent
+    val ascent = (-metrics.ascent).roundToInt().toFloat()
+    val narrow = cell(paint)
     val spacing = paint.letterSpacing * paint.textSize
     val breaker = BreakIterator.getCharacterInstance()
     breaker.setText(text)
@@ -265,10 +281,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       for (segment in segments(cluster, paint, family, weight, italic)) advance += advance(segment)
       canvas.save()
       if (!mixed || Vertical.upright(cluster.codePointAt(0))) {
+        val cell = if (wide(cluster, 0)) paint.textSize else narrow
         canvas.translate(pen, baseline + descent)
         canvas.rotate(-90f)
-        canvas.translate((cell - advance + spacing) / 2f, 0f)
-        draw(canvas, cluster, paint, family, weight, italic, advance, cell - descent, false, 0f)
+        canvas.translate((ascent + descent - advance + spacing) / 2f, 0f)
+        draw(canvas, cluster, paint, family, weight, italic, advance, ascent + (cell - ascent - descent) / 2f, false, 0f)
         pen += cell + spacing
       } else {
         canvas.translate(pen, 0f)
@@ -279,6 +296,22 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       start = end
       end = breaker.next()
     }
+  }
+
+  private fun cell(paint: TextPaint): Float {
+    paint.getFontMetrics(metrics)
+    var ascent = (-metrics.ascent).roundToInt()
+    var descent = metrics.descent.roundToInt()
+    if (descent < metrics.descent && ascent >= 1) {
+      descent += 1
+      ascent -= 1
+    }
+    return (ascent + descent).toFloat()
+  }
+
+  private fun wide(text: String, at: Int): Boolean {
+    val width = UCharacter.getIntPropertyValue(text.codePointAt(at), UProperty.EAST_ASIAN_WIDTH)
+    return width == UCharacter.EastAsianWidth.WIDE || width == UCharacter.EastAsianWidth.FULLWIDTH
   }
 
   fun characters(
