@@ -23,13 +23,30 @@ final class Vector: Sendable {
     ratio = size.ratio
   }
 
+  func concrete(_ area: CGSize) -> CGSize {
+    let width = width >= 0 ? CGFloat(width) : nil
+    let height = height >= 0 ? CGFloat(height) : nil
+    let ratio = ratio > 0 ? CGFloat(ratio) : nil
+    switch (width, height, ratio) {
+    case (let width?, let height?, _): return CGSize(width: width, height: height)
+    case (let width?, nil, let ratio?): return CGSize(width: width, height: width / ratio)
+    case (nil, let height?, let ratio?): return CGSize(width: height * ratio, height: height)
+    case (let width?, nil, nil): return CGSize(width: width, height: area.height)
+    case (nil, let height?, nil): return CGSize(width: area.width, height: height)
+    case (nil, nil, let ratio?):
+      return area.width / ratio > area.height
+        ? CGSize(width: area.height * ratio, height: area.height) : CGSize(width: area.width, height: area.width / ratio)
+    case (nil, nil, nil): return area
+    }
+  }
+
   static func pixels(_ length: CGFloat) -> Int {
     Int(min(4096, max(0, length.rounded(.up))))
   }
 
-  func render(_ size: CGSize, scale: CGFloat) -> CGImage? {
-    let pixelWidth = Self.pixels(size.width * scale)
-    let pixelHeight = Self.pixels(size.height * scale)
+  func render(_ size: CGSize, pixels: CGSize) -> CGImage? {
+    let pixelWidth = Self.pixels(pixels.width)
+    let pixelHeight = Self.pixels(pixels.height)
     guard pixelWidth > 0, pixelHeight > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
     var pixels = Data(count: pixelWidth * pixelHeight * 4)
     let isDrawn = pixels.withUnsafeMutableBytes { target in
@@ -98,8 +115,8 @@ final class Images {
     }
   }
 
-  private static func key(_ url: URL, _ size: CGSize, _ scale: CGFloat) -> String {
-    "\(url.absoluteString)#\(Vector.pixels(size.width * scale))x\(Vector.pixels(size.height * scale))@\(scale)"
+  private static func key(_ url: URL, _ size: CGSize, _ pixels: CGSize) -> String {
+    "\(url.absoluteString)#\(size.width)x\(size.height)@\(Vector.pixels(pixels.width))x\(Vector.pixels(pixels.height))"
   }
 
   var cacheBytes: Int { (pipeline.configuration.imageCache as? ImageCache)?.totalCost ?? 0 }
@@ -157,7 +174,8 @@ final class Images {
   }
 
   private func showVector(_ vector: Vector, id: UInt32, url: URL, in view: NodeView, size: CGSize, scale: CGFloat) {
-    let key = Self.key(url, size, scale)
+    let pixels = CGSize(width: size.width * scale, height: size.height * scale)
+    let key = Self.key(url, size, pixels)
     guard view.imageKey != key else { return }
     view.imageKey = key
     sources[id]?.display?.cancel()
@@ -167,7 +185,7 @@ final class Images {
       return
     }
     sources[id]?.display = Task { [weak self, weak view] in
-      guard let image = await Self.render(vector, size, scale), !Task.isCancelled else { return }
+      guard let image = await Self.render(vector, size, pixels), !Task.isCancelled else { return }
       self?.store(image, key: key, url: url)
       guard let view, view.imageKey == key else { return }
       view.showImage(image)
@@ -201,14 +219,18 @@ final class Images {
   }
 
   func raster(_ vector: Vector, url: URL, size: CGSize, scale: CGFloat) -> (image: CGImage?, isReady: Bool) {
-    let key = Self.key(url, size, scale)
+    raster(vector, url: url, size: size, pixels: CGSize(width: size.width * scale, height: size.height * scale))
+  }
+
+  func raster(_ vector: Vector, url: URL, size: CGSize, pixels: CGSize) -> (image: CGImage?, isReady: Bool) {
+    let key = Self.key(url, size, pixels)
     if let cached = rasters.object(forKey: key as NSString) { return (cached, true) }
     let fallback = latest.object(forKey: url as NSURL)
     guard size.width > 0, size.height > 0 else { return (nil, true) }
     guard !rendering.contains(key) else { return (fallback, false) }
     rendering.insert(key)
     Task { [weak self] in
-      let image = await Self.render(vector, size, scale)
+      let image = await Self.render(vector, size, pixels)
       guard let self else { return }
       self.rendering.remove(key)
       guard let image else { return }
@@ -272,8 +294,8 @@ final class Images {
   }
 
   @concurrent
-  private nonisolated static func render(_ vector: Vector, _ size: CGSize, _ scale: CGFloat) async -> CGImage? {
-    vector.render(size, scale: scale)
+  private nonisolated static func render(_ vector: Vector, _ size: CGSize, _ pixels: CGSize) async -> CGImage? {
+    vector.render(size, pixels: pixels)
   }
 
   @concurrent

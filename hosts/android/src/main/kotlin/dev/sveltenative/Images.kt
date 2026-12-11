@@ -185,6 +185,9 @@ internal class Images(
       }
     }
 
+  fun picture(url: String, onError: () -> Unit, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Disposable =
+    original(url, onError) { _, image -> if (image is Vector) onVector(image) else onBitmap(image.toBitmap()) }
+
   fun layer(url: String, layer: Layer, done: () -> Unit): Disposable =
     original(url) { data, image ->
       if (image is Vector) {
@@ -276,6 +279,21 @@ internal class Vector private constructor(private val data: ByteArray, size: Flo
   override val height = naturalHeight.roundToInt()
   override val size = data.size.toLong()
   override val shareable = true
+
+  fun concrete(width: Float, height: Float): FloatArray {
+    val (fixedWidth, fixedHeight, ratio) = intrinsic.map { it.takeIf { value -> value >= 0f } }
+    val proportion = ratio?.takeIf { it > 0f }
+    return when {
+      fixedWidth != null && fixedHeight != null -> floatArrayOf(fixedWidth, fixedHeight)
+      fixedWidth != null && proportion != null -> floatArrayOf(fixedWidth, fixedWidth / proportion)
+      fixedHeight != null && proportion != null -> floatArrayOf(fixedHeight * proportion, fixedHeight)
+      fixedWidth != null -> floatArrayOf(fixedWidth, height)
+      fixedHeight != null -> floatArrayOf(width, fixedHeight)
+      proportion != null ->
+        if (width / proportion > height) floatArrayOf(height * proportion, height) else floatArrayOf(width, width / proportion)
+      else -> floatArrayOf(width, height)
+    }
+  }
 
   override fun draw(canvas: Canvas) {
     val bitmap = render(naturalWidth, naturalHeight, canvas.width, canvas.height) ?: return

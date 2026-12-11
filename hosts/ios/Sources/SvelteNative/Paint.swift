@@ -580,6 +580,8 @@ func drawTableEdges(_ context: CGContext, _ edges: Array<TableEdge>, bounds: CGR
 
 func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {
   let w = edges.widths
+  let device = context.userSpaceToDeviceSpaceTransform
+  let scale = max(1, hypot(device.a, device.b))
   guard w.contains(where: { $0 > 0 }) else { return }
   let outer = roundedPath(rect, radii: radii)
   let (inner, innerRadii) = insetBox(rect, radii, w)
@@ -642,8 +644,8 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
       }
       context.strokePath()
     case 3:
-      let (outerThird, outerRadii) = insetBox(rect, radii, w.map { $0 / 3 })
-      let (innerThird, innerThirdRadii) = insetBox(rect, radii, w.map { $0 * 2 / 3 })
+      let (outerThird, outerRadii) = insetBox(rect, radii, w.map { ($0 * scale / 3).rounded() / scale })
+      let (innerThird, innerThirdRadii) = insetBox(rect, radii, w.map { ($0 * scale * 2 / 3).rounded() / scale })
       context.addPath(outer)
       context.addPath(roundedPath(outerThird, radii: outerRadii))
       context.addPath(roundedPath(innerThird, radii: innerThirdRadii))
@@ -654,7 +656,7 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
       context.setFillColor(color)
       context.fill(rect)
       if let innerColor = edges.inner[side] {
-        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 / 2).rounded(.up) })
+        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 * scale / 2).rounded(.up) / scale })
         context.addPath(roundedPath(middle, radii: middleRadii))
         context.setFillColor(innerColor)
         context.fillPath()

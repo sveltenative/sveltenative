@@ -42,6 +42,15 @@ struct Ctx {
     label_text: bool,
     layout_table: bool,
     in_svg: bool,
+    unrendered: Unrendered,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Unrendered {
+    #[default]
+    No,
+    Resource,
+    Symbol,
 }
 
 #[derive(Default)]
@@ -329,23 +338,19 @@ fn is_first_summary(tree: &Tree, id: NodeId) -> bool {
         }) == Some(id)
 }
 
-const SVG_HIDDEN: [&str; 15] = [
+const SVG_HIDDEN: [&str; 9] = [
     "title",
     "desc",
-    "defs",
     "style",
     "script",
     "metadata",
-    "clipPath",
-    "mask",
     "linearGradient",
     "radialGradient",
-    "pattern",
     "filter",
-    "marker",
-    "symbol",
     "stop",
 ];
+
+const SVG_UNRENDERED: [&str; 6] = ["defs", "clipPath", "mask", "pattern", "marker", "symbol"];
 
 fn svg_text(tree: &Tree, id: NodeId) -> String {
     let mut ancestor = tree.node(id).parent;
@@ -412,6 +417,23 @@ fn svg_hidden(element: &Element) -> bool {
     element.svg && SVG_HIDDEN.contains(&element.tag.as_str())
 }
 
+fn svg_unrendered(element: &Element) -> bool {
+    element.svg && SVG_UNRENDERED.contains(&element.tag.as_str())
+}
+
+fn svg_holds_text(tree: &Tree, id: NodeId) -> bool {
+    tree.element_children(id).any(|child| {
+        tree.element(child).is_some_and(|element| {
+            !svg_hidden(element)
+                && if element.tag == "text" {
+                    has_text(Some(&name::text_content(tree, child)))
+                } else {
+                    svg_holds_text(tree, child)
+                }
+        })
+    })
+}
+
 fn svg_link(element: &Element) -> bool {
     element.svg
         && element.tag == "a"
@@ -454,6 +476,9 @@ fn svg_exposes_children(tree: &Tree, id: NodeId) -> bool {
         };
         if svg_hidden(element) {
             return false;
+        }
+        if svg_unrendered(element) {
+            return svg_holds_text(tree, child);
         }
         element.tag == "foreignObject" && tree.children(child).next().is_some()
             || matches!(role::explicit(element), Some(role::Explicit::Role(_)))
@@ -1578,6 +1603,11 @@ impl Accessibility {
             || tag == "body"
         {
             None
+        } else if element.svg && ctx.unrendered != Unrendered::No {
+            (ctx.unrendered == Unrendered::Resource
+                && tag == "text"
+                && has_text(Some(&name::text_content(tree, id))))
+            .then_some(Role::GenericContainer)
         } else if element.svg && tag != "svg" {
             svg_implicit(tree, id, element)
         } else {
@@ -1747,6 +1777,12 @@ impl Accessibility {
                 )
                 || tag == "svg" && !exposes,
             in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
+            unrendered: match tag {
+                _ if !element.svg || ctx.unrendered == Unrendered::Symbol => ctx.unrendered,
+                "symbol" => Unrendered::Symbol,
+                _ if svg_unrendered(element) => Unrendered::Resource,
+                _ => ctx.unrendered,
+            },
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
@@ -2271,6 +2307,7 @@ impl Accessibility {
                     .style(id)
                     .is_none_or(|style| style.display == Display::None)
                 || svg_hidden(element)
+                || svg_unrendered(element)
             {
                 continue;
             }

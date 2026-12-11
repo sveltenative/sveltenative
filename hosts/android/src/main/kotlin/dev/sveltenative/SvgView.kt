@@ -15,7 +15,9 @@ import android.graphics.Shader
 import android.os.Build
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -54,6 +56,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   val pictures = HashMap<String, Bitmap>()
 
   val broken = HashSet<String>()
+
+  private val vectors = HashMap<Href, Bitmap>()
 
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
 
@@ -148,7 +152,14 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
         }
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
         is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
-        is Href -> if (command.align != 0 || command.href !in broken) pictures[command.href]?.let { drawHref(canvas, command, it) }
+        is Href -> {
+          val vector = vectors[command]
+          if (vector != null) {
+            drawVector(canvas, command, vector)
+          } else if (command.align != 0 || command.href !in broken) {
+            pictures[command.href]?.let { drawHref(canvas, command, it) }
+          }
+        }
         is Text -> if (typesetter != null) drawText(canvas, command, typesetter, density)
       }
     }
@@ -178,6 +189,27 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     paint.shader = null
     paint.style = Paint.Style.FILL
     paint.strokeWidth = 0f
+    canvas.restoreToCount(count)
+  }
+
+  fun place(href: String, vector: Vector, density: Float) {
+    val values = FloatArray(9)
+    for (command in commands) {
+      if (command !is Href || command.href != href) continue
+      command.transform.getValues(values)
+      val rect = command.rect
+      val pixel = { length: Float, x: Float, y: Float -> ceil(length * hypot(x, y) * density).toInt().coerceIn(1, MAX_PIXELS) }
+      val width = pixel(rect.width(), values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y])
+      val height = pixel(rect.height(), values[Matrix.MSKEW_X], values[Matrix.MSCALE_Y])
+      val size = if (command.align == 0) vector.concrete(rect.width(), rect.height()) else floatArrayOf(rect.width(), rect.height())
+      vector.render(size[0], size[1], width, height)?.let { vectors[command] = it }
+    }
+  }
+
+  private fun drawVector(canvas: Canvas, command: Href, bitmap: Bitmap) {
+    val count = canvas.save()
+    canvas.concat(command.transform)
+    canvas.drawBitmap(bitmap, null, command.rect, bitmapPaint)
     canvas.restoreToCount(count)
   }
 
@@ -317,6 +349,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     const val IMAGE = 4
     const val PICTURE = 5
     const val TEXT = 6
+    const val MAX_PIXELS = 4096
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3
