@@ -276,6 +276,9 @@ it("ships the worker runtime only when app code refers to Worker", async () => {
   expect(
     await shippedFiles(app, 'const W = globalThis["Worker"];\nnew W(url);'),
   ).toContain("__sveltenative/worker-runtime.js");
+  expect(await shippedFiles(app, "void Worker;")).toContain(
+    "__sveltenative/worker-runtime.js",
+  );
   expect(await shippedFiles(app, "export const ServiceWorkers = 1;")).toEqual([
     "__sveltenative/script-parser.js",
     "__sveltenative/script-parser.js.map",
