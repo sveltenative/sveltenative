@@ -5,7 +5,11 @@ import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import type { EditCase } from "./fixtures/editing-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
-import { editContent, editControl } from "./fixtures/editing-probes.ts";
+import {
+  editContent,
+  editControl,
+  queryValues,
+} from "./fixtures/editing-probes.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -161,6 +165,46 @@ const FORMATTING: Array<EditCase> = [
   ["insertHTML", "<p>x</p>", "foo[]bar<br>baz"],
   ["bold", "", "fo[o<i>b]ar</i>"],
   ["foreColor", "red", "fo[o<i>b]ar</i>"],
+  ["outdent", "", "<blockquote><p>a[]</p></blockquote>"],
+  ["outdent", "", "<blockquote><p>a</p><p>b[]</p></blockquote>"],
+  ["outdent", "", "<blockquote><div>a[]</div><div>b</div></blockquote>"],
+  ["outdent", "", "<ul><li>a</li><li>b[]</li></ul>"],
+  ["outdent", "", "<ul><li>a</li><ul><li>b[]</li><li>c</li></ul></ul>"],
+  ["insertUnorderedList", "", "<ul><li>a</li><li>b[]</li></ul>"],
+  ["insertUnorderedList", "", "<ul><li>a[]</li><li>b</li></ul>"],
+  ["insertOrderedList", "", "<h1>a[]</h1>"],
+  ["insertOrderedList", "", "<blockquote>a[]</blockquote>"],
+  ["foreColor", "hsl(0 100% 50% / 0.5)", "f[o]o"],
+  ["foreColor", "transparent", "f[o]o"],
+  ["backColor", "nope", "f[]oo"],
+  ["fontName", "serif", "f[]oo"],
+  ["hiliteColor", "yellow", "f[]oo"],
+  ["createLink", "http://a.test/", "f[]oo"],
+  ["unlink", "", '<a href="x">f[]oo</a>'],
+  ["removeFormat", "", "f[]oo"],
+  ["delete", "", "<p>[]foo</p>"],
+  ["forwardDelete", "", "<p>foo[]</p>"],
+  ["delete", "", "<p>a</p><p>[]b</p>"],
+];
+
+const VALUES: Array<EditCase> = [
+  ["", "", "fo[]o"],
+  ["", "", '<font color="red">fo[]o</font>'],
+  ["", "", '<span style="color: rgba(0, 0, 255, 0.5)">f[o]o</span>'],
+  ["", "", '<span style="background-color: yellow">f[o]o</span>'],
+  ["", "", '<p style="background-color: rgb(0, 0, 255)"><b>f[]o</b></p>'],
+  ["", "", '<font face="Georgia">fo[]o</font>'],
+  ["", "", "<font face=\"'Courier New', serif\">fo[]o</font>"],
+  ["", "", '<font size="5">fo[]o</font>'],
+  ["", "", '<span style="font-size: 40px">f[]o</span>'],
+  ["", "", '<span style="font-size: 15px">f[]o</span>'],
+  ["", "", '<font color="red">f[o</font>o]'],
+  ["", "", 'f[o<font color="red">o]</font>'],
+  ["foreColor", "red", "foo[]"],
+  ["backColor", "#00f", "foo[]"],
+  ["fontName", "serif", "foo[]"],
+  ["fontSize", "6", "foo[]"],
+  ["foreColor", "red", "f[o]o"],
 ];
 
 const CONTROLS: Array<EditCase> = [];
@@ -193,6 +237,14 @@ describe("formatting commands in contenteditable match Chromium", () => {
     it(`${sample[0]} ${sample[1]} ${sample[2]}`, async () => {
       const expected = await page.evaluate(editContent, sample);
       expect(editContent(sample)).toEqual(expected);
+    });
+});
+
+describe("queryCommandValue reads the selection like Chromium", () => {
+  for (const sample of VALUES)
+    it(`${sample[0]} ${sample[1]} ${sample[2]}`, async () => {
+      const expected = await page.evaluate(queryValues, sample);
+      expect(queryValues(sample)).toEqual(expected);
     });
 });
 

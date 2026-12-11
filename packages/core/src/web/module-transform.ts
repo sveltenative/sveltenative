@@ -29,7 +29,7 @@ export type ModuleTransform =
     }
   | { error: string; line: number; column: number };
 
-type Parent = Node & Record<string, unknown>;
+export type Parent = Node & Record<string, unknown>;
 
 const LABELED = new Set([
   "LabeledStatement",
@@ -110,7 +110,7 @@ function isTopLevelAwait(program: Program): boolean {
   return false;
 }
 
-function isReference(
+export function isReference(
   id: Identifier,
   parent: Parent,
   inPattern: WeakSet<Node>,
@@ -144,6 +144,83 @@ function isReference(
   if (LABELED.has(parent.type) && parent.label === id) return false;
   if (NOT_REFERENCES.has(parent.type)) return false;
   return id.name !== "arguments";
+}
+
+export type ScopeWalk = {
+  identifiers: Array<[Identifier, Array<Node>]>;
+  isShadowed: (name: string, stack: Array<Node>) => boolean;
+  inPattern: WeakSet<Node>;
+};
+
+export function walkScopes(
+  program: Program,
+  predeclared: Array<string>,
+  onNode: (node: AnyNode) => void = () => {},
+): ScopeWalk {
+  const scopes = new WeakMap<Node, Set<string>>([
+    [program, new Set(predeclared)],
+  ]);
+  const inPattern = new WeakSet<Node>();
+  const declare = (scope: Node, name: string): void => {
+    const names = scopes.get(scope) ?? new Set<string>();
+    names.add(name);
+    scopes.set(scope, names);
+  };
+  const identifiers: Array<[Identifier, Array<Node>]> = [];
+  const blockOf = (stack: Array<Node>): Node =>
+    stack.find((item) => BLOCK.test(item.type)) ?? program;
+  const visit = (
+    node: AnyNode,
+    stack: Array<Node>,
+    kinds: Array<string>,
+  ): void => {
+    if (node.type === "ImportDeclaration") return;
+    onNode(node);
+    const parent = stack[0];
+    if (node.type === "Identifier") {
+      if (parent != null) identifiers.push([node, [...stack]]);
+    } else if (FUNCTION_NODES.has(node.type) && "params" in node) {
+      if (node.type === "FunctionDeclaration" && node.id != null)
+        declare(blockOf(stack), node.id.name);
+      if (node.type === "FunctionExpression" && node.id != null)
+        declare(node, node.id.name);
+      for (const param of node.params)
+        for (const name of bindingNames(param)) declare(node, name);
+    } else if (node.type === "ClassDeclaration" && node.id != null)
+      declare(blockOf(stack), node.id.name);
+    else if (node.type === "ClassExpression" && node.id != null)
+      declare(node, node.id.name);
+    else if (node.type === "Property" && parent?.type === "ObjectPattern")
+      inPattern.add(node);
+    else if (node.type === "VariableDeclarator")
+      for (const name of bindingNames(node.id))
+        declare(
+          kinds[0] === "var"
+            ? (stack.find((item) => isFunction(item)) ?? program)
+            : blockOf(stack),
+          name,
+        );
+    else if (node.type === "CatchClause" && node.param != null)
+      for (const name of bindingNames(node.param)) declare(node, name);
+    const isSkipped = (child: Node): boolean =>
+      (node.type === "IfStatement" && node.alternate === child) ||
+      (node.type === "SwitchStatement" && node.discriminant === child);
+    const nextKinds =
+      node.type === "VariableDeclaration" ? [node.kind, ...kinds] : kinds;
+    for (const child of childrenOf(node))
+      visit(
+        child as AnyNode,
+        isSkipped(child) ? stack : [node, ...stack],
+        nextKinds,
+      );
+  };
+  visit(program, [], []);
+  return {
+    identifiers,
+    isShadowed: (name, stack) =>
+      stack.some((node) => scopes.get(node)?.has(name) === true),
+    inPattern,
+  };
 }
 
 export function transformModule(
@@ -309,77 +386,25 @@ export function transformModule(
       default:
     }
   }
-  const scopes = new WeakMap<Node, Set<string>>();
-  const inPattern = new WeakSet<Node>();
-  const declare = (scope: Node | undefined, name: string): void => {
-    if (scope == null) return;
-    const names = scopes.get(scope) ?? new Set<string>();
-    names.add(name);
-    scopes.set(scope, names);
-  };
-  const isShadowed = (name: string, stack: Array<Node>): boolean =>
-    stack.some((node) => scopes.get(node)?.has(name) === true);
-  const found: Array<[Identifier, Array<Node>]> = [];
-  const blockOf = (stack: Array<Node>): Node | undefined =>
-    stack.find((item) => BLOCK.test(item.type));
-  const visit = (
-    node: AnyNode,
-    stack: Array<Node>,
-    kinds: Array<string>,
-  ): void => {
-    if (node.type === "ImportDeclaration") return;
-    const parent = stack[0] as Parent | undefined;
-    if (node.type === "MetaProperty" && node.meta.name === "import")
-      blank(node.start, node.end, "$snmeta");
-    else if (node.type === "ImportExpression")
-      s.overwrite(node.start, node.start + 6, importName);
-    if (node.type === "Identifier") {
-      if (
-        parent != null &&
-        !isShadowed(node.name, stack) &&
-        isReference(node, parent, inPattern)
-      )
-        found.push([node, [...stack]]);
-    } else if (FUNCTION_NODES.has(node.type) && "params" in node) {
-      if (node.type === "FunctionDeclaration" && node.id != null)
-        declare(blockOf(stack), node.id.name);
-      if (node.type === "FunctionExpression" && node.id != null)
-        declare(node, node.id.name);
-      for (const param of node.params)
-        for (const name of bindingNames(param)) declare(node, name);
-    } else if (node.type === "ClassDeclaration" && node.id != null)
-      declare(blockOf(stack), node.id.name);
-    else if (node.type === "ClassExpression" && node.id != null)
-      declare(node, node.id.name);
-    else if (node.type === "Property" && parent?.type === "ObjectPattern")
-      inPattern.add(node);
-    else if (node.type === "VariableDeclarator")
-      for (const name of bindingNames(node.id))
-        declare(
-          kinds[0] === "var"
-            ? stack.find((item) => isFunction(item))
-            : blockOf(stack),
-          name,
-        );
-    else if (node.type === "CatchClause" && node.param != null)
-      for (const name of bindingNames(node.param)) declare(node, name);
-    const isSkipped = (child: Node): boolean =>
-      (node.type === "IfStatement" && node.alternate === child) ||
-      (node.type === "SwitchStatement" && node.discriminant === child);
-    const nextKinds =
-      node.type === "VariableDeclaration" ? [node.kind, ...kinds] : kinds;
-    for (const child of childrenOf(node))
-      visit(
-        child as AnyNode,
-        isSkipped(child) ? stack : [node, ...stack],
-        nextKinds,
-      );
-  };
-  visit(program, [], []);
-  for (const [id, stack] of found) {
+  const { identifiers, isShadowed, inPattern } = walkScopes(
+    program,
+    [],
+    (node) => {
+      if (node.type === "MetaProperty" && node.meta.name === "import")
+        blank(node.start, node.end, "$snmeta");
+      else if (node.type === "ImportExpression")
+        s.overwrite(node.start, node.start + 6, importName);
+    },
+  );
+  for (const [id, stack] of identifiers) {
     const binding = bindings.get(id.name);
-    if (binding == null || isShadowed(id.name, stack)) continue;
     const parent = stack[0] as Parent;
+    if (
+      binding == null ||
+      isShadowed(id.name, stack) ||
+      !isReference(id, parent, inPattern)
+    )
+      continue;
     if (parent.type === "Property" && parent.shorthand === true) {
       if (!inPattern.has(parent)) s.appendLeft(id.end, `:${binding}`);
     } else if (parent.type === "CallExpression" && parent.callee === id) {

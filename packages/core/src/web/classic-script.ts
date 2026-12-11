@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import { host } from "#host";
+import type { HandlerTransform } from "./handler-transform.ts";
 import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
@@ -14,6 +15,11 @@ export type ScriptTools = {
   transformModule: (source: string, importName: string) => ModuleTransform;
   syntaxFailure: (source: string, isModule: boolean) => SyntaxFailure | null;
   functionFailure: (parameters: string, body: string) => string;
+  transformHandler: (
+    name: string,
+    parameters: Array<string>,
+    body: string,
+  ) => HandlerTransform;
 };
 
 export const scriptHost: {
@@ -67,7 +73,7 @@ export function evaluator(): (source: string, url: string) => unknown {
   return nativeHost()?.evaluate ?? scriptHost.evaluate ?? evaluateIndirectly;
 }
 
-function thrownFrom<T extends Error>(
+export function thrownFrom<T extends Error>(
   error: T,
   caller: (...args: Array<never>) => unknown,
 ): T {
