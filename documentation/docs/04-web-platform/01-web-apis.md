@@ -44,6 +44,8 @@ On `window`, you'll find `matchMedia` (which answers from the device and fires `
 
 Clicking an `<a download>` whose target is a `blob:` URL, a `data:` URL, or a URL on the app's origin opens the platform's save dialog (the document picker on iOS, the system's file creator on Android). The file name comes from the `download` attribute first, then the response's `Content-Disposition` header, then the URL. A link to another origin opens as a normal link, as in Chromium. `navigator.hardwareConcurrency` reports the device's CPU core count.
 
+`navigator.userAgent`, `appVersion`, `platform`, and `vendor` report what the platform's mobile browser reports, in the window and in workers. On Android, that's Chrome's reduced user agent (`Mozilla/5.0 (Linux; Android 10; K) … Chrome/145.0.0.0 Mobile Safari/537.36`) with the major version of the device's WebView, and `navigator.userAgentData` gives Chrome's brands, `mobile: true`, and, from `getHighEntropyValues()`, the Android version, the device model, and the full WebView version. On iOS, it's Safari's user agent, with the OS version that WebKit reports (iOS 26 reports `18_6`) and `Version/` set to the iOS version. There's no `userAgentData`, as in Safari. Both end with a `SvelteNative/<version>` token, so a server can tell your app from the browser.
+
 Some of it is thinner than a browser's:
 
 - `querySelectorAll`, `children`, and `childNodes` return plain arrays rather than live collections

@@ -340,4 +340,77 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       }
       return out;
     },
+    async navigatorIdentity() {
+      const read = async (): Promise<Record<string, unknown>> => {
+        const fields = [
+          "userAgent",
+          "appVersion",
+          "appCodeName",
+          "appName",
+          "product",
+          "productSub",
+          "vendor",
+          "vendorSub",
+          "platform",
+          "oscpu",
+          "buildID",
+          "standalone",
+        ];
+        const out: Record<string, unknown> = {};
+        for (const field of fields)
+          out[field] = Reflect.has(navigator, field)
+            ? Reflect.get(navigator, field)
+            : "(absent)";
+        const data = (
+          navigator as Navigator & {
+            userAgentData?: {
+              brands: unknown;
+              mobile: boolean;
+              platform: string;
+              toJSON: () => unknown;
+              getHighEntropyValues: (hints: Array<string>) => Promise<unknown>;
+            };
+          }
+        ).userAgentData;
+        if (data == null) out.userAgentData = "userAgentData" in navigator;
+        else
+          out.userAgentData = {
+            tag: Object.prototype.toString.call(data),
+            brands: data.brands,
+            mobile: data.mobile,
+            platform: data.platform,
+            json: data.toJSON(),
+            isFrozen: Object.isFrozen(data.brands),
+            isSame: Object.is(data.brands, Reflect.get(data, "brands")),
+            high: await data.getHighEntropyValues([
+              "architecture",
+              "bitness",
+              "formFactors",
+              "fullVersionList",
+              "model",
+              "platformVersion",
+              "uaFullVersion",
+              "wow64",
+            ]),
+            some: await data.getHighEntropyValues(["model", "nonsense"]),
+          };
+        return out;
+      };
+      const window = await read();
+      const worker = new Worker(
+        `data:text/javascript,${encodeURIComponent(
+          `(${read.toString()})().then((out) => postMessage(out));`,
+        )}`,
+      );
+      const inWorker = await new Promise((resolve) => {
+        worker.addEventListener("message", (event) => {
+          resolve(event.data);
+        });
+        worker.addEventListener("error", (event) => {
+          resolve({ error: event.message });
+        });
+      });
+      worker.terminate();
+      return { window, worker: inWorker };
+    },
   };

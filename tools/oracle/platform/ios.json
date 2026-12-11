@@ -974,6 +974,38 @@
       ],
       ["number", "{}", "", false, false, true, "Enter a number"],
       ["number", "{}", "", false, false, true, "Enter a number"]
-    ]
+    ],
+    "navigatorIdentity": {
+      "window": {
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+        "appVersion": "5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+        "appCodeName": "Mozilla",
+        "appName": "Netscape",
+        "product": "Gecko",
+        "productSub": "20030107",
+        "vendor": "Apple Computer, Inc.",
+        "vendorSub": "",
+        "platform": "iPhone",
+        "oscpu": "(absent)",
+        "buildID": "(absent)",
+        "standalone": false,
+        "userAgentData": false
+      },
+      "worker": {
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+        "appVersion": "5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+        "appCodeName": "Mozilla",
+        "appName": "Netscape",
+        "product": "Gecko",
+        "productSub": "(absent)",
+        "vendor": "(absent)",
+        "vendorSub": "(absent)",
+        "platform": "iPhone",
+        "oscpu": "(absent)",
+        "buildID": "(absent)",
+        "standalone": "(absent)",
+        "userAgentData": false
+      }
+    }
   }
 }

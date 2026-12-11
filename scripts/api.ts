@@ -61,6 +61,11 @@ export const UI_BUILDS = [
 ];
 
 const PRINTER = ts.createPrinter({ removeComments: true });
+const printNode = PRINTER.printNode.bind(PRINTER) as (
+  hint: ts.EmitHint,
+  node: ts.Node,
+  sourceFile?: ts.SourceFile,
+) => string;
 
 const program = ts.createProgram(
   ENTRIES.flatMap((entry) => entry.builds.map((file) => path.join(root, file))),
@@ -451,13 +456,7 @@ function signatureOf(
       names,
       name,
     )(shape(declaration, name, isTypeOnly));
-    printed.push(
-      PRINTER.printNode(
-        ts.EmitHint.Unspecified,
-        node,
-        declaration.getSourceFile(),
-      ),
-    );
+    printed.push(printNode(ts.EmitHint.Unspecified, node));
   }
   return printed.join("\n");
 }

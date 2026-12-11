@@ -3,6 +3,7 @@ import PhotosUI
 import SvelteNativeEngine
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 private struct PickedFile: Sendable {
   var name: String
@@ -142,6 +143,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "network":
       isOnline = paths.currentPath.status == .satisfied
       return isOnline ? "true" : "false"
+    case "system": return encode(Self.system)
     case "scale": return "\(Double(scale == 0 ? Float(host.traitCollection.displayScale) : scale))"
     case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
     case "session.set": storeSession(detail)
@@ -250,6 +252,20 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
       }
     }
   }
+
+  private static let system: [String: String] = {
+    let version = UIDevice.current.systemVersion.split(separator: ".")
+    let browser = "\(version.first ?? "0").\(version.count > 1 ? version[1] : "0")"
+    let key = "sveltenativeUserAgentOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    var os = UserDefaults.standard.string(forKey: key)
+    if os == nil, let agent = WKWebView(frame: .zero).value(forKey: "userAgent") as? String,
+      let range = agent.range(of: #"OS [\d_]+ like"#, options: .regularExpression)
+    {
+      os = String(agent[range].dropFirst(3).dropLast(5))
+      UserDefaults.standard.set(os, forKey: key)
+    }
+    return ["os": os ?? version.joined(separator: "_"), "browser": browser, "model": ""]
+  }()
 
   private func encode(_ value: Any) -> String {
     guard let data = try? JSONSerialization.data(withJSONObject: value) else { return "{}" }
