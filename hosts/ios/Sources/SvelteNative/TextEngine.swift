@@ -351,7 +351,7 @@ final class TextEngine {
   }
 
   private func webFont(_ face: WebFace, _ style: TextStyle) -> CTFont? {
-    guard let descriptor = face.descriptor else {
+    guard let descriptor = face.descriptor(palette: Self.palette(style, family: face.family)) else {
       want(face)
       return nil
     }
@@ -561,6 +561,14 @@ final class TextEngine {
     return slanted ? Self.oblique(font) : font
   }
 
+  private static func palette(_ style: TextStyle, family: String) -> String {
+    let entries = style.features.split(separator: ",")
+    guard let entry = entries.first(where: { $0.hasPrefix("*\(family):") }) ?? entries.first(where: { $0.hasPrefix("*:") }),
+      let colon = entry.firstIndex(of: ":")
+    else { return "" }
+    return String(entry[entry.index(after: colon)...])
+  }
+
   private static let wdth: UInt32 = 0x7764_7468
 
   private static func axes(_ style: TextStyle) -> Array<(tag: UInt32, value: CGFloat)> {
@@ -598,7 +606,7 @@ final class TextEngine {
     for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero"), (32, "frac"), (64, "afrc"), (128, "ordn")] where style.numeric & UInt8(bit) != 0 {
       settings.append((tag, 1))
     }
-    for feature in style.features.split(separator: ",") where !feature.hasPrefix("$") {
+    for feature in style.features.split(separator: ",") where !feature.hasPrefix("$") && !feature.hasPrefix("*") {
       let parts = feature.split(separator: "=")
       guard parts.count == 2, let value = Int(parts[1]) else { continue }
       settings.append((String(parts[0]), value))

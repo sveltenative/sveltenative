@@ -554,6 +554,12 @@ SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 
+size_t sn_font_palette(SnStr program,
+                       const uint8_t *table,
+                       size_t len,
+                       uint32_t *out,
+                       size_t capacity);
+
 uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);

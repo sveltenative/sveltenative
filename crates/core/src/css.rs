@@ -45,6 +45,7 @@ pub struct Sheet {
     pub font_faces: Vec<FontFace>,
     pub keyframes: Vec<Keyframes>,
     pub feature_values: Vec<FeatureValues>,
+    pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -317,6 +318,7 @@ enum Prelude {
     Property(String),
     FontFace,
     FontFeatureValues(Vec<String>),
+    FontPaletteValues(String),
     Keyframes(String),
     Namespace(Option<String>, String),
     StartingStyle,
@@ -619,6 +621,13 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
             "font-face" => Prelude::FontFace,
             "font-feature-values" => Prelude::FontFeatureValues(feature_families(input)?),
+            "font-palette-values" => {
+                let name = input.expect_ident()?.to_string();
+                if !name.starts_with("--") {
+                    return Err(ParseError::custom(()));
+                }
+                Prelude::FontPaletteValues(name)
+            }
             "starting-style" => Prelude::StartingStyle,
             "namespace" => {
                 let prefix = input
@@ -732,6 +741,22 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 if let Some(face) = font::parse(&parse_declarations(input)) {
                     self.sheet.font_faces.push(face);
                 }
+            }
+            Prelude::FontPaletteValues(name) => {
+                let declarations = parse_declarations(input);
+                let families = declarations
+                    .iter()
+                    .rev()
+                    .find(|declaration| declaration.name == "font-family")
+                    .and_then(|declaration| {
+                        let mut parser = Parser::new(&declaration.value);
+                        let families = feature_families(&mut parser).ok()?;
+                        parser.expect_exhausted().ok()?;
+                        Some(families)
+                    })
+                    .unwrap_or_default();
+                let values = std::rc::Rc::new(crate::palette::values(&declarations));
+                self.sheet.palette_values.push((name, families, values));
             }
             Prelude::FontFeatureValues(families) => {
                 let values = feature_values(families, input);

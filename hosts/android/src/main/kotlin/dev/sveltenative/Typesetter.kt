@@ -235,10 +235,16 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private fun web(name: String, weight: Int, italic: Boolean, point: Int, font: Font?): Typeface? {
     for (face in matching(name, weight, italic, font) ?: return null) {
       if (!face.covers(point)) continue
-      val typeface = face.typeface(weight, webAxes(font))
+      val typeface = face.typeface(weight, webAxes(font), palette(name, font))
       if (typeface == null) fonts.load(face) else return typeface
     }
     return null
+  }
+
+  private fun palette(family: String, font: Font?): String {
+    val entries = font?.features?.split(',') ?: return ""
+    val entry = entries.firstOrNull { it.startsWith("*$family:") } ?: entries.firstOrNull { it.startsWith("*:") } ?: return ""
+    return entry.substringAfter(':')
   }
 
   private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Pair<Typeface, String> {
@@ -420,7 +426,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val caps = features.split(',').firstOrNull { it.startsWith('^') }?.trimEnd('!')?.substring(1)?.toIntOrNull() ?: 0
     for (tag in CAPS[caps] ?: emptyList()) parts += "'$tag' 1"
     for (feature in features.split(',')) {
-      if (feature.startsWith('$')) continue
+      if (feature.startsWith('$') || feature.startsWith('*')) continue
       val (tag, value) = feature.split('=').takeIf { it.size == 2 } ?: continue
       parts += "'$tag' $value"
     }

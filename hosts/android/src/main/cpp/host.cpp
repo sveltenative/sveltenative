@@ -2819,6 +2819,23 @@ JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontCoverage(
   return out;
 }
 
+JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontPalette(JNIEnv* env, jobject, jstring program,
+                                                                              jbyteArray table) {
+  const char* chars = env->GetStringUTFChars(program, nullptr);
+  std::string text(chars);
+  env->ReleaseStringUTFChars(program, chars);
+  jsize length = env->GetArrayLength(table);
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  env->GetByteArrayRegion(table, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
+  std::vector<uint32_t> colors(65536);
+  size_t count = sn_font_palette(SnStr{reinterpret_cast<const uint8_t*>(text.data()), text.size()}, bytes.data(),
+                                 bytes.size(), colors.data(), colors.size());
+  if (count == 0) return nullptr;
+  jintArray out = env->NewIntArray(static_cast<jsize>(count));
+  env->SetIntArrayRegion(out, 0, static_cast<jsize>(count), reinterpret_cast<const jint*>(colors.data()));
+  return out;
+}
+
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
   sn_core_invalidate_fonts(host->core);

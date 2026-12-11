@@ -2952,6 +2952,77 @@ fn font_feature_values_resolve_for_each_family() {
 }
 
 #[test]
+fn font_palettes_resolve_against_cpal() {
+    use sveltenative_core::palette::colors;
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-palette-values --two { font-family: P; base-palette: 2; }
+         @font-palette-values --two { font-family: p, Other; base-palette: 1; override-colors: 1 #808080; }
+         @font-palette-values --cur { font-family: P; override-colors: 0 currentcolor; }
+         @font-palette-values --none { base-palette: 2; }",
+    );
+    let named = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: Q, P; font-palette: --two")],
+    );
+    let mixed = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-family: P; font-palette: palette-mix(in srgb, light 25%, --two)",
+        )],
+    );
+    let ignored = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --cur")],
+    );
+    let unnamed = b.element(
+        BODY,
+        "p",
+        &[("style", "font-family: P; font-palette: --none")],
+    );
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(settings(named), "*p:i1 o1=808080ff");
+    assert_eq!(
+        settings(mixed),
+        "*:m0.75~srgb~ l n,*p:m0.75~srgb~ l i1 o1=808080ff"
+    );
+    assert_eq!(settings(ignored), "*p:n");
+    assert_eq!(settings(unnamed), "");
+    let mut table = vec![
+        0, 1, 0, 2, 0, 3, 0, 6, 0, 0, 0, 30, 0, 0, 0, 2, 0, 4, 0, 0, 0, 54, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    for bgra in [
+        [0, 0, 255, 255],
+        [0, 128, 0, 255],
+        [0, 0, 0, 255],
+        [255, 0, 0, 255],
+        [255, 255, 255, 255],
+        [0, 255, 255, 255],
+    ] {
+        table.extend(bgra);
+    }
+    table.extend([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2]);
+    assert_eq!(colors("n", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(colors("l", &table), Some(vec![0x000000ff, 0x0000ffff]));
+    assert_eq!(colors("d", &table), Some(vec![0xffffffff, 0xffff00ff]));
+    assert_eq!(colors("i9", &table), Some(vec![0xff0000ff, 0x008000ff]));
+    assert_eq!(
+        colors("i1 o1=808080ff o7=ffffffff", &table),
+        Some(vec![0x000000ff, 0x808080ff])
+    );
+    assert_eq!(
+        colors("m0.5~srgb~ n d", &table),
+        Some(vec![0xff8080ff, 0x80c000ff])
+    );
+}
+
+#[test]
 fn small_caps_synthesis_follows_blink() {
     use sveltenative_core::variant::{SMCP, synthesize};
     let parts = |text, caps, allowed, support| synthesize(text, caps, allowed, support);
