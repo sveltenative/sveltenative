@@ -16,6 +16,29 @@
 <div class="shrink-all">XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXXXX</div>
 <div class="grow indent">XX XX</div>
 <div class="grow">X<small>XX</small><big>X</big></div>
+<div class="grow" style="letter-spacing: 2px">XX XX</div>
+<div class="grow" style="letter-spacing: 1px">XXX</div>
+<div class="grow" style="word-spacing: 5px">X X X</div>
+<div class="shrink" style="letter-spacing: 1px">XXXXXXXXXXXXXXXXXX</div>
+<div class="shrink" style="word-spacing: 3px">XXXXXX XXXXXX XXXXXX</div>
+<div class="grow tall" style="letter-spacing: 0.5px">XXXXXXX</div>
+<div class="grow" style="letter-spacing: 1px; width: 100px">XXX</div>
+<div class="grow" style="letter-spacing: 1px; width: 107px">XXX</div>
+<div class="grow" style="letter-spacing: 1px">XX<span>X</span></div>
+<div class="grow fixed" style="letter-spacing: 1px">XXX</div>
+<div class="grow thirteen">XXX</div>
+<div class="grow thirteen">XX<small>X</small></div>
+<div class="grow thirteen" style="letter-spacing: 1px">XXX</div>
+<div class="grow thirteen" style="letter-spacing: 1px; width: 120px">
+  XX<small>XX</small>
+</div>
+<div class="grow" style="font-size: 11px; word-spacing: 2px; width: 170px">
+  XX XX
+</div>
+<div class="grow-line" style="letter-spacing: 1px">XXXX XXXXXXX XX</div>
+<div class="shrink-line" style="word-spacing: 2px">
+  XXXXXXXXXXXXXX XXXXXXXXXXXXXXX X
+</div>
 
 <style>
   div {
@@ -88,6 +111,14 @@
 
   .indent {
     text-indent: 20px;
+  }
+
+  .thirteen {
+    font-size: 13px;
+  }
+
+  .thirteen small {
+    font-size: 7px;
   }
 
   small {

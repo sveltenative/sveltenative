@@ -12,6 +12,7 @@ type Result = {
   widths: Array<number>;
   lines: Array<number>;
   trims: Array<[number, number, number]>;
+  fits: Array<Array<number>>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -32,6 +33,7 @@ if (serial == null && udid == null)
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
+const CHROMIUM = "org.chromium.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const VIEWPORT =
   '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
@@ -96,6 +98,33 @@ const ALL_TRIMS: Array<[string, string]> = [
   ["", "文・」文"],
 ];
 const TRIMS = platform === "ios" ? [] : ALL_TRIMS;
+const SENTENCE = "The quick brown fox jumps over the lazy dog";
+const FIT_CASES: Array<[string, string]> = [
+  ["text-fit: grow; width: 300px", "Hello world"],
+  [
+    "text-fit: shrink; width: 150px; white-space: nowrap",
+    "The quick brown fox jumps over",
+  ],
+  ["text-fit: grow; width: 180px", SENTENCE],
+  ["text-fit: grow per-line; width: 180px", SENTENCE],
+  ["text-fit: grow per-line-all; width: 180px", SENTENCE],
+  [
+    "text-fit: shrink per-line; width: 120px",
+    "Thequickbrownfox jumpsoverthelazy dog",
+  ],
+  ["text-fit: grow 150%; width: 300px", "Hello"],
+  ["text-fit: grow; width: 300px; letter-spacing: 1px", "Hello world"],
+  ["text-fit: grow per-line; width: 180px; letter-spacing: 0.5px", SENTENCE],
+  [
+    "text-fit: shrink; width: 150px; white-space: nowrap; word-spacing: 2px",
+    "The quick brown fox jumps over",
+  ],
+];
+const FITS: Array<[string, string]> = [];
+for (const family of ["FitSans", "FitSerif"])
+  for (const size of [13, 16, 20])
+    for (const [extra, text] of FIT_CASES)
+      FITS.push([`font: ${size}px ${family}; ${extra}`, text]);
 
 const sizes: Array<number> = [];
 for (let eighth = 64; eighth <= 192; eighth++) sizes.push(eighth / 8);
@@ -103,7 +132,7 @@ sizes.push(9.3, 11.7, 13.3, 14.7, 15.1, 17.25, 19.9, 21.13, 12.34, 16.66);
 
 const SETUP = `((base) => {
   const style = document.createElement("style");
-  style.textContent = "@font-face { font-family: Halt; src: url(" + base + "/halt.ttf) } @font-face { font-family: HaltChws; src: url(" + base + "/haltchws.ttf) }";
+  style.textContent = "@font-face { font-family: Halt; src: url(" + base + "/halt.ttf) } @font-face { font-family: HaltChws; src: url(" + base + "/haltchws.ttf) } @font-face { font-family: FitSans; src: url(" + base + "/fitsans.ttf) } @font-face { font-family: FitSerif; src: url(" + base + "/fitserif.ttf) }";
   document.head.append(style);
   const host = document.createElement("div");
   host.id = "sn-text";
@@ -127,6 +156,16 @@ const SETUP = `((base) => {
       host.append(box);
     }
   }
+  for (const [style, text] of ${JSON.stringify(FITS)}) {
+    const box = document.createElement("div");
+    box.className = "sn-fit";
+    box.setAttribute("style", style + "; margin-bottom: 4px");
+    const span = document.createElement("b");
+    span.setAttribute("style", "font-weight: inherit");
+    span.textContent = text;
+    box.append(span);
+    host.append(box);
+  }
 })`;
 
 const MEASURE = `(() => {
@@ -137,6 +176,11 @@ const MEASURE = `(() => {
     const rect = box.getBoundingClientRect();
     const marker = box.querySelector("i").getBoundingClientRect();
     return [rect.width, rect.height, marker.left - rect.left];
+  });
+  const fits = [...host.querySelectorAll(".sn-fit")].map((box) => {
+    const rect = box.getBoundingClientRect();
+    const rects = [...box.querySelector("b").getClientRects()];
+    return [rect.height, ...rects.flatMap((line) => [line.left - rect.left, line.top - rect.top, line.width, line.height])];
   });
   const boxes = [];
   for (const [index, span] of spans.entries()) {
@@ -150,7 +194,7 @@ const MEASURE = `(() => {
   }
   const lines = boxes.map((box) => Math.round(box.getBoundingClientRect().height / parseFloat(box.style.fontSize)));
   host.remove();
-  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims });
+  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims, fits });
 })()`;
 
 function output(command: string, args: Array<string>): string {
@@ -206,11 +250,11 @@ function shell(...args: Array<string>): string {
   return output(adb, ["-s", serial ?? "", "shell", ...args]);
 }
 
-async function chrome(): Promise<Result> {
+async function chrome(browserPackage: string): Promise<Result> {
   shell(
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
   );
-  shell("am", "set-debug-app", "--persistent", CHROME);
+  shell("am", "set-debug-app", "--persistent", browserPackage);
   const forward = output(adb, [
     "-s",
     serial ?? "",
@@ -219,9 +263,17 @@ async function chrome(): Promise<Result> {
     "localabstract:chrome_devtools_remote",
   ]);
   try {
-    shell("am", "force-stop", CHROME);
+    shell("am", "force-stop", browserPackage);
     const url = `${base}/text-${Date.now()}`;
-    shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, CHROME);
+    shell(
+      "am",
+      "start",
+      "-a",
+      "android.intent.action.VIEW",
+      "-d",
+      url,
+      browserPackage,
+    );
     const deadline = Date.now() + 90_000;
     for (;;) {
       try {
@@ -248,7 +300,7 @@ async function chrome(): Promise<Result> {
       await delay(1000);
     }
   } finally {
-    shell("am", "force-stop", CHROME);
+    shell("am", "force-stop", browserPackage);
     shell("am", "clear-debug-app");
     shell("rm", "-f", CHROME_FLAGS);
     output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
@@ -277,6 +329,51 @@ async function safari(): Promise<Result> {
       udid ?? "",
       "com.apple.mobilesafari",
     ]);
+  }
+}
+
+function installedChromium(): string | undefined {
+  const listed = quietly(adb, [
+    "-s",
+    serial ?? "",
+    "shell",
+    "dumpsys",
+    "package",
+    CHROMIUM,
+  ]);
+  return /versionName=(\S+)/.exec(listed)?.[1];
+}
+
+function chromiumVersion(): string {
+  const installed = installedChromium();
+  if (installed != null) return installed;
+  const apk = process.env.SN_CHROMIUM_APK;
+  if (apk == null)
+    throw new Error(
+      `${CHROMIUM} isn't installed: set SN_CHROMIUM_APK to a ChromePublic.apk from the Android_Arm64 Chromium snapshots to install it`,
+    );
+  output(adb, ["-s", serial ?? "", "install", "-r", apk]);
+  const version = installedChromium();
+  if (version == null)
+    throw new Error(`installing ${apk} didn't install ${CHROMIUM}`);
+  return version;
+}
+
+async function oracleFits(dpr: number): Promise<Array<Array<number>>> {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: dpr,
+      isMobile: true,
+    });
+    await page.goto(`${base}/oracle`);
+    await page.evaluate(`${SETUP}(${JSON.stringify(base)})`);
+    await page.evaluate("document.fonts.ready");
+    await delay(1000);
+    return (JSON.parse(await page.evaluate<string>(MEASURE)) as Result).fits;
+  } finally {
+    await browser.close();
   }
 }
 
@@ -386,6 +483,7 @@ async function boot(): Promise<ChildProcess | null> {
 
 const booted = await boot();
 let expected: Result;
+let fitBrowser = "Chromium";
 let actual: Result;
 try {
   execFileSync(
@@ -399,7 +497,17 @@ try {
   );
   if (platform === "android")
     output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
-  expected = platform === "ios" ? await safari() : await chrome();
+  if (platform === "ios") {
+    expected = await safari();
+    expected.fits = await oracleFits(expected.dpr);
+    fitBrowser =
+      "Chromium on the Mac (an approximation: Safari has no text-fit)";
+  } else {
+    expected = await chrome(CHROME);
+    fitBrowser = `Chromium ${chromiumVersion()}`;
+    const fitted = await chrome(CHROMIUM);
+    expected.fits = fitted.fits;
+  }
   actual = await native();
 } finally {
   server.close();
@@ -453,7 +561,24 @@ for (const [at, [style, html]] of trims.entries()) {
       `${family} ${style} ${html}: ${browser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (width, height, and end of the last line in 1/64 device px)`,
     );
 }
+for (const [at, [style, text]] of FITS.entries()) {
+  const browserBox = (expected.fits[at] ?? []).map((value) =>
+    unit(value, expected.dpr),
+  );
+  const nativeBox = (actual.fits[at] ?? []).map((value) =>
+    unit(value, actual.dpr),
+  );
+  if (
+    browserBox.length !== nativeBox.length ||
+    browserBox.some(
+      (value, part) => Math.abs(value - (nativeBox[part] ?? 0)) > tolerance + 1,
+    )
+  )
+    differences.push(
+      `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
+    );
+}
 process.stdout.write(
-  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, and ${trims.length} trim boxes at ${expected.dpr}x against ${browser}, ${differences.length} differences\n`,
+  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, and ${FITS.length} text-fit boxes at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
 );
 process.exitCode = differences.length > 0 ? 1 : 0;
