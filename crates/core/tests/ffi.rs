@@ -28,6 +28,7 @@ extern "C" fn measure(context: *mut c_void, text: SnStr, font: *const SnFont) ->
         underline_position: 0.0,
         underline_thickness: 0.0,
         cap_height: 0.0,
+        used: [0.0, 0.0],
     }
 }
 

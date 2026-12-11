@@ -18,6 +18,7 @@ pub struct Measured {
     pub underline_position: f32,
     pub underline_thickness: f32,
     pub cap_height: f32,
+    pub used: [f32; 2],
 }
 
 pub trait TextMeasurer {
@@ -50,12 +51,14 @@ pub enum Orientation {
 
 const WIDTH_CAPACITY: usize = 200_000;
 
+type Width = (f32, [f32; 2]);
+
 #[derive(Default)]
 pub struct Fonts {
     ids: HashMap<FontKey, u32>,
     metrics: Vec<Measured>,
     orientations: Vec<Orientation>,
-    widths: Vec<HashMap<Box<str>, f32>>,
+    widths: Vec<HashMap<Box<str>, Width>>,
     entries: usize,
     halts: HashMap<(u32, char), f32>,
     contextual: HashMap<u32, bool>,
@@ -113,9 +116,29 @@ impl Fonts {
         style: &ComputedStyle,
         measurer: &dyn TextMeasurer,
     ) -> f32 {
-        if let Some(&width) = self.widths[id as usize].get(text) {
+        self.entry(id, text, style, measurer).0
+    }
+
+    pub fn used(
+        &mut self,
+        id: u32,
+        text: &str,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> [f32; 2] {
+        self.entry(id, text, style, measurer).1
+    }
+
+    fn entry(
+        &mut self,
+        id: u32,
+        text: &str,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> Width {
+        if let Some(&entry) = self.widths[id as usize].get(text) {
             self.hits += 1;
-            return width;
+            return entry;
         }
         self.misses += 1;
         if self.entries >= WIDTH_CAPACITY {
@@ -138,25 +161,33 @@ impl Fonts {
             };
             advance + count * style.letter_spacing
         };
-        let width = match self.orientations[id as usize] {
-            Orientation::Sideways => measurer.measure(text, style).width,
-            Orientation::Combined if text.is_empty() => 0.0,
-            Orientation::Combined => style.font_size,
-            Orientation::Upright => upright(text),
-            Orientation::Mixed => upright_runs(text)
-                .into_iter()
-                .map(|(range, up)| {
-                    if up {
-                        upright(&text[range])
-                    } else {
-                        measurer.measure(&text[range], style).width
-                    }
-                })
-                .sum(),
+        let entry = match self.orientations[id as usize] {
+            Orientation::Sideways => {
+                let measured = measurer.measure(text, style);
+                (measured.width, measured.used)
+            }
+            orientation => (
+                match orientation {
+                    Orientation::Combined if text.is_empty() => 0.0,
+                    Orientation::Combined => style.font_size,
+                    Orientation::Upright => upright(text),
+                    _ => upright_runs(text)
+                        .into_iter()
+                        .map(|(range, up)| {
+                            if up {
+                                upright(&text[range])
+                            } else {
+                                measurer.measure(&text[range], style).width
+                            }
+                        })
+                        .sum(),
+                },
+                [0.0, 0.0],
+            ),
         };
-        self.widths[id as usize].insert(text.into(), width);
+        self.widths[id as usize].insert(text.into(), entry);
         self.entries += 1;
-        width
+        entry
     }
 }
 
@@ -294,6 +325,7 @@ impl TextMeasurer for Ahem {
             underline_position: size * 0.1,
             underline_thickness: size * 0.05,
             cap_height: size * 0.8,
+            used: [0.0, 0.0],
         }
     }
 

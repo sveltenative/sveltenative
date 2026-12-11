@@ -1633,6 +1633,18 @@ impl Layout<'_> {
         width
     }
 
+    fn used_fonts(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> [f32; 2] {
+        let item = inline.items[item as usize];
+        let Some(style) = self
+            .style(item.style_of)
+            .filter(|style| matches!(style.line_height, LineHeight::Normal))
+        else {
+            return [0.0, 0.0];
+        };
+        let slice = &inline.text[start as usize..end as usize];
+        self.state.fonts.used(item.aux, slice, style, self.measurer)
+    }
+
     fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
         let piece = inline.pieces.get(k)?;
         if (piece.flags & HYPHENATED == 0 || piece.brk != SOFT) && piece.brk != AUTO {
@@ -3689,6 +3701,7 @@ impl Layout<'_> {
         }
         let mut after_tab = false;
         let mut trimmed = None;
+        let mut used: Vec<[f32; 2]> = Vec::new();
         for k in start..stop {
             let piece = inline.pieces[k];
             let from = if k == start {
@@ -3730,6 +3743,13 @@ impl Layout<'_> {
                     self.slice_width(inline, k, from, to, atomics, width)
                 };
                 run.text(key(piece), width);
+                let extents = self.used_fonts(inline, piece.item, from, to);
+                if extents != [0.0, 0.0] {
+                    used.resize(inline.boxes.len(), [f32::NEG_INFINITY, f32::NEG_INFINITY]);
+                    let owner = &mut used[usize::from(inline.items[piece.item as usize].owner)];
+                    owner[0] = owner[0].max(extents[0]);
+                    owner[1] = owner[1].max(extents[1]);
+                }
                 let count = spaces(&inline.text[from as usize..to as usize]);
                 let graphemes = inline.text[from as usize..to as usize]
                     .graphemes(true)
@@ -4084,10 +4104,14 @@ impl Layout<'_> {
                 if present[b] {
                     let inline_box = &inline.boxes[b];
                     let group = usize::from(groups[b]);
+                    let [above, below] = used
+                        .get(b)
+                        .copied()
+                        .unwrap_or([f32::NEG_INFINITY, f32::NEG_INFINITY]);
                     include(
                         &mut bounds[group],
-                        shifts[b] - inline_box.above(),
-                        shifts[b] + inline_box.below(),
+                        shifts[b] - inline_box.above().max(above),
+                        shifts[b] + inline_box.below().max(below),
                     );
                 }
             }

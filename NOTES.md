@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: line-height normal and fallback fonts
+
+- When `line-height` is `normal`, the line makes room for every font that shapes its text, the primary font included, as Blink's `AccumulateUsedFonts` does. When a host measures a text, it also reports the largest ascent and descent among the fonts that shaped it. Each font adds half its line gap above the text (floored to a device pixel) and the rest below. Android reads the font of each glyph from `TextRunShaper` on API 31 and later; before that, it only sees the fonts in the `font-family` list. iOS reads the font of each Core Text run. The core caches these extents along with the width and grows the line box around the inline box that holds the text. A span with `line-height: normal` grows the line even when its block has a fixed line height, as in Chromium.
+- Prior art checked: Blink's `InlineBoxState::AccumulateUsedFonts`, its caller in `logical_line_builder.cc`, and WebKit's `enclosingAscentDescentWithFallbackFonts`, which adds the line gap only for the root inline box.
+
 ### 2026-12-11: vertical writing modes
 
 - The core lays out `vertical-rl`, `vertical-lr`, `sideways-rl`, and `sideways-lr` on HTML elements. Layout runs on a logical copy of each computed style, which swaps width and height and rotates the sides. When the writing mode changes between a box and its parent, the item style is rotated into the parent's mode. An orthogonal box also has its layout inputs and outputs transposed. Frames go back to physical coordinates when the render list is built, so the incremental patch path is off for any tree with a vertical box.

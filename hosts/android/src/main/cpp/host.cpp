@@ -2519,9 +2519,10 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   e->DeleteLocalRef(features);
-  float out[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 12, out);
-  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[11], out[7], out[8], out[9], out[10]};
+  float out[14] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 14, out);
+  return {out[0], out[1], out[2], out[3], out[4],  out[5],  out[6],
+          out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}};
 }
 
 Host* from(jlong handle) {

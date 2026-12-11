@@ -108,7 +108,27 @@ final class TextEngine {
       max_char_width: Float(ascent),
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
       float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
-      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)))
+      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)),
+      used: built.map { used($0, fallback: resolved) } ?? (0, 0))
+  }
+
+  private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
+    var above: CGFloat = 0
+    var below: CGFloat = 0
+    var seen: Array<CTFont> = []
+    for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
+      let attributes = CTRunGetAttributes(run) as NSDictionary
+      let font = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? fallback
+      guard !seen.contains(where: { CFEqual($0, font) }) else { continue }
+      seen.append(font)
+      let ascent = (CTFontGetAscent(font) * scale).rounded()
+      let descent = (CTFontGetDescent(font) * scale).rounded()
+      let gap = (CTFontGetLeading(font) * scale).rounded()
+      let top = ascent + (gap / 2).rounded(.down)
+      above = max(above, top / scale)
+      below = max(below, (ascent + descent + gap - top) / scale)
+    }
+    return (Float(above), Float(below))
   }
 
   func verticalAdvance(_ text: String, style: TextStyle) -> CGFloat {
