@@ -420,11 +420,18 @@ export class ModuleState {
   private members: Array<Member | null> = [];
   private readonly prototypes = new Map<string, object>();
   private readonly target: object;
+  private readonly web: unknown;
+  private readonly instanceStops = new WeakMap<
+    Instance,
+    Map<string, () => void>
+  >();
   readonly descriptor: Descriptor;
+  isWeb = false;
 
-  constructor(descriptor: Descriptor, target: object) {
+  constructor(descriptor: Descriptor, target: object, web?: unknown) {
     this.descriptor = descriptor;
     this.target = target;
+    this.web = web;
   }
 
   private headless(host: Host): HeadlessNatives | null {
@@ -598,6 +605,31 @@ export class ModuleState {
       host.nativeObserve?.(this.base + slot, isActive, instance?.handle ?? 0);
     else if (instance == null)
       headless.observe(this.descriptor.name, name, isActive);
+    else if (this.isWeb) this.observeWeb(instance, name, isActive);
+  }
+
+  private observeWeb(
+    instance: Instance,
+    type: string,
+    isActive: boolean,
+  ): void {
+    const stops =
+      this.instanceStops.get(instance) ?? new Map<string, () => void>();
+    this.instanceStops.set(instance, stops);
+    stops.get(type)?.();
+    stops.delete(type);
+    const { stub } = instance;
+    const observe: unknown =
+      stub == null ? undefined : Reflect.get(stub, "observe");
+    const wrapper = stub == null ? undefined : wrappers.get(stub);
+    if (!isActive || typeof observe !== "function" || wrapper == null) return;
+    stops.set(
+      type,
+      Reflect.apply(observe, stub, [
+        type,
+        (detail: unknown) => this.emittedTo(wrapper, type, detail),
+      ]) as () => void,
+    );
   }
 
   private changed(getter: number, observers: Observers): void {
@@ -645,12 +677,18 @@ export class ModuleState {
       );
     if (this.host === host) return this;
     const headless = this.headless(host);
+    this.isWeb = false;
     if (headless != null) {
-      headless.bind(this.descriptor.name, this.descriptor, (event, detail) => {
-        const result = this.emitted(event, detail);
-        settle();
-        return result;
-      });
+      this.isWeb = headless.bind(
+        this.descriptor.name,
+        this.descriptor,
+        (event, detail) => {
+          const result = this.emitted(event, detail);
+          settle();
+          return result;
+        },
+        this.web,
+      );
       this.binding = null;
       this.members = this.descriptor.slots.map((slot) =>
         this.fake(headless, slot),
@@ -953,7 +991,7 @@ export function defineModule<Spec>(
 ): NativeModule<Spec>;
 export function defineModule<Spec>(
   name: string,
-  _options: ModuleOptions<Spec>,
+  options: ModuleOptions<Spec>,
   descriptor?: Descriptor,
 ): NativeModule<Spec> {
   if (descriptor == null)
@@ -961,7 +999,7 @@ export function defineModule<Spec>(
       `defineModule("${name}") must be the default export of a *.native.ts file, which the Svelte Native Vite plugin compiles`,
     );
   const target: Record<string, unknown> = {};
-  const state = new ModuleState(descriptor, target);
+  const state = new ModuleState(descriptor, target, options.web);
   Object.defineProperties(target, {
     supported: { get: () => state.supported, enumerable: true },
     on: {

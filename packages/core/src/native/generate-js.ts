@@ -436,7 +436,7 @@ export function transformSpec(
     const source = code.slice(web.start, web.end);
     const target = /import\(\s*(["'][^"']+["'])\s*\)/.exec(source)?.[1];
     let replacement = "undefined";
-    if (environment === "web")
+    if (environment === "web" || isDev)
       if (target == null) replacement = source;
       else {
         imports += `import * as web$ from ${target};\n`;
