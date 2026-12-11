@@ -5563,6 +5563,7 @@ impl Styler {
             }
         }
         let mut declared: Vec<(String, String)> = Vec::new();
+        let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
         let mut all: Option<String> = None;
         for m in matched
@@ -5573,6 +5574,7 @@ impl Styler {
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
             if m.declaration.name == "all" {
                 declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                earlier.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 all = Some(value.trim().to_owned());
                 continue;
@@ -5589,6 +5591,12 @@ impl Styler {
                     important.push(longhand.clone());
                 }
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
+                    if m.declaration.value.contains("var(") {
+                        earlier.retain(|(name, _)| *name != longhand);
+                    } else {
+                        earlier.push((longhand.clone(), std::mem::replace(&mut slot.1, v)));
+                        continue;
+                    }
                     slot.1 = v;
                 } else {
                     declared.push((longhand, v));
@@ -5653,23 +5661,34 @@ impl Styler {
             },
             rlh: lookup.rlh,
         };
-        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
-        {
-            "inherit" => style.copy(name, parent),
-            "initial" => style.copy(name, initial),
-            "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name)
-                    || svg::INHERITED.contains(&name)
-                    || typography::INHERITED.contains(&name)
-                    || generated::INHERITED.contains(&name)
-                {
-                    style.copy(name, parent);
-                } else {
-                    style.copy(name, initial);
+        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| {
+            let fallbacks = earlier
+                .iter()
+                .rev()
+                .filter(|(earlier, _)| earlier == name)
+                .map(|(_, value)| value.as_str());
+            for value in std::iter::once(value).chain(fallbacks) {
+                match value {
+                    "inherit" => style.copy(name, parent),
+                    "initial" => style.copy(name, initial),
+                    "unset" | "revert" | "revert-layer" => {
+                        if INHERITED.contains(&name)
+                            || svg::INHERITED.contains(&name)
+                            || typography::INHERITED.contains(&name)
+                            || generated::INHERITED.contains(&name)
+                        {
+                            style.copy(name, parent);
+                        } else {
+                            style.copy(name, initial);
+                        }
+                    }
+                    _ => {
+                        if !style.set(name, value, parent, units) {
+                            continue;
+                        }
+                    }
                 }
-            }
-            _ => {
-                style.set(name, value, parent, units);
+                return;
             }
         };
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
