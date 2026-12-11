@@ -51,12 +51,15 @@ pub struct TextPaint {
     pub mark_size: f32,
     pub mark_y: f32,
     pub gaps: Vec<(u32, f32)>,
+    pub stroke_width: f32,
+    pub stroke_color: Rgba,
 }
 
 pub fn is_decorated(style: &ComputedStyle) -> bool {
     style.used_decoration().lines != 0
         || !style.text.shadows.is_empty()
         || style.text.emphasis.mark().is_some()
+        || style.text.stroke_width > 0.0
 }
 
 pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
@@ -122,6 +125,12 @@ pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
         mark_size,
         mark_y,
         gaps: gaps.to_vec(),
+        stroke_width: if text.stroke_keyword {
+            text.stroke_width * scale
+        } else {
+            text.stroke_width
+        },
+        stroke_color: text.stroke_color.resolve(style.color),
     })
 }
 

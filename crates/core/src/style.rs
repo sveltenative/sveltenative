@@ -621,6 +621,8 @@ pub struct ComputedStyle {
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
     pub ellipsis: bool,
+    pub text_box_trim: [bool; 2],
+    pub text_box_edge: Option<[u8; 2]>,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
     pub numeric: u8,
@@ -873,6 +875,8 @@ impl ComputedStyle {
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
             ellipsis: false,
+            text_box_trim: [false; 2],
+            text_box_edge: None,
             line_clamp: None,
             box_orient_vertical: false,
             numeric: 0,
@@ -1531,6 +1535,33 @@ pub(crate) fn numeric_bits(value: &str) -> Option<u8> {
     Some(bits)
 }
 
+fn text_box_edge(value: &str) -> Option<Option<[u8; 2]>> {
+    let parts: Vec<String> = value
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let over = |part: &str| ["text", "cap", "ex"].iter().position(|name| *name == part);
+    let under = |part: &str| ["text", "alphabetic"].iter().position(|name| *name == part);
+    match &parts[..] {
+        [only] if only == "auto" => Some(None),
+        [only] if only == "text" => Some(Some([0, 0])),
+        [first, second] => Some(Some([over(first)? as u8, under(second)? as u8])),
+        _ => None,
+    }
+}
+
+pub(crate) fn serialize_text_box_edge(edge: Option<[u8; 2]>) -> String {
+    match edge {
+        None => "auto".to_owned(),
+        Some([0, 0]) => "text".to_owned(),
+        Some([over, under]) => format!(
+            "{} {}",
+            ["text", "cap", "ex"][usize::from(over)],
+            ["text", "alphabetic"][usize::from(under)]
+        ),
+    }
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(target) = alias(name) {
         return expand(target, value);
@@ -1659,6 +1690,85 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-style".to_owned(), style.to_owned()),
                 ("text-decoration-color".to_owned(), color),
                 ("text-decoration-thickness".to_owned(), thickness.to_owned()),
+            ]
+        }
+        "text-box" => {
+            if keyword {
+                return ["trim", "edge"]
+                    .iter()
+                    .map(|part| (format!("text-box-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let lower: Vec<String> = parts.iter().map(|part| part.to_ascii_lowercase()).collect();
+            if lower.len() == 1 && lower[0] == "normal" {
+                return vec![
+                    ("text-box-trim".to_owned(), "none".to_owned()),
+                    ("text-box-edge".to_owned(), "auto".to_owned()),
+                ];
+            }
+            let trims = ["none", "trim-start", "trim-end", "trim-both"];
+            let mut trim = None;
+            let mut edge: Vec<&str> = Vec::new();
+            for (index, part) in lower.iter().enumerate() {
+                if trims.contains(&part.as_str()) {
+                    if trim.is_some() || (!edge.is_empty() && index != lower.len() - 1) {
+                        return Vec::new();
+                    }
+                    trim = Some(part.as_str());
+                } else {
+                    edge.push(part.as_str());
+                }
+            }
+            let edge = if edge.is_empty() {
+                "auto".to_owned()
+            } else {
+                edge.join(" ")
+            };
+            if text_box_edge(&edge).is_none() {
+                return Vec::new();
+            }
+            vec![
+                (
+                    "text-box-trim".to_owned(),
+                    trim.unwrap_or("trim-both").to_owned(),
+                ),
+                ("text-box-edge".to_owned(), edge),
+            ]
+        }
+        "-webkit-text-stroke" => {
+            if keyword {
+                return ["width", "color"]
+                    .iter()
+                    .map(|part| (format!("-webkit-text-stroke-{part}"), value.to_owned()))
+                    .collect();
+            }
+            if parts.len() > 2 {
+                return Vec::new();
+            }
+            let mut width = None;
+            let mut color = None;
+            for part in &parts {
+                let is_width = matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                ) || values::length(part, &NO_UNITS).is_some();
+                if is_width && width.is_none() {
+                    width = Some(*part);
+                } else if !is_width && color.is_none() {
+                    color = Some(*part);
+                } else {
+                    return Vec::new();
+                }
+            }
+            vec![
+                (
+                    "-webkit-text-stroke-width".to_owned(),
+                    width.unwrap_or("0px").to_owned(),
+                ),
+                (
+                    "-webkit-text-stroke-color".to_owned(),
+                    color.unwrap_or("currentcolor").to_owned(),
+                ),
             ]
         }
         "text-emphasis" => {
@@ -2500,6 +2610,8 @@ impl ComputedStyle {
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
             "text-overflow" => self.ellipsis = from.ellipsis,
+            "text-box-trim" => self.text_box_trim = from.text_box_trim,
+            "text-box-edge" => self.text_box_edge = from.text_box_edge,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
             "font-variant-numeric" => self.numeric = from.numeric,
@@ -3306,6 +3418,23 @@ impl ComputedStyle {
                 };
                 true
             }
+            "text-box-trim" => {
+                self.text_box_trim = match value {
+                    "none" => [false, false],
+                    "trim-start" => [true, false],
+                    "trim-end" => [false, true],
+                    "trim-both" => [true, true],
+                    _ => return false,
+                };
+                true
+            }
+            "text-box-edge" => {
+                let Some(edge) = text_box_edge(value) else {
+                    return false;
+                };
+                self.text_box_edge = edge;
+                true
+            }
             "text-overflow" => {
                 self.ellipsis = match value {
                     "clip" => false,
@@ -3727,6 +3856,14 @@ impl ComputedStyle {
             }
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "text-box-trim" => match self.text_box_trim {
+                [false, false] => "none",
+                [true, false] => "trim-start",
+                [false, true] => "trim-end",
+                [true, true] => "trim-both",
+            }
+            .to_owned(),
+            "text-box-edge" => serialize_text_box_edge(self.text_box_edge),
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),

@@ -53,6 +53,7 @@ typedef struct {
   float float_ascent;
   float underline_position;
   float underline_thickness;
+  float cap_height;
 } SnMeasured;
 
 typedef struct {
@@ -325,6 +326,8 @@ typedef struct {
   const uint32_t *gaps;
   const float *gap_sizes;
   size_t gap_count;
+  float stroke_width;
+  SnColor stroke_color;
 } SnTextPaint;
 
 typedef struct {

@@ -193,6 +193,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     out[8] = if (modern) paint.underlinePosition / density else 0f
     out[9] = if (modern) paint.underlineThickness / density else 0f
+    paint.getTextBounds("H", 0, 1, bounds)
+    out[10] = -bounds.top / density
   }
 
   fun draw(

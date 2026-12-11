@@ -16,6 +16,7 @@ pub struct Measured {
     pub float_ascent: f32,
     pub underline_position: f32,
     pub underline_thickness: f32,
+    pub cap_height: f32,
 }
 
 pub trait TextMeasurer {
@@ -202,6 +203,7 @@ impl TextMeasurer for Ahem {
             float_ascent: size * 0.8,
             underline_position: size * 0.1,
             underline_thickness: size * 0.05,
+            cap_height: size * 0.8,
         }
     }
 

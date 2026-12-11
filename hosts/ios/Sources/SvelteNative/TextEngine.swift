@@ -108,7 +108,7 @@ final class TextEngine {
       max_char_width: Float(ascent),
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
       float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
-      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)))
+      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)))
   }
 
   private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {

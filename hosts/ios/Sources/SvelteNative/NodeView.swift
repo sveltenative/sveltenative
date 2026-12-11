@@ -1362,6 +1362,14 @@ final class TextLayer: CALayer {
     context.scaleBy(x: 1, y: -1)
     context.textPosition = .zero
     CTLineDraw(line, context)
+    if let paint, paint.strokeWidth > 0, let stroke = tint ?? paint.strokeColor.cgColor {
+      context.setTextDrawingMode(.stroke)
+      context.setLineWidth(paint.strokeWidth)
+      context.setLineJoin(.miter)
+      context.setStrokeColor(stroke)
+      context.textPosition = .zero
+      CTLineDraw(line, context)
+    }
     context.restoreGState()
     for decoration in lines where decoration.overText {
       draw(decoration, in: context, tint: tint)

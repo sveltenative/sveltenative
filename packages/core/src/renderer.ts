@@ -2778,10 +2778,27 @@ export class SNElement extends SNNode {
   }
 
   getClientRects(): DOMRectList {
-    const rect = this.getBoundingClientRect();
-    return rectList(
-      rect.width === 0 && rect.height === 0 && !this.isConnected ? [] : [rect],
-    );
+    if (!this.isConnected) return rectList([]);
+    const { nodeId } = slots(this);
+    const [values = []] =
+      textQuery<Array<Array<number>>>({
+        op: "rects",
+        boxes: true,
+        parts: [[nodeId]],
+      }) ?? [];
+    const rects: Array<DOMRect> = [];
+    for (let index = 0; index + 3 < values.length; index += 4)
+      rects.push(
+        new DOMRect(
+          values[index],
+          values[index + 1],
+          values[index + 2],
+          values[index + 3],
+        ),
+      );
+    if (rects.length > 0) return rectList(rects);
+    const rect = nativeHost()?.rect?.(nodeId);
+    return rectList(rect == null ? [] : [this.getBoundingClientRect()]);
   }
 
   get offsetWidth(): number {
