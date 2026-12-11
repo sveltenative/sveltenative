@@ -2,6 +2,7 @@ import type { SNElement, SNNode } from "#renderer";
 import {
   descendants,
   document,
+  documentNodes,
   SNElement as Element,
   onFlush,
   slots,
@@ -25,10 +26,20 @@ function namesOf(element: SNElement): Array<string> {
   return [id, name].filter((value) => value !== "");
 }
 
+function* subtree(element: SNElement): Generator<SNElement> {
+  yield element;
+  yield* descendants(element);
+}
+
+function* documentElements(): Generator<SNElement> {
+  for (const node of documentNodes(document))
+    if (node instanceof Element) yield* subtree(node);
+}
+
 function namedIndex(): Map<string, Named> {
   if (index.version === tree.version) return index.names;
   const names = new Map<string, Named>();
-  for (const element of descendants(document)) {
+  for (const element of documentElements()) {
     const unique = new Set(namesOf(element));
     for (const name of unique) {
       const named = names.get(name) ?? { elements: [], frame: null };
@@ -88,16 +99,14 @@ function isInDocument(node: SNNode): boolean {
 
 function exposeTree(node: SNNode): void {
   if (!(node instanceof Element) || !isInDocument(node)) return;
-  for (const name of namesOf(node)) expose(name);
-  for (const element of descendants(node))
+  for (const element of subtree(node))
     for (const name of namesOf(element)) expose(name);
 }
 
 function suspectTree(node: SNNode): void {
   if (getters.size === 0 || !(node instanceof Element) || !isInDocument(node))
     return;
-  for (const name of namesOf(node)) suspects.add(name);
-  for (const element of descendants(node))
+  for (const element of subtree(node))
     for (const name of namesOf(element)) suspects.add(name);
 }
 

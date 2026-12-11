@@ -63,7 +63,7 @@ async function messages(): Promise<Record<string, unknown>> {
     got.push([
       event.data instanceof ArrayBuffer ? event.data.byteLength : event.data,
       event.origin === location.origin,
-      event.source === globalThis,
+      Object.is(event.source, globalThis),
       event.isTrusted,
       event.ports.length,
       event.cancelable,
