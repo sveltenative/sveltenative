@@ -82,11 +82,11 @@ internal class WebBridge(
     }
 
   fun attach() {
-    runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
+    val _ = runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
   }
 
   fun detach() {
-    runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+    val _ = runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
   }
 
   fun languagesChanged() {
@@ -148,7 +148,7 @@ internal class WebBridge(
       "file.complete" -> return complete(detail, data ?: ByteArray(0)).toString()
       "upload.start" -> startUpload(id.toInt(), detail)
       "upload.chunk" -> uploads[id.toInt()]?.let { upload -> data?.let { bytes -> write(upload, bytes) } }
-      "upload.end" -> uploads.remove(id.toInt())?.let { upload -> writer.execute { runCatching { upload.sink.close() } } }
+      "upload.end" -> uploads.remove(id.toInt())?.let { upload -> writer.execute { val _ = runCatching { upload.sink.close() } } }
       "ws.open" -> openSocket(id, detail)
       "ws.send" -> send(id, detail, data)
       "ws.close" -> sockets[id]?.close(detail.optInt("code", 1000), detail.optString("reason"))
@@ -173,7 +173,7 @@ internal class WebBridge(
     valuePicker = null
     for (socket in sockets.values) socket.cancel()
     sockets.clear()
-    for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
+    for (upload in uploads.values) writer.execute { val _ = runCatching { upload.sink.close() } }
     uploads.clear()
     hideBubble()
     hideSuggestions()
@@ -375,7 +375,7 @@ internal class WebBridge(
     launcher =
       activity.activityResultRegistry.register("sveltenative.download.${pickCount++}", ActivityResultContracts.CreateDocument(type)) { uri ->
         launcher?.unregister()
-        if (uri != null) writer.execute { runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(data) } } }
+        if (uri != null) writer.execute { val _ = runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(data) } } }
       }
     launcher.launch(detail.optString("name").ifEmpty { "download" })
   }
@@ -484,7 +484,7 @@ internal class WebBridge(
 
   private fun write(upload: Upload, bytes: ByteArray) {
     writer.execute {
-      runCatching {
+      val _ = runCatching {
         upload.sink.write(bytes)
         upload.sink.flush()
       }

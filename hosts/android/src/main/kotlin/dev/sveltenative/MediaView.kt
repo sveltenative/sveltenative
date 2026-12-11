@@ -70,6 +70,7 @@ internal class Media : Module() {
 
 @OptIn(UnstableApi::class)
 internal class MediaView(private val events: ViewContext) : FrameLayout(events.context), Player.Listener, TextureView.SurfaceTextureListener {
+  @Suppress("DEPRECATION")
   private val player =
     ExoPlayer.Builder(
       events.context,
@@ -188,6 +189,7 @@ internal class MediaView(private val events: ViewContext) : FrameLayout(events.c
     controls.player = player
     controls.showTimeoutMs = 3000
     controls.visibility = GONE
+    @Suppress("DEPRECATION")
     controls.setOnFullScreenModeChangedListener { isFull -> fullscreen(isFull) }
     addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     setOnClickListener { if (showsControls) controls.show() }

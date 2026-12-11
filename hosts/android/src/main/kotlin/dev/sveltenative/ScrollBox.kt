@@ -23,7 +23,7 @@ private const val TOUCH_PAN_Y = 2
 private fun View.allowsPan(axis: Int): Boolean {
   var current = parent
   while (current != null && current !is SvelteNativeView) current = current.parent
-  return ((current as? SvelteNativeView)?.touchAction ?: TOUCH_AUTO) and axis != 0
+  return (current?.touchAction ?: TOUCH_AUTO) and axis != 0
 }
 
 private fun View.flingDistance(start: Int, velocity: Int): Int {
@@ -223,7 +223,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     isFlung = true
     var current = parent
     while (current != null && current !is SvelteNativeView) current = current.parent
-    val target = (current as? SvelteNativeView)?.snap(this, dx, dy) ?: return false
+    val target = current?.snap(this, dx, dy) ?: return false
     settleX = target[0]
     settleY = target[1]
     slack = 0

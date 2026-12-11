@@ -35,7 +35,7 @@ private class Piece(val bounds: RectF, val background: Int, val color: Int, val 
 internal class TextSelectionOverlay(
   context: Context,
   private val fragment: (Int) -> NodeView?,
-  private val emit: (String, JSONObject) -> String,
+  private val emit: (String, JSONObject) -> Unit,
 ) : View(context) {
   private val density = resources.displayMetrics.density
   private val paint = Paint()
