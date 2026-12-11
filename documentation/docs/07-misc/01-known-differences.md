@@ -23,7 +23,6 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - in an import cycle, reading an export declared with `let`, `const`, or `class` before its module runs throws a `ReferenceError` with the message `accessing an uninitialized variable`, while Chromium names the binding (`Cannot access 'x' before initialization`)
 - `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
-- an error thrown by a call reports the column of the call's opening parenthesis in `colno` and `error.stack`, where Chromium reports the column of the function name or of `new`
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
 - on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
