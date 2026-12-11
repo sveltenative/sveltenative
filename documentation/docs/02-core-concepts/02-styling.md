@@ -106,6 +106,8 @@ When the user lifts their finger, the platform's scroll view asks the core where
 
 The core finds line break opportunities the way Chrome does, including its rules for ASCII punctuation, so text wraps at the same places on every platform. `white-space` and its longhands (`white-space-collapse` and `text-wrap-mode`) accept every combination, and `line-break` supports `anywhere`. Because `text-wrap: balance` and `text-wrap: pretty` pick line breaks with Chromium's scoring, a balanced heading or a paragraph that avoids a one-word last line breaks the same way it does in Chrome.
 
+Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenate-character` changes the hyphen. `hyphens: auto` hyphenates words with the platform's hyphenation dictionaries and honors `hyphenate-limit-chars`. `text-align-last` aligns the last line and any line that ends at a `<br>`. `text-justify` accepts `none`, `inter-word`, and `inter-character`.
+
 ## Unsupported CSS
 
 The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):

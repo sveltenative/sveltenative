@@ -834,16 +834,24 @@ fn node_of(
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
-    let (text, baseline, rtl, word_spacing, text_opacity) = match &node.paint {
+    let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity) = match &node.paint {
         Paint::Text {
             text,
             baseline,
             rtl,
             word_spacing,
+            letter_spacing,
             opacity,
             ..
-        } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
-        _ => (None, 0.0, false, 0.0, 1.0),
+        } => (
+            Some(&**text),
+            *baseline,
+            *rtl,
+            *word_spacing,
+            *letter_spacing,
+            *opacity,
+        ),
+        _ => (None, 0.0, false, 0.0, 0.0, 1.0),
     };
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
@@ -985,7 +993,10 @@ fn node_of(
         rtl: rtl || menu && style.rtl,
         word_spacing,
         color: style.color.into(),
-        font: font_of(style),
+        font: SnFont {
+            letter_spacing: style.letter_spacing + letter_spacing,
+            ..font_of(style)
+        },
         text_align: match style.text_align {
             TextAlign::Center | TextAlign::WebkitCenter => 1,
             TextAlign::Right | TextAlign::WebkitRight | TextAlign::End => 2,

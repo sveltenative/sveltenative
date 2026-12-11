@@ -24,6 +24,7 @@ pub(super) fn optimal(
     count: usize,
     lines: usize,
     params: &Params,
+    hyphenated: &[bool],
     mut width: impl FnMut(usize, usize) -> f32,
 ) -> Option<Vec<usize>> {
     if count < MIN_CANDIDATES + 2 {
@@ -31,14 +32,23 @@ pub(super) fn optimal(
     }
     let zoom = crate::device::scale();
     let available = params.available * zoom;
-    let line_penalty = if params.justified {
-        0.0
+    let width_times_font_size = available.max(0.0) * params.font_size;
+    let (hyphen_penalty, line_penalty) = if params.justified {
+        (width_times_font_size / 2.0, 0.0)
     } else {
-        available.max(0.0) * params.font_size * 4.0
+        (width_times_font_size * 2.0, width_times_font_size * 4.0)
     };
-    let mut penalties = vec![0.0f32; count];
+    let mut penalties: Vec<f32> = hyphenated
+        .iter()
+        .map(|&hyphen| if hyphen { hyphen_penalty } else { 0.0 })
+        .collect();
     if count >= 4 {
-        penalties[count - 2] += ORPHANS_PENALTY * zoom;
+        for index in (0..count - 1).rev() {
+            penalties[index] += ORPHANS_PENALTY * zoom;
+            if !hyphenated[index] {
+                break;
+            }
+        }
     }
     let fit = available + 1.0 / 64.0;
     let mut scores = vec![Score {

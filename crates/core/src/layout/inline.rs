@@ -25,8 +25,11 @@ const WORD: u8 = 8;
 const EMERGENCY: u8 = 16;
 const ANYWHERE: u8 = 32;
 const TAB: u8 = 64;
+const HYPHENATED: u8 = 128;
 const SOFT: u8 = 1;
 const HARD: u8 = 2;
+const HYPHEN: u8 = 4;
+const AUTO: u8 = 8;
 const EPSILON: f32 = 1e-3;
 const NO_KEY: u64 = u64::MAX;
 const NO_SOURCE: u32 = u32::MAX;
@@ -265,6 +268,7 @@ pub(super) struct LineSpan {
     start: Cut,
     end: Cut,
     hard: bool,
+    hyphen: bool,
     width: f32,
 }
 
@@ -277,8 +281,10 @@ struct Unit {
     width: f32,
     acc: f64,
     spaces: u32,
+    graphemes: u32,
     x: f32,
     hang: bool,
+    hyphen: f32,
 }
 
 pub(super) struct Arranged {
@@ -847,7 +853,10 @@ impl Layout<'_> {
             let Some(style) = self.style(item.style_of) else {
                 continue;
             };
-            if !wraps(style) || !finder.soft(text, position, rules[before as usize], true) {
+            let hyphens = style.text.keyword("hyphens");
+            if !wraps(style)
+                || !finder.soft(text, position, rules[before as usize], hyphens != "none")
+            {
                 continue;
             }
             if style.word_break == WordBreak::KeepAll {
@@ -859,7 +868,8 @@ impl Layout<'_> {
                     continue;
                 }
             }
-            breaks.push((position, SOFT));
+            let shy = text[..position].ends_with(super::breaks::SOFT_HYPHEN);
+            breaks.push((position, if shy { HYPHEN } else { SOFT }));
         }
         for item in &inline.items {
             if item.kind != ItemKind::Text {
@@ -884,6 +894,36 @@ impl Layout<'_> {
                 previous = Some(grapheme);
             }
         }
+        breaks.sort_unstable();
+        let mut hyphens = Vec::new();
+        for item in &inline.items {
+            if item.kind != ItemKind::Text {
+                continue;
+            }
+            let Some(style) = self.style(item.style_of) else {
+                continue;
+            };
+            if style.text.keyword("hyphens") != "auto" || !wraps(style) {
+                continue;
+            }
+            let language = self.tree.language(item.style_of);
+            let (start, end) = (item.start as usize, item.end as usize);
+            let inside = breaks
+                .iter()
+                .map(|&(position, _)| position)
+                .filter(|&position| position > start && position < end);
+            let mut from = start;
+            for to in inside.chain(std::iter::once(end)) {
+                let word = text[from..to].trim_end_matches([' ', '\n', '\t']);
+                for location in
+                    super::hyphenate::locations(word, language, style.text.hyphenate_limits)
+                {
+                    hyphens.push((from + location, AUTO));
+                }
+                from = to;
+            }
+        }
+        breaks.extend(hyphens);
         breaks.sort_unstable();
         breaks.dedup_by(|next, kept| {
             if next.0 == kept.0 {
@@ -992,7 +1032,12 @@ impl Layout<'_> {
             }
             if target > 0 && target <= pieces.len() {
                 let previous = &mut pieces[target - 1];
-                previous.brk = previous.brk.max(kind);
+                if kind == HYPHEN {
+                    previous.flags |= HYPHENATED;
+                    previous.brk = previous.brk.max(SOFT);
+                } else {
+                    previous.brk = previous.brk.max(kind);
+                }
             }
         }
         let count = pieces.len();
@@ -1046,6 +1091,29 @@ fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
             (font * percent / 100.0 * 64.0).trunc() / 64.0 / scale
         }
         _ => floor64(style.used_line_height(normal)),
+    }
+}
+
+fn line_align(style: &ComputedStyle, last: bool) -> TextAlign {
+    let align =
+        if style.text.keyword("text-justify") == "none" && style.text_align == TextAlign::Justify {
+            TextAlign::Start
+        } else {
+            style.text_align
+        };
+    if !last {
+        return align;
+    }
+    match style.text.keyword("text-align-last") {
+        "start" => TextAlign::Start,
+        "end" => TextAlign::End,
+        "left" => TextAlign::Left,
+        "right" => TextAlign::Right,
+        "center" => TextAlign::Center,
+        "justify" if style.text.keyword("text-justify") != "none" => TextAlign::Justify,
+        "justify" => TextAlign::Start,
+        _ if align == TextAlign::Justify => TextAlign::Start,
+        _ => align,
     }
 }
 
@@ -1110,6 +1178,110 @@ impl Layout<'_> {
             width += style.word_spacing * spaces(slice) as f32;
         }
         width
+    }
+
+    fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
+        let piece = inline.pieces.get(k)?;
+        if (piece.flags & HYPHENATED == 0 || piece.brk != SOFT) && piece.brk != AUTO {
+            return None;
+        }
+        Some(self.hyphen_width(inline, piece.item))
+    }
+
+    fn hyphen_width(&mut self, inline: &Inline, item: u32) -> f32 {
+        let item = inline.items[item as usize];
+        let Some(style) = self.style(item.style_of) else {
+            return 0.0;
+        };
+        let width = self
+            .state
+            .fonts
+            .width(item.aux, style.text.hyphen(), style, self.measurer);
+        ceil64(f64::from(width))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hyphenate(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        basis: f32,
+        available: f32,
+        first: usize,
+        byte: u32,
+        last: usize,
+        mut trial: Run,
+        content: bool,
+    ) -> Option<(Cut, f32)> {
+        let mut word = None;
+        for k in first..=last {
+            let piece = inline.pieces[k];
+            let from = if k == first { byte } else { piece.start };
+            if piece.flags & WORD != 0 {
+                word = Some((k, from));
+                break;
+            }
+            if inline.items[piece.item as usize].kind != ItemKind::Open {
+                return None;
+            }
+            trial.fixed(self.slice_width(inline, k, from, piece.end, atomics, basis));
+        }
+        let (start_piece, from) = word?;
+        let item_index = inline.pieces[start_piece].item;
+        let item = inline.items[item_index as usize];
+        let style = self.style(item.style_of)?;
+        if style.text.keyword("hyphens") != "auto" {
+            return None;
+        }
+        let limits = style.text.hyphenate_limits;
+        let mut end_piece = start_piece;
+        while end_piece < last
+            && inline.pieces[end_piece + 1].item == item_index
+            && inline.pieces[end_piece + 1].flags & WORD != 0
+        {
+            end_piece += 1;
+        }
+        let to = inline.pieces[end_piece].end as usize;
+        let breakable = |ch: char| matches!(ch, ' ' | '\n' | '\t');
+        if content
+            && inline.text[to..].chars().all(breakable)
+            && !inline.text[..from as usize].chars().all(breakable)
+        {
+            return None;
+        }
+        let language = self.tree.language(item.style_of);
+        let locations =
+            super::hyphenate::locations(&inline.text[from as usize..to], language, limits);
+        let hyphen = self.hyphen_width(inline, item_index);
+        let run_key = key(inline.pieces[start_piece]);
+        let mut chosen = None;
+        for &location in locations.iter().rev() {
+            let mut line = trial;
+            line.text(
+                run_key,
+                self.text_width(inline, item_index, from, from + location as u32),
+            );
+            let width = line.total() + hyphen;
+            if width <= available + EPSILON {
+                chosen = Some((location, width));
+                break;
+            }
+            if !content && location == locations[0] {
+                chosen = Some((location, width));
+            }
+        }
+        let (location, width) = chosen?;
+        let at = from + location as u32;
+        let piece = (start_piece..=end_piece)
+            .find(|&k| inline.pieces[k].end > at)
+            .unwrap_or(end_piece);
+        Some((
+            Cut {
+                piece: piece as u32,
+                byte: at,
+            },
+            width,
+        ))
     }
 
     fn tab_width(&mut self, inline: &Inline, item: u32, position: f32) -> f32 {
@@ -1353,7 +1525,8 @@ impl Layout<'_> {
             let breakable = (last.start.piece..last.end.piece).any(|piece| {
                 inline.pieces[piece as usize].brk == SOFT && piece + 1 < last.end.piece
             });
-            if end - first >= 2 && last.width < width / 3.0 && !breakable {
+            let hyphenated = end - first >= 3 && lines[end - 2].hyphen && lines[end - 3].hyphen;
+            if end - first >= 2 && (last.width < width / 3.0 && !breakable || hyphenated) {
                 self.rescore(inline, atomics, lines, first..end, indent, &params);
             }
             start = end;
@@ -1379,12 +1552,17 @@ impl Layout<'_> {
             return false;
         }
         let mut candidates = vec![start.piece];
+        let mut hyphenated = vec![false];
         for piece in start.piece..end {
-            if inline.pieces[piece as usize].brk == SOFT && piece + 1 < end {
+            let brk = inline.pieces[piece as usize].brk;
+            if matches!(brk, SOFT | AUTO) && piece + 1 < end {
                 candidates.push(piece + 1);
+                hyphenated
+                    .push(brk == AUTO || inline.pieces[piece as usize].flags & HYPHENATED != 0);
             }
         }
         candidates.push(end);
+        hyphenated.push(false);
         let lead = if range.start == 0 { indent } else { 0.0 };
         let mut measure = |this: &mut Self, from: usize, to: usize| {
             let piece = candidates[from];
@@ -1409,11 +1587,13 @@ impl Layout<'_> {
             )
             .0
         };
-        let Some(breaks) =
-            super::wrap::optimal(candidates.len(), range.len(), params, |from, to| {
-                measure(self, from, to).width
-            })
-        else {
+        let Some(breaks) = super::wrap::optimal(
+            candidates.len(),
+            range.len(),
+            params,
+            &hyphenated,
+            |from, to| measure(self, from, to).width,
+        ) else {
             return false;
         };
         let mut from = 0;
@@ -1484,20 +1664,27 @@ impl Layout<'_> {
         let mut index = cut.piece as usize;
         let mut byte = cut.byte;
         let mut width = run.total();
-        let (end, hard, line_width) = loop {
+        let mut previous: Option<(usize, f32, bool)> = None;
+        let mut good: Option<(usize, f32, bool)> = None;
+        let (end, hard, line_width, hyphen) = loop {
             if stop == Some(index) {
+                let hyphen = index.checked_sub(1).and_then(|k| self.hyphen_at(inline, k));
                 break (
                     Cut {
                         piece: index as u32,
                         byte,
                     },
                     false,
-                    width,
+                    width + hyphen.unwrap_or(0.0),
+                    hyphen.is_some(),
                 );
             }
             let segment_start = index;
             let mut last = index;
-            while last + 1 < count && inline.pieces[last].brk == 0 {
+            while last + 1 < count
+                && (inline.pieces[last].brk == 0
+                    || (stop.is_none() && inline.pieces[last].brk == AUTO))
+            {
                 last += 1;
             }
             let mut next = run;
@@ -1515,6 +1702,7 @@ impl Layout<'_> {
                             byte: piece.start,
                         },
                         hard: false,
+                        hyphen: false,
                         width,
                     };
                     return (
@@ -1574,13 +1762,30 @@ impl Layout<'_> {
             }
             let segment_width = hanging.unwrap_or(next).total();
             if segment_content && segment_width > available + EPSILON {
+                if let Some((split, split_width)) = self.hyphenate(
+                    inline,
+                    atomics,
+                    basis,
+                    available,
+                    segment_start,
+                    byte,
+                    last,
+                    run,
+                    content,
+                ) {
+                    fit.exact = false;
+                    fit.need = fit.need.max(split_width);
+                    break (split, false, split_width, true);
+                }
                 if content {
                     fit.limit = fit.limit.min(segment_width);
+                    let (at, end_width, hyphen) =
+                        good.or(previous).unwrap_or((segment_start, width, false));
                     let end = Cut {
-                        piece: segment_start as u32,
-                        byte: inline.pieces[segment_start].start,
+                        piece: at as u32,
+                        byte: inline.pieces[at].start,
                     };
-                    break (self.trim_open(inline, cut, end), false, width);
+                    break (self.trim_open(inline, cut, end), false, end_width, hyphen);
                 }
                 fit.exact = false;
                 if let Some((split, split_width)) = self.emergency(
@@ -1595,17 +1800,23 @@ impl Layout<'_> {
                     run,
                     leading,
                 ) {
-                    break (split, false, split_width);
+                    break (split, false, split_width, false);
                 }
             }
+            let hyphen = self.hyphen_at(inline, last);
+            let ended = segment_width + hyphen.unwrap_or(0.0);
             if segment_content {
-                fit.need = fit.need.max(segment_width);
+                fit.need = fit.need.max(ended);
             }
             run = next;
             content |= segment_content;
             leading = lead;
             width = segment_width;
             index = last + 1;
+            previous = Some((index, ended, hyphen.is_some()));
+            if content && ended <= available + EPSILON {
+                good = previous;
+            }
             if inline.pieces[last].brk == HARD {
                 let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
                 break (
@@ -1615,6 +1826,7 @@ impl Layout<'_> {
                     },
                     true,
                     width,
+                    false,
                 );
             }
             if index >= count {
@@ -1625,6 +1837,7 @@ impl Layout<'_> {
                     },
                     false,
                     width,
+                    false,
                 );
             }
             byte = inline.pieces[index].start;
@@ -1634,6 +1847,7 @@ impl Layout<'_> {
                 start: cut,
                 end,
                 hard,
+                hyphen,
                 width: line_width,
             },
             None,
@@ -1945,6 +2159,10 @@ impl Layout<'_> {
             && !(style.ellipsis && clips)
             && !inline.rtl
             && matches!(style.text_align, TextAlign::Start | TextAlign::Left)
+            && matches!(
+                style.text.keyword("text-align-last"),
+                "auto" | "start" | "left"
+            )
             && style.text_indent.pct == 0.0
             && inline.atomics.is_empty()
             && inline.oofs.is_empty()
@@ -2485,6 +2703,9 @@ impl Layout<'_> {
                 };
                 run.text(key(piece), width);
                 let count = spaces(&inline.text[from as usize..to as usize]);
+                let graphemes = inline.text[from as usize..to as usize]
+                    .graphemes(true)
+                    .count() as u32;
                 let separate = is_tab || after_tab;
                 after_tab = is_tab;
                 if let Some(unit) = units.last_mut()
@@ -2497,6 +2718,7 @@ impl Layout<'_> {
                     unit.acc += f64::from(width);
                     unit.end = to;
                     unit.spaces += count;
+                    unit.graphemes += graphemes;
                     continue;
                 }
                 units.push(Unit {
@@ -2507,8 +2729,10 @@ impl Layout<'_> {
                     width: 0.0,
                     acc: f64::from(width),
                     spaces: count,
+                    graphemes,
                     x: 0.0,
                     hang,
+                    hyphen: 0.0,
                 });
             } else {
                 after_tab = false;
@@ -2529,8 +2753,10 @@ impl Layout<'_> {
                     width,
                     acc: 0.0,
                     spaces: 0,
+                    graphemes: 0,
                     x: 0.0,
                     hang: false,
+                    hyphen: 0.0,
                 });
             }
         }
@@ -2538,6 +2764,15 @@ impl Layout<'_> {
             if inline.items[unit.item as usize].kind == ItemKind::Text {
                 unit.width = ceil64(unit.acc);
             }
+        }
+        if line.hyphen
+            && let Some(position) = units.iter().rposition(|unit| {
+                inline.items[unit.item as usize].kind == ItemKind::Text && unit.end > unit.start
+            })
+        {
+            let hyphen = self.hyphen_width(inline, units[position].item);
+            units[position].hyphen = hyphen;
+            units[position].width += hyphen;
         }
         let boxes = inline.boxes.len();
         let mut open_on = vec![false; boxes];
@@ -2577,25 +2812,48 @@ impl Layout<'_> {
         }
         let root_style = self.style(inline.boxes[0].element).expect("styled");
         let rtl = inline.rtl;
+        let align = line_align(root_style, last || line.hard);
         let mut expansion = 0.0;
-        if root_style.text_align == TextAlign::Justify && !last && !line.hard && total < slot[1] {
-            let opportunities: u32 = units
-                .iter()
-                .filter(|unit| {
-                    !unit.hang && inline.items[unit.item as usize].kind == ItemKind::Text
+        let mut spread = 0.0;
+        if align == TextAlign::Justify && total < slot[1] {
+            let character = root_style.text.keyword("text-justify") == "inter-character";
+            let justified: Vec<usize> = (0..units.len())
+                .filter(|&position| {
+                    !units[position].hang
+                        && inline.items[units[position].item as usize].kind == ItemKind::Text
                 })
-                .map(|unit| unit.spaces)
-                .sum();
+                .collect();
+            let opportunities: u32 = if character {
+                justified
+                    .iter()
+                    .map(|&position| units[position].graphemes)
+                    .sum::<u32>()
+                    .saturating_sub(1)
+            } else {
+                justified
+                    .iter()
+                    .map(|&position| units[position].spaces)
+                    .sum()
+            };
             if opportunities > 0 {
-                expansion = (slot[1] - total) / opportunities as f32;
-                for unit in &mut units {
-                    if !unit.hang
-                        && inline.items[unit.item as usize].kind == ItemKind::Text
-                        && unit.spaces > 0
-                    {
+                let share = (slot[1] - total) / opportunities as f32;
+                let last_unit = justified.last().copied();
+                for &position in &justified {
+                    let unit = &mut units[position];
+                    let count = if character {
+                        unit.graphemes - u32::from(Some(position) == last_unit)
+                    } else {
+                        unit.spaces
+                    };
+                    if count > 0 {
                         unit.width =
-                            ceil64(unit.acc + f64::from(expansion) * f64::from(unit.spaces));
+                            ceil64(unit.acc + f64::from(share) * f64::from(count)) + unit.hyphen;
                     }
+                }
+                if character {
+                    spread = share;
+                } else {
+                    expansion = share;
                 }
             }
         }
@@ -2694,7 +2952,7 @@ impl Layout<'_> {
             .sum();
         let visual = x - hanging + if first && rtl { indent } else { 0.0 };
         let free = slot[1] - visual;
-        let align_right = match root_style.text_align {
+        let align_right = match align {
             TextAlign::Left | TextAlign::WebkitLeft => Some(false),
             TextAlign::Right | TextAlign::WebkitRight => Some(true),
             TextAlign::Center | TextAlign::WebkitCenter => None,
@@ -2993,6 +3251,7 @@ impl Layout<'_> {
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
+                                    letter_spacing: spread,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
                                             && style
@@ -3012,8 +3271,10 @@ impl Layout<'_> {
                             });
                         };
                         let whole = Some((unit.end, unit.width));
+                        let text_width = unit.width - unit.hyphen;
+                        let lead = if unit_rtl { unit.hyphen } else { 0.0 };
                         if kept[position] != whole {
-                            push(unit.end, unit.width, offset + unit.x, true);
+                            push(unit.end, text_width, offset + unit.x + lead, true);
                         }
                         let Some((end, unit_width)) = kept[position] else {
                             continue;
@@ -3021,12 +3282,45 @@ impl Layout<'_> {
                         if end <= unit.start {
                             continue;
                         }
-                        let shift = if unit_rtl {
-                            unit.width - unit_width
+                        if kept[position] == whole {
+                            push(end, text_width, offset + unit.x + lead, hidden);
                         } else {
-                            0.0
-                        };
-                        push(end, unit_width, offset + unit.x + shift, hidden);
+                            let shift = if unit_rtl {
+                                unit.width - unit_width
+                            } else {
+                                0.0
+                            };
+                            push(end, unit_width, offset + unit.x + shift, hidden);
+                            continue;
+                        }
+                        if unit.hyphen > 0.0 {
+                            let x = if unit_rtl {
+                                unit.x
+                            } else {
+                                unit.x + text_width
+                            };
+                            inline.fragments.push(Fragment {
+                                node: item.node,
+                                style_of: item.style_of,
+                                x: ox + offset + x + dx,
+                                y,
+                                width: unit.hyphen,
+                                height: owner_box.ascent + owner_box.descent,
+                                paint: Paint::Text {
+                                    text: Rc::from(style.text.hyphen()),
+                                    source: Rc::from([]),
+                                    baseline: owner_box.ascent,
+                                    rtl: unit_rtl,
+                                    word_spacing: 0.0,
+                                    letter_spacing: 0.0,
+                                    opacity: owner_box.opacity,
+                                    line: [owner_box.ascent - base_of(owner), height],
+                                },
+                                hidden,
+                                margin: [0.0; 4],
+                                padding: [0.0; 4],
+                            });
+                        }
                     }
                     ItemKind::Break if self.tree.element(item.node).is_some() => {
                         inline.fragments.push(Fragment {
@@ -3057,6 +3351,7 @@ impl Layout<'_> {
                                 baseline: owner_box.ascent,
                                 rtl: false,
                                 word_spacing: 0.0,
+                                letter_spacing: 0.0,
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
                             },
@@ -3161,6 +3456,7 @@ impl Layout<'_> {
                         baseline: root_box.ascent,
                         rtl,
                         word_spacing: 0.0,
+                        letter_spacing: 0.0,
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
                     },

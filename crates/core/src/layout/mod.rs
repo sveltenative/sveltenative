@@ -1,6 +1,7 @@
 mod breaks;
 mod exclusion;
 mod fieldset;
+mod hyphenate;
 mod inline;
 mod limits;
 mod table;
@@ -64,6 +65,7 @@ pub enum Paint {
         baseline: f32,
         rtl: bool,
         word_spacing: f32,
+        letter_spacing: f32,
         opacity: f32,
         line: [f32; 2],
     },
@@ -883,6 +885,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.letter_spacing != b.letter_spacing
         || a.white_space != b.white_space
         || a.text_wrap_style != b.text_wrap_style
+        || a.line_break != b.line_break
+        || a.text.affects_layout(&b.text)
         || a.text_transform != b.text_transform
         || a.text_align != b.text_align
         || a.appearance != b.appearance
