@@ -483,9 +483,9 @@ These properties are not supported:
 
 ## CSS Scroll Anchoring
 
-These properties are not supported:
-
-`overflow-anchor`
+| Property          | Values         | Not supported |
+| ----------------- | -------------- | ------------- |
+| `overflow-anchor` | `auto`, `none` |               |
 
 ## CSS Scroll Snap
 

@@ -267,6 +267,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The text-fit epsilon is 2 CSS pixels (Blink's `2 * DevicePixelRatio()` in device layout units). A line within 2 CSS pixels of the container width keeps its size, as it does in Chrome on Android. Chromium on the Mac at a forced scale skips only lines within 2 device pixels, so the `TextFit` fixture keeps its near-fit case 3 pixels from the edge.
 - Android measures the x-height and cap height from the font's OS/2 table, as Skia does. If the table has no values, it falls back to the glyph outline.
 
+### 2026-12-11: scroll anchoring
+
+- `overflow-anchor` and scroll anchoring follow Blink's `ScrollAnchor`. Before a layout, the core picks an anchor for each scroller that has a nonzero block offset and doesn't set `overflow-anchor: none`. It walks the scroller's subtree in tree order, with a focused editable element first as Blink's priority candidate. The walk skips `overflow-anchor: none`, fixed and sticky boxes, absolute boxes positioned outside the scroller, and boxes outside the scroller's visible rect less its `scroll-padding`. It descends through inline boxes and stops at the first box or text that the visible rect fully contains. After the layout, the core moves the scroll offset by the anchor's change in position, rounded to device pixels, and clamps it to the scroll range.
+- A change to `position`, the insets, the size properties, margin, padding, or a transform property on the anchor or one of its ancestors up to the scroller suppresses the adjustment, as in the spec's suppression triggers, and so does a box moving in or out of flow. A suppressed adjustment clears the anchor, as does any other scroll of that scroller.
+- The renderer reads the adjustments after each flush, updates its scroll positions, tells the host to scroll, and fires `scroll` one frame later, as Chrome does. `scrollTop`, `scrollLeft`, `scrollX`, and `scrollY` flush first, so that a read right after a DOM change sees the adjusted offset, as a forced layout does in Chrome.
+- The `scrollAnchoring` DOM probe and the `ScrollAnchoring` oracle test compare offsets and `scroll` events with Chromium.
+
 ### 2026-12-11: text-box-trim
 
 - `text-box-trim`, `text-box-edge`, and the `text-box` shorthand follow Blink's `ApplyTextBoxTrim`. With `trim-start`, the first line that has content moves so that its baseline sits the edge's ascent below the content edge. With `trim-end`, the box drops the last line's descent below the edge's descent. The `text` edge uses the rounded ascent and descent of the root inline box. `cap` and `ex` use the cap height and x-height, each rounded to a layout unit, and `alphabetic` uses the baseline.

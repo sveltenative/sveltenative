@@ -838,6 +838,7 @@ function interfaceGlobals(): Record<string, unknown> {
 }
 
 function scrollPosition(axis: "x" | "y"): number {
+  flush();
   return slots(html).scrollPosition[axis];
 }
 

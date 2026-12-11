@@ -1,5 +1,6 @@
 pub use sveltenative_crypto as crypto;
 pub mod a11y;
+mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
@@ -402,6 +403,9 @@ pub struct Core {
     slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
+    anchors: rustc_hash::FxHashMap<NodeId, anchor::Anchor>,
+    anchor_disabled: rustc_hash::FxHashSet<NodeId>,
+    anchored: Vec<(NodeId, f32, f32)>,
     layout: LayoutState,
     changes: Changes,
     render: Vec<RenderNode>,
@@ -471,6 +475,9 @@ impl Core {
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
+            anchors: rustc_hash::FxHashMap::default(),
+            anchor_disabled: rustc_hash::FxHashSet::default(),
+            anchored: Vec::new(),
             layout: LayoutState::default(),
             changes: Changes {
                 layout: true,
@@ -644,6 +651,15 @@ impl Core {
                 op.get("op").and_then(serde_json::Value::as_str)
             {
                 results.push(self.snap_request(kind, op));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("anchored") {
+                results.push(serde_json::json!(
+                    self.take_anchored()
+                        .into_iter()
+                        .map(|(id, x, y)| serde_json::json!({"id": id, "x": x, "y": y}))
+                        .collect::<Vec<_>>()
+                ));
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
@@ -1803,6 +1819,21 @@ impl Core {
                             }
                         }
                         self.changes.styles.push(id);
+                        if anchor::disables(previous, &style) {
+                            self.anchor_disabled.insert(id);
+                        }
+                        if anchor::moves_out_of_flow(previous, &style)
+                            && let Some(scroller) =
+                                std::iter::successors(self.tree.node(id).parent, |&node| {
+                                    self.tree.node(node).parent
+                                })
+                                .find(|&node| node == HTML || self.is_scroll_container(node))
+                        {
+                            self.anchor_disabled.insert(scroller);
+                        }
+                        if previous.overflow_anchor != style.overflow_anchor {
+                            self.anchors.clear();
+                        }
                         if previous.display != style.display
                             || previous.visible != style.visible
                             || previous.overflow_x != style.overflow_x
@@ -1891,9 +1922,13 @@ impl Core {
             return;
         }
         self.sync_timelines();
+        let mut anchoring = None;
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
+                if anchoring.is_none() {
+                    anchoring = Some(self.note_anchors());
+                }
                 let specs: Vec<SurfaceSpec> = self
                     .surface_roots()
                     .into_iter()
@@ -1986,6 +2021,9 @@ impl Core {
             if !self.sync_timelines() && !containers {
                 break;
             }
+        }
+        if let Some(pending) = anchoring {
+            self.adjust_anchors(pending);
         }
         self.sync_pins();
         self.sync_drawings();
@@ -3735,6 +3773,7 @@ impl Core {
         let changed = self.scroll_offset(id) != (x, y);
         if changed {
             self.hits.get_mut().clear();
+            self.anchors.remove(&id);
         }
         let moves = changed && (self.animation.has_timelines() || !self.pins.is_empty());
         if moves {
