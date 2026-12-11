@@ -47,6 +47,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 | native  | 1,843,895 → 1,753,987 | 2,310,604 → 2,305,072 | 1,114,057 → 1,104,508 |
 
 - The JavaScript shrinks by 5 to 7 percent and the bytecode by 0.2 to 2.5 percent. The Lab worker runtime stays at 588 KB of bytecode (its JavaScript went from 372,062 to 355,243 bytes).
+- Cold start is the median first frame of 9 launches of a release build. On the iOS simulator, the counter took 298 ms at `es2017` and 306 ms at `es2024`, and the Lab took 473 ms and 424 ms. The Lab took 346 ms and 317 ms on the Android emulator (API 37), where the counter took 104 ms and 87 ms. The counter's change on iOS is within the spread between runs (286 to 328 ms).
 
 ### 2026-12-10: the HTML entity tables are built on first use
 

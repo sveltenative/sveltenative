@@ -17,6 +17,15 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`, because Hermes can't make an object falsy. Code that tests `document.all` to detect old browsers takes the old-browser branch. Because `document.all` exists only for that kind of legacy detection, use `document.querySelectorAll("*")` to list every element
 - a custom element's `formStateRestoreCallback` never runs, because nothing restores form state
 
+## Intl
+
+On Android, `Intl` formats with the system's ICU data. Chrome on Android ships its own trimmed copy of that data, so a few results differ from Chrome:
+
+- calendars other than Gregorian: Chrome on Android has no month or era names for them and prints placeholders such as `M01` and `ERA1`, while the app prints the real names. Pass `calendar: "gregorian"` when you need the same text on both
+- spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
+- locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
+- CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
+
 ## Text
 
 - when emphasis marks (`text-emphasis`) reach past the first or last line of a block, the block grows to fit them, while Chromium lets them hang into the space before or after the block, or into the margins above it (the block's own padding absorbs them on both sides).
