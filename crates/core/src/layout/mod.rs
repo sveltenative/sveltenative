@@ -2424,6 +2424,7 @@ impl<'a> Layout<'a> {
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         self.resolve_child_limits(b, &inputs);
+        let inputs = self.shrink_to_fit(b, inputs);
         let inputs = self.resolve_own_height_limits(b, inputs);
         self.algorithm_inner(b, inputs, block)
     }
