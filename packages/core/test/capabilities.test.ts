@@ -35,6 +35,15 @@ it("finds API families through globals, members, and elements", () => {
   ]);
 });
 
+it("finds WebGL through getContext and its globals", () => {
+  expect(families('canvas.getContext("webgl2");')).toEqual(["gl"]);
+  expect(families("canvas.getContext(`experimental-webgl`);")).toEqual(["gl"]);
+  expect(families("x instanceof WebGLRenderingContext;")).toEqual(["gl"]);
+  expect(families('canvas.getContext("2d"); canvas.getContext(kind);')).toEqual(
+    [],
+  );
+});
+
 it("ignores names that aren't the APIs themselves", () => {
   expect(
     families(

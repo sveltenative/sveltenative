@@ -42,17 +42,30 @@ const args = process.argv.slice(2);
 const isRelease = args.includes("--release");
 const requested = args.filter((arg) => !arg.startsWith("--"));
 
-function install(name: string, built: string): void {
-  const target = path.join(
-    root,
-    "crates",
-    "node",
-    "npm",
-    name,
-    "sveltenative.node",
-  );
-  copyFileSync(built, `${target}.tmp`);
-  renameSync(`${target}.tmp`, target);
+const ADDONS = [
+  {
+    crate: "sveltenative-node",
+    file: "sveltenative.node",
+    from: "sveltenative_node",
+  },
+  {
+    crate: "sveltenative-gpu-node",
+    file: "sveltenative-gpu.node",
+    from: "sveltenative_gpu_node",
+  },
+];
+const CRATES = ADDONS.flatMap((addon) => ["-p", addon.crate]);
+
+function install(name: string, folder: string, library: string): void {
+  for (const addon of ADDONS) {
+    const target = path.join(root, "crates", "node", "npm", name, addon.file);
+    const built = path.join(
+      folder,
+      library.replace("sveltenative_node", () => addon.from),
+    );
+    copyFileSync(built, `${target}.tmp`);
+    renameSync(`${target}.tmp`, target);
+  }
 }
 
 function run(
@@ -83,8 +96,7 @@ if (requested.length === 0) {
     "cargo",
     [
       "build",
-      "-p",
-      "sveltenative-node",
+      ...CRATES,
       ...(isRelease ? ["--release"] : []),
       ...(isCross ? ["--target", target.triple] : []),
     ],
@@ -92,13 +104,8 @@ if (requested.length === 0) {
   );
   install(
     platform,
-    path.join(
-      root,
-      "target",
-      ...(isCross ? [target.triple] : []),
-      profile,
-      target.library,
-    ),
+    path.join(root, "target", ...(isCross ? [target.triple] : []), profile),
+    target.library,
   );
 }
 
@@ -110,8 +117,7 @@ for (const name of requested) {
     "cargo",
     [
       target.libc == null ? "build" : "zigbuild",
-      "-p",
-      "sveltenative-node",
+      ...CRATES,
       "--release",
       "--target",
       target.libc === "gnu" ? `${target.triple}.2.28` : target.triple,
@@ -120,6 +126,7 @@ for (const name of requested) {
   );
   install(
     name,
-    path.join(root, "target", target.triple, "release", target.library),
+    path.join(root, "target", target.triple, "release"),
+    target.library,
   );
 }

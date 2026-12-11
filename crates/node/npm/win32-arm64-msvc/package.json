@@ -4,6 +4,7 @@
   "license": "MIT",
   "main": "sveltenative.node",
   "files": [
+    "sveltenative-gpu.node",
     "sveltenative.node"
   ],
   "os": [
