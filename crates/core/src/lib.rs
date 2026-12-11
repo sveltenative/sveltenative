@@ -4827,6 +4827,14 @@ impl Core {
                     list.within(clips, lx, ly)
                 }
             }));
+        let inside = inside
+            || !clipped
+                && node.id == node.style_of
+                && self
+                    .layout
+                    .line_boxes(node.id)
+                    .iter()
+                    .any(|&[x, y, w, h]| Self::overlaps(probe, [x, y, x + w, y + h]));
         if let Some(Member {
             role: Role::Run { pieces, .. },
             svg,
