@@ -266,3 +266,17 @@ it.each(["ios", "android"])(
   },
   120_000,
 );
+
+it.each([
+  ["ios", "de-DE,de-DE,en-US"],
+  ["android", "de,de-DE,en"],
+])(
+  "resolves PluralRules for the device's own locale on %s as its browser does",
+  async (platform, expected) => {
+    const probe = `[new Intl.PluralRules("de-DE").resolvedOptions().locale, new Intl.NumberFormat("de-DE").resolvedOptions().locale, new Intl.PluralRules("en-US").resolvedOptions().locale].join()`;
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    expect([window(probe), scope(probe)]).toEqual([expected, expected]);
+  },
+  120_000,
+);
