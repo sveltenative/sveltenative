@@ -15,6 +15,7 @@ const root =
   target == null
     ? path.resolve(import.meta.dirname, "..")
     : path.resolve(target);
+process.chdir(root);
 const adb =
   process.env.ANDROID_HOME == null
     ? "adb"
