@@ -1,0 +1,70 @@
+import { afterEach, expect, it } from "vitest";
+import { scanCapabilities } from "#native/capabilities";
+import {
+  FAMILY_REPORTER,
+  hasFamily,
+  LINKED_FAMILIES,
+  useFamily,
+} from "#native/linked";
+
+afterEach(() => {
+  Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
+  Reflect.deleteProperty(globalThis, FAMILY_REPORTER);
+});
+
+function families(code: string): Array<string> {
+  return scanCapabilities(code, "app.js").map((use) => use.family);
+}
+
+it("finds API families through globals, members, and elements", () => {
+  expect(families("navigator.geolocation.watchPosition(f);")).toEqual([
+    "geolocation",
+  ]);
+  expect(families("window.navigator.mediaDevices.getUserMedia({});")).toEqual([
+    "media-capture",
+  ]);
+  expect(families('new Notification("hi");')).toEqual(["notifications"]);
+  expect(families("var root = $.from_tree([['geolocation']]);")).toEqual([
+    "geolocation",
+  ]);
+  expect(families('document.createElement("usermedia");')).toEqual([
+    "media-capture",
+  ]);
+  expect(families("el.innerHTML = `<geolocation></geolocation>`;")).toEqual([
+    "geolocation",
+  ]);
+});
+
+it("ignores names that aren't the APIs themselves", () => {
+  expect(
+    families(
+      'const o = { Notification: 1 }; o.Notification; navigator.permissions.query({ name: "geolocation" }); "Notification" in window;',
+    ),
+  ).toEqual([]);
+});
+
+it("links every family and reports each first use in development", () => {
+  const reported: Array<string> = [];
+  Reflect.set(globalThis, FAMILY_REPORTER, (name: string) => {
+    reported.push(name);
+  });
+  expect(hasFamily("geolocation")).toBe(true);
+  useFamily("geolocation");
+  useFamily("geolocation");
+  expect(reported).toEqual(["geolocation"]);
+});
+
+it("throws NotSupportedError for a family a release build didn't link", () => {
+  Reflect.set(globalThis, LINKED_FAMILIES, ["notifications"]);
+  expect(hasFamily("geolocation")).toBe(false);
+  expect(hasFamily("notifications")).toBe(true);
+  expect(() => useFamily("notifications")).not.toThrow();
+  expect(() => useFamily("geolocation")).toThrow(
+    /add "geolocation" to capabilities\.include in sveltenative\(\)/,
+  );
+  try {
+    useFamily("geolocation");
+  } catch (error) {
+    expect((error as DOMException).name).toBe("NotSupportedError");
+  }
+});

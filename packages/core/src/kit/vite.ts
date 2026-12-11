@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { normalizePath } from "vite";
+import type { AppConfig } from "#native/config";
 import type { AppOptions } from "#plugins";
 import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#plugins";
@@ -202,7 +203,12 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 
 export async function kitPlugins(
   config: KitOptions,
-  { ui, intl, app }: { ui: boolean; intl: IntlOptions; app: AppOptions },
+  {
+    ui,
+    intl,
+    app,
+    config: appConfig,
+  }: { ui: boolean; intl: IntlOptions; app: AppOptions; config: AppConfig },
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
@@ -221,6 +227,7 @@ export async function kitPlugins(
     ui,
     intl,
     app,
+    config: appConfig,
     entry: ENTRY,
     web: scoped(
       plugins.filter((plugin) => !isGuard(plugin)),

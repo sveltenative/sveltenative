@@ -1,9 +1,13 @@
 import type {
+  AppConfig,
+  Capabilities,
   KotlinView,
+  NativeConfig,
   Spec,
   SwiftView,
 } from "@sveltenative/core/internal/specs";
 import {
+  FAMILIES,
   generateKotlin,
   generateSwift,
   KOTLIN_PACKAGE,
@@ -12,28 +16,8 @@ import {
 } from "@sveltenative/core/internal/specs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-
-type SwiftPackage = {
-  url: string;
-  version?: string;
-  exact?: string;
-  products: Array<string>;
-};
-
-type LinkedIos = {
-  sources: Array<string>;
-  modules: Array<string>;
-  packages: Array<SwiftPackage>;
-  info: Record<string, unknown>;
-};
-
-type LinkedAndroid = {
-  sources: Array<string>;
-  modules: Array<string>;
-  dependencies: Array<string>;
-  permissions: Array<string>;
-  compose: boolean;
-};
+import type { Merged, Source } from "./config.ts";
+import { mergeConfig } from "./config.ts";
 
 type Implementers = { ios: string | null; android: string | null };
 
@@ -44,9 +28,8 @@ export type LinkedSpec = Implementers & {
   views: { ios: SwiftView | null; android: KotlinView | null };
 };
 
-export type Linked = {
-  ios: LinkedIos;
-  android: LinkedAndroid;
+export type Linked = Merged & {
+  families: Array<string>;
   specs: Array<LinkedSpec>;
   files: Array<string>;
 };
@@ -231,25 +214,10 @@ export function hasNativeCode(
   return linked[platform].modules.length > 0 || linked.specs.length > 0;
 }
 
-type IosConfig = {
-  sources?: string;
-  modules?: Array<string>;
-  packages?: Array<SwiftPackage>;
-  info?: Record<string, unknown>;
-};
-
-type AndroidConfig = {
-  sources?: string;
-  modules?: Array<string>;
-  dependencies?: Array<string>;
-  permissions?: Array<string>;
-  compose?: boolean;
-};
-
 type Manifest = {
   name?: string;
   dependencies?: Record<string, string>;
-  sveltenative?: { ios?: IosConfig; android?: AndroidConfig };
+  sveltenative?: NativeConfig;
 };
 
 function read(file: string): Manifest {
@@ -302,35 +270,13 @@ function moduleSpecs(directory: string): Array<{ file: string; spec: Spec }> {
   return out;
 }
 
-function linkIos(
-  linked: Linked,
+function nativeFiles(
   directory: string,
-  ios: IosConfig | undefined,
-): Array<string> {
-  const sources = sourcesOf(directory, ios?.sources, "ios");
-  const swift = filesIn(sources);
-  linked.ios.sources.push(sources);
-  linked.ios.modules.push(...(ios?.modules ?? []));
-  linked.ios.packages.push(...(ios?.packages ?? []));
-  Object.assign(linked.ios.info, ios?.info);
-  linked.files.push(...swift);
-  return swift;
-}
-
-function linkAndroid(
-  linked: Linked,
-  directory: string,
-  android: AndroidConfig | undefined,
-): Array<string> {
-  const sources = sourcesOf(directory, android?.sources, "android");
-  const kotlin = filesIn(sources);
-  linked.android.sources.push(sources);
-  linked.android.modules.push(...(android?.modules ?? []));
-  linked.android.dependencies.push(...(android?.dependencies ?? []));
-  linked.android.permissions.push(...(android?.permissions ?? []));
-  linked.android.compose ||= android?.compose === true;
-  linked.files.push(...kotlin);
-  return kotlin;
+  configured: string | undefined,
+  platform: "ios" | "android",
+): { sources: string; files: Array<string> } {
+  const sources = sourcesOf(directory, configured, platform);
+  return { sources, files: filesIn(sources) };
 }
 
 function addSpecs(
@@ -376,48 +322,100 @@ function addSpecs(
   }
 }
 
-export function link(root: string): Linked {
-  const linked: Linked = {
-    ios: { sources: [], modules: [], packages: [], info: {} },
-    android: {
-      sources: [],
-      modules: [],
-      dependencies: [],
-      permissions: [],
-      compose: false,
+type LinkedPackage = {
+  source: Source;
+  specs: Array<{ file: string; spec: Spec }>;
+  ios: { sources: string; files: Array<string> } | null;
+  android: { sources: string; files: Array<string> } | null;
+};
+
+function linkPackage(
+  directory: string,
+  isRoot: boolean,
+  capabilities: Capabilities | null,
+): LinkedPackage | null {
+  const own = read(path.join(directory, "package.json"));
+  const native = own.sveltenative;
+  if (native == null && !isRoot) return null;
+  const specs = moduleSpecs(directory);
+  if (native == null && specs.length === 0) return null;
+  const isUsed =
+    capabilities == null ||
+    isRoot ||
+    specs.length === 0 ||
+    specs.some(({ spec }) => capabilities.specs.includes(spec.name));
+  if (!isUsed) return null;
+  const hasSpecs = specs.length > 0;
+  return {
+    source: {
+      origin: `${own.name ?? directory}'s package.json`,
+      directory,
+      config: native ?? {},
     },
-    specs: [],
-    files: [],
+    specs,
+    ios:
+      hasSpecs || (native?.ios?.modules?.length ?? 0) > 0
+        ? nativeFiles(directory, native?.ios?.sources, "ios")
+        : null,
+    android:
+      hasSpecs || (native?.android?.modules?.length ?? 0) > 0
+        ? nativeFiles(directory, native?.android?.sources, "android")
+        : null,
   };
+}
+
+export function link(
+  root: string,
+  {
+    config = {},
+    capabilities = null,
+  }: { config?: AppConfig; capabilities?: Capabilities | null } = {},
+): Linked {
   const manifest = read(path.join(root, "package.json"));
-  const directories = [
+  const directories = new Set([
     root,
     ...Object.keys(manifest.dependencies ?? {})
       .map((name) => packageDirectory(root, name))
       .filter((directory) => directory != null),
+  ]);
+  const packages = [...directories]
+    .map((directory) =>
+      linkPackage(directory, directory === root, capabilities),
+    )
+    .filter((linked) => linked != null);
+  const sources: Array<Source> = [
+    { origin: "vite.config.ts", directory: root, config: config.native ?? {} },
+    ...packages.map((item) => item.source),
   ];
-  const unique = new Set(directories);
-  for (const directory of unique) {
-    const config = read(path.join(directory, "package.json")).sveltenative;
-    if (config == null && directory !== root) continue;
-    const specs = moduleSpecs(directory);
-    if (config == null && specs.length === 0) continue;
-    linked.files.push(
-      path.join(directory, "package.json"),
-      ...specs.map((entry) => entry.file),
+  const files = packages.flatMap((item) => [
+    path.join(item.source.directory, "package.json"),
+    ...item.specs.map((entry) => entry.file),
+    ...(item.ios?.files ?? []),
+    ...(item.android?.files ?? []),
+  ]);
+  const families =
+    capabilities?.linked ?? FAMILIES.map((family) => family.name);
+  const merged = mergeConfig(sources, config, families, capabilities);
+  const linked: Linked = {
+    ...merged,
+    ios: {
+      ...merged.ios,
+      sources: packages.flatMap((item) => item.ios?.sources ?? []),
+    },
+    android: {
+      ...merged.android,
+      sources: packages.flatMap((item) => item.android?.sources ?? []),
+    },
+    families,
+    specs: [],
+    files,
+  };
+  for (const item of packages)
+    addSpecs(
+      linked,
+      item.specs,
+      item.ios?.files ?? [],
+      item.android?.files ?? [],
     );
-    const hasSpecs = specs.length > 0;
-    const swift =
-      hasSpecs || (config?.ios?.modules?.length ?? 0) > 0
-        ? linkIos(linked, directory, config?.ios)
-        : [];
-    const kotlin =
-      hasSpecs || (config?.android?.modules?.length ?? 0) > 0
-        ? linkAndroid(linked, directory, config?.android)
-        : [];
-    addSpecs(linked, specs, swift, kotlin);
-  }
-  linked.android.permissions = [...new Set(linked.android.permissions)];
-  linked.android.dependencies = [...new Set(linked.android.dependencies)];
   return linked;
 }

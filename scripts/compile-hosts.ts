@@ -14,7 +14,9 @@ const platforms = args.filter((arg) => arg !== target);
 const isAll = platforms.length === 0;
 if (isAll || platforms.includes("android"))
   process.stdout.write(
-    `${buildAndroidDevApp(devShell(root, "android"), ["arm64-v8a"])}\n`,
+    `${buildAndroidDevApp(await devShell(root, "android"), ["arm64-v8a"])}\n`,
   );
 if (isAll || platforms.includes("ios"))
-  process.stdout.write(`${await buildIosDevApp(devShell(root, "ios"))}\n`);
+  process.stdout.write(
+    `${await buildIosDevApp(await devShell(root, "ios"))}\n`,
+  );

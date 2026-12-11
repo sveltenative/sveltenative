@@ -105,11 +105,18 @@ export class Hub {
   private nextId = 0;
   private readonly start: () => Message;
   private readonly logger: () => Logger;
+  private readonly detected: () => ReadonlySet<string>;
+  private readonly missed = new Set<string>();
   readonly channel: HotChannel;
 
-  constructor(start: () => Message, logger: () => Logger) {
+  constructor(
+    start: () => Message,
+    logger: () => Logger,
+    detected: () => ReadonlySet<string>,
+  ) {
     this.start = start;
     this.logger = logger;
+    this.detected = detected;
     this.channel = {
       send: (payload: HotPayload) => {
         for (const [socket, connection] of this.connections) {
@@ -228,8 +235,20 @@ export class Hub {
         if (message.log.level === "error") this.logger().error(line);
         else if (message.log.level === "warn") this.logger().warn(line);
         else this.logger().info(line);
+        return;
+      }
+      case "family": {
+        this.family(message.name);
       }
     }
+  }
+
+  private family(name: string): void {
+    if (this.missed.has(name) || this.detected().has(name)) return;
+    this.missed.add(name);
+    this.logger().warn(
+      `the app uses ${name}, but the build can't see where, so a release build won't link it; add "${name}" to capabilities.include in sveltenative()`,
+    );
   }
 
   private target(name: string | undefined): WebSocket | string {

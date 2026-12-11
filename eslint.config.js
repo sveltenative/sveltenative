@@ -112,6 +112,7 @@ export default antfu(
     files: [
       "**/vite.ts",
       "packages/core/src/plugins.ts",
+      "packages/core/src/native/capabilities.ts",
       "packages/core/src/vite-intl.ts",
       "packages/core/src/vite-workers.ts",
       "packages/core/src/web/indexeddb.ts",

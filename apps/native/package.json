@@ -15,9 +15,11 @@
   },
   "sveltenative": {
     "android": {
-      "permissions": [
-        "android.permission.VIBRATE"
-      ],
+      "manifest": {
+        "permissions": [
+          "android.permission.VIBRATE"
+        ]
+      },
       "compose": true,
       "dependencies": [
         "androidx.compose.material3:material3:1.5.0"
