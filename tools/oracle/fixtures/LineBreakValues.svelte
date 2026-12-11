@@ -10,6 +10,14 @@
 <p style="line-break: loose">aa bb-cc dd/ee ff%gg $hh ii!jj</p>
 <p style="line-break: normal">aa bb-cc dd/ee ff%gg $hh ii!jj</p>
 <p style="-webkit-line-break: strict">aa</p>
+<p style="-webkit-line-break: after-white-space">
+  aa bb-cc dd/ee ff%gg $hh ii!jj
+</p>
+<p style="line-break: after-white-space">aa</p>
+<p style="-webkit-line-break: anywhere">aa</p>
+<p style="-webkit-line-break: after-white-space; line-break: strict">aa</p>
+<p style="line-break: strict; -webkit-line-break: after-white-space">aa</p>
+<div style="-webkit-line-break: after-white-space"><p>aa</p></div>
 <div style="line-break: anywhere; width: 60px">
   <span style="line-break: auto">aaaaaaa</span>bbbbbbb
 </div>

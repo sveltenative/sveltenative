@@ -327,6 +327,7 @@ keywords!(LineBreak {
     Normal = "normal",
     Strict = "strict",
     Anywhere = "anywhere",
+    AfterWhiteSpace = "after-white-space",
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -639,7 +640,6 @@ pub struct ComputedStyle {
     pub touch_action: u8,
     pub user_select: u8,
     pub user_modify: u8,
-    pub legacy_line_break: u8,
     pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
@@ -889,7 +889,6 @@ impl ComputedStyle {
             touch_action: TOUCH_AUTO,
             user_select: 0,
             user_modify: 0,
-            legacy_line_break: 0,
             snap: Rc::new(Snap::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
@@ -922,7 +921,6 @@ impl ComputedStyle {
             pointer_events: parent.pointer_events,
             user_select: parent.user_select,
             user_modify: parent.user_modify,
-            legacy_line_break: parent.legacy_line_break,
             highlight: parent.highlight.clone(),
             white_space: parent.white_space,
             text_wrap_style: parent.text_wrap_style,
@@ -1068,14 +1066,6 @@ fn touch_action_css(action: u8) -> String {
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
 const USER_MODIFY: [&str; 3] = ["read-only", "read-write", "read-write-plaintext-only"];
-const LEGACY_LINE_BREAK: [&str; 6] = [
-    "auto",
-    "loose",
-    "normal",
-    "strict",
-    "anywhere",
-    "after-white-space",
-];
 pub const POINTER_EVENTS: [&str; 11] = [
     "auto",
     "none",
@@ -1391,7 +1381,6 @@ const ALIASES: &[(&str, &str)] = &[
     ("-webkit-font-feature-settings", "font-feature-settings"),
     ("-webkit-hyphenate-character", "hyphenate-character"),
     ("-webkit-justify-content", "justify-content"),
-    ("-webkit-line-break", "line-break"),
     ("-webkit-logical-height", "block-size"),
     ("-webkit-logical-width", "inline-size"),
     ("-webkit-margin-after", "margin-block-end"),
@@ -2358,7 +2347,7 @@ impl ComputedStyle {
             "touch-action" => self.touch_action = from.touch_action,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
-            "-webkit-line-break" => self.legacy_line_break = from.legacy_line_break,
+            "-webkit-line-break" => self.line_break = from.line_break,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
             "order" => self.order = from.order,
@@ -3014,23 +3003,14 @@ impl ComputedStyle {
                 self.pointer_events = index as u8;
                 true
             }
-            "-webkit-user-modify" | "-webkit-line-break" => {
-                let keywords: &[&str] = if name == "-webkit-user-modify" {
-                    &USER_MODIFY
-                } else {
-                    &LEGACY_LINE_BREAK
-                };
-                let Some(index) = keywords
+            "-webkit-user-modify" => {
+                let Some(index) = USER_MODIFY
                     .iter()
                     .position(|known| known.eq_ignore_ascii_case(value))
                 else {
                     return false;
                 };
-                if name == "-webkit-user-modify" {
-                    self.user_modify = index as u8;
-                } else {
-                    self.legacy_line_break = index as u8;
-                }
+                self.user_modify = index as u8;
                 true
             }
             "user-select" => {
@@ -3072,8 +3052,14 @@ impl ComputedStyle {
                 self.text_wrap_style = style;
                 true
             }
-            "line-break" => {
-                let Some(line_break) = LineBreak::parse(value) else {
+            "line-break" | "-webkit-line-break" => {
+                let excluded = if name == "line-break" {
+                    LineBreak::AfterWhiteSpace
+                } else {
+                    LineBreak::Anywhere
+                };
+                let Some(line_break) = LineBreak::parse(value).filter(|&parsed| parsed != excluded)
+                else {
                     return false;
                 };
                 self.line_break = line_break;
@@ -3505,9 +3491,7 @@ impl ComputedStyle {
             "touch-action" => touch_action_css(self.touch_action),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
-            "-webkit-line-break" => {
-                LEGACY_LINE_BREAK[usize::from(self.legacy_line_break)].to_owned()
-            }
+            "-webkit-line-break" => self.line_break.name().to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()
                 .find(|(_, fit)| *fit == self.object_fit)
