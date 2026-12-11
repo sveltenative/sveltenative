@@ -3271,6 +3271,16 @@ fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
             "\u{6587}\u{6587}\u{6587}\u{300D}\u{6587}",
             "\u{6587}\u{6587}\u{6587}\u{300D}",
         ),
+        (
+            "80px",
+            "\u{6587}\u{6587}\u{6587}\u{201D}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}\u{201D}",
+        ),
+        (
+            "60px",
+            "\u{6587}\u{6587}\u{6587}\u{201C}\u{6587}\u{6587}",
+            "\u{6587}\u{6587}\u{6587}",
+        ),
     ];
     let mut b = Builder::new();
     b.sheet("body { margin: 0 }");
@@ -3303,6 +3313,37 @@ fn text_spacing_trim_fits_line_ends_in_ceiled_layout_units_like_blink() {
             .map(|(text, _)| text.as_str())
             .collect();
         assert_eq!(line, *first, "{width} {text} {fragments:?}");
+    }
+}
+
+#[test]
+fn text_widths_ceil_a_fraction_of_a_layout_unit_like_blink() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 }");
+    let one = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(one, "\u{6587}");
+    let two = b.element(
+        BODY,
+        "div",
+        &[("style", "font: 20px/1 HaltAndroid; width: max-content")],
+    );
+    b.text(two, "\u{6587}\u{6587}");
+    let mut core = b.core_with(Box::new(HaltFont));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    core.update();
+    let units = 64.0 * 2.625;
+    for (id, expected) in [(one, 3361.0), (two, 6721.0)] {
+        let width = core.frame(id).map_or(0.0, |frame| frame.width);
+        assert!((width * units - expected).abs() < 1e-2, "{width}");
     }
 }
 

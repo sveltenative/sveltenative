@@ -35,22 +35,19 @@ const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const VIEWPORT =
   '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
-const WEB_FACES: Array<[string, string]> = [
+const FACES: Array<[string, string]> = [
+  ["sans-serif", "e"],
+  ["serif", "e"],
+  ["monospace", "e"],
+  ["system-ui", "e"],
+  ...(platform === "ios" ? [] : [["sans-serif", "文"] as [string, string]]),
+  ["sans-serif", "Hello world"],
+  ["serif", "The quick brown fox jumps"],
+  ["system-ui", "Hello world"],
   ["Halt", "文"],
   ["Halt", "a"],
   ["Halt", "文、a（文）"],
 ];
-const FACES: Array<[string, string]> =
-  platform === "ios"
-    ? WEB_FACES
-    : [
-        ["sans-serif", "e"],
-        ["serif", "e"],
-        ["sans-serif", "文"],
-        ["sans-serif", "Hello world"],
-        ["serif", "The quick brown fox jumps"],
-        ...WEB_FACES,
-      ];
 const ALL_TRIMS: Array<[string, string]> = [
   ["", "文」「文"],
   ["", "文。」文"],

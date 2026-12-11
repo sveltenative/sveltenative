@@ -87,12 +87,15 @@ With `font-optical-sizing: auto`, the `opsz` axis follows the font size, while `
 
 ## System fonts
 
-The generic families map to each platform's own fonts:
+Each generic family uses the platform's own font, which follows Safari on iOS and Chrome on Android:
 
-- `system-ui`, `-apple-system`, `BlinkMacSystemFont`, `sans-serif`, and `ui-sans-serif` draw San Francisco on iOS and Roboto on Android
+- `sans-serif` draws Helvetica on iOS and Roboto on Android
+- `system-ui`, `-apple-system`, `BlinkMacSystemFont`, and `ui-sans-serif` draw San Francisco on iOS and Roboto on Android
 - `serif` and `Times` draw Times New Roman on iOS and Noto Serif on Android
 - `ui-serif` draws New York on iOS and Noto Serif on Android
-- `monospace` and `ui-monospace` draw the system monospace font
+- `monospace` draws Courier on iOS and the system monospace font on Android
+- `ui-monospace` draws SF Mono on iOS and the system monospace font on Android
+- `cursive` and `fantasy` draw Snell Roundhand and Papyrus on iOS
 - `ui-rounded` draws SF Pro Rounded on iOS and falls through to the next family on Android
 
 Any other name matches a font family that the device has installed. As in Chromium, an element with no `font-family` draws in Times (which is also what `getComputedStyle` reports), and so does text whose families are all missing from the device. Buttons, inputs, and selects get Chromium's `13.3333px Arial` from the user-agent stylesheet, and text areas get `13.3333px monospace`. If you want the system font everywhere, set `font-family: system-ui` on `:root`.

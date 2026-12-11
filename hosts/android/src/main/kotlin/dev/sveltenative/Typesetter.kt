@@ -33,6 +33,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
   private val precise = java.util.IdentityHashMap<TextPaint, TextPaint>()
+  private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
@@ -46,6 +47,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     keys.clear()
     variants.clear()
     precise.clear()
+    unspaced.clear()
   }
 
   private fun precise(paint: TextPaint): TextPaint =
@@ -66,8 +68,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     val count = segment.end - segment.start
     val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(segment.source, segment.start, count, segment.start, count, 0f, 0f, false, measuring)
+    val plain = unspaced(measuring)?.let { android.graphics.text.TextRunShaper.shapeTextRun(segment.source, segment.start, count, segment.start, count, 0f, 0f, false, it) }?.takeIf { it.glyphCount() == glyphs.glyphCount() }
     val scaled = (size * 64f).toLong()
+    val linear = Math.round(size.toDouble() * 65536)
     var width = 0f
+    var fixedWidth = 0L
     var from = 0f
     var first = 0
     for (index in 1..glyphs.glyphCount()) {
@@ -82,14 +87,26 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         for (glyph in first until index) {
           val design = if (glyph + 1 == index) left else Math.round((glyphs.getGlyphX(glyph + 1) - glyphs.getGlyphX(glyph)).toDouble() * upem / measuring.textSize)
           left -= design
-          val product = design * fixed
-          width += ((if (product >= 0) product + 32 else product - 32) / 64).toFloat() / 65536f
+          val base = plain?.let { Math.round(((if (glyph + 1 < it.glyphCount()) it.getGlyphX(glyph + 1) else it.advance) - it.getGlyphX(glyph)).toDouble() * upem / measuring.textSize) } ?: design
+          val product = base * fixed
+          fixedWidth += (if (product >= 0) product + 32 else product - 32) / 64
+          if (base != design) fixedWidth += Math.round((design - base).toDouble() * linear / upem)
         }
       }
       from = to
       first = index
     }
-    return width
+    return (width + fixedWidth / 65536.0).toFloat()
+  }
+
+  private fun unspaced(paint: TextPaint): TextPaint? {
+    val settings = paint.fontFeatureSettings ?: return null
+    if (SPACING.none { "'$it'" in settings }) return null
+    return unspaced.getOrPut(paint) {
+      TextPaint(paint).apply {
+        fontFeatureSettings = settings.split(',').filter { entry -> SPACING.none { "'$it'" in entry } }.joinToString(",")
+      }
+    }
   }
 
   private fun units(font: android.graphics.fonts.Font): Int =
@@ -520,6 +537,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private companion object {
     val CAPS = mapOf(1 to listOf("smcp"), 2 to listOf("c2sc", "smcp"), 3 to listOf("pcap"), 4 to listOf("c2pc", "pcap"), 5 to listOf("unic"), 6 to listOf("titl"))
     const val PRECISION = 16f
+    val SPACING = listOf("halt", "chws", "palt", "vhal", "vchw", "vpal")
 
     fun chromeSize(size: Float): Float {
       val cents = (size * 100f).toInt() / 100f
