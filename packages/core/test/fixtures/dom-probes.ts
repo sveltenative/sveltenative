@@ -4820,9 +4820,9 @@ export const probes: Record<string, () => unknown> = {
       });
       log.push(`task ${active()}`);
       await new Promise((resolve) => {
-        requestAnimationFrame(resolve);
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
       });
-      log.push(`frame ${active()}`);
+      log.push(`frames ${active()}`);
       await new Promise((resolve) => {
         setTimeout(resolve, 50);
       });
