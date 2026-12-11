@@ -8,7 +8,13 @@ import {
 } from "@sveltenative/core/internal/renderer";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -104,13 +110,18 @@ export function sharded(): {
 }
 
 export async function withClipboard<T>(run: () => Promise<T>): Promise<T> {
-  const browser = new URL(inject("chromium")).pathname.replaceAll("/", "");
-  const lock = path.join(os.tmpdir(), `sveltenative-clipboard-${browser}`);
+  const lock = path.join(os.tmpdir(), "sveltenative-clipboard");
   for (;;) {
     try {
       mkdirSync(lock);
       break;
     } catch {
+      if (
+        Date.now() -
+          (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) >
+        30_000
+      )
+        rmSync(lock, { recursive: true, force: true });
       await delay(5);
     }
   }
