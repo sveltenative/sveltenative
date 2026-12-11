@@ -112,6 +112,7 @@ import {
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
+import { part } from "#web/parts";
 import {
   installWindowPerformance,
   rawTime,
@@ -1061,6 +1062,26 @@ function navigatorFields(kind: Profile): Record<string, unknown> {
   return fields;
 }
 
+function navigatorGPU(
+  host: Host | null | undefined,
+  kind: Profile,
+): Record<string, unknown> {
+  const load = host?.webgpu;
+  if (load == null) return {};
+  const fields = {};
+  Object.defineProperty(fields, "gpu", {
+    get: () => {
+      const webgpu = part("webgpu");
+      const native = load();
+      if (native != null) webgpu.setHost(native);
+      return webgpu.gpu(kind === "android" ? "rgba8unorm" : "bgra8unorm");
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  return fields;
+}
+
 class Navigator {
   constructor(token?: symbol, fields: Record<string, unknown> = {}) {
     if (token !== INTERNAL) throw illegalConstructor("Navigator");
@@ -1207,6 +1228,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));

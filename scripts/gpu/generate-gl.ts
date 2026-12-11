@@ -318,7 +318,10 @@ function rustAbi(entries: Array<Entry>): string {
           prelude.push(`    let _ = ${snake(param.name)};`);
       }
       lines.push(...prelude);
-      const call = `unsafe { (api.${snake(twin.name)})(${args.join(", ")}) }`;
+      const prime =
+        entry.gl === "glReadPixels" ? "crate::prime_read(ctx, api); " : "";
+      const inner = `unsafe { (api.${snake(twin.name)})(${args.join(", ")}) }`;
+      const call = prime === "" ? inner : `{ ${prime}${inner} }`;
       const fallback = entry.ret === "void" ? "()" : "0";
       lines.push(`    with_api(ctx, ${fallback}, |api| ${call})`, "}", "");
       continue;

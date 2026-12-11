@@ -142,7 +142,7 @@ function isDetached(buffer: ArrayBuffer): boolean {
   return detached === true;
 }
 
-function detach(buffer: ArrayBuffer): void {
+export function detach(buffer: ArrayBuffer): void {
   const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
   const native: unknown =
     hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");

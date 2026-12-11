@@ -934,6 +934,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   }
   _workers->install(rt, host);
   sveltenative::installUnit(rt, host, "gl", "@rpath/SvelteNativeGL.framework/SvelteNativeGL");
+  sveltenative::installUnit(rt, host, "webgpu", "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU");
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

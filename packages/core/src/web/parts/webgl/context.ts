@@ -944,6 +944,16 @@ function isTexImageSource(value: unknown): boolean {
   );
 }
 
+const FLOAT_RGB = new WeakSet<State>();
+
+function floatInternalFormat(s: State, internal: number, type: number): number {
+  if (type !== C.FLOAT || !s.extensions.has("WEBGL_color_buffer_float"))
+    return internal;
+  if (internal === C.RGBA) return 0x88_14;
+  if (internal === C.RGB && FLOAT_RGB.has(s)) return 0x88_15;
+  return internal;
+}
+
 function texImage2D(s: State, args: Array<unknown>, isSub: boolean): void {
   const method = isSub ? "texSubImage2D" : "texImage2D";
   const n = (index: number): number => Number(args[index]);
@@ -978,7 +988,7 @@ function texImage2D(s: State, args: Array<unknown>, isSub: boolean): void {
         s.ctx,
         target,
         level,
-        n(2) | 0,
+        floatInternalFormat(s, n(2) | 0, type),
         width,
         height,
         n(5) | 0,
@@ -1512,7 +1522,8 @@ function getParameter(s: State, pname: number): unknown {
     case C.COMPRESSED_TEXTURE_FORMATS: {
       const count = getInteger(s, C.NUM_COMPRESSED_TEXTURE_FORMATS);
       const out = new Uint32Array(count);
-      host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
+      if (count > 0)
+        host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
       return out;
     }
     case C.DEPTH_TEST: {
@@ -3567,6 +3578,13 @@ function getExtension(s: State, requested: string): object | null {
     name === "EXT_color_buffer_float"
   )
     s.host.requestExtensionANGLE(s.ctx, "GL_EXT_float_blend");
+  if (
+    name === "WEBGL_color_buffer_float" &&
+    requestable(s).has("GL_CHROMIUM_color_buffer_float_rgb")
+  ) {
+    s.host.requestExtensionANGLE(s.ctx, "GL_CHROMIUM_color_buffer_float_rgb");
+    FLOAT_RGB.add(s);
+  }
   s.host.getError(s.ctx);
   const made = makeExtension(s, name);
   s.extensions.set(name, made);

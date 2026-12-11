@@ -2551,20 +2551,23 @@ pub unsafe extern "C" fn sn_gl_read_pixels(
     let mut length = 0i32;
     let mut columns = 0i32;
     let mut rows = 0i32;
-    with_api(ctx, (), |api| unsafe {
-        (api.read_pixels_robust_angle)(
-            x,
-            y,
-            width,
-            height,
-            format,
-            kind,
-            pixels_len.min(i32::MAX as usize) as i32,
-            (&raw mut length).cast(),
-            (&raw mut columns).cast(),
-            (&raw mut rows).cast(),
-            pixels,
-        )
+    with_api(ctx, (), |api| {
+        crate::prime_read(ctx, api);
+        unsafe {
+            (api.read_pixels_robust_angle)(
+                x,
+                y,
+                width,
+                height,
+                format,
+                kind,
+                pixels_len.min(i32::MAX as usize) as i32,
+                (&raw mut length).cast(),
+                (&raw mut columns).cast(),
+                (&raw mut rows).cast(),
+                pixels,
+            )
+        }
     })
 }
 
