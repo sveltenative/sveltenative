@@ -724,6 +724,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       ),
       TextField.Look(
         typeface = paint.typeface,
+        locales = paint.textLocales,
         textSize = paint.textSize,
         letterSpacing = paint.letterSpacing,
         lineHeight = if (lineHeight < 0) -1f else lineHeight * root.density,

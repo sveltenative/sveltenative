@@ -2862,3 +2862,28 @@ fn auto_phrase_breaks_where_chromium_does() {
         assert_eq!(found, sample);
     }
 }
+
+#[test]
+fn content_language_reaches_the_host_font() {
+    let mut b = Builder::new();
+    let plain = b.element(BODY, "p", &[]);
+    let japanese = b.element(BODY, "p", &[("lang", "ja")]);
+    let chinese = b.element(
+        BODY,
+        "p",
+        &[
+            ("lang", "zh-Hant"),
+            ("style", "font-feature-settings: \"liga\" 0"),
+        ],
+    );
+    let inner = b.element(chinese, "span", &[]);
+    let unknown = b.element(chinese, "span", &[("lang", "")]);
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(settings(plain), "");
+    assert_eq!(settings(japanese), "#ja");
+    assert_eq!(settings(chinese), "liga=0,#zh-Hant");
+    assert_eq!(settings(inner), "liga=0,#zh-Hant");
+    assert_eq!(settings(unknown), "liga=0");
+}

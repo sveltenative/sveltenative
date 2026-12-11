@@ -615,6 +615,7 @@ pub struct ComputedStyle {
     pub font_stretch: f32,
     pub optical_sizing: bool,
     pub font_settings: Rc<str>,
+    pub language: Rc<str>,
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
@@ -865,6 +866,7 @@ impl ComputedStyle {
             font_stretch: 100.0,
             optical_sizing: true,
             font_settings: Rc::from(""),
+            language: Rc::from(""),
             appearance: false,
             accent_color: None,
             caret_color: None,
@@ -945,6 +947,7 @@ impl ComputedStyle {
             font_stretch: parent.font_stretch,
             optical_sizing: parent.optical_sizing,
             font_settings: parent.font_settings.clone(),
+            language: parent.language.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
             decoration: parent.used_decoration(),
@@ -2248,6 +2251,9 @@ impl ComputedStyle {
             axes.into_iter()
                 .map(|(tag, value)| format!("{tag}:{value}")),
         );
+        if !self.language.is_empty() {
+            settings.push(format!("#{}", self.language));
+        }
         let settings = settings.join(",");
         if *self.font_settings != *settings {
             self.font_settings = Rc::from(settings);
@@ -4344,6 +4350,7 @@ fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Di
 struct Shared {
     declarations: Vec<(usize, u32)>,
     is_root: bool,
+    language: Option<Box<str>>,
     env: Env,
     rem: f32,
     rlh: f32,
@@ -5332,6 +5339,10 @@ impl Styler {
                 .map(|m| (std::ptr::from_ref(m.declaration) as usize, m.context))
                 .collect(),
             is_root: id == crate::tree::HTML,
+            language: tree
+                .element(id)
+                .and_then(|element| element.attr("lang"))
+                .map(Box::from),
             env: *env,
             rem: lookup.rem,
             rlh: lookup.rlh,
@@ -5785,6 +5796,19 @@ impl Styler {
             _ => ComputedStyle::inheriting(parent, initial),
         };
         style.vars = vars;
+        let language = (!is_pseudo)
+            .then(|| {
+                lookup
+                    .tree
+                    .element(id)
+                    .and_then(|element| element.attr("lang"))
+            })
+            .flatten()
+            .map_or_else(|| parent.language.clone(), Rc::from);
+        if style.language != language {
+            style.language = language;
+            style.settle_font();
+        }
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())

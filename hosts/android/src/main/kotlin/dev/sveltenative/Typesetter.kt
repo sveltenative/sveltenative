@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
+import android.os.LocaleList
 import android.text.TextPaint
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -54,6 +55,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           textSize = size * this@Typesetter.density
           this.letterSpacing = if (size > 0) letterSpacing / size else 0f
           fontFeatureSettings = settings(numeric, features)
+          features.split(',').firstOrNull { it.startsWith('#') }?.let { textLocales = LocaleList.forLanguageTags(it.substring(1)) }
           val axes = axes(font)
           if (axes.isNotEmpty() && names(family).none { fonts.faces.containsKey(it) }) {
             fontVariationSettings = axes.joinToString { "'${it.first}' ${it.second}" }

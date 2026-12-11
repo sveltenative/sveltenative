@@ -10,6 +10,7 @@ struct TextStyle: Hashable {
   var letterSpacing: CGFloat
   var numeric: UInt8
   var features: String
+  var language: String
 
   init(_ font: SnFont) {
     family = String(font.family)
@@ -19,7 +20,16 @@ struct TextStyle: Hashable {
     letterSpacing = CGFloat(font.letter_spacing)
     numeric = font.numeric
     features = String(font.features)
+    language = features.split(separator: ",").first { $0.hasPrefix("#") }.map { String($0.dropFirst()) } ?? ""
   }
+}
+
+private struct Substitute: Hashable {
+  var font: String
+  var size: CGFloat
+  var weight: UInt16
+  var language: String
+  var scalar: UInt32
 }
 
 private struct WebKey: Hashable {
@@ -33,6 +43,8 @@ final class TextEngine {
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
+  private var substitutes: Dictionary<Substitute, CTFont?> = [:]
+  private var stubs: Dictionary<String, Bool> = [:]
   private(set) var all: Array<WebFace> = []
   private(set) var generation = 0
 
@@ -51,6 +63,7 @@ final class TextEngine {
   func reset() {
     fonts = [:]
     webFonts = [:]
+    substitutes = [:]
     generation += 1
   }
 
@@ -112,10 +125,12 @@ final class TextEngine {
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
     ]
     if style.letterSpacing != 0 { attributes[.kern] = style.letterSpacing }
+    if !style.language.isEmpty { attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = style.language }
     let presented = textPresentation(text)
     let string = NSMutableAttributedString(
       string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
     if !faces.isEmpty { fallBack(string, style: style) }
+    if presented.utf8.contains(where: { $0 >= 0x80 }) { repair(string, style: style) }
     if wordSpacing != 0 {
       let characters = string.string as NSString
       for index in 0..<characters.length {
@@ -242,6 +257,87 @@ final class TextEngine {
       }
       let font = chosen ?? UIFont(descriptor: Self.times(Self.weight(style.weight)), size: style.size) as CTFont
       if font != primary { string.addAttribute(.font, value: font, range: range) }
+    }
+  }
+
+  private func repair(_ string: NSMutableAttributedString, style: TextStyle) {
+    let text = string.string as NSString
+    var missing: Array<NSRange> = []
+    for run in CTLineGetGlyphRuns(CTLineCreateWithAttributedString(string)) as? Array<CTRun> ?? [] {
+      let count = CTRunGetGlyphCount(run)
+      var glyphs = Array(repeating: CGGlyph(0), count: count)
+      var indices = Array(repeating: CFIndex(0), count: count)
+      CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+      CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+      let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as String].map { $0 as! CTFont }
+      let stub = font.map(isStub) ?? false
+      for (glyph, index) in zip(glyphs, indices) where glyph == 0 || stub {
+        let range = text.rangeOfComposedCharacterSequence(at: index)
+        if missing.last != range { missing.append(range) }
+      }
+    }
+    for range in missing {
+      let cluster = text.substring(with: range)
+      guard let scalar = cluster.unicodeScalars.first, !Self.invisible(scalar) else { continue }
+      let primary = string.attribute(.font, at: range.location, effectiveRange: nil).map { $0 as! CTFont } ?? font(for: style)
+      let key = Substitute(font: CTFontCopyPostScriptName(primary) as String, size: style.size, weight: style.weight, language: style.language, scalar: scalar.value)
+      let found = substitutes[key] ?? substitute(cluster, primary, style)
+      substitutes[key] = found
+      if let found { string.addAttribute(.font, value: found, range: range) }
+    }
+  }
+
+  private static func invisible(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.properties.generalCategory {
+    case .control, .format, .spaceSeparator, .lineSeparator, .paragraphSeparator: true
+    default: scalar.properties.isDefaultIgnorableCodePoint
+    }
+  }
+
+  private func substitute(_ cluster: String, _ primary: CTFont, _ style: TextStyle) -> CTFont? {
+    let languages = style.language.isEmpty ? Locale.preferredLanguages : [style.language]
+    let units = Array(cluster.utf16)
+    let covers = { (font: CTFont) -> Bool in
+      var glyphs = Array(repeating: CGGlyph(0), count: units.count)
+      return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count) && !glyphs.contains(0) && !self.isStub(font)
+    }
+    let cascade = CTFontCopyDefaultCascadeListForLanguages(primary, languages as CFArray) as? Array<CTFontDescriptor> ?? []
+    for descriptor in cascade {
+      let font = CTFontCreateWithFontDescriptor(descriptor, style.size, nil)
+      if covers(font) { return font }
+    }
+    let weight = Self.weight(style.weight)
+    for family in languages.compactMap(Self.hanFamily) + Self.hanFamilies {
+      let descriptor = UIFontDescriptor(fontAttributes: [.family: family, .traits: [UIFontDescriptor.TraitKey.weight: weight]])
+      let font = CTFontCreateWithFontDescriptor(descriptor as CTFontDescriptor, style.size, nil)
+      if covers(font) { return font }
+    }
+    return nil
+  }
+
+  private func isStub(_ font: CTFont) -> Bool {
+    let name = CTFontCopyPostScriptName(font) as String
+    if let known = stubs[name] { return known }
+    let graphics = CTFontCopyGraphicsFont(font, nil)
+    let stub = (0..<min(CTFontGetGlyphCount(font), 8)).contains {
+      (graphics.name(for: CGGlyph($0)) as String?)?.hasPrefix("lastresort") == true
+    }
+    stubs[name] = stub
+    return stub
+  }
+
+  private static let hanFamilies = ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "PingFang TC", "PingFang HK"]
+
+  private static func hanFamily(_ language: String) -> String? {
+    let parts = language.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" })
+    switch parts.first {
+    case "ja": return "Hiragino Sans"
+    case "ko": return "Apple SD Gothic Neo"
+    case "zh":
+      if parts.contains("hant") || parts.contains("tw") { return "PingFang TC" }
+      if parts.contains("hk") || parts.contains("mo") { return "PingFang HK" }
+      return "PingFang SC"
+    default: return nil
     }
   }
 

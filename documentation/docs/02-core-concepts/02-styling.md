@@ -108,6 +108,10 @@ The core finds line break opportunities the way Chrome does, including its rules
 
 Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenate-character` changes the hyphen. `hyphens: auto` hyphenates words with the platform's hyphenation dictionaries and honors `hyphenate-limit-chars`. `text-align-last` aligns the last line and any line that ends at a `<br>`. `text-justify` accepts `none`, `inter-word`, and `inter-character`. `text-indent` accepts `hanging` and `each-line`. With `text-autospace: normal`, the core adds an eighth of the font size between Chinese, Japanese, or Korean characters and adjacent Latin letters or digits, and drops that space at the end of a line, as Chrome does. `word-break: auto-phrase` keeps Japanese phrases together on lines of text in an element with `lang="ja"`. It uses the same phrase model as Chrome. If a phrase does not fit on a line, that line falls back to normal line breaking.
 
+## Fonts
+
+Characters that the font doesn't have fall back to a system font, as Chrome does. The system font is chosen by script and by content language (taken from the nearest `lang` attribute) so that Han characters take the Japanese, Chinese, or Korean forms that match the language.
+
 ## Unsupported CSS
 
 The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
