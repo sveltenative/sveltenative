@@ -4,6 +4,21 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: `-webkit-` aliases
+
+- The core resolves Chromium's `-webkit-` aliases through one sorted table in `style.rs`. The cascade, `getComputedStyle`, and `supports()` all read the standard name. Chromium's alias list comes from the inventory, because web-gaps can't list aliases (`getComputedStyle` doesn't enumerate them).
+- `-webkit-mask-composite` isn't an alias. The oracle showed that Chromium accepts only the Porter-Duff operators there (`clear`, `copy`, `source-over`, and the rest, plus `xor` and `plus-lighter`) and rejects `add`, `subtract`, `intersect`, and `exclude`. It reports the operator itself from `mask-composite`. The core keeps both sets in one list and composites the operators in the core's mask rasterizer, so the hosts need no change.
+- `supports()` used to accept a CSS-wide keyword with any name, which made `-webkit-box-reflect` look supported. It now requires a known property. When Chromium's computed value isn't one that its parser accepts, web-gaps probes with `initial`.
+
+### 2026-12-10: line height units, tab stops, `:lang()`, and forced colors
+
+- `lh` and `rlh` resolve at style time. When `line-height` is `normal`, the core asks the host's text measurer for the font's line height (the same number layout uses), and only for elements whose declarations contain `lh`. `font-size` and `line-height` resolve `lh` against the parent. On the root, `rlh` in those two properties uses the initial style. When the root's line height changes, the whole tree restyles, as it does for `rem`.
+- A preserved tab is its own text piece. The core sizes it when it breaks and places the line, from the tab's position measured from the start of the line (text indent and inline box edges included). The interval is `tab-size` times the advance of a space with `letter-spacing` and `word-spacing`. As in Blink's `Font::TabWidth`, a tab shorter than half a space skips to the next stop. A `tab-size` of `0` leaves only the letter spacing.
+- `:lang()` takes one identifier or string and matches the nearest `lang` attribute by prefix, case-insensitively. The oracle's Chromium ignored both the list form and the `*-CH` wildcard of Selectors 4, so the core rejects them too. Because a native document has no `lang` on its root (the web build's `index.html` sets `lang="en"`), the `Lang` fixture sets its own languages.
+- Math functions accept `pi`, `e`, `infinity`, `-infinity`, and `NaN`. A length clamps to Chromium's largest layout value, 33,554,431 device pixels, which is why `getComputedStyle` reports `rounded-full`'s `calc(infinity * 1px)` as `3.35544e+07px` at scale 1 and `1.27826e+07px` at 2.625. Angles and grid lines accept math functions too.
+- `forced-color-adjust` parses and has no effect, because iOS and Android have no forced colors mode, and `(forced-colors)` evaluates as `none` for the same reason. The two scope entries became stale and are gone. `(scripting)` evaluates as `enabled`.
+- Prior art checked: Blink's `Font::TabWidth` and `TabSize`, CSS Values 4 (`lh`, `rlh`, and the math constants), Selectors 4 `:lang()`, and the oracle's Chromium for each of them.
+
 ### 2026-12-10: Native scripts are strict
 
 - Every native script is strict code, as app modules are on the web. Rolldown's IIFE output defaults to `strict: "auto"`, which keeps only the source's own directives; module sources have none, so the release bundle, the Intl chunk, the worker runtime, and app workers all ran sloppy on iOS, Android, and the headless host. Each of those builds now sets `strict: true`. The dev client starts with `"use strict"` ahead of its dynamic import stub. In dev, Vite's module runner already evaluates each module as strict.
@@ -69,6 +84,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `XMLSerializer` and the `innerHTML` and `outerHTML` getters on XML documents share `dom/xml-markup.ts`. It follows the DOM Parsing spec with Blink's changes: a prefix that is unbound in scope is kept and declared instead of a generated `nsN`, a rebound prefix is declared again on descendants, plus an `xmlns:` attribute that is always written. An element in the HTML namespace has an uppercase `tagName` only in an HTML document.
 - `DOMStringMap` is the prototype of the `dataset` proxy, which now matches Chromium's errors for invalid names, symbol keys, and `defineProperty`. `structuredClone` copies `DOMQuad`, which is in `web/geometry.ts` for windows and workers.
 - The interface probes in `packages/core/test/fixtures/interface-probes.ts` compare 150 cases with Chromium, including 20 error documents. The prior art I checked: roxmltree (Rust; non-validating with its own error types, and it would need a second tree in the core), @xmldom/xmldom (builds its own DOM and reports different errors), and saxes (a SAX parser with no entity tables or Blink error documents). Each would still need the code that maps libxml2's errors.
+
+### 2026-12-10: Intl.PluralRules matches each platform's browser
+
+- `PluralRules` still runs on FormatJS with the bundled CLDR plural table, because both browsers agree with CLDR and the table is small. Three fixes make it match Chrome 145 and Safari 26.0 in 238 of 240 probes on each platform. Before them, Android matched Chrome in 188.
+- `selectRange` follows ICU. It looks up the pair of categories even when both ends format the same, and it returns "other" for a pair with no range data. FormatJS returned the start category when both ends were equal and the end category otherwise, so a pnpm patch on `@formatjs/intl-pluralrules` changes both. A locale without its own range data (such as `pt-PT`) takes its parent's ranges, as ICU does.
+- The plural table now keeps each locale's compact exponents, which `notation: "compact"` needs (1.5 million is "many" in French, Spanish, Italian, and Portuguese).
+- `resolvedOptions().locale` follows each browser. Chrome resolves plural rules against language-level data, which is why `en-US` gives `en` and `zh-Hant-TW` gives `zh`. On Android, the runtime registers each locale's data under its CLDR key, drops the default-content aliases that FormatJS adds (such as `en-US` for `en`), and defaults `localeMatcher` to `"lookup"` when the caller passes none. On iOS, the runtime registers the data under the requested tag, which Safari keeps.
+- Neither browser has an ordinal "one" in Spanish, but FormatJS's newer CLDR data does, which causes the last 2 differences.
 
 ### 2026-12-10: Intl.Collator on Android from the platform
 

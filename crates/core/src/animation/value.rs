@@ -203,6 +203,7 @@ pub fn inherited(name: &str) -> bool {
             | "caret-color"
             | "display"
     ) || crate::svg::INHERITED.contains(&name)
+        || crate::typography::INHERITED.contains(&name)
         || name.starts_with("--")
 }
 

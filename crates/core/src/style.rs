@@ -24,6 +24,7 @@ use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
+use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -410,6 +411,7 @@ pub struct ComputedStyle {
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
     pub svg: Rc<Svg>,
+    pub text: Rc<Typography>,
     pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: u8,
@@ -577,6 +579,7 @@ impl ComputedStyle {
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
             svg: Rc::new(Svg::default()),
+            text: Rc::new(Typography::default()),
             generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: 0,
@@ -636,6 +639,7 @@ impl ComputedStyle {
             vars: parent.vars.clone(),
             inert: parent.inert.clone(),
             svg: Svg::inherited(&parent.svg),
+            text: parent.text.clone(),
             generated: Generated::inherit(&parent.generated),
             ..env.clone()
         };
@@ -686,6 +690,13 @@ impl ComputedStyle {
             LineHeight::Number(number) => number * self.font_size,
             LineHeight::Px(px) => px,
         }
+    }
+}
+
+pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> f32 {
+    match style.line_height {
+        LineHeight::Normal => measurer.measure("", style).line_height,
+        _ => style.used_line_height(0.0),
     }
 }
 
@@ -969,7 +980,137 @@ fn alignment_groups(parts: &[&str]) -> Vec<String> {
     groups
 }
 
+const ALIASES: &[(&str, &str)] = &[
+    ("-webkit-align-content", "align-content"),
+    ("-webkit-align-items", "align-items"),
+    ("-webkit-align-self", "align-self"),
+    ("-webkit-animation", "animation"),
+    ("-webkit-animation-delay", "animation-delay"),
+    ("-webkit-animation-direction", "animation-direction"),
+    ("-webkit-animation-duration", "animation-duration"),
+    ("-webkit-animation-fill-mode", "animation-fill-mode"),
+    (
+        "-webkit-animation-iteration-count",
+        "animation-iteration-count",
+    ),
+    ("-webkit-animation-name", "animation-name"),
+    ("-webkit-animation-play-state", "animation-play-state"),
+    (
+        "-webkit-animation-timing-function",
+        "animation-timing-function",
+    ),
+    ("-webkit-appearance", "appearance"),
+    ("-webkit-backface-visibility", "backface-visibility"),
+    ("-webkit-background-clip", "background-clip"),
+    ("-webkit-background-origin", "background-origin"),
+    ("-webkit-background-size", "background-size"),
+    ("-webkit-border-after", "border-block-end"),
+    ("-webkit-border-after-color", "border-block-end-color"),
+    ("-webkit-border-after-style", "border-block-end-style"),
+    ("-webkit-border-after-width", "border-block-end-width"),
+    ("-webkit-border-before", "border-block-start"),
+    ("-webkit-border-before-color", "border-block-start-color"),
+    ("-webkit-border-before-style", "border-block-start-style"),
+    ("-webkit-border-before-width", "border-block-start-width"),
+    (
+        "-webkit-border-bottom-left-radius",
+        "border-bottom-left-radius",
+    ),
+    (
+        "-webkit-border-bottom-right-radius",
+        "border-bottom-right-radius",
+    ),
+    ("-webkit-border-end", "border-inline-end"),
+    ("-webkit-border-end-color", "border-inline-end-color"),
+    ("-webkit-border-end-style", "border-inline-end-style"),
+    ("-webkit-border-end-width", "border-inline-end-width"),
+    ("-webkit-border-radius", "border-radius"),
+    ("-webkit-border-start", "border-inline-start"),
+    ("-webkit-border-start-color", "border-inline-start-color"),
+    ("-webkit-border-start-style", "border-inline-start-style"),
+    ("-webkit-border-start-width", "border-inline-start-width"),
+    ("-webkit-border-top-left-radius", "border-top-left-radius"),
+    ("-webkit-border-top-right-radius", "border-top-right-radius"),
+    ("-webkit-box-shadow", "box-shadow"),
+    ("-webkit-box-sizing", "box-sizing"),
+    ("-webkit-clip-path", "clip-path"),
+    ("-webkit-column-count", "column-count"),
+    ("-webkit-column-gap", "column-gap"),
+    ("-webkit-column-rule", "column-rule"),
+    ("-webkit-column-rule-color", "column-rule-color"),
+    ("-webkit-column-rule-style", "column-rule-style"),
+    ("-webkit-column-rule-width", "column-rule-width"),
+    ("-webkit-column-span", "column-span"),
+    ("-webkit-column-width", "column-width"),
+    ("-webkit-columns", "columns"),
+    ("-webkit-filter", "filter"),
+    ("-webkit-flex", "flex"),
+    ("-webkit-flex-basis", "flex-basis"),
+    ("-webkit-flex-direction", "flex-direction"),
+    ("-webkit-flex-flow", "flex-flow"),
+    ("-webkit-flex-grow", "flex-grow"),
+    ("-webkit-flex-shrink", "flex-shrink"),
+    ("-webkit-flex-wrap", "flex-wrap"),
+    ("-webkit-font-feature-settings", "font-feature-settings"),
+    ("-webkit-hyphenate-character", "hyphenate-character"),
+    ("-webkit-justify-content", "justify-content"),
+    ("-webkit-logical-height", "block-size"),
+    ("-webkit-logical-width", "inline-size"),
+    ("-webkit-margin-after", "margin-block-end"),
+    ("-webkit-margin-before", "margin-block-start"),
+    ("-webkit-margin-end", "margin-inline-end"),
+    ("-webkit-margin-start", "margin-inline-start"),
+    ("-webkit-mask", "mask"),
+    ("-webkit-mask-clip", "mask-clip"),
+    ("-webkit-mask-image", "mask-image"),
+    ("-webkit-mask-origin", "mask-origin"),
+    ("-webkit-mask-position", "mask-position"),
+    ("-webkit-mask-repeat", "mask-repeat"),
+    ("-webkit-mask-size", "mask-size"),
+    ("-webkit-max-logical-height", "max-block-size"),
+    ("-webkit-max-logical-width", "max-inline-size"),
+    ("-webkit-min-logical-height", "min-block-size"),
+    ("-webkit-min-logical-width", "min-inline-size"),
+    ("-webkit-opacity", "opacity"),
+    ("-webkit-order", "order"),
+    ("-webkit-padding-after", "padding-block-end"),
+    ("-webkit-padding-before", "padding-block-start"),
+    ("-webkit-padding-end", "padding-inline-end"),
+    ("-webkit-padding-start", "padding-inline-start"),
+    ("-webkit-perspective", "perspective"),
+    ("-webkit-perspective-origin", "perspective-origin"),
+    ("-webkit-shape-image-threshold", "shape-image-threshold"),
+    ("-webkit-shape-margin", "shape-margin"),
+    ("-webkit-shape-outside", "shape-outside"),
+    ("-webkit-text-emphasis", "text-emphasis"),
+    ("-webkit-text-emphasis-color", "text-emphasis-color"),
+    ("-webkit-text-emphasis-position", "text-emphasis-position"),
+    ("-webkit-text-emphasis-style", "text-emphasis-style"),
+    ("-webkit-transform", "transform"),
+    ("-webkit-transform-origin", "transform-origin"),
+    ("-webkit-transform-style", "transform-style"),
+    ("-webkit-transition", "transition"),
+    ("-webkit-transition-delay", "transition-delay"),
+    ("-webkit-transition-duration", "transition-duration"),
+    ("-webkit-transition-property", "transition-property"),
+    (
+        "-webkit-transition-timing-function",
+        "transition-timing-function",
+    ),
+    ("-webkit-user-select", "user-select"),
+];
+
+pub fn alias(name: &str) -> Option<&'static str> {
+    ALIASES
+        .binary_search_by(|(known, _)| (*known).cmp(name))
+        .ok()
+        .map(|index| ALIASES[index].1)
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+    if let Some(target) = alias(name) {
+        return expand(target, value);
+    }
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
         value,
@@ -1049,8 +1190,6 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
-        "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
-        "-webkit-user-select" => vec![("user-select".to_owned(), value.to_owned())],
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -1322,6 +1461,8 @@ pub(crate) const NO_UNITS: Units = Units {
     vh: 0.0,
     cqw: 0.0,
     cqh: 0.0,
+    lh: 16.0,
+    rlh: 16.0,
 };
 
 fn border_style(value: &str) -> Option<BorderStyle> {
@@ -1871,6 +2012,9 @@ impl ComputedStyle {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
+            _ if typography::is_longhand(name) => {
+                typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+            }
             _ if generated::is_longhand(name) => {
                 generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
             }
@@ -1907,6 +2051,9 @@ impl ComputedStyle {
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
+        }
+        if typography::is_longhand(name) {
+            return typography::set(Rc::make_mut(&mut self.text), name, value, units);
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -2894,6 +3041,7 @@ impl ComputedStyle {
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
+            _ if typography::is_longhand(name) => typography::css_value(&self.text, name)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -3044,7 +3192,11 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     };
     !longhands.is_empty()
         && longhands.iter().all(|(longhand, v)| {
-            is_keyword(v) || (in_range(longhand, v) && scratch.set(longhand, v, &initial, &units))
+            if is_keyword(v) {
+                longhand == "all" || initial.css_value(longhand).is_some()
+            } else {
+                in_range(longhand, v) && scratch.set(longhand, v, &initial, &units)
+            }
         })
 }
 
@@ -3221,7 +3373,8 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
         if input.is_exhausted() {
             return Ok(match name.as_str() {
                 "hover" | "any-hover" => env.hover,
-                "color" | "pointer" | "any-pointer" => true,
+                "color" | "pointer" | "any-pointer" | "scripting" => true,
+                "forced-colors" => false,
                 _ => false,
             });
         }
@@ -3255,6 +3408,8 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 "orientation" => (ident == "portrait") == (env.height >= env.width),
                 "prefers-color-scheme" => (ident == "dark") == env.dark,
                 "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
+                "scripting" => ident == "enabled",
+                "forced-colors" => ident == "none",
                 "hover" | "any-hover" => (ident == "hover") == env.hover,
                 "pointer" | "any-pointer" => match ident.as_str() {
                     "coarse" => env.coarse_pointer,
@@ -3525,6 +3680,7 @@ struct Shared {
     is_root: bool,
     env: Env,
     rem: f32,
+    rlh: f32,
 }
 
 impl Shared {
@@ -4391,6 +4547,7 @@ impl Styler {
             is_root: id == crate::tree::HTML,
             env: *env,
             rem: lookup.rem,
+            rlh: lookup.rlh,
         };
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
@@ -4800,8 +4957,9 @@ impl Styler {
                 all = Some(value.trim().to_owned());
                 continue;
             }
-            let flips = rtl && is_inline_relative(&m.declaration.name);
-            for (longhand, v) in expand(&m.declaration.name, value.trim()) {
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
+            let flips = rtl && is_inline_relative(name);
+            for (longhand, v) in expand(name, value.trim()) {
                 let longhand = if flips {
                     computed::flip(&longhand)
                 } else {
@@ -4828,10 +4986,11 @@ impl Styler {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())
                 && !svg::INHERITED.contains(&name.as_str())
+                && !typography::INHERITED.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
-            let name = m.declaration.name.as_str();
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             m.origin == Origin::Author
                 && (name.starts_with("background")
                     && !matches!(name, "background-repeat" | "background-blend-mode")
@@ -4848,6 +5007,9 @@ impl Styler {
         } else {
             [env.width, env.height]
         };
+        let uses_lines = declared
+            .iter()
+            .any(|(_, value)| value.contains("lh") || value.contains("LH"));
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -4856,6 +5018,12 @@ impl Styler {
             vh: env.height,
             cqw,
             cqh,
+            lh: if uses_lines {
+                line_unit(parent, lookup.measurer)
+            } else {
+                parent.font_size
+            },
+            rlh: lookup.rlh,
         };
         let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
         {
@@ -4864,6 +5032,7 @@ impl Styler {
             "unset" | "revert" | "revert-layer" => {
                 if INHERITED.contains(&name)
                     || svg::INHERITED.contains(&name)
+                    || typography::INHERITED.contains(&name)
                     || generated::INHERITED.contains(&name)
                 {
                     style.copy(name, parent);
@@ -4886,11 +5055,23 @@ impl Styler {
         if is_root {
             units.rem = style.font_size;
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "line-height") {
+            apply(&mut style, "line-height", value, &units);
+        }
+        if uses_lines {
+            units.lh = line_unit(&style, lookup.measurer);
+            if is_root {
+                units.rlh = units.lh;
+            }
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color") {
             apply(&mut style, "color", value, &units);
         }
         for (name, value) in &declared {
-            if !matches!(name.as_str(), "font-size" | "color" | "color-scheme") {
+            if !matches!(
+                name.as_str(),
+                "font-size" | "line-height" | "color" | "color-scheme"
+            ) {
                 apply(&mut style, name, value, &units);
             }
         }

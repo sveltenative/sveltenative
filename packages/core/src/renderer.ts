@@ -86,6 +86,7 @@ import { windowTarget } from "./dom/window-target.ts";
 import { xmlMarkup } from "./dom/xml-markup.ts";
 import { installXPath } from "./dom/xpath.ts";
 import { NativeView } from "./native-bridge.ts";
+import { profile } from "./profile.ts";
 import {
   dateTemporal,
   isTemporal,
@@ -2542,7 +2543,11 @@ export class SNElement extends SNNode {
   }
 
   get selectionDirection(): string | null {
-    return isSelectable(this) ? controlSelection(this).direction : null;
+    if (!isSelectable(this)) return null;
+    const { direction } = controlSelection(this);
+    return direction === "none" && profile() === "android"
+      ? "forward"
+      : direction;
   }
 
   set selectionDirection(value: string | null) {
@@ -7258,6 +7263,7 @@ function validityOf(element: SNElement): Validity {
     isMissing: isMissing(element),
     isUserEdited: slots(element).isUserEdited,
     customMessage: slots(element).customValidity,
+    profile: profile(),
   });
 }
 
@@ -8837,9 +8843,7 @@ function scrollByPage(from: SNElement, direction: number): void {
     if (direction > 0 ? top >= limit : top <= 0) continue;
     scroller.scrollTo(
       scroller.scrollLeft,
-      top +
-        direction *
-          Math.max(1, Math.floor(port.height * 0.875), port.height - 40),
+      top + direction * Math.max(1, Math.floor(port.height * 0.875)),
     );
     return;
   }

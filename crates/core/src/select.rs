@@ -82,6 +82,7 @@ pub enum PseudoClass {
     Indeterminate,
     ListBox,
     Dir(bool),
+    Lang(Box<str>),
     State(Name),
     HostContext(Box<SelectorList<Impl>>),
     Never(&'static str),
@@ -193,6 +194,11 @@ impl ToCss for PseudoClass {
                 } else {
                     ":dir(ltr)"
                 }
+            }
+            Self::Lang(range) => {
+                dest.write_str(":lang(")?;
+                cssparser::serialize_identifier(range, dest)?;
+                return dest.write_str(")");
             }
             Self::State(name) => return write!(dest, ":state({})", name.0),
             Self::HostContext(list) => {
@@ -389,6 +395,10 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             let list = SelectorList::parse(self, parser, ParseRelative::No)?;
             return Ok(PseudoClass::HostContext(Box::new(list)));
         }
+        if name.eq_ignore_ascii_case("lang") {
+            let range = parser.expect_ident_or_string()?.to_ascii_lowercase();
+            return Ok(PseudoClass::Lang(range.into()));
+        }
         if name.eq_ignore_ascii_case("dir") {
             let direction = parser.expect_ident()?.to_ascii_lowercase();
             match direction.as_str() {
@@ -546,6 +556,21 @@ impl<'a> El<'a> {
             }
         };
         is_editable && data.attr("readonly").is_none() && data.attr("disabled").is_none()
+    }
+
+    fn language(&self) -> Option<&'a str> {
+        let mut current = Some(self.id);
+        while let Some(id) = current {
+            if let Some(language) = self
+                .tree
+                .element(id)
+                .and_then(|element| element.attr("lang"))
+            {
+                return Some(language);
+            }
+            current = self.tree.composed_parent(id);
+        }
+        None
     }
 
     fn directionality(&self) -> bool {
@@ -729,6 +754,11 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
+            PseudoClass::Lang(range) => self.language().is_some_and(|language| {
+                language.len() >= range.len()
+                    && language[..range.len()].eq_ignore_ascii_case(range)
+                    && matches!(language.as_bytes().get(range.len()), None | Some(b'-'))
+            }),
             PseudoClass::State(name) => data.states.contains(&name.0),
             PseudoClass::HostContext(list) => self.in_host_context(list),
             PseudoClass::Never(_) => false,

@@ -22,11 +22,11 @@ The core skips these at-rules and every rule inside them:
 
 Media queries support these features:
 
-`-webkit-device-pixel-ratio`, `any-hover`, `any-pointer`, `color`, `height`, `hover`, `orientation`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `resolution`, `width`
+`-webkit-device-pixel-ratio`, `any-hover`, `any-pointer`, `color`, `forced-colors`, `height`, `hover`, `orientation`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `resolution`, `scripting`, `width`
 
 Media queries don't support these features:
 
-`aspect-ratio`, `color-gamut`, `color-index`, `device-aspect-ratio`, `device-height`, `device-width`, `display-mode`, `dynamic-range`, `grid`, `horizontal-viewport-segments`, `monochrome`, `overflow-block`, `overflow-inline`, `prefers-contrast`, `prefers-reduced-transparency`, `scan`, `scripting`, `update`, `vertical-viewport-segments`
+`aspect-ratio`, `color-gamut`, `color-index`, `device-aspect-ratio`, `device-height`, `device-width`, `display-mode`, `dynamic-range`, `grid`, `horizontal-viewport-segments`, `monochrome`, `overflow-block`, `overflow-inline`, `prefers-contrast`, `prefers-reduced-transparency`, `scan`, `update`, `vertical-viewport-segments`
 
 ## Container queries
 
@@ -42,9 +42,8 @@ Container queries don't support these features:
 
 These are left out on purpose, because iOS and Android have no equivalent:
 
-| Feature           | Why                                                                       | On iOS and Android      |
-| ----------------- | ------------------------------------------------------------------------- | ----------------------- |
-| `@page`           | Applies only to print. iOS and Android apps have no print or paged media. |                         |
-| `(forced-colors)` | iOS and Android have no forced-colors mode.                               | It evaluates as `none`. |
+| Feature | Why                                                                       | On iOS and Android |
+| ------- | ------------------------------------------------------------------------- | ------------------ |
+| `@page` | Applies only to print. iOS and Android apps have no print or paged media. |                    |
 
 <!-- end generated -->

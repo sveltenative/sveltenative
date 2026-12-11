@@ -7,8 +7,8 @@ vi.mock("../src/web-support.json", () => ({
       "-webkit-text-orientation",
       "-webkit-writing-mode",
       "color",
-      "tab-size",
       "text-orientation",
+      "text-wrap",
       "writing-mode",
     ],
     unsupported: [
@@ -110,8 +110,8 @@ it("checks a stylesheet such as Tailwind's output once per feature", () => {
   expect(
     unsupportedStylesheet(`
 @layer base {
-  html { -moz-tab-size: 4; tab-size: 4; }
-  pre { tab-size: 4; }
+  html { text-wrap: balance; }
+  pre { text-wrap: balance; }
 }
 @layer utilities {
   .a:target { color: red; }
@@ -119,7 +119,7 @@ it("checks a stylesheet such as Tailwind's output once per feature", () => {
   @media (scripting: enabled) { .c { color: red; } }
 }
 `).map(({ feature }) => feature),
-  ).toEqual(["tab-size: 4", ":target", "@media (scripting)"]);
+  ).toEqual(["text-wrap: balance", ":target", "@media (scripting)"]);
 });
 
 it("warns about vertical writing modes that can reach HTML elements or SVG text spans", () => {

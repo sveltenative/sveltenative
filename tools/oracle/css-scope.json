@@ -35,16 +35,6 @@
     "class": "PRINT",
     "reason": "Applies only to print, where it selects pages inside `@page`."
   },
-  "property:forced-color-adjust": {
-    "class": "PLATFORM",
-    "reason": "iOS and Android have no forced-colors mode.",
-    "fallback": "The core parses it and behaves as in `forced-colors: none`."
-  },
-  "media-feature:forced-colors": {
-    "class": "PLATFORM",
-    "reason": "iOS and Android have no forced-colors mode.",
-    "fallback": "It evaluates as `none`."
-  },
   "property:window-drag": {
     "class": "PLATFORM",
     "reason": "Only installed desktop web apps can drag their window.",

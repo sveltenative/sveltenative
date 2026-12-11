@@ -208,6 +208,8 @@ pub struct Units {
     pub vh: f32,
     pub cqw: f32,
     pub cqh: f32,
+    pub lh: f32,
+    pub rlh: f32,
 }
 
 impl Units {
@@ -220,6 +222,8 @@ impl Units {
             vh: viewport[1],
             cqw: viewport[0],
             cqh: viewport[1],
+            lh: font_size,
+            rlh: font_size,
         }
     }
 }
@@ -314,6 +318,8 @@ fn unit_to_px(value: f32, unit: &str, units: &Units) -> Option<f32> {
         "px" => value,
         "rem" => value * units.rem,
         "em" => value * units.em,
+        "lh" => value * units.lh,
+        "rlh" => value * units.rlh,
         "ex" => value * units.em * 0.5,
         "ch" => value * units.em * 0.5,
         "vw" | "svw" | "lvw" | "dvw" => value * units.vw / 100.0,
@@ -462,8 +468,26 @@ fn scale(term: Term, factor: f32) -> Term {
     }
 }
 
+fn operand(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
+    let constant = input.try_parse(|inner| {
+        let value = match &*inner.expect_ident()?.to_ascii_lowercase() {
+            "pi" => std::f32::consts::PI,
+            "e" => std::f32::consts::E,
+            "infinity" => f32::INFINITY,
+            "-infinity" => f32::NEG_INFINITY,
+            "nan" => f32::NAN,
+            _ => return Err(fail()),
+        };
+        Ok::<_, Fail>(Term::Num(value))
+    });
+    match constant {
+        Ok(term) => Ok(term),
+        Err(_) => term(input, units),
+    }
+}
+
 fn product(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
-    let mut left = term(input, units)?;
+    let mut left = operand(input, units)?;
     loop {
         let state = input.state();
         let divide = match input.next() {
@@ -474,7 +498,7 @@ fn product(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
                 return Ok(left);
             }
         };
-        let right = term(input, units)?;
+        let right = operand(input, units)?;
         left = match (left, right, divide) {
             (_, Term::Num(b), true) => scale(left, 1.0 / b),
             (_, Term::Num(b), false) => scale(left, b),
@@ -527,12 +551,72 @@ fn whole<T>(value: &str, parse: impl FnOnce(&mut Parser) -> Result<T, Fail>) -> 
     Parser::new(value).parse_entirely(parse).ok()
 }
 
+const LAYOUT_MAX: f32 = 33_554_431.0;
+
+fn finite(len: Len) -> Len {
+    let limit = LAYOUT_MAX / crate::device::scale();
+    let clamp = |value: f32| {
+        if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(-limit, limit)
+        }
+    };
+    Len {
+        px: clamp(len.px),
+        pct: clamp(len.pct),
+        expr: len.expr,
+    }
+}
+
 pub fn length(value: &str, units: &Units) -> Option<Len> {
     whole(value, |input| match term(input, units)? {
-        Term::Len(len) => Ok(len),
+        Term::Len(len) => Ok(finite(len)),
         Term::Num(0.0) => Ok(Len::ZERO),
         Term::Num(_) | Term::Pow(..) => Err(fail()),
     })
+}
+
+pub fn degrees(value: f32, unit: &str) -> Option<f32> {
+    Some(match &*unit.to_ascii_lowercase() {
+        "deg" => value,
+        "rad" => value.to_degrees(),
+        "grad" => value * 0.9,
+        "turn" => value * 360.0,
+        _ => return None,
+    })
+}
+
+fn rewrite_angles(input: &mut Parser, out: &mut String) -> Result<(), Fail> {
+    while let Ok(token) = input.next_including_whitespace() {
+        match token.clone() {
+            Token::Dimension { value, unit, .. } => {
+                let degrees = degrees(value, &unit).ok_or_else(fail)?;
+                out.push_str(&format!("{degrees}px"));
+            }
+            Token::Percentage { .. } => return Err(fail()),
+            Token::Function(name) => {
+                out.push_str(&name);
+                out.push('(');
+                input.parse_nested_block(|inner| rewrite_angles(inner, out))?;
+                out.push(')');
+            }
+            Token::ParenthesisBlock => {
+                out.push('(');
+                input.parse_nested_block(|inner| rewrite_angles(inner, out))?;
+                out.push(')');
+            }
+            other => out.push_str(&other.to_css_string()),
+        }
+    }
+    Ok(())
+}
+
+pub fn angle_math(value: &str) -> Option<f32> {
+    let mut text = String::with_capacity(value.len());
+    whole(value, |input| rewrite_angles(input, &mut text))?;
+    let len = length(&text, &crate::style::NO_UNITS)?;
+    (text.contains('(') && len.pct == 0.0 && len.expr == 0).then_some(len.px)
 }
 
 pub fn number(value: &str, units: &Units) -> Option<f32> {
@@ -616,6 +700,13 @@ pub fn serialize_number(value: f32) -> String {
         return "0".to_owned();
     }
     let magnitude = f64::from(value).abs().log10().floor() as i32;
+    if magnitude >= 6 {
+        let text = format!("{:.5e}", f64::from(value));
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        let exponent: i32 = exponent.parse().unwrap_or(0);
+        return format!("{mantissa}e+{exponent:02}");
+    }
     let decimals = (5 - magnitude).max(0) as usize;
     let text = format!("{:.*}", decimals, f64::from(value));
     let text = if text.contains('.') {

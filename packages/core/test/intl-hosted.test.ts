@@ -259,6 +259,38 @@ function probes(locale: string): Array<string> {
   return out;
 }
 
+const PLURAL_LOCALES = [
+  "en-US",
+  "en-AU",
+  "sw-KE",
+  "zh-Hant-TW",
+  "pt-PT",
+  "pl-PL",
+  "mt",
+];
+
+const COMPACT: Intl.PluralRulesOptions = Object.fromEntries([
+  ["notation", "compact"],
+]);
+
+function plurals(locale: string): Array<string> {
+  const rules = new Intl.PluralRules(locale) as Intl.PluralRules & {
+    selectRange: (start: number, end: number) => string;
+  };
+  const ranges: Array<[number, number]> = [
+    [1, 1],
+    [0, 1],
+    [1, 2],
+    [2, 5],
+  ];
+  return [
+    rules.resolvedOptions().locale,
+    rules.resolvedOptions().pluralCategories.join(","),
+    new Intl.PluralRules(locale, COMPACT).select(1_500_000),
+    ...ranges.map(([start, end]) => rules.selectRange(start, end)),
+  ];
+}
+
 async function withIntl(
   host: Tree | undefined,
   locales: Array<string>,
@@ -295,6 +327,7 @@ async function withIntl(
 }
 
 it("formats numbers, relative times, lists, and names in any device locale from the host's facts and the gap tables", async () => {
+  const icuPlurals = PLURAL_LOCALES.map((locale) => plurals(locale));
   const expected = new Map<string, Array<string>>();
   await withIntl(undefined, LOCALES, () => {
     for (const locale of LOCALES) expected.set(locale, probes(locale));
@@ -327,6 +360,9 @@ it("formats numbers, relative times, lists, and names in any device locale from 
           probes: expected.get(locale),
         });
       expect(new Intl.NumberFormat().resolvedOptions().locale).toBe("de-DE");
+      expect(PLURAL_LOCALES.map((locale) => plurals(locale))).toEqual(
+        icuPlurals,
+      );
     },
   );
   expect(loads).toContain("de");
