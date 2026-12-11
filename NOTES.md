@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: the headless host builds the worker runtime off the page's thread
+
+- The headless host builds the worker runtime in a Node thread of its own (`headless-runtime.ts`). It used to import `vite-workers.ts` on the page's thread when the first worker started, which loaded Vite, the Svelte compiler, and their dependencies through vitest's module runner and then ran the build. That work held the page's thread for about 300 ms on an idle machine and for 1 to 4 s on a loaded one. It landed in whichever test happened to be running at the time. That was the Lab IndexedDB flake: Every Lab render starts a worker, so the build that the first test started stalled the notes test's one-second waits (and sometimes timed out the worker search test). With the build in its own thread, the page's thread is busy for less than 10 percent of a first worker start instead of about 57 percent. The Lab tests pass under a load that failed them before.
+
 ### 2026-12-10: platform references
 
 - The owner split the spec (axiom 2): Chromium emulating a phone is correct for layout, CSS, paint, the DOM, and events, while editing, selection, the UI and values of form controls, and the keyboard follow each platform's mobile browser (Chrome on Android and Safari on iOS).

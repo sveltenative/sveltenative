@@ -31,7 +31,7 @@ import {
 import { HeadlessNatives } from "./headless-natives.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
-import { HeadlessWorkers } from "./headless-workers.ts";
+import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -330,10 +330,7 @@ class Headless {
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
-      source: async () => {
-        const { workerRuntime } = await import("./vite-workers.ts");
-        return workerRuntime();
-      },
+      source: workerRuntime,
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
