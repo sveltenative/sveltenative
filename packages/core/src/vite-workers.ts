@@ -11,9 +11,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import { parseSpec } from "./native/codegen.ts";
 import { cached, TARGET } from "./plugins.ts";
 import { PARSER_PATH } from "./web/classic-script.ts";
-import { RUNTIME_PATH } from "./web/messaging.ts";
+import { RUNTIME_PATH } from "./web/runtime-path.ts";
 
 type Bundle = {
   code: string;
@@ -40,6 +41,9 @@ const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
   fileURLToPath(new URL(`web/worker-runtime${EXT}`, import.meta.url)),
 );
+const RELAY = normalizePath(
+  fileURLToPath(new URL(`web/relay${EXT}`, import.meta.url)),
+);
 const PARSER = normalizePath(
   fileURLToPath(new URL(`web/script-parser-install${EXT}`, import.meta.url)),
 );
@@ -53,6 +57,23 @@ async function buildRuntime(
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [
+      {
+        name: "sveltenative:worker-specs",
+        enforce: "pre",
+        transform(code, id) {
+          const file = id.split("?", 1)[0] ?? id;
+          if (!file.endsWith(".native.ts")) return null;
+          const spec = parseSpec(file, code);
+          return spec == null
+            ? null
+            : {
+                code: `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+                map: null,
+              };
+        },
+      },
+    ],
     build: {
       write: false,
       target: TARGET,

@@ -146,11 +146,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
 
-  fun web(op: String, id: Double, json: String, data: ByteArray?): String = view.web.handle(op, id, json, data)
-
-  fun webEvent(op: String, id: Double, json: String, data: ByteArray? = null): String =
-    if (handle == 0L) "" else nativeWebEvent(handle, op, id, json, data)
-
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
   fun dispatch(id: Int, type: String, x: Float = Float.NaN, y: Float = Float.NaN): Boolean =
@@ -329,15 +324,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
-  fun share(id: Int, title: String, text: String, url: String) {
-    val body = listOf(text, url).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { title }
-    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
-    if (title.isNotEmpty()) intent.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title)
-    val chooser = Intent.createChooser(intent, title.ifEmpty { null }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val isStarted = runCatching { view.context.startActivity(chooser) }.isSuccess
-    handler.post { if (handle != 0L) nativeShared(handle, id, isStarted) }
-  }
-
   fun wordBreaks(text: String): IntArray {
     if (text.isEmpty()) return IntArray(0)
     val words = BreakIterator.getWordInstance(ULocale.getDefault())
@@ -446,7 +432,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
-  private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
@@ -461,8 +446,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
-
-  private external fun nativeShared(handle: Long, id: Int, done: Boolean)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)

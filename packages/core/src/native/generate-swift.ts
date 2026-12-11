@@ -424,9 +424,12 @@ function emitter(event: EventMember, index: number): string {
   const send = isAnswered
     ? `    return nativeAnswer(${emit}) { (r: inout NativeReader) throws in try ${read(event.result)} }`
     : `    ${emit}`;
-  const encode = hasDetail
-    ? `    var w = nativeWriter()\n    do {\n      ${write(event.detail, "detail")}\n    } catch {\n      nativeFailed(error)\n      return${isAnswered ? " nil" : ""}\n    }\n${send}`
-    : send;
+  const written = hasDetail ? write(event.detail, "detail") : "";
+  let encode = send;
+  if (hasDetail)
+    encode = written.includes("try ")
+      ? `    var w = nativeWriter()\n    do {\n      ${written}\n    } catch {\n      nativeFailed(error)\n      return${isAnswered ? " nil" : ""}\n    }\n${send}`
+      : `    var w = nativeWriter()\n    ${written}\n${send}`;
   const head = isAnswered
     ? `  @discardableResult\n  func ${method}(${param}) -> ${swiftType(event.result)}?`
     : `  func ${method}(${param})`;

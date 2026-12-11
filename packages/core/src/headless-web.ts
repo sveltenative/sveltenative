@@ -1,11 +1,13 @@
 import { CookieJar } from "tough-cookie";
+import type { HeadlessStub } from "./headless-natives.ts";
 import type { Host } from "./host.ts";
 import type { ClipboardEntry } from "./web/clipboard.ts";
 import type { Entry } from "./web/data-store.ts";
+import type { File as WebFile } from "./web/form-data.ts";
 import type { DeviceSystem } from "./web/user-agent.ts";
+import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
-import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -25,6 +27,17 @@ export type HeadlessPicker = {
   step: string;
 };
 type Detail = Record<string, unknown>;
+type Emit = (name: string, event: string, detail: unknown) => unknown;
+type Box = { x: number; y: number; width: number; height: number };
+type EditorState = {
+  text: string;
+  start: number;
+  end: number;
+  composition: Array<number> | null;
+};
+type SelectionView = Detail & {
+  caret: { rect: Array<number>; color: string } | null;
+};
 type Upload = {
   controller: ReadableStreamDefaultController<Uint8Array>;
   abort: AbortController;
@@ -79,9 +92,11 @@ export async function transfer(
 
 export class HeadlessWeb {
   private host: Host | null = null;
+  private emitter: Emit | null = null;
   private readonly uploads = new Map<number, Upload>();
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
+  private readonly sharing: Array<(isDone: boolean) => void> = [];
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
   readonly selections = new Map<
@@ -92,6 +107,14 @@ export class HeadlessWeb {
   readonly bubbles: Array<HeadlessBubble> = [];
   readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
     [];
+  readonly shares: Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+    files: Array<File>;
+  }> = [];
+
   textSelection: Detail | null = null;
   editor: Detail | null = null;
   clipboard: Array<ClipboardEntry> | null = null;
@@ -116,295 +139,90 @@ export class HeadlessWeb {
     this.data = data;
   }
 
-  private store(detail: Detail): Map<string, string> {
-    const origin = String(detail.origin);
+  private store(origin: string): Map<string, string> {
     const items = this.session.get(origin) ?? new Map<string, string>();
     this.session.set(origin, items);
     return items;
   }
 
+  private async later<Value>(body: () => Value): Promise<Value> {
+    let outcome: { value: Value } | { error: unknown };
+    try {
+      outcome = { value: body() };
+    } catch (error) {
+      outcome = { error };
+    }
+    return new Promise((resolve, reject) => {
+      setTimeout(() => {
+        if ("value" in outcome) resolve(outcome.value);
+        else reject(outcome.error);
+      }, this.storeLatency);
+    });
+  }
+
   private readStore(
-    id: number,
-    detail: Detail,
-    data: ArrayBuffer | null,
-  ): void {
+    origin: string,
+    data: ArrayBuffer,
+    limit: number | null,
+    isReverse: boolean,
+  ): ArrayBuffer {
     const entries: Array<Entry> = [];
-    const ranges = decodeEntries(new Uint8Array(data ?? []));
+    const ranges = decodeEntries(new Uint8Array(data));
     for (const [index, [lower, upper]] of ranges.entries()) {
       if (index > 0) entries.push([new Uint8Array(0), new Uint8Array(0)]);
       const rows = dataStore(this.data).read(
-        String(detail.origin),
+        origin,
         lower,
         upper,
-        typeof detail.limit === "number" ? detail.limit : -1,
-        detail.reverse === true,
+        limit ?? -1,
+        isReverse,
       );
       for (const row of rows) entries.push(row);
     }
-    setTimeout(
-      () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
-      this.storeLatency,
-    );
+    return encodeEntries(entries).buffer;
   }
 
-  private handlePicker(op: string, id: number, detail: Detail): unknown {
-    if (op === "picker.open") {
-      this.picker = {
-        id,
-        type: String(detail.type),
-        value: String(detail.value),
-        min: String(detail.min),
-        max: String(detail.max),
-        step: String(detail.step),
-      };
-      return undefined;
-    }
-    if (this.picker == null) return false;
-    this.choosePicked(typeof detail.value === "string" ? detail.value : null);
-    return true;
-  }
-
-  private drive(detail: Detail): void {
-    switch (detail.key) {
+  private drive({
+    key,
+    text,
+    marked,
+  }: {
+    key: string | null;
+    text: string;
+    marked: Array<string>;
+  }): void {
+    switch (key) {
       case "Backspace": {
-        this.emit("editor.key", 0, { key: "Backspace", shift: false });
+        this.emit("sn.editor", "key", { key: "Backspace", shift: false });
         return;
       }
       case "Undo": {
-        this.emit("editor.undo", 0, {});
+        this.emit("sn.editor", "undo");
         return;
       }
       case "Redo": {
-        this.emit("editor.redo", 0, {});
+        this.emit("sn.editor", "redo");
         return;
       }
+      default:
     }
-    const marked = Array.isArray(detail.marked) ? detail.marked : [];
-    for (const step of marked) {
-      const length = String(step).length;
-      this.emit("editor.mark", 0, { text: step, start: length, end: length });
-    }
-    const text = String(detail.text);
+    for (const step of marked)
+      this.emit("sn.editor", "mark", {
+        text: step,
+        start: step.length,
+        end: step.length,
+      });
     const parts = marked.length > 0 ? [text] : [...text];
-    for (const part of parts) this.emit("editor.insert", 0, { text: part });
+    for (const part of parts) this.emit("sn.editor", "insert", part);
   }
 
-  private handle(
-    op: string,
+  private startUpload(
     id: number,
-    detail: Detail,
-    data: ArrayBuffer | null,
-  ): unknown {
-    switch (op) {
-      case "download.save": {
-        this.downloads.push({
-          name: String(detail.name),
-          type: String(detail.type),
-          data: new Uint8Array(data ?? new ArrayBuffer(0)),
-        });
-        return undefined;
-      }
-      case "scale": {
-        return this.scale;
-      }
-      case "network": {
-        return this.isOnline;
-      }
-      case "system": {
-        return detail.profile === "ios" || detail.profile === "android"
-          ? this.system[detail.profile]
-          : undefined;
-      }
-      case "session.load": {
-        return Object.fromEntries(this.store(detail));
-      }
-      case "session.set": {
-        const items = this.store(detail);
-        if (typeof detail.value === "string")
-          items.set(String(detail.key), detail.value);
-        else items.delete(String(detail.key));
-        return undefined;
-      }
-      case "session.clear": {
-        this.store(detail).clear();
-        return undefined;
-      }
-      case "store.read": {
-        this.readStore(id, detail, data);
-        return undefined;
-      }
-      case "store.write": {
-        let reply: Detail = {};
-        try {
-          dataStore(this.data).write(
-            String(detail.origin),
-            decodeWrite(new Uint8Array(data ?? [])),
-          );
-        } catch (error) {
-          reply = { error: String(error) };
-        }
-        setTimeout(() => this.emit("store.done", id, reply), this.storeLatency);
-        return undefined;
-      }
-      case "store.estimate": {
-        return dataStore(this.data).estimate(String(detail.origin));
-      }
-      case "selection.set": {
-        this.selections.set(id, {
-          start: Number(detail.start),
-          end: Number(detail.end),
-          direction: String(detail.direction),
-        });
-        return undefined;
-      }
-      case "editor.focus": {
-        this.editor = detail;
-        return undefined;
-      }
-      case "editor.state": {
-        this.editor = { ...this.editor, ...detail };
-        return undefined;
-      }
-      case "editor.blur": {
-        this.editor = null;
-        return undefined;
-      }
-      case "editor.drive": {
-        this.drive(detail);
-        return undefined;
-      }
-      case "text.selection": {
-        this.textSelection = Object.keys(detail).length === 0 ? null : detail;
-        return undefined;
-      }
-      case "clipboard.write": {
-        this.clipboard = decodeClipboard(detail, data);
-        return undefined;
-      }
-      case "clipboard.read": {
-        const entries = this.clipboard ?? [];
-        setTimeout(() => {
-          if (this.isPasteDenied)
-            this.emit("clipboard.read", id, { denied: true });
-          else {
-            const { detail: reply, data: bytes } = encodeClipboard(entries);
-            this.emit("clipboard.read", id, reply, bytes);
-          }
-        }, 0);
-        return undefined;
-      }
-      case "bubble.show": {
-        this.bubble = {
-          id,
-          message: String(detail.message),
-          limit: Number(detail.limit),
-        };
-        this.bubbles.push(this.bubble);
-        return undefined;
-      }
-      case "bubble.hide": {
-        this.bubble = null;
-        return undefined;
-      }
-      case "datalist.show": {
-        this.suggestions = {
-          id,
-          options: detail.options as Array<{ value: string; label: string }>,
-        };
-        return undefined;
-      }
-      case "datalist.hide": {
-        this.suggestions = null;
-        return undefined;
-      }
-      case "picker.open":
-      case "picker.complete": {
-        return this.handlePicker(op, id, detail);
-      }
-      case "file.pick": {
-        this.pick = {
-          id,
-          accept: String(detail.accept ?? ""),
-          isMultiple: detail.multiple === true,
-        };
-        return undefined;
-      }
-      case "file.complete": {
-        if (this.pick == null) return false;
-        const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
-        const files: Array<HeadlessFile> = [];
-        let offset = 0;
-        for (const file of detail.files as Array<{
-          name: string;
-          size: number;
-        }>) {
-          files.push({
-            name: file.name,
-            data: bytes.slice(offset, offset + file.size),
-          });
-          offset += file.size;
-        }
-        this.choose(files);
-        return true;
-      }
-      default: {
-        return this.network(op, id, detail, data);
-      }
-    }
-  }
-
-  private network(
-    op: string,
-    id: number,
-    detail: Detail,
-    data: ArrayBuffer | null,
-  ): unknown {
-    switch (op) {
-      case "upload.start": {
-        this.startUpload(id, detail);
-        return undefined;
-      }
-      case "upload.chunk": {
-        if (data != null)
-          this.uploads.get(id)?.controller.enqueue(new Uint8Array(data));
-        return undefined;
-      }
-      case "upload.end": {
-        this.uploads.get(id)?.controller.close();
-        this.uploads.delete(id);
-        return undefined;
-      }
-      case "ws.open": {
-        this.openSocket(id, detail);
-        return undefined;
-      }
-      case "ws.send": {
-        this.sockets
-          .get(id)
-          ?.send(data == null ? String(detail.text) : new Uint8Array(data));
-        const size =
-          data == null
-            ? encoder.encode(String(detail.text)).byteLength
-            : data.byteLength;
-        setTimeout(() => this.emit("ws.sent", id, { size }), 0);
-        return undefined;
-      }
-      case "ws.close": {
-        const socket = this.sockets.get(id);
-        const { code, reason } = detail;
-        setTimeout(() => {
-          if (typeof code === "number") socket?.close(code, String(reason));
-          else socket?.close();
-        }, 0);
-        return undefined;
-      }
-      default: {
-        return undefined;
-      }
-    }
-  }
-
-  private startUpload(id: number, detail: Detail): void {
+    method: string,
+    url: string,
+    headers: Array<Array<string>>,
+    hasCredentials: boolean,
+  ): void {
     const host = this.host;
     if (host == null) return;
     const abort = new AbortController();
@@ -416,40 +234,45 @@ export class HeadlessWeb {
     void transfer(
       host,
       id,
-      String(detail.url),
+      url,
       {
-        method: String(detail.method),
-        headers: detail.headers as Array<[string, string]>,
+        method,
+        headers: headers as Array<[string, string]>,
         body,
         duplex: "half",
       } as RequestInit,
       abort.signal,
-      detail.credentials === false ? null : this.cookies,
+      hasCredentials ? this.cookies : null,
     );
   }
 
-  private openSocket(id: number, detail: Detail): void {
-    const protocols = detail.protocols as Array<string>;
-    const socket = new NodeWebSocket(String(detail.url), protocols);
+  private openSocket(id: number, url: string, protocols: Array<string>): void {
+    const socket = new NodeWebSocket(url, protocols);
     socket.binaryType = "arraybuffer";
     this.sockets.set(id, socket);
     socket.addEventListener("open", () => {
-      this.emit("ws.open", id, {
+      this.emit("sn.sockets", "opened", {
+        id,
         protocol: socket.protocol,
         extensions: socket.extensions,
       });
     });
     socket.addEventListener("message", (event: MessageEvent<unknown>) => {
-      if (typeof event.data === "string")
-        this.emit("ws.message", id, { text: event.data });
-      else this.emit("ws.message", id, {}, event.data as ArrayBuffer);
+      this.emit(
+        "sn.sockets",
+        "received",
+        typeof event.data === "string"
+          ? { id, text: event.data, data: null }
+          : { id, text: null, data: event.data as ArrayBuffer },
+      );
     });
     socket.addEventListener("error", () => {
-      this.emit("ws.error", id);
+      this.emit("sn.sockets", "failed", { id });
     });
     socket.addEventListener("close", (event) => {
       this.sockets.delete(id);
-      this.emit("ws.close", id, {
+      this.emit("sn.sockets", "closed", {
+        id,
         code: event.code,
         reason: event.reason,
         wasClean: event.wasClean,
@@ -457,25 +280,258 @@ export class HeadlessWeb {
     });
   }
 
-  connect(host: Host): void {
-    this.host = host;
+  private sent(id: number, size: number): void {
+    setTimeout(() => this.emit("sn.sockets", "sent", { id, size }), 0);
   }
 
-  emit(
-    op: string,
-    id: number,
-    detail: Detail = {},
-    data: ArrayBuffer | null = null,
-  ): unknown {
-    const result = this.host?.webEvent?.(op, id, JSON.stringify(detail), data);
-    return result == null || result === ""
-      ? null
-      : (JSON.parse(result) as unknown);
+  stubs(): Record<string, HeadlessStub> {
+    return {
+      "sn.system": {
+        version: () =>
+          this.system[this.host?.profile ?? "android"] ?? { model: "" },
+        isOnline: () => this.isOnline,
+        scale: () => this.scale,
+      },
+      "sn.storage": {
+        session: (origin: string) => Object.fromEntries(this.store(origin)),
+        setSession: (origin: string, key: string, value: string | null) => {
+          const items = this.store(origin);
+          if (value == null) items.delete(key);
+          else items.set(key, value);
+        },
+        clearSession: (origin: string) => {
+          this.store(origin).clear();
+        },
+        read: async (
+          origin: string,
+          data: ArrayBuffer,
+          limit: number | null,
+          isReverse: boolean,
+        ) => this.later(() => this.readStore(origin, data, limit, isReverse)),
+        write: async (origin: string, data: ArrayBuffer) =>
+          this.later(() => {
+            dataStore(this.data).write(
+              origin,
+              decodeWrite(new Uint8Array(data)),
+            );
+          }),
+        estimate: (origin: string) => dataStore(this.data).estimate(origin),
+      },
+      "sn.clipboard": {
+        write: (items: Array<{ type: string; data: ArrayBuffer }>) => {
+          this.clipboard = items.map(({ type, data }) => ({
+            type,
+            data: new Uint8Array(data),
+          }));
+        },
+        read: async () =>
+          new Promise((resolve) => {
+            const entries = this.clipboard ?? [];
+            setTimeout(() => {
+              resolve(
+                this.isPasteDenied
+                  ? null
+                  : entries.map(({ type, data }) => ({
+                      type,
+                      data: slice(data),
+                    })),
+              );
+            }, 0);
+          }),
+      },
+      "sn.sockets": {
+        open: (id: number, url: string, protocols: Array<string>) => {
+          this.openSocket(id, url, protocols);
+        },
+        sendText: (id: number, text: string) => {
+          this.sockets.get(id)?.send(text);
+          this.sent(id, encoder.encode(text).byteLength);
+        },
+        sendBytes: (id: number, data: ArrayBuffer) => {
+          this.sockets.get(id)?.send(new Uint8Array(data));
+          this.sent(id, data.byteLength);
+        },
+        close: (id: number, code: number | null, reason: string) => {
+          const socket = this.sockets.get(id);
+          setTimeout(() => {
+            if (code == null) socket?.close();
+            else socket?.close(code, reason);
+          }, 0);
+        },
+      },
+      "sn.uploads": {
+        start: (
+          id: number,
+          method: string,
+          url: string,
+          headers: Array<Array<string>>,
+          hasCredentials: boolean,
+        ) => {
+          this.startUpload(id, method, url, headers, hasCredentials);
+        },
+        write: (id: number, data: ArrayBuffer) => {
+          this.uploads.get(id)?.controller.enqueue(new Uint8Array(data));
+        },
+        end: (id: number) => {
+          this.uploads.get(id)?.controller.close();
+          this.uploads.delete(id);
+        },
+      },
+      "sn.files": {
+        pick: (node: number, accept: string, isMultiple: boolean) => {
+          this.pick = { id: node, accept, isMultiple };
+        },
+        complete: (files: Array<WebFile>) => {
+          const { pick } = this;
+          if (pick == null) return false;
+          this.pick = null;
+          this.emit("sn.files", "picked", { node: pick.id, files });
+          return true;
+        },
+        save: (file: WebFile) => {
+          void file.arrayBuffer().then((data) => {
+            this.downloads.push({
+              name: file.name,
+              type: file.type,
+              data: new Uint8Array(data),
+            });
+          });
+        },
+      },
+      "sn.share": {
+        share: async (
+          title: string,
+          text: string,
+          url: string,
+          files: Array<File>,
+        ) =>
+          new Promise((resolve) => {
+            this.shares.push({
+              id: this.shares.length + this.sharing.length + 1,
+              title,
+              text,
+              url,
+              files,
+            });
+            this.sharing.push(resolve);
+          }),
+      },
+      "sn.forms": {
+        select: (
+          node: number,
+          start: number,
+          end: number,
+          direction: string,
+        ) => {
+          this.selections.set(node, { start, end, direction });
+        },
+        showBubble: (
+          node: number,
+          message: string,
+          _box: Box,
+          limit: number,
+        ) => {
+          this.bubble = { id: node, message, limit };
+          this.bubbles.push(this.bubble);
+        },
+        hideBubble: () => {
+          this.bubble = null;
+        },
+        showSuggestions: (
+          node: number,
+          options: Array<{ value: string; label: string }>,
+        ) => {
+          this.suggestions = { id: node, options };
+        },
+        hideSuggestions: () => {
+          this.suggestions = null;
+        },
+        openPicker: (
+          node: number,
+          { type, value, min, max, step }: Omit<HeadlessPicker, "id">,
+        ) => {
+          this.picker = { id: node, type, value, min, max, step };
+        },
+        completePicker: (value: string | null) => {
+          if (this.picker == null) return false;
+          this.choosePicked(value);
+          return true;
+        },
+      },
+      "sn.editor": {
+        focus: (traits: Detail, state: EditorState | null) => {
+          this.editor = { ...traits, ...state };
+        },
+        update: (state: EditorState) => {
+          this.editor = { ...this.editor, ...state };
+        },
+        blur: () => {
+          this.editor = null;
+        },
+        drive: (input: {
+          key: string | null;
+          text: string;
+          marked: Array<string>;
+        }) => {
+          this.drive(input);
+        },
+        showSelection: (view: SelectionView | null) => {
+          if (view == null) {
+            this.textSelection = null;
+            return;
+          }
+          const { caret, ...rest } = view;
+          this.textSelection =
+            caret == null
+              ? rest
+              : { ...rest, caret: [...caret.rect, caret.color] };
+        },
+      },
+    };
+  }
+
+  serve(host: Host): void {
+    const stubs = this.stubs();
+    const emitters = new Map<
+      string,
+      (event: string, detail: unknown) => unknown
+    >();
+    host.natives = {
+      bind: (name, _descriptor, emit) => {
+        emitters.set(name, emit);
+        return false;
+      },
+      call: (name, member, args) => {
+        const body = stubs[name]?.[member] as
+          | ((...args: Array<unknown>) => unknown)
+          | undefined;
+        return body?.(...args);
+      },
+      get: () => {},
+      set: () => {},
+      observe: () => {},
+      construct: (name) => {
+        throw new DOMException(`${name} has no classes`, "NotSupportedError");
+      },
+    };
+    connection.host = host;
+    this.connect(host, (name, event, detail) =>
+      emitters.get(name)?.(event, detail),
+    );
+  }
+
+  connect(host: Host, emit: Emit): void {
+    this.host = host;
+    this.emitter = emit;
+  }
+
+  emit(name: string, event: string, detail?: unknown): unknown {
+    return this.emitter?.(name, event, detail) ?? null;
   }
 
   setScale(scale: number): void {
     this.scale = scale;
-    this.emit("scale", 0, { scale });
+    this.emit("sn.system", "scaled", scale);
   }
 
   selectRange(id: number, anchor: number, focus: number): void {
@@ -484,67 +540,57 @@ export class HeadlessWeb {
       end: Math.max(anchor, focus),
       direction: directionOf(anchor, focus),
     });
-    this.emit("selection", id, { anchor, focus });
+    this.emit("sn.forms", "selected", { node: id, anchor, focus });
   }
 
   choose(files: Array<HeadlessFile>): void {
-    const pick = this.pick;
+    const { pick } = this;
     if (pick == null) throw new Error("no file picker is open");
     this.pick = null;
-    const parts = files.map((file) =>
-      typeof file.data === "string" ? encoder.encode(file.data) : file.data,
-    );
-    let length = 0;
-    for (const part of parts) length += part.byteLength;
-    const data = new Uint8Array(length);
-    let offset = 0;
-    for (const part of parts) {
-      data.set(part, offset);
-      offset += part.byteLength;
-    }
-    this.emit(
-      "file.picked",
-      pick.id,
-      {
-        files: files.map((file, index) => ({
-          name: file.name,
-          type: file.type ?? "",
-          lastModified: file.lastModified ?? 0,
-          size: parts[index]?.byteLength ?? 0,
-        })),
-      },
-      slice(data),
-    );
+    this.emit("sn.files", "picked", {
+      node: pick.id,
+      files: files.map(
+        (file) =>
+          new File(
+            [
+              typeof file.data === "string"
+                ? encoder.encode(file.data)
+                : (file.data as Uint8Array<ArrayBuffer>),
+            ],
+            file.name,
+            { type: file.type ?? "", lastModified: file.lastModified ?? 0 },
+          ),
+      ),
+    });
   }
 
   suggest(value: string): void {
     const suggestions = this.suggestions;
     if (suggestions == null) throw new Error("no suggestions are shown");
-    this.emit("datalist.picked", suggestions.id, { value });
+    this.emit("sn.forms", "suggested", { node: suggestions.id, value });
   }
 
   choosePicked(value: string | null): void {
-    const picker = this.picker;
+    const { picker } = this;
     if (picker == null) throw new Error("no picker is open");
     this.picker = null;
-    this.emit("picker.picked", picker.id, { value });
+    this.emit("sn.forms", "chosen", { node: picker.id, value });
   }
 
   cancelPick(): void {
-    const pick = this.pick;
+    const { pick } = this;
     if (pick == null) throw new Error("no file picker is open");
     this.pick = null;
-    this.emit("file.picked", pick.id, { files: null });
+    this.emit("sn.files", "picked", { node: pick.id, files: null });
+  }
+
+  finishShare(isDone: boolean): void {
+    this.shares.shift();
+    this.sharing.shift()?.(isDone);
   }
 
   cancel(id: number): void {
     this.uploads.get(id)?.abort.abort();
     this.uploads.delete(id);
-  }
-
-  call(op: string, id: number, json: string, data: ArrayBuffer | null): string {
-    const detail = (json === "" ? {} : JSON.parse(json)) as Detail;
-    const result = this.handle(op, id, detail, data);
-    return result === undefined ? "" : JSON.stringify(result);
   }
 }

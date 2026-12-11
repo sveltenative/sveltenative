@@ -5,8 +5,8 @@ import UIKit
 
 private let handleReach: CGFloat = 22
 
-private func color(_ css: Any?) -> SnColor? {
-  guard let css = css as? String else { return nil }
+private func color(_ css: String?) -> SnColor? {
+  guard let css else { return nil }
   let parts = css.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Float($0) }
   guard parts.count >= 3 else { return nil }
   return SnColor(r: parts[0] / 255, g: parts[1] / 255, b: parts[2] / 255, a: parts.count > 3 ? parts[3] : 1)
@@ -53,7 +53,7 @@ private struct TranslationSheet: View {
 }
 
 final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionDelegate {
-  var emit: (String, Dictionary<String, Any>) -> String = { _, _ in "" }
+  var module: () -> EditorHost? = { nil }
   var presenter: () -> UIViewController? = { nil }
   var fragment: (UInt32) -> (node: Node, paint: TextPaint?)? = { _ in nil }
   var engine: TextEngine?
@@ -91,29 +91,26 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     [end, start].first { !$0.isHidden && $0.frame.contains(point) }
   }
 
-  func update(_ json: String) {
-    let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
-    let pieces = state["pieces"] as? Array<Dictionary<String, Any>> ?? []
+  func update(_ state: SelectionView?) {
     for view in highlights { view.removeFromSuperview() }
     highlights.removeAll()
     area = .null
-    for piece in pieces {
-      let number = { (key: String) in CGFloat((piece[key] as? NSNumber)?.doubleValue ?? 0) }
-      let frame = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+    for piece in state?.pieces ?? [] {
+      let frame = CGRect(x: piece.x, y: piece.y, width: piece.width, height: piece.height)
       let view = UIView(frame: frame)
       view.isUserInteractionEnabled = false
       view.clipsToBounds = true
       view.backgroundColor =
-        if let background = color(piece["background"]) {
+        if let background = color(piece.background) {
           background.cgColor.map(UIColor.init(cgColor:)) ?? .clear
         } else {
           tintColor.withAlphaComponent(0.2)
         }
-      if let engine, let found = fragment(UInt32(number("fragment"))), let tint = color(piece["color"]) {
+      if let engine, let found = fragment(UInt32(piece.fragment)), let tint = color(piece.color) {
         let text = TextLayer()
         text.contentsScale = window?.screen.scale ?? traitCollection.displayScale
         let content = CGRect(
-          origin: CGPoint(x: number("left") - frame.minX, y: number("top") - frame.minY), size: found.node.frame.size)
+          origin: CGPoint(x: piece.left - frame.minX, y: piece.top - frame.minY), size: found.node.frame.size)
         var paint = found.paint
         paint?.shadows = []
         text.show(found.node, engine: engine, color: tint, paint: paint, in: content)
@@ -123,21 +120,21 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
       highlights.append(view)
       area = area.union(frame)
     }
-    let handles = state["handles"] as? Array<Array<NSNumber>> ?? []
+    let handles = state?.handles ?? []
     for (view, values) in zip([start, end], handles + Array(repeating: [], count: 2)) {
       guard values.count == 3 else {
         view.isHidden = true
         continue
       }
-      view.place(x: CGFloat(values[0].doubleValue), y: CGFloat(values[1].doubleValue), height: CGFloat(values[2].doubleValue))
+      view.place(x: values[0], y: values[1], height: values[2])
     }
     if handles.isEmpty {
       start.isHidden = true
       end.isHidden = true
     }
-    place(caret: state["caret"] as? Array<Any> ?? [])
-    text = state["text"] as? String ?? ""
-    let next = state["menu"] as? Array<String> ?? []
+    place(state?.caret)
+    text = state?.text ?? ""
+    let next = state?.menu ?? []
     let isChanged = next != items
     items = next
     if next.isEmpty {
@@ -151,15 +148,14 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     }
   }
 
-  private func place(caret values: Array<Any>) {
-    let numbers = values.prefix(4).compactMap { ($0 as? NSNumber)?.doubleValue }
-    guard numbers.count == 4 else {
+  private func place(_ shown: SelectionCaret?) {
+    guard let shown, shown.rect.count == 4 else {
       caret.layer.removeAnimation(forKey: "blink")
       caret.isHidden = true
       return
     }
-    let frame = CGRect(x: numbers[0] - 1, y: numbers[1], width: 2, height: numbers[3])
-    let tint = values.count > 4 ? color(values[4]).flatMap { $0.cgColor.map(UIColor.init(cgColor:)) } : nil
+    let frame = CGRect(x: shown.rect[0] - 1, y: shown.rect[1], width: 2, height: shown.rect[3])
+    let tint = color(shown.color).flatMap { $0.cgColor.map(UIColor.init(cgColor:)) }
     caret.backgroundColor = tint ?? tintColor
     guard caret.isHidden || caret.frame != frame else { return }
     caret.frame = frame
@@ -183,7 +179,7 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     case .changed: phase = "move"
     default: phase = "end"
     }
-    _ = emit("text.handle", ["handle": handle.isStart ? "start" : "end", "x": point.x, "y": point.y, "phase": phase])
+    module()?.emitDrag(HandleDrag(handle: handle.isStart ? "start" : "end", x: point.x, y: point.y, phase: phase))
   }
 
   func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration)
@@ -215,7 +211,7 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
   ) {
     guard isMenuShown else { return }
     isMenuShown = false
-    _ = emit("text.dismiss", [:])
+    module()?.emitDismiss()
   }
 
   private func perform(_ item: String) {
@@ -234,7 +230,7 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
       hosting.modalPresentationStyle = .overFullScreen
       controller = hosting
       present(hosting)
-    default: _ = emit("text.action", ["action": item])
+    default: module()?.emitAction(item)
     }
   }
 

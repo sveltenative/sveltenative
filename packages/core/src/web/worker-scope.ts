@@ -23,6 +23,7 @@ import {
   STORAGE,
 } from "./messaging.ts";
 import { evaluateModule, inlineModule, linkModule } from "./modules.ts";
+import { relayEvent } from "./relay.ts";
 import { URL } from "./url/url.ts";
 import {
   NavigatorUAData,
@@ -256,14 +257,12 @@ function network(event: Array<unknown>): void {
       native.completed?.(target, rest[0] == null ? null : String(rest[0]));
       break;
     }
-    case "webEvent": {
-      const [name, json, data] = rest;
-      native.webEvent?.(
-        String(name),
-        target,
-        String(json),
-        (data as ArrayBuffer | null) ?? null,
-      );
+    case "spec": {
+      const [name, member, detail] = rest;
+      relayEvent(String(name), String(member), {
+        ...(detail as object),
+        id: target,
+      });
       break;
     }
     default:

@@ -12,15 +12,19 @@ it("shares through the host's share sheet", async () => {
   host.url = "http://app.test/notes/";
   installWindow();
   expect(navigator.canShare({})).toBe(false);
-  expect(navigator.canShare({ files: [new File([], "hello.txt")] })).toBe(
-    false,
-  );
+  expect(navigator.canShare({ files: [new File([], "hello.txt")] })).toBe(true);
   expect(navigator.canShare({ url: "hello" })).toBe(true);
   await expect(navigator.share({})).rejects.toThrow(TypeError);
 
   const done = navigator.share({ title: "hello", url: "hello" });
-  expect(internals(app).shares).toEqual([
-    { id: 1, title: "hello", text: "", url: "http://app.test/notes/hello" },
+  expect(internals(app).web.shares).toEqual([
+    {
+      id: 1,
+      title: "hello",
+      text: "",
+      url: "http://app.test/notes/hello",
+      files: [],
+    },
   ]);
   await expect(navigator.share({ text: "again" })).rejects.toMatchObject({
     name: "InvalidStateError",
@@ -31,4 +35,39 @@ it("shares through the host's share sheet", async () => {
   const canceled = navigator.share({ text: "hello" });
   finishShare(app, false);
   await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("shares files of the types Chromium permits", async () => {
+  const app = render(Counter);
+  installWindow();
+  const note = new File(["hi"], "note.txt", { type: "text/plain" });
+  const shared = navigator.share({ files: [note] });
+  expect(internals(app).web.shares.at(-1)?.files).toEqual([note]);
+  finishShare(app, true);
+  await expect(shared).resolves.toBeUndefined();
+  await expect(
+    navigator.share({
+      files: [
+        new File(["x"], "tool.exe", { type: "application/octet-stream" }),
+      ],
+    }),
+  ).rejects.toMatchObject({
+    name: "NotAllowedError",
+    message: "Permission denied",
+  });
+  await expect(
+    navigator.share({
+      files: [new File(["x"], "photo", { type: "image/png" })],
+    }),
+  ).rejects.toMatchObject({ name: "NotAllowedError" });
+  await expect(
+    navigator.share({
+      files: Array.from(
+        { length: 11 },
+        (_, index) =>
+          new File(["x"], `note-${index}.txt`, { type: "text/plain" }),
+      ),
+    }),
+  ).rejects.toMatchObject({ name: "NotAllowedError" });
+  expect(navigator.canShare({ files: [] })).toBe(false);
 });

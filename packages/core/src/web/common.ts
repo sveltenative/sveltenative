@@ -1,4 +1,4 @@
-import "./event-globals.ts";
+import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
 import "core-js/modules/es.array.to-sorted.js";
 import "core-js/modules/es.typed-array.to-reversed.js";
@@ -17,7 +17,6 @@ import {
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { attachChannel } from "./channel.ts";
 import { markPlatform, structuredClone } from "./clone.ts";
 import { createCrypto } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
@@ -45,8 +44,6 @@ export function define(name: string, value: unknown): void {
     configurable: true,
   });
 }
-
-if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
 if (randomBytes != null)
@@ -84,7 +81,12 @@ if (native?.request != null) {
   define("XMLHttpRequestUpload", XMLHttpRequestUpload);
   define("XMLHttpRequest", XMLHttpRequest);
 }
-if (native?.web != null) define("WebSocket", WebSocket);
+if (
+  native?.nativeModule != null ||
+  native?.natives != null ||
+  native?.worker != null
+)
+  define("WebSocket", WebSocket);
 
 if (native?.portChannel != null) {
   connectMessaging(native);

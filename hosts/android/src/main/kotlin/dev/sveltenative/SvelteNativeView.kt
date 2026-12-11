@@ -39,6 +39,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.sveltenative.specs.Press
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import kotlin.math.ceil
@@ -57,17 +58,14 @@ public class SvelteNativeView @JvmOverloads public constructor(
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
   internal val appFiles = AppFiles(context.assets, baseURL, files)
-  private val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
+  internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
-  internal val editor = ContentEditor(context) { op, detail ->
-    host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
-  }
-  internal val selection = TextSelectionOverlay(context, { nodeView(it) }) { op, detail ->
-    host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
-  }
+  internal val editor = ContentEditor(context, ::editorHost, host::sync)
+  internal val selection = TextSelectionOverlay(context, { nodeView(it) }, ::editorHost, host::sync)
+  private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
   private var resizeSurface = NodeView.NONE
@@ -76,9 +74,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private var pressY = 0f
   private val longPress = Runnable {
     val claimed = overlays.longPressed()
-    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density},\"claimed\":$claimed}")
+    val result = editorHost()?.emitPress(Press((pressX / density).toDouble(), (pressY / density).toDouble(), claimed))
     host.sync()
-    if (result.contains("true")) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    if (result == true) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
   }
 
   init {
@@ -91,7 +89,6 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
   private var refreshPosted = false
   internal val network = Network(http) { host }
-  internal val web = WebBridge(this, http, network) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
@@ -216,7 +213,6 @@ public class SvelteNativeView @JvmOverloads public constructor(
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     probe?.stop()
     network.cancelAll()
-    web.reset()
     images.cancelAll()
     overlays.destroy()
     natives.destroy()
@@ -809,6 +805,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun field(id: Int): TextField? = views[id]?.field
 
+  private fun editorHost(): EditorHost? = host.nativeModuleOf("sn.editor") as? EditorHost
+
+  internal fun selectionChanged(id: Int, anchor: Int, focus: Int) {
+    (host.nativeModuleOf("sn.forms") as? FormsHost)?.selectionChanged(id, anchor, focus)
+  }
+
   internal fun focus(id: Int) {
     val field = views[id]?.field
     if (field == null) {
@@ -962,7 +964,6 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.addOnPreDrawListener(advance)
     holdFocus()
     accessibility.attach()
-    web.attach()
     addOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
@@ -998,7 +999,6 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
     viewTreeObserver.removeOnPreDrawListener(advance)
     accessibility.detach()
-    web.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
@@ -1022,7 +1022,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    web.languagesChanged()
+    (host.nativeModuleOf("sn.system") as? SystemHost)?.languagesChanged()
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -1064,7 +1064,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
       safeArea,
       resources.displayMetrics.density,
     )
-    web.scaleChanged(resources.displayMetrics.density)
+    val scale = resources.displayMetrics.density
+    if (scale != lastScale) (host.nativeModuleOf("sn.system") as? SystemHost)?.emitScaled(scale.toDouble())
+    lastScale = scale
     if (!overlays.isEmpty) overlays.relayout()
   }
 

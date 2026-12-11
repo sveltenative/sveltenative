@@ -1,5 +1,5 @@
-import type { Host } from "#host";
 import { DOMException } from "./events.ts";
+import Share from "./share.native.ts";
 
 type ShareData = {
   title?: string;
@@ -7,14 +7,78 @@ type ShareData = {
   url?: string;
   files?: Array<File>;
 };
-type Shared = { title: string; text: string; url: string };
-type Pending = { resolve: () => void; reject: (error: unknown) => void };
+type Shared = { title: string; text: string; url: string; files: Array<File> };
+
+const MAX_FILES = 10;
+const MAX_BYTES = 50 * 1024 * 1024;
+const EXTENSIONS = new Set(
+  "avif bmp css csv ehtml flac gif htm html ico jfif jpeg jpg m4a m4v mp3 mp4 mpeg mpg oga ogg ogm ogv opus pdf pjp pjpeg png shtm shtml svg svgz text tif tiff txt wav weba webm webp xbm".split(
+    " ",
+  ),
+);
+const TYPES = new Set([
+  "application/pdf",
+  "audio/flac",
+  "audio/mp3",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "audio/x-m4a",
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/svg+xml",
+  "image/tiff",
+  "image/webp",
+  "image/x-icon",
+  "image/x-ms-bmp",
+  "image/x-xbitmap",
+  "text/comma-separated-values",
+  "text/css",
+  "text/csv",
+  "text/html",
+  "text/plain",
+  "video/mp4",
+  "video/mpeg",
+  "video/ogg",
+  "video/webm",
+]);
+
+function isPermitted(file: File): boolean {
+  const { name } = file;
+  const dot = name.lastIndexOf(".");
+  return (
+    name !== "" &&
+    name === name.trim() &&
+    !name.endsWith(".") &&
+    !name.includes("..") &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    dot > 0 &&
+    EXTENSIONS.has(name.slice(dot + 1).toLowerCase()) &&
+    TYPES.has(file.type)
+  );
+}
+
+function isAllowed(files: Array<File>): boolean {
+  let bytes = 0;
+  for (const file of files) bytes += file.size;
+  return (
+    files.length <= MAX_FILES &&
+    bytes <= MAX_BYTES &&
+    files.every((file) => isPermitted(file))
+  );
+}
 
 function shared(data: ShareData | undefined, base: string): Shared | null {
   if (data == null) return null;
-  const { title, text, url, files } = data;
-  if (files != null && files.length > 0) return null;
-  if (title == null && text == null && url == null) return null;
+  const { title, text, url } = data;
+  const files = [...(data.files ?? [])];
+  if (title == null && text == null && url == null && files.length === 0)
+    return null;
   let href = "";
   if (url != null) {
     try {
@@ -23,27 +87,16 @@ function shared(data: ShareData | undefined, base: string): Shared | null {
       return null;
     }
   }
-  return { title: title ?? "", text: text ?? "", url: href };
+  return { title: title ?? "", text: text ?? "", url: href, files };
 }
 
-export function installSharing(
-  host: Host | null,
-  base: () => string,
-): Record<string, unknown> {
-  const extras: Record<string, unknown> = {};
-  if (host?.share != null) {
-    const share = host.share;
-    const pending = new Map<number, Pending>();
-    let nextId = 0;
-    host.shared = (id, isDone) => {
-      const waiter = pending.get(id);
-      pending.delete(id);
-      if (isDone) waiter?.resolve();
-      else waiter?.reject(new DOMException("Share canceled", "AbortError"));
-    };
-    extras.canShare = (data?: ShareData) => shared(data, base()) != null;
-    extras.share = async (data?: ShareData) => {
-      if (pending.size > 0)
+export function installSharing(base: () => string): Record<string, unknown> {
+  if (!Share.supported) return {};
+  const state = { isSharing: false };
+  return {
+    canShare: (data?: ShareData) => shared(data, base()) != null,
+    share: async (data?: ShareData) => {
+      if (state.isSharing)
         throw new DOMException(
           "An earlier share has not yet completed.",
           "InvalidStateError",
@@ -53,12 +106,20 @@ export function installSharing(
         throw new TypeError(
           "Failed to execute 'share' on 'Navigator': No known share data fields supplied.",
         );
-      const id = ++nextId;
-      return new Promise<void>((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        share(id, valid.title, valid.text, valid.url);
-      });
-    };
-  }
-  return extras;
+      if (!isAllowed(valid.files))
+        throw new DOMException("Permission denied", "NotAllowedError");
+      state.isSharing = true;
+      try {
+        const isDone = await Share.share(
+          valid.title,
+          valid.text,
+          valid.url,
+          valid.files,
+        );
+        if (!isDone) throw new DOMException("Share canceled", "AbortError");
+      } finally {
+        state.isSharing = false;
+      }
+    },
+  };
 }

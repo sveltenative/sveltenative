@@ -180,7 +180,8 @@ export class HeadlessNatives implements HeadlessNativeTools {
       return true;
     },
     call: (name, member, args) => {
-      this.log.push({ name, method: member, args });
+      if (!name.startsWith("sn."))
+        this.log.push({ name, method: member, args });
       const stub = this.stubs.get(name);
       const body: unknown =
         stub == null ? undefined : Reflect.get(stub, member);
@@ -217,11 +218,12 @@ export class HeadlessNatives implements HeadlessNativeTools {
       return Reflect.construct(Stub, args) as object;
     },
     observe: (name, member, isActive) => {
-      this.log.push({
-        name,
-        method: isActive ? "observe" : "unobserve",
-        args: [member],
-      });
+      if (!name.startsWith("sn."))
+        this.log.push({
+          name,
+          method: isActive ? "observe" : "unobserve",
+          args: [member],
+        });
       const set = this.observed.get(name) ?? new Set<string>();
       if (isActive) set.add(member);
       else set.delete(member);
@@ -562,6 +564,10 @@ export class HeadlessNatives implements HeadlessNativeTools {
   private handleOfView(view: HeadlessView): number {
     for (const [handle, each] of this.custom) if (each === view) return handle;
     throw new Error(`the ${view.name} view isn't mounted`);
+  }
+
+  isBound(name: string): boolean {
+    return this.emitters.has(name);
   }
 
   module(name: string, stub: HeadlessStub): void {

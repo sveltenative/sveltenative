@@ -47,15 +47,15 @@ private func offsetOf(_ position: UITextPosition?) -> Int {
 private final class EditorUndoManager: UndoManager {
   weak var editor: ContentEditor?
 
-  override var canUndo: Bool { editor?.history("undo") ?? false }
-  override var canRedo: Bool { editor?.history("redo") ?? false }
-  override func undo() { editor?.perform("editor.undo") }
-  override func redo() { editor?.perform("editor.redo") }
+  override var canUndo: Bool { editor?.history()?.undo ?? false }
+  override var canRedo: Bool { editor?.history()?.redo ?? false }
+  override func undo() { editor?.edit { $0.emitUndo() } }
+  override func redo() { editor?.edit { $0.emitRedo() } }
   override func registerUndo(withTarget target: Any, selector: Selector, object anObject: Any?) {}
 }
 
 final class ContentEditor: UIView, UITextInput {
-  var emit: (String, Dictionary<String, Any>) -> String = { _, _ in "" }
+  var module: () -> EditorHost? = { nil }
   private(set) var isEditing = false
   private var text: NSString = ""
   private var lower = 0
@@ -90,19 +90,14 @@ final class ContentEditor: UIView, UITextInput {
   override var canBecomeFirstResponder: Bool { isEditing }
   override var undoManager: UndoManager? { undoHistory }
 
-  func history(_ kind: String) -> Bool {
-    (call("editor.history") as? Dictionary<String, Any>)?[kind] as? Bool ?? false
-  }
-
-  func perform(_ op: String) {
-    call(op)
+  func history() -> EditHistory? {
+    ask { $0.emitHistory() }
   }
   override var inputView: UIView? { hidesKeyboard ? noKeyboard : nil }
 
-  func begin(_ detail: Dictionary<String, Any>) {
-    let trait = { (key: String) in (detail[key] as? String)?.lowercased() }
+  func begin(_ traits: EditorTraits, _ initial: EditorState) {
     keyboardType =
-      switch trait("inputmode") {
+      switch traits.inputmode?.lowercased() {
       case "email": .emailAddress
       case "url": .URL
       case "tel": .phonePad
@@ -112,7 +107,7 @@ final class ContentEditor: UIView, UITextInput {
       default: .default
       }
     returnKeyType =
-      switch trait("enterkeyhint") {
+      switch traits.enterkeyhint?.lowercased() {
       case "done": .done
       case "next": .next
       case "send": .send
@@ -121,23 +116,23 @@ final class ContentEditor: UIView, UITextInput {
       default: .default
       }
     autocapitalizationType =
-      switch trait("autocapitalize") {
+      switch traits.autocapitalize?.lowercased() {
       case "off", "none": .none
       case "words": .words
       case "characters": .allCharacters
       default: .sentences
       }
     autocorrectionType =
-      switch trait("autocorrect") {
+      switch traits.autocorrect?.lowercased() {
       case "off": .no
       case "on", "": .yes
       default: .default
       }
-    spellCheckingType = trait("spellcheck") == "false" ? .no : .default
-    hidesKeyboard = trait("inputmode") == "none"
+    spellCheckingType = traits.spellcheck?.lowercased() == "false" ? .no : .default
+    hidesKeyboard = traits.inputmode?.lowercased() == "none"
     let wasEditing = isEditing
     isEditing = true
-    apply(detail, notify: wasEditing)
+    apply(initial, notify: wasEditing)
     if isFirstResponder { reloadInputViews() } else { _ = becomeFirstResponder() }
   }
 
@@ -148,19 +143,19 @@ final class ContentEditor: UIView, UITextInput {
     if isFirstResponder { _ = resignFirstResponder() }
   }
 
-  func state(_ detail: Dictionary<String, Any>) {
+  func state(_ next: EditorState) {
     guard isEditing, !isApplying else { return }
-    apply(detail, notify: true)
+    apply(next, notify: true)
   }
 
-  private func apply(_ detail: Dictionary<String, Any>, notify: Bool) {
-    let next = (detail["text"] as? String ?? "") as NSString
+  private func apply(_ state: EditorState, notify: Bool) {
+    let next = state.text as NSString
     let length = next.length
-    let start = min(max((detail["start"] as? NSNumber)?.intValue ?? 0, 0), length)
-    let end = min(max((detail["end"] as? NSNumber)?.intValue ?? 0, 0), length)
-    let marked = (detail["composition"] as? Array<NSNumber>).flatMap { pair -> NSRange? in
+    let start = min(max(Int(state.start), 0), length)
+    let end = min(max(Int(state.end), 0), length)
+    let marked = state.composition.flatMap { pair -> NSRange? in
       guard pair.count == 2 else { return nil }
-      return NSRange(location: pair[0].intValue, length: pair[1].intValue - pair[0].intValue)
+      return NSRange(location: Int(pair[0]), length: Int(pair[1] - pair[0]))
     }
     let isTextChanged = next != text || marked != composition
     let isSelectionChanged = start != lower || end != upper
@@ -174,29 +169,27 @@ final class ContentEditor: UIView, UITextInput {
     if notify, isTextChanged { inputDelegate?.textDidChange(self) }
   }
 
-  @discardableResult
-  private func call(_ op: String, _ detail: Dictionary<String, Any> = [:]) -> Any? {
-    guard isEditing else { return nil }
+  private func ask<Answer>(_ send: (EditorHost) -> Answer?) -> Answer? {
+    guard isEditing, let module = module() else { return nil }
     isApplying = true
-    let result = emit(op, detail)
-    isApplying = false
-    let value = try? JSONSerialization.jsonObject(with: Data(result.utf8), options: .fragmentsAllowed)
-    if op.hasPrefix("editor."), let state = value as? Dictionary<String, Any>, state["text"] != nil {
-      apply(state, notify: false)
-    }
-    return value
+    defer { isApplying = false }
+    return send(module)
   }
 
-  func drive(_ detail: Dictionary<String, Any>) {
+  func edit(_ send: (EditorHost) -> EditorState??) {
+    if case let state?? = ask(send) { apply(state, notify: false) }
+  }
+
+  func drive(_ input: EditorInput) {
     guard isEditing else { return }
-    switch detail["key"] as? String {
+    switch input.key {
     case "Backspace": deleteBackward(); return
     case "Undo": undoManager?.undo(); return
     case "Redo": undoManager?.redo(); return
     default: break
     }
-    let marked = detail["marked"] as? Array<String> ?? []
-    let value = detail["text"] as? String ?? ""
+    let marked = input.marked
+    let value = input.text
     for step in marked {
       setMarkedText(step, selectedRange: NSRange(location: (step as NSString).length, length: 0))
     }
@@ -210,11 +203,11 @@ final class ContentEditor: UIView, UITextInput {
   var hasText: Bool { text.length > 0 }
 
   func insertText(_ value: String) {
-    call("editor.insert", ["text": value])
+    edit { $0.emitInsert(value) }
   }
 
   func deleteBackward() {
-    call("editor.key", ["key": "Backspace"])
+    edit { $0.emitKey(KeyPress(key: "Backspace", shift: false)) }
   }
 
   func text(in range: UITextRange) -> String? {
@@ -225,14 +218,14 @@ final class ContentEditor: UIView, UITextInput {
 
   func replace(_ range: UITextRange, withText value: String) {
     guard let range = range as? EditorRange else { return }
-    call("editor.replace", ["start": range.lower, "end": range.upper, "text": value])
+    edit { $0.emitReplace(Replacement(start: Double(range.lower), end: Double(range.upper), text: value)) }
   }
 
   var selectedTextRange: UITextRange? {
     get { EditorRange(lower, upper) }
     set {
       guard let range = newValue as? EditorRange, range.lower != lower || range.upper != upper else { return }
-      call("editor.select", ["start": range.lower, "end": range.upper])
+      edit { $0.emitSelect(TextRange(start: Double(range.lower), end: Double(range.upper))) }
     }
   }
 
@@ -241,14 +234,17 @@ final class ContentEditor: UIView, UITextInput {
   }
 
   func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-    call(
-      "editor.mark",
-      ["text": markedText ?? "", "start": selectedRange.location, "end": selectedRange.location + selectedRange.length])
+    edit {
+      $0.emitMark(
+        Marked(
+          text: markedText ?? "", start: Double(selectedRange.location),
+          end: Double(selectedRange.location + selectedRange.length)))
+    }
   }
 
   func unmarkText() {
     guard composition != nil else { return }
-    call("editor.unmark")
+    edit { $0.emitUnmark() }
   }
 
   var beginningOfDocument: UITextPosition { EditorPosition(0) }
@@ -307,12 +303,10 @@ final class ContentEditor: UIView, UITextInput {
   func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
   private func rects(_ range: EditorRange) -> Array<CGRect> {
-    let found = call("editor.rects", ["start": range.lower, "end": range.upper]) as? Array<Array<NSNumber>> ?? []
+    let found = ask { $0.emitRects(TextRange(start: Double(range.lower), end: Double(range.upper))) } ?? []
     return found.compactMap { values in
       guard values.count == 4 else { return nil }
-      return CGRect(
-        x: values[0].doubleValue, y: values[1].doubleValue, width: values[2].doubleValue,
-        height: values[3].doubleValue)
+      return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
   }
 
@@ -322,9 +316,8 @@ final class ContentEditor: UIView, UITextInput {
   }
 
   func caretRect(for position: UITextPosition) -> CGRect {
-    guard let values = call("editor.caret", ["offset": offsetOf(position)]) as? Array<NSNumber>, values.count == 4
-    else { return .null }
-    return CGRect(x: values[0].doubleValue - 1, y: values[1].doubleValue, width: 2, height: values[3].doubleValue)
+    guard case let values?? = ask({ $0.emitCaret(Double(offsetOf(position))) }), values.count == 4 else { return .null }
+    return CGRect(x: values[0] - 1, y: values[1], width: 2, height: values[3])
   }
 
   func selectionRects(for range: UITextRange) -> Array<UITextSelectionRect> {
@@ -336,8 +329,8 @@ final class ContentEditor: UIView, UITextInput {
   }
 
   func closestPosition(to point: CGPoint) -> UITextPosition? {
-    let found = call("editor.closest", ["x": point.x, "y": point.y]) as? NSNumber
-    return EditorPosition(min(max(found?.intValue ?? 0, 0), text.length))
+    let found = ask { $0.emitClosest(EditPoint(x: point.x, y: point.y)) }
+    return EditorPosition(min(max(Int((found ?? nil) ?? 0), 0), text.length))
   }
 
   func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {

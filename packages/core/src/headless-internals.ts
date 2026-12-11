@@ -6,7 +6,7 @@ import type { HeadlessWorkers } from "./headless-workers.ts";
 import type { CoreStats, HostEnv } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import { decode } from "./a11y.ts";
-import { activate, nativeHost, slots, SNElement } from "./renderer.ts";
+import { activate, slots, SNElement } from "./renderer.ts";
 
 export type SvgCommand = {
   kind:
@@ -111,7 +111,6 @@ export type HeadlessInternals = {
   natives: HeadlessNatives;
   web: HeadlessWeb;
   workers: HeadlessWorkers;
-  shares: Array<{ id: number; title: string; text: string; url: string }>;
 };
 
 type App = { settle: () => void };
@@ -201,7 +200,6 @@ export function a11yChanges(app: App): AXUpdate {
 }
 
 export function finishShare(app: App, isDone: boolean): void {
-  const share = internals(app).shares.shift();
-  if (share != null) nativeHost()?.shared?.(share.id, isDone);
+  internals(app).web.finishShare(isDone);
 }
 export type { DeviceSystem } from "./web/user-agent.ts";

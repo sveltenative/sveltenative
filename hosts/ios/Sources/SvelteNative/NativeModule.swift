@@ -216,6 +216,8 @@ public enum DOMError: Error, Sendable {
   case data(String)
   case security(String)
   case operation(String)
+  case quotaExceeded(String)
+  case unknown(String)
 
   static func named(_ name: String, _ message: String) -> DOMError {
     switch name {
@@ -228,6 +230,8 @@ public enum DOMError: Error, Sendable {
     case "TimeoutError": .timeout(message)
     case "DataError": .data(message)
     case "SecurityError": .security(message)
+    case "QuotaExceededError": .quotaExceeded(message)
+    case "UnknownError": .unknown(message)
     default: .operation(message)
     }
   }
@@ -252,6 +256,8 @@ public enum DOMError: Error, Sendable {
     case .data: "DataError"
     case .security: "SecurityError"
     case .operation: "OperationError"
+    case .quotaExceeded: "QuotaExceededError"
+    case .unknown: "UnknownError"
     }
   }
 
@@ -259,7 +265,7 @@ public enum DOMError: Error, Sendable {
     switch self {
     case .notAllowed(let message), .notFound(let message), .notSupported(let message), .invalidState(let message),
       .abort(let message), .network(let message), .timeout(let message), .data(let message), .security(let message),
-      .operation(let message):
+      .operation(let message), .quotaExceeded(let message), .unknown(let message):
       message
     }
   }
@@ -657,6 +663,10 @@ extension NativeModule {
     return try binding.owner.send(object)
   }
 
+  @MainActor var nativeView: SvelteNativeView? {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.host
+  }
+
   public func nativeFailed(_ error: Error) {
     log.error("\(Self.nativeName, privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
   }
@@ -664,7 +674,10 @@ extension NativeModule {
 
 @MainActor
 final class NativeModules {
-  static var registered: Array<any NativeModule.Type> = [PermissionsHost.self]
+  static var registered: Array<any NativeModule.Type> = [
+    PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
+    FilesHost.self, ShareHost.self, FormsHost.self, EditorHost.self,
+  ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0
 
@@ -757,6 +770,10 @@ final class NativeModules {
 
   func view(for node: UInt32) -> UIView? {
     views[node]
+  }
+
+  func instance<Module: NativeModule>(_ type: Module.Type) -> Module? {
+    instances.lazy.compactMap { $0 as? Module }.first
   }
 
   private func base(of object: NativeObject) throws -> Int {

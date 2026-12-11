@@ -14,6 +14,7 @@ import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
+import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection } from "./dom/text-selection.ts";
@@ -69,9 +70,7 @@ import renderer, {
 } from "./renderer.ts";
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
-import { settleAfterHostEvents } from "./web/channel.ts";
 import { scriptHost } from "./web/classic-script.ts";
-import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
@@ -83,7 +82,7 @@ import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
-import { createStorage } from "./web/storage.ts";
+import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
 
 export type HeadlessAction = AXAction | "escape";
@@ -185,6 +184,29 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   }
 }
 
+function imeEvent(
+  op: string,
+  detail: Record<string, unknown>,
+): [string, unknown] {
+  switch (op) {
+    case "state": {
+      return ["sync", undefined];
+    }
+    case "insert": {
+      return [op, String(detail.text ?? "")];
+    }
+    case "caret": {
+      return [op, Number(detail.offset ?? 0)];
+    }
+    case "key": {
+      return [op, { key: String(detail.key), shift: detail.shift === true }];
+    }
+    default: {
+      return [op, detail];
+    }
+  }
+}
+
 function textOf(element: SNElement): string {
   let out = "";
   for (const child of nodesOf(element)) {
@@ -273,7 +295,7 @@ class Headless {
     this.cssImages = cssImages;
     this.core.setViewport({ ...this.viewport, profile });
     const natives = new HeadlessNatives(this.core, () => this.viewport, {
-      modules,
+      modules: { ...web.stubs(), ...modules },
       views,
       elements: {
         byId: (node) => {
@@ -326,7 +348,6 @@ class Headless {
         natives.call(handle, name, method, props),
       natives: natives.specs,
       permissions: this.permissions,
-      web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
@@ -351,9 +372,6 @@ class Headless {
         this.requests.get(id)?.abort();
         web.cancel(id);
       },
-      share: (id, title, text, url) => {
-        this.internal.shares.push({ id, title, text, url });
-      },
       canvas: canvasRun,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
@@ -374,7 +392,7 @@ class Headless {
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
     this.host = host;
-    this.internal = { core: this.core, natives, web, workers, shares: [] };
+    this.internal = { core: this.core, natives, web, workers };
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -389,11 +407,13 @@ class Headless {
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);
-    settleAfterHostEvents(() => {
+    connection.settle = () => {
       this.settle();
-    });
+    };
     natives.connect(host);
-    web.connect(host);
+    web.connect(host, (name, event, detail) =>
+      natives.isBound(name) ? natives.emit(name, event, detail) : null,
+    );
     const store = hostDataStore("http://localhost");
     if (store != null) {
       const indexedDB = createIndexedDB(store);
@@ -772,7 +792,7 @@ class Headless {
     activate(element, "pointerdown", point);
     const menu = this.contextMenuOf(element);
     if (menu != null) this.internal.natives.open(menu);
-    const result = this.internal.web.emit("text.press", 0, {
+    const result = this.internal.web.emit("sn.editor", "press", {
       x,
       y,
       claimed: menu != null,
@@ -782,7 +802,7 @@ class Headless {
       activate(element, "click", point);
     } else activate(element, "pointercancel", point);
     this.settle();
-    return (result as { handled?: boolean } | null)?.handled === true;
+    return result === true;
   }
 
   dragHandle(
@@ -793,7 +813,7 @@ class Headless {
     for (const [index, { x, y }] of path.entries()) {
       const phase =
         index === 0 ? "begin" : index === path.length - 1 ? "end" : "move";
-      this.internal.web.emit("text.handle", 0, { handle, x, y, phase });
+      this.internal.web.emit("sn.editor", "drag", { handle, x, y, phase });
       this.settle();
     }
   }
@@ -801,13 +821,13 @@ class Headless {
   setOnline(isOnline: boolean): void {
     this.settle();
     this.internal.web.isOnline = isOnline;
-    this.internal.web.emit("network", 0, { isOnline });
+    this.internal.web.emit("sn.system", "online", isOnline);
     this.settle();
   }
 
   setLanguages(languages: Array<string>): void {
     this.settle();
-    this.internal.web.emit("languages", 0, { languages });
+    this.internal.web.emit("sn.system", "languages", languages);
     this.settle();
   }
 
@@ -819,7 +839,7 @@ class Headless {
 
   ime(op: string, detail: Record<string, unknown> = {}): unknown {
     this.settle();
-    const result = this.internal.web.emit(`editor.${op}`, 0, detail);
+    const result = this.internal.web.emit("sn.editor", ...imeEvent(op, detail));
     const { editor } = this.internal.web;
     if (editor != null && result != null && !Array.isArray(result))
       this.internal.web.editor = { ...editor, ...result };
@@ -829,7 +849,7 @@ class Headless {
 
   textMenu(action: string): void {
     this.settle();
-    this.internal.web.emit("text.action", 0, { action });
+    this.internal.web.emit("sn.editor", "action", action);
     this.settle();
   }
 

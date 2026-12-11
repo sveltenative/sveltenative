@@ -34,6 +34,8 @@ public open class DOMException(public val name: String, message: String) : Excep
     public fun data(message: String): DOMException = DOMException("DataError", message)
     public fun security(message: String): DOMException = DOMException("SecurityError", message)
     public fun operation(message: String): DOMException = DOMException("OperationError", message)
+    public fun quotaExceeded(message: String): DOMException = DOMException("QuotaExceededError", message)
+    public fun unknown(message: String): DOMException = DOMException("UnknownError", message)
 
     internal fun nameOf(error: Throwable): String =
       when (error) {
@@ -386,6 +388,11 @@ public abstract class NativeModule(public val nativeName: String, public val nat
   public val activity: Activity?
     get() = modules?.view?.natives?.activity
 
+  internal val nativeView: SvelteNativeView?
+    get() = modules?.view
+
+  internal open fun detach() {}
+
   public abstract val nativeSignatures: Array<String>
 
   @Keep
@@ -438,7 +445,19 @@ public abstract class NativeModule(public val nativeName: String, public val nat
 
 internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
   companion object {
-    val registered = linkedMapOf<String, () -> NativeModule>("sn.permissions" to ::PermissionsHost)
+    val registered =
+      linkedMapOf<String, () -> NativeModule>(
+        "sn.permissions" to ::PermissionsHost,
+        "sn.system" to ::SystemHost,
+        "sn.storage" to ::StorageHost,
+        "sn.clipboard" to ::ClipboardHost,
+        "sn.sockets" to ::SocketsHost,
+        "sn.uploads" to ::UploadsHost,
+        "sn.files" to ::FilesHost,
+        "sn.share" to ::ShareHost,
+        "sn.forms" to ::FormsHost,
+        "sn.editor" to ::EditorHost,
+      )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 
@@ -573,7 +592,10 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   fun reset() {
     scope.cancel()
     scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    for (module in modules.values) module.modules = null
+    for (module in modules.values) {
+      module.detach()
+      module.modules = null
+    }
     modules.clear()
     jobs.clear()
     streams.clear()
