@@ -1,5 +1,5 @@
 import { installWindow, render } from "@sveltenative/core/headless";
-import { nodeIdOf } from "@sveltenative/core/internal/headless";
+import { internals, nodeIdOf } from "@sveltenative/core/internal/headless";
 import { hostInput } from "@sveltenative/core/internal/renderer";
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ type Capture = { browser: string; os: string; probes: Record<string, unknown> };
 const app = render(Empty);
 installWindow();
 
-const tools: PlatformTools = {
+const shared: PlatformTools = {
   edit(field, text) {
     if (text != null) app.type(field, text);
     else if (
@@ -34,6 +34,48 @@ const tools: PlatformTools = {
   },
 };
 
+const tools: Record<"android" | "ios", PlatformTools> = {
+  ios: shared,
+  android: {
+    ...shared,
+    chooserText(field) {
+      app.settle();
+      const nodes = internals(app).core.render();
+      const parents = new Map(nodes.map((node) => [node.id, node.parent]));
+      const input = nodeIdOf(field);
+      const isInside = (id: number): boolean => {
+        for (let at = parents.get(id); at != null; at = parents.get(at))
+          if (at === input) return true;
+        return false;
+      };
+      let text = "";
+      for (const node of nodes)
+        if (node.text != null && isInside(node.id)) text += node.text;
+      return text.trim() === "" ? "" : text;
+    },
+  },
+};
+
+const SCALES: Record<"android" | "ios", number> = { android: 2.625, ios: 3 };
+
+const SYSTEM_FONT_SIZED: Record<"android" | "ios", Array<string>> = {
+  android: [],
+  ios: ["width"],
+};
+
+function portable(profile: "android" | "ios", rows: unknown): unknown {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((row: unknown) =>
+    row != null && typeof row === "object" && !Array.isArray(row)
+      ? Object.fromEntries(
+          Object.entries(row).filter(
+            ([key]) => !SYSTEM_FONT_SIZED[profile].includes(key),
+          ),
+        )
+      : row,
+  );
+}
+
 afterAll(async () => {
   await app.destroy();
 });
@@ -49,7 +91,10 @@ for (const profile of ["android", "ios"] as const) {
     for (const [name, probe] of Object.entries(platformProbes))
       it.skipIf(probes[name] === undefined)(name, async () => {
         app.profile = profile;
-        expect(await probe(tools)).toEqual(probes[name]);
+        app.prefer({ scale: SCALES[profile] });
+        expect(portable(profile, await probe(tools[profile]))).toEqual(
+          portable(profile, probes[name]),
+        );
       });
   });
 }

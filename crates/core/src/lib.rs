@@ -1901,6 +1901,7 @@ impl Core {
                     &self.styles,
                     &mut self.layout,
                     self.measurer.as_ref(),
+                    self.env.profile,
                 )
                 .run(
                     self.env.width,
@@ -2966,25 +2967,8 @@ impl Core {
         }
         let style = self.style(id)?;
         let element = self.tree.element(id)?;
-        let owner = self
-            .tree
-            .node(id)
-            .parent
-            .and_then(|parent| self.tree.element(parent))?;
-        match (element.tag.as_str(), owner.labeled_input()) {
-            (
-                "::after",
-                Some(input @ (tree::LabeledInput::Calendar | tree::LabeledInput::Clock)),
-            ) => {
-                let glyph = if input == tree::LabeledInput::Clock {
-                    glyph::Glyph::Clock
-                } else {
-                    glyph::Glyph::Calendar
-                };
-                let shade = if style.dark { 255 } else { 0 };
-                Some((glyph, values::Rgba::rgb8(shade, shade, shade)))
-            }
-            ("::marker", _) => {
+        match element.tag.as_str() {
+            "::marker" => {
                 let symbol = style
                     .generated
                     .symbol()

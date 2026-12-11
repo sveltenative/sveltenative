@@ -892,6 +892,7 @@ pub struct Layout<'a> {
     styles: &'a NodeVec<Option<ComputedStyle>>,
     state: &'a mut LayoutState,
     measurer: &'a dyn TextMeasurer,
+    profile: crate::style::Profile,
     dropped: Vec<NodeId>,
 }
 
@@ -905,12 +906,14 @@ impl<'a> Layout<'a> {
         styles: &'a NodeVec<Option<ComputedStyle>>,
         state: &'a mut LayoutState,
         measurer: &'a dyn TextMeasurer,
+        profile: crate::style::Profile,
     ) -> Self {
         Self {
             tree,
             styles,
             state,
             measurer,
+            profile,
             dropped: Vec::new(),
         }
     }
@@ -2052,12 +2055,10 @@ impl<'a> Layout<'a> {
         let inset = |style: &ComputedStyle, a: usize, b: usize| {
             style.padding[a].px + style.padding[b].px + style.border(a) + style.border(b)
         };
-        if matches!(
-            input,
-            crate::tree::LabeledInput::Calendar | crate::tree::LabeledInput::Clock
-        ) {
-            node.display = TaffyDisplay::Flex;
-            node.align_items = taffy::AlignItems::CENTER;
+        if input == crate::tree::LabeledInput::Temporal {
+            if self.profile == crate::style::Profile::Ios && style.appearance {
+                self.size_chooser(id, style, node);
+            }
             return;
         }
         let is_border_box = style.box_sizing == taffy::BoxSizing::BorderBox;
@@ -2102,6 +2103,44 @@ impl<'a> Layout<'a> {
             0.0
         };
         node.size.width = Dimension::length(width + edges);
+    }
+
+    fn size_chooser(&mut self, id: NodeId, style: &ComputedStyle, node: &mut taffy::Style) {
+        if style
+            .width
+            .is_some_and(|width| width.is_absolute() && width.px > 0.0)
+        {
+            return;
+        }
+        let Some(element) = self.tree.element(id) else {
+            return;
+        };
+        let font = self.state.fonts.id(style, self.measurer);
+        let mut parts = element
+            .label
+            .as_deref()
+            .unwrap_or_default()
+            .split(crate::tree::CHOOSER_SAMPLE)
+            .skip(1);
+        let mut widest = ("0", 0.0f32);
+        for digit in parts
+            .next()
+            .unwrap_or_default()
+            .split(crate::tree::CHOOSER_DIGIT)
+        {
+            let width = self.state.fonts.width(font, digit, style, self.measurer);
+            if width > widest.1 {
+                widest = (digit, width);
+            }
+        }
+        let mut estimate: f32 = 0.0;
+        for sample in parts {
+            let text = sample.replace(|c: char| c.is_ascii_digit(), widest.0);
+            estimate = estimate.max(self.state.fonts.width(font, &text, style, self.measurer));
+        }
+        if estimate > 0.0 {
+            node.min_size.width = LengthPercentageAuto::length(estimate.ceil());
+        }
     }
 
     fn intrinsic_control(&mut self, sizing: Sizing, style: &ComputedStyle) -> Size<f32> {

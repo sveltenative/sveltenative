@@ -236,7 +236,7 @@ class Headless {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
-    this.core.setViewport(this.viewport);
+    this.core.setViewport({ ...this.viewport, profile });
     const natives = new HeadlessNatives(this.core, () => this.viewport, {
       modules,
       views,
@@ -467,6 +467,7 @@ class Headless {
 
   set profile(value: "android" | "ios") {
     this.host.profile = value;
+    this.core.setViewport({ ...this.viewport, profile: value });
   }
 
   get natives(): HeadlessNativeTools {
@@ -883,7 +884,7 @@ class Headless {
   prefer(changes: Partial<HeadlessViewport>): void {
     const { width, height, scale } = this.viewport;
     this.viewport = { ...this.viewport, ...changes };
-    this.core.setViewport(this.viewport);
+    this.core.setViewport({ ...this.viewport, profile: this.profile });
     if (this.viewport.scale !== scale)
       this.internal.web.setScale(this.viewport.scale ?? 3);
     this.settle();

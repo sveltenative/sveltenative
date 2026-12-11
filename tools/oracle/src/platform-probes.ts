@@ -1,10 +1,77 @@
 export type PlatformTools = {
   edit: (field: HTMLElement, text: string | null) => Promise<void> | void;
   press?: (key: string) => Promise<void> | void;
+  chooserText?: (field: HTMLInputElement) => Promise<string> | string;
 };
 
 export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
   {
+    async temporalInputs(tools) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const cases = [
+        ["date", "2026-12-10", ""],
+        ["date", "", ""],
+        ["date", "2026-01-02", ""],
+        ["time", "09:30", ""],
+        ["time", "21:05:07", ""],
+        ["time", "00:30:15.250", ""],
+        ["time", "13:45", ""],
+        ["time", "", ""],
+        ["datetime-local", "2026-12-10T21:30", ""],
+        ["datetime-local", "2026-12-10T09:30:45", ""],
+        ["datetime-local", "", ""],
+        ["month", "2026-05", ""],
+        ["month", "", ""],
+        ["week", "2026-W05", ""],
+        ["week", "", ""],
+        ["date", "2026-12-10", "font-size: 20px"],
+        ["datetime-local", "2026-12-10T21:30", "font-size: 20px"],
+        ["date", "2026-12-10", "padding: 0; border: 0"],
+        ["date", "2026-12-10", "display: block"],
+        ["date", "2026-12-10", "color-scheme: dark"],
+        ["date", "2026-12-10", "disabled"],
+      ];
+      const styles = [
+        "width",
+        "min-height",
+        "padding",
+        "border-top-width",
+        "border-top-style",
+        "border-top-color",
+        "background-color",
+        "color",
+        "font-family",
+        "font-size",
+        "display",
+        "box-sizing",
+        "align-items",
+        "overflow-x",
+      ];
+      const out: Array<Record<string, string | null>> = [];
+      for (const [type = "", value = "", style = ""] of cases) {
+        const input = Object.assign(document.createElement("input"), {
+          type,
+          value,
+          disabled: style === "disabled",
+        });
+        if (style !== "disabled") input.setAttribute("style", style);
+        host.append(input);
+        const computed = getComputedStyle(input);
+        const row: Record<string, string | null> = {
+          type,
+          value,
+          style,
+          text:
+            tools.chooserText == null ? null : await tools.chooserText(input),
+        };
+        for (const name of styles) row[name] = computed.getPropertyValue(name);
+        out.push(row);
+      }
+      host.remove();
+      return out;
+    },
+
     selectionDirection() {
       const host = document.createElement("div");
       document.body.append(host);
