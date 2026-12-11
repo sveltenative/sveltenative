@@ -18,3 +18,16 @@ it("canonicalizes patterns and inputs like Chromium", () => {
   expect(new URLPattern({ protocol: "wss", port: "443" }).port).toBe("");
   expect(new URLPattern("wss://h:443/").port).toBe("");
 });
+
+it("compiles regular expression groups with the v flag", () => {
+  const subtract = new URLPattern({ pathname: "/([[a-z]--a])" });
+  expect(subtract.test({ pathname: "/a" })).toBe(false);
+  expect(subtract.exec({ pathname: "/z" })?.pathname.groups).toEqual({
+    0: "z",
+  });
+  const intersect = new URLPattern({ pathname: String.raw`/([\d&&[0-1]])` });
+  expect(intersect.exec({ pathname: "/0" })?.pathname.groups).toEqual({
+    0: "0",
+  });
+  expect(intersect.test({ pathname: "/3" })).toBe(false);
+});
