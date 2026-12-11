@@ -375,3 +375,73 @@ it("renders an about:blank frame in quirks mode", async () => {
     return results;
   });
 });
+
+it("scrolls the frame's viewport", async () => {
+  await compare(async () => {
+    const results: Array<unknown> = [];
+    for (const isStandard of [true, false]) {
+      const frame = document.createElement("iframe");
+      frame.style.cssText =
+        "width: 300px; height: 200px; border: 5px solid; padding: 3px";
+      document.body.append(frame);
+      const content = frame.contentDocument;
+      const view = frame.contentWindow;
+      if (content == null || view == null) return null;
+      if (isStandard) {
+        content.open();
+        Reflect.get(content, "write").call(content, "<!doctype html>");
+        content.close();
+      }
+      content.body.innerHTML =
+        '<div id=a style="height: 1000px; width: 700px">x</div>';
+      const target = content.querySelector<HTMLElement>("#a");
+      const scroller = content.scrollingElement;
+      if (target == null || scroller == null) return null;
+      const events: Array<unknown> = [];
+      content.addEventListener("scroll", (event) => {
+        events.push(["document", event.target === content, event.bubbles]);
+      });
+      view.addEventListener("scroll", (event) => {
+        events.push(["window", event.target === content]);
+      });
+      frame.addEventListener("scroll", () => {
+        events.push(["frame"]);
+      });
+      const sizes = [
+        content.documentElement.scrollHeight,
+        content.documentElement.scrollWidth,
+        content.body.scrollHeight,
+        frame.scrollHeight,
+        frame.scrollWidth,
+      ];
+      view.scrollTo(30, 100);
+      const box = target.getBoundingClientRect();
+      const scrolled = [
+        view.scrollX,
+        view.scrollY,
+        view.pageYOffset,
+        content.documentElement.scrollTop,
+        content.body.scrollTop,
+        scroller.scrollTop,
+        frame.scrollTop,
+        box.top,
+        box.left,
+        content.elementFromPoint(10, 10)?.id,
+      ];
+      frame.scrollTop = 50;
+      scroller.scrollTop = 5000;
+      const clamped = [view.scrollY, view.scrollX, scroller.scrollTop];
+      view.scrollBy(0, -10);
+      const moved = view.scrollY;
+      target.style.height = "2000px";
+      scroller.scrollTop = 5000;
+      const grown = [scroller.scrollHeight, view.scrollY];
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      });
+      results.push({ sizes, scrolled, clamped, moved, grown, events });
+      frame.remove();
+    }
+    return results;
+  });
+});
