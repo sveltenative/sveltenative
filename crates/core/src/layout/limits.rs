@@ -1,4 +1,4 @@
-use taffy::style::{AvailableSpace, BoxSizing, LengthPercentageAuto};
+use taffy::style::{AvailableSpace, BoxSizing, Dimension, Display, LengthPercentageAuto};
 use taffy::{LayoutInput, RequestedAxis, RunMode, Size, SizingMode};
 
 use super::{Layout, edges};
@@ -136,6 +136,31 @@ impl Layout<'_> {
                 }
                 other => other,
             },
+        }
+    }
+
+    pub(super) fn shrink_to_fit(&mut self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        let node = &self.state.boxes[b];
+        let AvailableSpace::Definite(available) = inputs.available_space.width else {
+            return inputs;
+        };
+        let width = node.style.size.width;
+        if inputs.known_dimensions.width.is_some()
+            || node.children.is_empty()
+            || !matches!(node.style.display, Display::Flex | Display::Grid)
+            || !(width.is_auto() || width == Dimension::fit_content())
+        {
+            return inputs;
+        }
+        let parent = inputs.parent_size.width;
+        let min = self.measure_width(b, parent, AvailableSpace::MinContent);
+        let max = self.measure_width(b, parent, AvailableSpace::MaxContent);
+        LayoutInput {
+            known_dimensions: Size {
+                width: Some(max.min(min.max(available))),
+                ..inputs.known_dimensions
+            },
+            ..inputs
         }
     }
 
