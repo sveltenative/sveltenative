@@ -1,6 +1,7 @@
 package dev.sveltenative
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -238,6 +239,28 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val half = piece.letterSpacing * piece.textSize / 2f
       canvas.drawTextRun(source, start, end, 0, source.length, if (rtl) left + half else left - half, baseline, rtl, piece)
     }
+
+  fun outline(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    features: String,
+    path: Path,
+  ): Float {
+    val paint = paint(family, size, weight, italic, letterSpacing, 0, features)
+    var width = 0f
+    for (segment in segments(text, paint, family, weight, italic)) width += advance(segment)
+    pieces(text, paint, family, weight, italic, width, false, 0f, IntArray(0), FloatArray(0)) { piece, source, start, end, _, left, _, _ ->
+      val part = Path()
+      piece.getTextPath(source, start, end, left - piece.letterSpacing * piece.textSize / 2f, 0f, part)
+      path.addPath(part)
+    }
+    path.transform(Matrix().apply { setScale(1f / density, 1f / density) })
+    return width / density
+  }
 
   fun characters(
     text: String,

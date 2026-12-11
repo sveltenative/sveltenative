@@ -78,7 +78,36 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       let gravity: AVLayerVideoGravity = fit == "fill" ? .resize : fit == "cover" ? .resizeAspectFill : .resizeAspect
       screen.videoGravity = gravity
       posterView.contentMode = fit == "fill" ? .scaleToFill : fit == "cover" ? .scaleAspectFill : .scaleAspectFit
+      setNeedsLayout()
     }
+  }
+
+  var position: Array<Double> = [0.5, 0.5] {
+    didSet { setNeedsLayout() }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    screen.view.frame = fittedVideo()
+  }
+
+  private func fittedVideo() -> CGRect {
+    let size = player.currentItem?.presentationSize ?? .zero
+    guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
+    let contain = min(bounds.width / size.width, bounds.height / size.height)
+    let scale: CGFloat
+    switch fit {
+    case "fill": return bounds
+    case "cover": scale = max(bounds.width / size.width, bounds.height / size.height)
+    case "none": scale = 1
+    case "scale-down": scale = min(contain, 1)
+    default: scale = contain
+    }
+    let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+    return CGRect(
+      x: (bounds.width - drawn.width) * CGFloat(position.first ?? 0.5),
+      y: (bounds.height - drawn.height) * CGFloat(position.count > 1 ? position[1] : 0.5),
+      width: drawn.width, height: drawn.height)
   }
 
   init(events: SnMediaEvents) {
@@ -93,7 +122,6 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     screen.allowsPictureInPicturePlayback = false
     screen.view.backgroundColor = .clear
     screen.view.frame = bounds
-    screen.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(screen.view)
     posterView.frame = bounds
     posterView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -206,6 +234,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     if changed.contains(.volume) { player.volume = Float(props.volume) }
     if changed.contains(.rate) { rate = Float(props.rate) }
     if changed.contains(.fit) { fit = props.fit }
+    if changed.contains(.position) { position = props.position }
     if changed.contains(.src) { load(props.src) }
     if changed.contains(.playing) { wantsPlaying = props.playing }
   }
@@ -257,6 +286,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       rangesChanged()
       bufferChanged()
       apply()
+      setNeedsLayout()
     case .failed:
       let error = item.error as NSError?
       let code = hasMetadata ? (error?.domain == NSURLErrorDomain ? 2 : 3) : 4
