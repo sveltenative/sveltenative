@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: one dependency scan for the native dev environment
+
+- The native environment's `optimizeDeps.entries` used to be empty, so Vite scanned nothing at startup. Devices then found the facade's and the app's dependencies as they requested modules. Each new batch made Vite optimize again and reload every device. On a cold start of `apps/lab` in the headless host, 17 dependencies arrived in three batches: first `fake-indexeddb`, `eventsource`, `web-streams-polyfill`, and five `core-js` modules, then `parse5`, `@acemir/cssom`, `observable-polyfill`, and `xpath`, and last `signature_pad` and `chart.js`. There were two full reloads.
+- The entries are now the app's entry plus the four facade files that a device loads first (the globals, the driver, `dom/html-element.ts`, and `dom/index.ts`). The scanner follows their relative imports and finds all 17 dependencies in about 50 ms, before a device connects, with no reloads. The first render of `apps/lab` on a cold cache took 6.6 to 9.6 s before (8.3 s median of three runs) and 5.3 to 6.9 s after (5.9 s median). `dev.test.ts` checks that a cold start sends no full reload.
+- `holdUntilCrawlEnd` (on by default) doesn't help here, because the crawl ends before any device requests a module. `noDiscovery` with a fixed `include` would need a list of every facade dependency, which we would have to keep current by hand.
+- We kept the facade and Svelte out of prebundling. The dev client loads the facade's globals, driver, and DOM by `/@fs` paths. The app reaches the same modules through `@sveltenative/core`. A prebundled copy would be a second instance of the renderer and its state.
+- Prior art checked: Vite's dependency optimizer (`entries`, `include`, `holdUntilCrawlEnd`, and `noDiscovery`) and its scanner's handling of excluded packages.
+
 ### 2026-12-10: execCommand
 
 - `document.execCommand()` edits the focused text field (in `renderer.ts`) or the focused `contenteditable` element (in `dom/editing.ts`). It fires only `input`, with Chromium's `inputType` and `data`, except for `transpose`, which also fires a cancelable `beforeinput`. In a text field, `insertHTML` inserts the markup's text, and `insertLineBreak` and `insertParagraph` do nothing in an `<input>`.

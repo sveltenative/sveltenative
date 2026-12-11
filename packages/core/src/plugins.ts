@@ -754,7 +754,15 @@ function native(
                 ? {
                     ...(await nativeOptimizeDeps(userConfig)),
                     noDiscovery: false,
-                    entries: [],
+                    entries: [
+                      normalizePath(
+                        path.join(userConfig.root ?? process.cwd(), entry),
+                      ),
+                      GLOBALS,
+                      DRIVER,
+                      ELEMENT_BASE,
+                      DOM,
+                    ],
                     rolldownOptions: {
                       plugins: [
                         {
