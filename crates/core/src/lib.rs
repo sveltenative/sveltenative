@@ -406,6 +406,8 @@ pub struct Core {
     anchors: rustc_hash::FxHashMap<NodeId, anchor::Anchor>,
     anchor_disabled: rustc_hash::FxHashSet<NodeId>,
     anchored: Vec<(NodeId, f32, f32)>,
+    shape_access: rustc_hash::FxHashMap<Rc<str>, Option<bool>>,
+    shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
     changes: Changes,
     render: Vec<RenderNode>,
@@ -478,6 +480,8 @@ impl Core {
             anchors: rustc_hash::FxHashMap::default(),
             anchor_disabled: rustc_hash::FxHashSet::default(),
             anchored: Vec::new(),
+            shape_access: rustc_hash::FxHashMap::default(),
+            shape_asks: Vec::new(),
             layout: LayoutState::default(),
             changes: Changes {
                 layout: true,
@@ -653,13 +657,23 @@ impl Core {
                 results.push(self.snap_request(kind, op));
                 continue;
             }
-            if op.get("op").and_then(serde_json::Value::as_str) == Some("anchored") {
-                results.push(serde_json::json!(
-                    self.take_anchored()
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("settled") {
+                results.push(serde_json::json!({
+                    "anchored": self.take_anchored()
                         .into_iter()
                         .map(|(id, x, y)| serde_json::json!({"id": id, "x": x, "y": y}))
-                        .collect::<Vec<_>>()
-                ));
+                        .collect::<Vec<_>>(),
+                    "shapes": std::mem::take(&mut self.shape_asks).iter().map(|url| &**url).collect::<Vec<_>>(),
+                }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("shapeAccess") {
+                if let Some(url) = op.get("url").and_then(serde_json::Value::as_str) {
+                    let allowed =
+                        op.get("allowed").and_then(serde_json::Value::as_bool) == Some(true);
+                    self.set_shape_access(url, allowed);
+                }
+                results.push(serde_json::Value::Null);
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
@@ -1973,6 +1987,9 @@ impl Core {
                     }
                 }
                 for url in self.layout.wanted_shape_images() {
+                    if !self.shape_allowed(&url, true) {
+                        continue;
+                    }
                     if let Some(picture) = self.image(&url) {
                         for id in self.layout.shape_image(&url, Some(picture)) {
                             self.layout.invalidate(&self.tree, id);
@@ -2778,8 +2795,11 @@ impl Core {
             return;
         };
         *slot = picture.map(Rc::new);
-        for id in self.layout.shape_image(url, slot.clone()) {
-            self.layout.invalidate(&self.tree, id);
+        let picture = slot.clone();
+        if self.shape_allowed(&Rc::from(url), false) {
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
         }
         self.images_changed = true;
         self.dirty = true;
@@ -2800,6 +2820,39 @@ impl Core {
             if let Some(picture) = self.image(&Rc::from(href.as_str())) {
                 markup.sources.insert(&href, &picture);
             }
+        }
+    }
+
+    fn shape_allowed(&mut self, url: &Rc<str>, ask: bool) -> bool {
+        if url
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        {
+            return true;
+        }
+        match self.shape_access.get(url) {
+            Some(access) => *access == Some(true),
+            None => {
+                if ask {
+                    self.shape_access.insert(url.clone(), None);
+                    self.shape_asks.push(url.clone());
+                }
+                false
+            }
+        }
+    }
+
+    pub fn set_shape_access(&mut self, url: &str, allowed: bool) {
+        let Some(access) = self.shape_access.get_mut(url) else {
+            return;
+        };
+        *access = Some(allowed);
+        if allowed {
+            let picture = self.images.get(url).cloned().flatten();
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
+            self.dirty = true;
         }
     }
 
