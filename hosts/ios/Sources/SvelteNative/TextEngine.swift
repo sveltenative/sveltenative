@@ -111,6 +111,14 @@ final class TextEngine {
       underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)))
   }
 
+  func verticalAdvance(_ text: String, style: TextStyle) -> CGFloat {
+    var vertical = style
+    if !vertical.features.split(separator: ",").contains("vert=1") {
+      vertical.features = vertical.features.isEmpty ? "vert=1" : vertical.features + ",vert=1"
+    }
+    return verticalAdvance(line(text, style: vertical), fallback: font(for: vertical))
+  }
+
   private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {
     var total: CGFloat = 0
     for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {

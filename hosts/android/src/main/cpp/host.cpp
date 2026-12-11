@@ -35,7 +35,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 93;
+constexpr int STRIDE = 94;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -1516,6 +1516,7 @@ struct Host {
       out[40] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       out[89] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
       out[90] = node.resizer;
+      out[93] = node.text_orientation;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -3229,4 +3230,8 @@ JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jcl
   env->SetFloatArrayRegion(out, 0, 2, intervals);
   return kind;
 }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_sveltenative_Vertical_upright(JNIEnv*, jclass, jint ch) {
+  return sn_char_upright(static_cast<uint32_t>(ch)) ? JNI_TRUE : JNI_FALSE;
 }

@@ -255,19 +255,31 @@ impl Painter<'_> {
                 kerning: true,
                 rtl: node.rtl,
             };
+            let turn = Turn {
+                matrix: match node.text_orientation {
+                    1 | 3 | 4 => Transform::from_row(0.0, 1.0, -1.0, 0.0, node.width, 0.0),
+                    2 => Transform::from_row(0.0, -1.0, 1.0, 0.0, 0.0, node.height),
+                    5 => {
+                        let natural = glyphs::source().run(&request).advance;
+                        Transform::from_scale((node.width / natural).min(1.0), 1.0)
+                    }
+                    _ => Transform::identity(),
+                },
+                upright: node.text_orientation,
+            };
             let decorated = self.texts.get(&node.id).cloned();
             if let Some(paint) = &decorated {
                 for shadow in paint.shadows.iter().rev() {
-                    self.text_shadow(&request, paint, shadow, node.baseline, matrix);
+                    self.text_shadow(&request, paint, shadow, node.baseline, matrix, turn);
                 }
             }
             self.html_text(
                 &request,
                 decorated.as_ref(),
                 node.baseline,
-                matrix,
+                matrix.pre_concat(turn.matrix),
                 solid(node.color),
-                None,
+                (None, turn.upright),
             );
         }
         let clip = (node.clips && node.svg == 0).then(|| {
@@ -788,7 +800,7 @@ impl Painter<'_> {
         baseline: f32,
         matrix: Transform,
         color: Paint,
-        shadow: Option<Paint>,
+        (shadow, upright): (Option<Paint>, u8),
     ) {
         let pick = |base: Rgba| shadow.clone().unwrap_or_else(|| solid(base.into()));
         if let Some(paint) = decorated {
@@ -801,33 +813,44 @@ impl Painter<'_> {
             .filter(|paint| paint.stroke_width > 0.0)
             .map(|paint| (pick(paint.stroke_color), paint.stroke_width));
         let gaps = decorated.map_or(&[][..], |paint| &paint.gaps[..]);
-        let advance = |text: &str| {
-            glyphs::source()
-                .run(&TextRequest { text, ..*request })
-                .advance
-        };
-        let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
-        let mut x = 0.0;
-        let mut from = 0;
-        for (end, gap) in gaps
-            .iter()
-            .map(|&(at, gap)| (at as usize, gap))
-            .chain(std::iter::once((request.text.len(), 0.0)))
-        {
-            let part = TextRequest {
-                text: &request.text[from..end],
-                ..*request
-            };
-            let width = advance(part.text);
-            let left = if request.rtl { total - x - width } else { x };
-            self.glyphs(
-                &part,
-                matrix.pre_translate(left, baseline),
-                Some(glyph_paint.clone()),
-                stroke.clone(),
+        if upright >= 3 {
+            self.upright_text(
+                request,
+                gaps,
+                baseline,
+                matrix,
+                (glyph_paint, stroke),
+                upright == 4,
             );
-            x += width + gap;
-            from = end;
+        } else {
+            let advance = |text: &str| {
+                glyphs::source()
+                    .run(&TextRequest { text, ..*request })
+                    .advance
+            };
+            let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
+            let mut x = 0.0;
+            let mut from = 0;
+            for (end, gap) in gaps
+                .iter()
+                .map(|&(at, gap)| (at as usize, gap))
+                .chain(std::iter::once((request.text.len(), 0.0)))
+            {
+                let part = TextRequest {
+                    text: &request.text[from..end],
+                    ..*request
+                };
+                let width = advance(part.text);
+                let left = if request.rtl { total - x - width } else { x };
+                self.glyphs(
+                    &part,
+                    matrix.pre_translate(left, baseline),
+                    Some(glyph_paint.clone()),
+                    stroke.clone(),
+                );
+                x += width + gap;
+                from = end;
+            }
         }
         let Some(paint) = decorated else {
             return;
@@ -881,6 +904,64 @@ impl Painter<'_> {
         }
     }
 
+    fn upright_text(
+        &mut self,
+        request: &TextRequest,
+        gaps: &[(u32, f32)],
+        baseline: f32,
+        matrix: Transform,
+        (paint, stroke): (Paint, Option<(Paint, f32)>),
+        mixed: bool,
+    ) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let gap = |at: usize| {
+            gaps.iter()
+                .filter(|&&(gap, _)| gap as usize == at)
+                .map(|&(_, size)| size)
+                .sum::<f32>()
+        };
+        let runs = if mixed {
+            crate::text::upright_runs(request.text)
+        } else {
+            vec![(0..request.text.len(), true)]
+        };
+        let mut y = 0.0;
+        for (range, up) in runs {
+            for (at, grapheme) in request.text[range.clone()].grapheme_indices(true) {
+                let at = range.start + at;
+                let part = TextRequest {
+                    text: grapheme,
+                    ..*request
+                };
+                let run = glyphs::source().run(&part);
+                let advance = if up {
+                    let cell = run.ascent + run.descent;
+                    let upright =
+                        Transform::from_row(0.0, -1.0, 1.0, 0.0, y, baseline + run.descent);
+                    self.glyphs(
+                        &part,
+                        matrix.pre_concat(upright).pre_translate(
+                            (cell - run.advance + request.letter_spacing) / 2.0,
+                            run.ascent,
+                        ),
+                        Some(paint.clone()),
+                        stroke.clone(),
+                    );
+                    cell + request.letter_spacing
+                } else {
+                    self.glyphs(
+                        &part,
+                        matrix.pre_translate(y, baseline),
+                        Some(paint.clone()),
+                        stroke.clone(),
+                    );
+                    run.advance
+                };
+                y += advance + gap(at + grapheme.len());
+            }
+        }
+    }
+
     fn text_shadow(
         &mut self,
         request: &TextRequest,
@@ -888,12 +969,15 @@ impl Painter<'_> {
         shadow: &decoration::TextShadow,
         baseline: f32,
         matrix: Transform,
+        turn: Turn,
     ) {
         let Some(layer) = Pixmap::new(self.size.width(), self.size.height()) else {
             return;
         };
         self.canvas.push(layer);
-        let shifted = matrix.pre_translate(shadow.x, shadow.y);
+        let shifted = matrix
+            .pre_translate(shadow.x, shadow.y)
+            .pre_concat(turn.matrix);
         let tint = solid(shadow.color.into());
         self.html_text(
             request,
@@ -901,7 +985,7 @@ impl Painter<'_> {
             baseline,
             shifted,
             tint.clone(),
-            Some(tint),
+            (Some(tint), turn.upright),
         );
         let Some(mut layer) = self.canvas.pop() else {
             return;
@@ -1376,6 +1460,12 @@ fn rect([x, y, width, height]: [f32; 4], matrix: Transform) -> Vec<(Path, FillRu
         .map(|rect| (PathBuilder::from_rect(rect), FillRule::Winding, matrix))
         .into_iter()
         .collect()
+}
+
+#[derive(Clone, Copy)]
+struct Turn {
+    matrix: Transform,
+    upright: u8,
 }
 
 fn font_spec(font: &SnFont) -> FontSpec {

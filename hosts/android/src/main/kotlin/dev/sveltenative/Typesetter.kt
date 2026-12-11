@@ -11,6 +11,7 @@ import android.icu.lang.UProperty
 import android.os.Build
 import android.os.LocaleList
 import android.text.TextPaint
+import java.text.BreakIterator
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -238,6 +239,47 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val half = piece.letterSpacing * piece.textSize / 2f
       canvas.drawTextRun(source, start, end, 0, source.length, if (rtl) left + half else left - half, baseline, rtl, piece)
     }
+
+  fun drawVertical(
+    canvas: Canvas,
+    text: String,
+    paint: TextPaint,
+    family: String,
+    weight: Int,
+    italic: Boolean,
+    baseline: Float,
+    mixed: Boolean,
+  ) {
+    paint.getFontMetrics(metrics)
+    val descent = metrics.descent.roundToInt().toFloat()
+    val cell = (-metrics.ascent).roundToInt() + descent
+    val spacing = paint.letterSpacing * paint.textSize
+    val breaker = BreakIterator.getCharacterInstance()
+    breaker.setText(text)
+    var pen = 0f
+    var start = breaker.first()
+    var end = breaker.next()
+    while (end != BreakIterator.DONE) {
+      val cluster = text.substring(start, end)
+      var advance = 0f
+      for (segment in segments(cluster, paint, family, weight, italic)) advance += advance(segment)
+      canvas.save()
+      if (!mixed || Vertical.upright(cluster.codePointAt(0))) {
+        canvas.translate(pen, baseline + descent)
+        canvas.rotate(-90f)
+        canvas.translate((cell - advance + spacing) / 2f, 0f)
+        draw(canvas, cluster, paint, family, weight, italic, advance, cell - descent, false, 0f)
+        pen += cell + spacing
+      } else {
+        canvas.translate(pen, 0f)
+        draw(canvas, cluster, paint, family, weight, italic, advance, baseline, false, 0f)
+        pen += advance
+      }
+      canvas.restore()
+      start = end
+      end = breaker.next()
+    }
+  }
 
   fun characters(
     text: String,
@@ -598,4 +640,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val CAPS_PROBES = listOf("smcp" to LOWER, "c2sc" to UPPER, "pcap" to LOWER, "c2pc" to UPPER, "unic" to UPPER, "titl" to UPPER)
     val NUMERIC = listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "zero", 32 to "frac", 64 to "afrc", 128 to "ordn")
   }
+}
+
+internal object Vertical {
+  @JvmStatic external fun upright(ch: Int): Boolean
 }

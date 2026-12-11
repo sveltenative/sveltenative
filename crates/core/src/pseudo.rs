@@ -420,7 +420,8 @@ impl Core {
                     self.layout.restructure();
                     self.pseudo_changed(id);
                 }
-                (existing, Some(style)) => {
+                (existing, Some(mut style)) => {
+                    style.settle_flow();
                     let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
                     self.styles.ensure(&self.tree, None);
                     self.restyle.ensure(&self.tree, 0);

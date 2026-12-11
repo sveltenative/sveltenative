@@ -68,6 +68,7 @@ pub(super) struct InlineBox {
     font: u32,
     ascent: f32,
     descent: f32,
+    glyph: f32,
     leading: f32,
     marks: [f32; 2],
     line_height: f32,
@@ -544,12 +545,20 @@ impl Layout<'_> {
             None => (1.0, shift),
         };
         let is_root = parent.is_none();
+        let (ascent, descent) = if super::writing::is_central(style) {
+            let height = metrics.ascent + metrics.descent;
+            let descent = crate::device::floor(height / 2.0);
+            (height - descent, descent)
+        } else {
+            (metrics.ascent, metrics.descent)
+        };
         InlineBox {
             element,
             parent: parent_index,
             font,
-            ascent: metrics.ascent,
-            descent: metrics.descent,
+            ascent,
+            descent,
+            glyph: metrics.ascent,
             leading,
             marks,
             line_height,
@@ -791,6 +800,10 @@ impl Layout<'_> {
         let collapses = mode.collapses();
         let keeps_newlines = mode.keeps_newlines();
         let font = self.state.fonts.id(style, self.measurer);
+        let font = match super::writing::orientation(style) {
+            crate::text::Orientation::Sideways => font,
+            orientation => self.state.fonts.oriented(style, self.measurer, orientation),
+        };
         let mut buffer = String::new();
         let mut offsets: Vec<u32> = Vec::new();
         let flush = |builder: &mut Builder, buffer: &mut String, offsets: &mut Vec<u32>| {
@@ -1096,16 +1109,29 @@ impl Layout<'_> {
             }
         });
         self.phrase(inline, text, &item_at, &mut breaks);
+        let combined = |item: &Item| {
+            item.kind == ItemKind::Text
+                && self.state.fonts.orientation(item.aux) == crate::text::Orientation::Combined
+        };
+        breaks.retain(|&(at, _)| {
+            item_at
+                .get(at)
+                .filter(|&&index| index != u32::MAX)
+                .is_none_or(|&index| {
+                    let item = &inline.items[index as usize];
+                    at == item.start as usize || !combined(item)
+                })
+        });
         let mut pieces = Vec::new();
         let mut cursor = 0;
         for (index, item) in inline.items.iter().enumerate() {
             let (start, end) = (item.start as usize, item.end as usize);
-            if item.kind != ItemKind::Text || start == end {
+            if item.kind != ItemKind::Text || start == end || combined(item) {
                 pieces.push(Piece {
                     item: index as u32,
                     start: item.start,
                     end: item.end,
-                    flags: 0,
+                    flags: if combined(item) { WORD } else { 0 },
                     level: if start < end { level_at(start) } else { 0 },
                     brk: 0,
                 });
@@ -2537,7 +2563,14 @@ impl Layout<'_> {
     ) -> f32 {
         let size = output.size;
         let top = margin[0];
-        let bottom = top + size.height + margin[2];
+        let under = top + size.height + margin[2];
+        let bottom = if super::writing::is_central(style)
+            || self.state.boxes[child].cross && !super::writing::Mode::of(style).vertical()
+        {
+            (top + under) / 2.0
+        } else {
+            under
+        };
         let mut centered = |floored: bool| {
             let font = self.state.fonts.id(style, self.measurer);
             let metrics = self.state.fonts.metrics(font);
@@ -4252,6 +4285,30 @@ impl Layout<'_> {
                     ItemKind::Text => {
                         let unit_rtl = unit.level % 2 == 1;
                         let style = self.style(item.style_of).expect("styled");
+                        let orientation = self.state.fonts.orientation(item.aux);
+                        let upright = match orientation {
+                            crate::text::Orientation::Upright => 3,
+                            crate::text::Orientation::Mixed => 4,
+                            crate::text::Orientation::Combined => 5,
+                            crate::text::Orientation::Sideways => 0,
+                        };
+                        let combine =
+                            (orientation == crate::text::Orientation::Combined).then(|| {
+                                let plain = self.state.fonts.id(style, self.measurer);
+                                let natural = self.state.fonts.width(
+                                    plain,
+                                    &inline.text[item.start as usize..item.end as usize],
+                                    style,
+                                    self.measurer,
+                                );
+                                let em = style.font_size;
+                                let size = if natural > em * 1.1 + EPSILON {
+                                    em * 1.1
+                                } else {
+                                    natural
+                                };
+                                ((owner_box.ascent + owner_box.descent - size) / 2.0, size)
+                            });
                         let y = oy + top + base_of(owner) - owner_box.ascent + dy;
                         let length = match &self.tree.node(item.node).kind {
                             Kind::Text(raw) => raw.encode_utf16().count() as u32,
@@ -4284,13 +4341,14 @@ impl Layout<'_> {
                                 node: item.node,
                                 style_of: item.style_of,
                                 x: ox + x + dx,
-                                y,
+                                y: y + combine.map_or(0.0, |(offset, _)| offset),
                                 width: unit_width,
-                                height: owner_box.ascent + owner_box.descent,
+                                height: combine
+                                    .map_or(owner_box.ascent + owner_box.descent, |(_, size)| size),
                                 paint: Paint::Text {
                                     text: Rc::from(&inline.text[unit.start as usize..end as usize]),
                                     source,
-                                    baseline: owner_box.ascent,
+                                    baseline: owner_box.glyph,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing * fit.paint + expansion,
                                     letter_spacing: spread
@@ -4307,8 +4365,14 @@ impl Layout<'_> {
                                     } else {
                                         owner_box.opacity
                                     },
-                                    line: [owner_box.ascent - base_of(owner), height],
+                                    line: [
+                                        owner_box.ascent
+                                            - base_of(owner)
+                                            - combine.map_or(0.0, |(offset, _)| offset),
+                                        height,
+                                    ],
                                     scale: fit.font * fit.paint,
+                                    orientation: upright,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -4354,7 +4418,7 @@ impl Layout<'_> {
                                 paint: Paint::Text {
                                     text: Rc::from(style.text.hyphen()),
                                     source: Rc::from([]),
-                                    baseline: owner_box.ascent,
+                                    baseline: owner_box.glyph,
                                     rtl: unit_rtl,
                                     word_spacing: 0.0,
                                     letter_spacing: 0.0,
@@ -4362,6 +4426,7 @@ impl Layout<'_> {
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
                                     scale: fit.font * fit.paint,
+                                    orientation: upright,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -4395,7 +4460,7 @@ impl Layout<'_> {
                             paint: Paint::Text {
                                 text: Rc::from("\n"),
                                 source: Rc::from([at, at + 1]),
-                                baseline: owner_box.ascent,
+                                baseline: owner_box.glyph,
                                 rtl: false,
                                 word_spacing: 0.0,
                                 letter_spacing: 0.0,
@@ -4403,6 +4468,7 @@ impl Layout<'_> {
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
                                 scale: fit.font * fit.paint,
+                                orientation: 0,
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -4502,7 +4568,7 @@ impl Layout<'_> {
                     paint: Paint::Text {
                         text: Rc::from("\u{2026}"),
                         source: Rc::from([]),
-                        baseline: root_box.ascent,
+                        baseline: root_box.glyph,
                         rtl,
                         word_spacing: 0.0,
                         letter_spacing: 0.0,
@@ -4510,6 +4576,7 @@ impl Layout<'_> {
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
                         scale: fit.font * fit.paint,
+                        orientation: 0,
                     },
                     hidden,
                     margin: [0.0; 4],

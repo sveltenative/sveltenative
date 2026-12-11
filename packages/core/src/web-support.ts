@@ -44,13 +44,6 @@ const SVG_ONLY = new Set(
     .map((name) => name.toLowerCase()),
 );
 
-const SVG_TEXT_ONLY: Record<string, ReadonlyArray<string>> = {
-  "writing-mode": ["horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"],
-  "-webkit-writing-mode": ["horizontal-tb"],
-  "text-orientation": ["mixed"],
-  "-webkit-text-orientation": ["vertical-right"],
-};
-
 const SVG_SPANS = new Set(["tspan", "textpath"]);
 
 const SPAN_UNSUPPORTED = new Set(["writing-mode", "-webkit-writing-mode"]);
@@ -67,12 +60,8 @@ function isSupported(property: string, value: string, scope: Scope): boolean {
   const name = property.toLowerCase();
   if (!SHIPPED.has(name) || value.includes("var(")) return true;
   const plain = value.replace(/!\s*important\s*$/i, "").trim();
-  const keyword = plain.toLowerCase();
-  const horizontal = SVG_TEXT_ONLY[name];
-  const isWide = WIDE_KEYWORDS.has(keyword);
-  if (horizontal != null && scope === "html" && !horizontal.includes(keyword))
-    return isWide;
-  if (scope === "span" && SPAN_UNSUPPORTED.has(name)) return isWide;
+  if (scope === "span" && SPAN_UNSUPPORTED.has(name))
+    return WIDE_KEYWORDS.has(plain.toLowerCase());
   return native.supports(name, plain);
 }
 

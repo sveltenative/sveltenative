@@ -2029,6 +2029,7 @@ impl Core {
                 {
                     style.vars = previous.vars.clone();
                 }
+                style.settle_flow();
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
@@ -3724,11 +3725,8 @@ impl Core {
             return self.computed_value(id, target);
         }
         if let Some(physical) = style::logical(name) {
-            let physical = if self.style(id)?.rtl {
-                computed::flip(&physical)
-            } else {
-                physical
-            };
+            let style = self.style(id)?;
+            let physical = style::orient(&physical, layout::writing::Mode::of(style), style.rtl);
             return self.computed_value(id, &physical);
         }
         if computed::is_shorthand(name) {

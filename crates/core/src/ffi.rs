@@ -179,6 +179,7 @@ pub struct SnNode {
     pub pieces: u64,
     pub clip: u64,
     pub mask: u64,
+    pub text_orientation: u8,
 }
 
 #[repr(C)]
@@ -375,6 +376,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.pieces,
         node.clip,
         node.mask,
+        node.text_orientation,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -958,6 +960,10 @@ fn node_of(
                 .max(1),
         },
         mask: core.html_mask_key(node.id),
+        text_orientation: match node.paint {
+            Paint::Text { orientation, .. } => orientation,
+            _ => 0,
+        },
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -3211,6 +3217,11 @@ pub unsafe extern "C" fn sn_ports_attach(wake: SnWake, context: *mut c_void, par
             (parent != 0).then_some(parent),
         )
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_char_upright(ch: u32) -> bool {
+    char::from_u32(ch).is_some_and(crate::svg_text::is_upright)
 }
 
 #[unsafe(no_mangle)]

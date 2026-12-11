@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: vertical writing modes
+
+- The core lays out `vertical-rl`, `vertical-lr`, `sideways-rl`, and `sideways-lr` on HTML elements. Layout runs on a logical copy of each computed style, which swaps width and height and rotates the sides. When the writing mode changes between a box and its parent, the item style is rotated into the parent's mode. An orthogonal box also has its layout inputs and outputs transposed. Frames go back to physical coordinates when the render list is built, so the incremental patch path is off for any tree with a vertical box.
+- Logical properties map through the writing mode in the cascade and in `getComputedStyle`, as in Chromium.
+- Vertical lines use the central baseline, which atomic inlines and orthogonal boxes center on. With `text-orientation: mixed`, characters that Unicode marks upright are measured with the `vert` feature and their vertical advances. Where those are missing, each cluster uses ascent plus descent. A text run stays one fragment, so that its client rects match Chromium.
+- `text-combine-upright: all` (and `-webkit-text-combine: horizontal`) sets the text in a 1em cell. When the text is wider than 1.1em, it is compressed to 1.1em, centered on the line, as Chromium does.
+- Hosts draw rotated text by turning the text layer (iOS) or the canvas (Android). Upright clusters are drawn one at a time, each with the opposite turn (combined text is scaled horizontally). Android asks the core which characters are upright through `sn_char_upright`.
+
 ### 2026-12-11: every release build ships the worker runtime
 
 - The owner decided that every release build ships `__sveltenative/worker-runtime.js`. Before, a build shipped it only when a module outside `@sveltenative/core` mentioned `Worker`. A worker created from code the build never saw (code passed to `eval` or `new Function`, or a classic script loaded from the network) couldn't start in a release build. That rule traded web behavior for app size, and Known differences lists only platform limits.

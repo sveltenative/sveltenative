@@ -167,6 +167,7 @@ typedef struct {
   uint64_t pieces;
   uint64_t clip;
   uint64_t mask;
+  uint8_t text_orientation;
 } SnNode;
 
 typedef struct {
@@ -598,6 +599,8 @@ SnStr sn_core_a11y_role_name(uint8_t role);
 SnStr sn_broken_image(void);
 
 uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
+
+bool sn_char_upright(uint32_t ch);
 
 void sn_ports_detach(uint32_t runtime);
 
