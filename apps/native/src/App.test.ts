@@ -63,6 +63,10 @@ function stubbed(): Rendered {
         Probe,
         probes: () => counts.probes,
         same: (probe: object) => probe,
+        team: ({ lead, size }: { lead: object; size: number }) => [
+          lead,
+          ...Array.from({ length: size - 1 }, () => new Probe("member")),
+        ],
         stamp: (file: File, when: Date, at: URL) =>
           new Blob([`${file.name}|${file.size}|${when.getTime()}|${at.host}`], {
             type: "text/plain",
@@ -179,9 +183,9 @@ it("creates, identifies, and closes native objects", async () => {
   app.tap(app.byText("Probe"));
   await settled(app);
   expect(app.text(byClass(app, "probed"))).toBe(
-    "Probed same kept 2 struck 0, 5001 open then no GC",
+    "Probed same team kept 2 struck 0, 5003 open then no GC",
   );
-  expect(counts.probes).toBe(5000);
+  expect(counts.probes).toBe(5002);
   await app.destroy();
 });
 

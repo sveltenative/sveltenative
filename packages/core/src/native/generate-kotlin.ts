@@ -134,6 +134,9 @@ function read(type: SpecType, r = "r"): string {
     case "file": {
       return `${r}.${type.kind}()`;
     }
+    case "object": {
+      return `${r}.obj<${type.name}Spec>()`;
+    }
     case "enum": {
       return `nativeEnum(${type.name}.entries, ${r}.u8())`;
     }
@@ -191,6 +194,9 @@ function write(type: SpecType, value: string, w = "w"): string {
     case "blob":
     case "file": {
       return `${w}.${type.kind}(${value})`;
+    }
+    case "object": {
+      return `${w}.obj(${value})`;
     }
     case "enum": {
       return `${w}.u8(${value}.ordinal)`;
@@ -302,7 +308,7 @@ function result(
     default: {
       return {
         returns: ": ByteArray",
-        body: `val value = ${value}\n    val w = NativeWriter()\n    ${write(type, "value")}\n    return w.bytes()`,
+        body: `val value = ${value}\n    val w = nativeWriter()\n    ${write(type, "value")}\n    return w.bytes()`,
       };
     }
   }
@@ -310,7 +316,7 @@ function result(
 
 function asyncResult(type: SpecType, value: string): string {
   if (objectOf(type) != null)
-    return `NativeResult.Number(nativeSendLater(${value}))`;
+    return `NativeResult.Number(nativeSend(${value}))`;
   switch (type.kind) {
     case "void": {
       return `${value}\n      NativeResult.Void`;
@@ -331,7 +337,7 @@ function asyncResult(type: SpecType, value: string): string {
       return `NativeResult.Number(${value}.ordinal.toDouble())`;
     }
     default: {
-      return `val value = ${value}\n      val w = NativeWriter()\n      ${write(type, "value")}\n      NativeResult.Bytes(w.bytes())`;
+      return `val value = ${value}\n      val w = nativeWriter()\n      ${write(type, "value")}\n      NativeResult.Bytes(w.bytes())`;
     }
   }
 }
@@ -588,7 +594,7 @@ function emitter(slot: OwnedSlot["slot"], index: number): string {
   const method = `emit${pascal(member.name)}`;
   return member.detail.kind === "void"
     ? `${comment(member.doc, "  ")}  fun ${method}() {\n    nativeEmit(${index}, null)\n  }`
-    : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)}) {\n    val w = NativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)\n  }`;
+    : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)}) {\n    val w = nativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)\n  }`;
 }
 
 function declarations(

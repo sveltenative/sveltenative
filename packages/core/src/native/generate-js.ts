@@ -85,6 +85,9 @@ export function encode(type: SpecType, value: string, w = "w"): string {
     case "file": {
       return `${w}.${type.kind}(${value});`;
     }
+    case "object": {
+      return `${w}.obj(${value});`;
+    }
     case "enum": {
       return `${w}.u8(${w}.index(${type.name}$, ${value}));`;
     }
@@ -145,6 +148,9 @@ export function decode(type: SpecType, r = "r"): string {
     case "blob":
     case "file": {
       return `${r}.${type.kind}()`;
+    }
+    case "object": {
+      return `${r}.obj(${JSON.stringify(type.name)})`;
     }
     case "enum": {
       return `${type.name}$[${r}.u8()]`;

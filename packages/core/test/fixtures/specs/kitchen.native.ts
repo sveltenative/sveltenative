@@ -12,6 +12,11 @@ export type Shape =
   | { kind: "circle"; center: Point; radius: number }
   | { kind: "square"; side: number };
 
+export interface Take {
+  session: Session;
+  marks: Array<Session>;
+}
+
 /** A recording session. */
 export declare class Session extends NativeObject {
   readonly name: string;
@@ -22,6 +27,7 @@ export declare class Session extends NativeObject {
   start(data: Uint8Array): Promise<void>;
   stop(): Promise<Blob>;
   next(): Session | null;
+  siblings(): Array<Session>;
   close(): void;
 }
 
@@ -49,11 +55,13 @@ export interface Kitchen {
   open(name: string): Session;
   join(first: Session, second?: Session): Int;
   stamp(file: File, when: Date, at: URL): Promise<File>;
+  takes(all: Record<string, Session>): Promise<Array<Take>>;
   readonly version: string;
   volume: number;
   readonly level: Observed<number>;
   moved: Event<Point>;
   ready: Event<void>;
+  cut: Event<Take>;
 }
 
 export default defineModule<Kitchen>("Kitchen", {});

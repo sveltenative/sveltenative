@@ -71,7 +71,7 @@ extension DeviceSpec {
 
   /// Fires once a second while something listens.
   func emitTick(_ detail: DeviceTickDetail) {
-    var w = NativeWriter()
+    var w = nativeWriter()
     do {
       try detail.write(to: &w)
     } catch {

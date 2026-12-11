@@ -1050,11 +1050,7 @@ function nestedObject(type: SpecType): string | null {
   }
 }
 
-function placed(owner: string, type: SpecType, isTop = false): string | null {
-  const inner = type.kind === "optional" ? type.inner : type;
-  const object = isTop && inner.kind === "object" ? null : nestedObject(type);
-  if (object != null)
-    return `${owner} nests the native object ${object}; only a method's parameters and result, a property, or a constructor parameter can be a native object`;
+function placed(owner: string, type: SpecType): string | null {
   const found = special(type);
   return found == null
     ? null
@@ -1066,11 +1062,7 @@ function functionProblem(owner: string, member: FunctionMember): string | null {
   const isStream = returns.kind === "stream";
   if (isStream && isAsync)
     return `${owner} returns a ReadableStream, so it must not be async; return ReadableStream<T> directly`;
-  const result = placed(
-    `${owner}'s result`,
-    isStream ? returns.item : returns,
-    true,
-  );
+  const result = placed(`${owner}'s result`, isStream ? returns.item : returns);
   if (result != null) return result;
   let signals = 0;
   for (const param of member.params) {
@@ -1089,12 +1081,15 @@ function functionProblem(owner: string, member: FunctionMember): string | null {
         return `${at} takes more than one argument; pass one record instead`;
       const inner = [...type.params.map((each) => each.type), type.returns];
       for (const each of inner) {
+        const object = nestedObject(each);
+        if (object != null)
+          return `${at} passes the native object ${object} to a function; pass it to a method instead`;
         const problem = placed(at, each);
         if (problem != null) return problem;
       }
       continue;
     }
-    const problem = placed(at, param.type, true);
+    const problem = placed(at, param.type);
     if (problem != null) return problem;
   }
   return signals > 1 ? `${owner} takes more than one AbortSignal` : null;
@@ -1107,7 +1102,7 @@ function membersProblem(prefix: string, members: Array<Member>): string | null {
       member.kind === "function"
         ? functionProblem(owner, member)
         : member.kind === "property"
-          ? placed(owner, member.type, true)
+          ? placed(owner, member.type)
           : (placed(owner, member.detail) ??
             placed(`${owner}'s result`, member.result));
     if (problem != null) return problem;
@@ -1123,7 +1118,7 @@ function placementProblem(spec: Spec): string | null {
     }
   for (const owner of spec.classes) {
     for (const param of owner.constructor) {
-      const problem = placed(`${owner.name}(${param.name})`, param.type, true);
+      const problem = placed(`${owner.name}(${param.name})`, param.type);
       if (problem != null) return problem;
     }
     const problem = membersProblem(owner.name, owner.members);

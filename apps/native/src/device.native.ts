@@ -18,6 +18,12 @@ export declare class Probe extends NativeObject {
   close(): void;
 }
 
+/** A probe and the size of the team it leads. */
+export interface Roster {
+  lead: Probe;
+  size: Int;
+}
+
 /** The device's model, haptics, and battery. */
 export interface Device {
   /** Plays one haptic impact. */
@@ -40,6 +46,8 @@ export interface Device {
   probes(): Int;
   /** Returns the probe it was given. */
   same(probe: Probe): Probe;
+  /** Returns the roster's lead followed by new probes, `size` in all. */
+  team(roster: Roster): Array<Probe>;
   /** Describes a file, a date, and a URL in one text blob. */
   stamp(file: File, when: Date, at: URL): Blob;
   /** Fires once a second while something listens. */

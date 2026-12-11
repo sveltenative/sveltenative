@@ -70,6 +70,28 @@ extension ShapeSquare: NativeRecord {
   }
 }
 
+struct Take: Sendable, Equatable {
+  var session: Session
+  var marks: [Session]
+
+  init(session: Session, marks: [Session]) {
+    self.session = session
+    self.marks = marks
+  }
+}
+
+extension Take: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    session = try r.object(Session.self)
+    marks = try r.array { (r: inout NativeReader) throws in try r.object(Session.self) }
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.object(session)
+    try w.array(marks) { (w: inout NativeWriter, x) throws in try w.object(x) }
+  }
+}
+
 enum Shape: Sendable, Equatable {
   case circle(ShapeCircle)
   case square(ShapeSquare)
@@ -100,6 +122,7 @@ enum KitchenObservable: Sendable {
   case level
   case moved
   case ready
+  case cut
 }
 
 /// Exercises every type the generators handle.
@@ -125,6 +148,7 @@ protocol KitchenSpec: NativeModule {
   func `open`(name: String) throws -> Session
   func join(first: Session, second: Session?) throws -> Int
   @concurrent func stamp(file: BlobRef, when: Date, at: URL) async throws -> BlobRef
+  @concurrent func takes(all: [String: Session]) async throws -> [Take]
   var version: String { get }
   var volume: Double { get set }
   var level: Double { get }
@@ -134,7 +158,7 @@ protocol KitchenSpec: NativeModule {
 extension KitchenSpec {
   static var nativeName: String { "Kitchen" }
 
-  static var nativeHash: String { "143bf86ced1174f4" }
+  static var nativeHash: String { "145ff6aa3cd79b24" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -164,7 +188,7 @@ extension KitchenSpec {
     },
     .sync { a in
       let value = try self.shapes()
-      var w = NativeWriter()
+      var w = self.nativeWriter()
       try w.array(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
       return .bytes(w.bytes)
     },
@@ -173,13 +197,13 @@ extension KitchenSpec {
       let p0 = try r.map { (r: inout NativeReader) throws in try r.f64() }
       let p1 = try r.optional { (r: inout NativeReader) throws in try r.string() }
       let value = try self.lookup(table: p0, key: p1)
-      var w = NativeWriter()
+      var w = self.nativeWriter()
       try w.optional(value) { (w: inout NativeWriter, x) throws in w.f64(x) }
       return .bytes(w.bytes)
     },
     .sync { a in
       let value = try a.withSpan(0) { p0 in try self.bytes(data: p0) }
-      var w = NativeWriter()
+      var w = self.nativeWriter()
       w.buffer(value)
       return .bytes(w.bytes)
     },
@@ -187,7 +211,7 @@ extension KitchenSpec {
       var r = a.reader
       let p0 = try r.json()
       let value = try self.echo(value: p0)
-      var w = NativeWriter()
+      var w = self.nativeWriter()
       w.json(value)
       return .bytes(w.bytes)
     },
@@ -195,7 +219,7 @@ extension KitchenSpec {
       let p0 = try a.string(1)
       return {
         let value = try await self.load(url: p0)
-        var w = NativeWriter()
+        var w = self.nativeWriter()
         try w.array(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
         return .bytes(w.bytes)
       }
@@ -216,7 +240,7 @@ extension KitchenSpec {
     .stream { a in
       return NativeStream(try self.headings(), latest: true) { item in
         let value = item
-        var w = NativeWriter()
+        var w = self.nativeWriter()
         try value.write(to: &w)
         return .bytes(w.bytes)
       }
@@ -238,7 +262,7 @@ extension KitchenSpec {
       var r = a.reader
       let p0 = try r.i64()
       let value = try self.big(value: p0)
-      var w = NativeWriter()
+      var w = self.nativeWriter()
       w.i64(value)
       return .bytes(w.bytes)
     },
@@ -258,8 +282,18 @@ extension KitchenSpec {
       let p2 = try r.url()
       return {
         let value = try await self.stamp(file: p0, when: p1, at: p2)
-        var w = NativeWriter()
+        var w = self.nativeWriter()
         w.file(value)
+        return .bytes(w.bytes)
+      }
+    },
+    .async { a in
+      var r = a.reader
+      let p0 = try r.map { (r: inout NativeReader) throws in try r.object(Session.self) }
+      return {
+        let value = try await self.takes(all: p0)
+        var w = self.nativeWriter()
+        try w.array(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
         return .bytes(w.bytes)
       }
     },
@@ -279,6 +313,7 @@ extension KitchenSpec {
     .event { active, _ in self.observe(.level, active: active) },
     .event { active, _ in self.observe(.moved, active: active) },
     .event { active, _ in self.observe(.ready, active: active) },
+    .event { active, _ in self.observe(.cut, active: active) },
     .sync { a in
       var r = a.reader
       let p0 = try a.string(0)
@@ -318,7 +353,7 @@ extension KitchenSpec {
       let o: any SessionSpec = try a.object(1, Session.self)
       return {
         let value = try await o.stop()
-        var w = NativeWriter()
+        var w = self.nativeWriter()
         w.blob(value)
         return .bytes(w.bytes)
       }
@@ -326,6 +361,13 @@ extension KitchenSpec {
     .sync { a in
       let o: any SessionSpec = try a.object(0, Session.self)
       return .number(try self.nativeSend(try o.next()))
+    },
+    .sync { a in
+      let o: any SessionSpec = try a.object(0, Session.self)
+      let value = try o.siblings()
+      var w = self.nativeWriter()
+      try w.array(value) { (w: inout NativeWriter, x) throws in try w.object(x) }
+      return .bytes(w.bytes)
     },
     .sync { a in
       let o: any SessionSpec = try a.object(0, Session.self)
@@ -338,22 +380,33 @@ extension KitchenSpec {
   func observe(_ member: KitchenObservable, active: Bool) {}
 
   func levelDidChange() {
-    nativeEmit(23, nil)
+    nativeEmit(24, nil)
   }
 
   func emitMoved(_ detail: Point) {
-    var w = NativeWriter()
+    var w = nativeWriter()
     do {
       try detail.write(to: &w)
     } catch {
       nativeFailed(error)
       return
     }
-    nativeEmit(24, w)
+    nativeEmit(25, w)
   }
 
   func emitReady() {
-    nativeEmit(25, nil)
+    nativeEmit(26, nil)
+  }
+
+  func emitCut(_ detail: Take) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(27, w)
   }
 }
 
@@ -372,6 +425,7 @@ protocol SessionSpec: NativeObject {
   @concurrent func start(data: Data) async throws
   @concurrent func stop() async throws -> BlobRef
   func next() throws -> Session?
+  func siblings() throws -> [Session]
   func close() throws
   func observe(_ member: SessionObservable, active: Bool)
 }
@@ -380,17 +434,17 @@ extension SessionSpec {
   func observe(_ member: SessionObservable, active: Bool) {}
 
   func stateDidChange() {
-    nativeEmit(31, nil)
+    nativeEmit(33, nil)
   }
 
   func emitLevel(_ detail: Double) {
-    var w = NativeWriter()
+    var w = nativeWriter()
     do {
       w.f64(detail)
     } catch {
       nativeFailed(error)
       return
     }
-    nativeEmit(32, w)
+    nativeEmit(34, w)
   }
 }
