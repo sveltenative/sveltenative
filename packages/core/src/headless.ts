@@ -29,6 +29,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import { headlessGL } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -162,6 +163,8 @@ export type HeadlessViewport = {
   dark?: boolean;
   safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
+  moreContrast?: boolean;
+  reducedTransparency?: boolean;
   scale?: number;
 };
 const PHONE: HeadlessViewport = { width: 390, height: 844 };
@@ -412,6 +415,7 @@ class Headless {
         web.cancel(id);
       },
       canvas: canvasRun,
+      gl: headlessGL,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),

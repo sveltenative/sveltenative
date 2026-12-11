@@ -5368,8 +5368,16 @@ export function beginFrame(): void {
   if (frames.queue.length > 0) requestFrame();
 }
 
+const frameEnd: Array<() => void> = [];
+
+export function afterFrame(callback: () => void): void {
+  frameEnd.push(callback);
+  if (!frames.isInside) requestFrame();
+}
+
 export function endFrame(): void {
   frames.isInside = false;
+  for (const callback of frameEnd.splice(0)) callback();
 }
 
 function queueEvent(target: EventTarget, event: Event, at: number): void {

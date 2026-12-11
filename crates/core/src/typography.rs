@@ -161,6 +161,8 @@ pub struct Typography {
     pub fill_color: ColorValue,
     pub stroke_color: ColorValue,
     pub stroke_width: f32,
+    pub orphans: u32,
+    pub widows: u32,
 }
 
 impl Default for Typography {
@@ -182,11 +184,13 @@ impl Default for Typography {
             fill_color: ColorValue::Current,
             stroke_color: ColorValue::Current,
             stroke_width: 0.0,
+            orphans: 2,
+            widows: 2,
         }
     }
 }
 
-pub const INHERITED: [&str; 24] = [
+pub const INHERITED: [&str; 26] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -211,6 +215,8 @@ pub const INHERITED: [&str; 24] = [
     "-webkit-text-stroke-color",
     "-webkit-text-stroke-width",
     "-webkit-text-security",
+    "orphans",
+    "widows",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -243,6 +249,8 @@ impl Typography {
             || self.hyphenate_character != other.hyphenate_character
             || self.hyphenate_limits != other.hyphenate_limits
             || self.text_fit != other.text_fit
+            || self.orphans != other.orphans
+            || self.widows != other.widows
     }
 }
 
@@ -321,6 +329,17 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
         "-webkit-text-stroke-color" => values::color(value, Rgba::TRANSPARENT, dark)
             .map(|color| text.stroke_color = color)
             .is_some(),
+        "orphans" | "widows" => match values::integer(value, units) {
+            Some(count) if count >= 1 => {
+                if name == "orphans" {
+                    text.orphans = count as u32;
+                } else {
+                    text.widows = count as u32;
+                }
+                true
+            }
+            _ => false,
+        },
         "-webkit-text-stroke-width" => stroke_width(value, units)
             .map(|width| text.stroke_width = width)
             .is_some(),
@@ -482,6 +501,8 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
                 .clone_from(&from.hyphenate_character),
             "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
             "math-depth" => text.math_depth = from.math_depth,
+            "orphans" => text.orphans = from.orphans,
+            "widows" => text.widows = from.widows,
             "text-fit" => text.text_fit = from.text_fit,
             "-webkit-text-fill-color" => text.fill_color = from.fill_color,
             "-webkit-text-stroke-color" => text.stroke_color = from.stroke_color,
@@ -519,6 +540,8 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         }
         "math-depth" => text.math_depth.to_string(),
+        "orphans" => text.orphans.to_string(),
+        "widows" => text.widows.to_string(),
         "text-fit" => text.text_fit.map_or("none".to_owned(), |fit| {
             let mut value = if fit.grow { "grow" } else { "shrink" }.to_owned();
             match fit.target {

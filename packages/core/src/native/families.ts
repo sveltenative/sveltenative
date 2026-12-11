@@ -4,9 +4,10 @@ export type Family = {
   name: string;
   globals: Array<string>;
   elements: Array<string>;
+  contexts?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
-  units?: { ios?: string; android?: string };
+  units?: { ios?: string; android?: string; hasModules?: boolean };
 };
 
 export const FAMILIES: Array<Family> = [
@@ -21,7 +22,7 @@ export const FAMILIES: Array<Family> = [
     purposes: [
       { permission: "geolocation", key: "NSLocationWhenInUseUsageDescription" },
     ],
-    units: { ios: "SvelteNativeGeolocation" },
+    units: { ios: "SvelteNativeGeolocation", hasModules: true },
     native: {
       android: {
         manifest: {
@@ -66,5 +67,14 @@ export const FAMILIES: Array<Family> = [
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
+  },
+  {
+    name: "gl",
+    globals: ["WebGLRenderingContext", "WebGL2RenderingContext"],
+    elements: [],
+    contexts: ["webgl", "experimental-webgl", "webgl2"],
+    purposes: [],
+    native: {},
+    units: { ios: "SvelteNativeGL", android: "gl" },
   },
 ];

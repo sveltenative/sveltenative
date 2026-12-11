@@ -677,7 +677,7 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                 | Display::WebkitBox
                 | Display::TableCell
                 | Display::TableCaption
-        )
+        ) && !style.multicol.is_container()
     }) {
         return false;
     }

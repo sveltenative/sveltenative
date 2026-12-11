@@ -4,12 +4,21 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const [outDir, hermesVersion, ...abis] = process.argv.slice(2);
+const PACKAGE_FLAG = "--package=";
+const argv = process.argv.slice(2);
+const crate =
+  argv
+    .find((arg) => arg.startsWith(PACKAGE_FLAG))
+    ?.slice(PACKAGE_FLAG.length) ?? "sveltenative-core";
+const [outDir, hermesVersion, ...abis] = argv.filter(
+  (arg) => !arg.startsWith(PACKAGE_FLAG),
+);
 if (outDir == null || hermesVersion == null || abis.length === 0) {
   throw new Error(
-    "usage: node scripts/build-android-core.ts <out-dir> <hermes-version> <abi...>",
+    "usage: node scripts/build-android-core.ts [--package=<crate>] <out-dir> <hermes-version> <abi...>",
   );
 }
+const library = `lib${crate.replaceAll("-", "_")}.a`;
 
 const TRIPLES: Record<string, string> = {
   "arm64-v8a": "aarch64-linux-android",
@@ -46,7 +55,7 @@ for (const [index, abi] of abis.entries()) {
   );
   execFileSync(
     "cargo",
-    ["build", "-p", "sveltenative-core", "--release", "--target", triple],
+    ["build", "-p", crate, "--release", "--target", triple],
     {
       cwd: root,
       stdio: "inherit",
@@ -63,8 +72,8 @@ for (const [index, abi] of abis.entries()) {
   );
   mkdirSync(path.join(outDir, abi), { recursive: true });
   copyFileSync(
-    path.join(root, "target", triple, "release", "libsveltenative_core.a"),
-    path.join(outDir, abi, "libsveltenative_core.a"),
+    path.join(root, "target", triple, "release", library),
+    path.join(outDir, abi, library),
   );
 }
 

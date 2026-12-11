@@ -217,6 +217,7 @@ impl Painter<'_> {
         }
         if node.visible {
             self.decoration(node, matrix);
+            self.table_edges(node, matrix);
         }
         let content = content_box(node);
         let target = snapped(content, matrix, self.scale, self.root);
@@ -289,8 +290,71 @@ impl Painter<'_> {
         self.root = root;
     }
 
+    fn table_edges(&mut self, node: &SnNode, matrix: Transform) {
+        let core = self.core;
+        let Some(table) = (node.effects & ffi::SN_EFFECT_TABLE != 0)
+            .then(|| core.table_paint(node.id))
+            .flatten()
+        else {
+            return;
+        };
+        let holes = (!table.holes.is_empty()).then(|| {
+            let mut builder = PathBuilder::new();
+            let reach = 1e5;
+            builder.push_rect(Rect::from_ltrb(-reach, -reach, reach, reach)?);
+            for &[x, y, w, h] in &table.holes {
+                if let Some(hole) = Rect::from_xywh(x, y, w, h) {
+                    builder.push_rect(hole);
+                }
+            }
+            builder.finish()
+        });
+        let clip = holes
+            .flatten()
+            .and_then(|path| self.mask(&[(path, FillRule::EvenOdd, matrix)]));
+        self.push(1.0, clip);
+        for edge in &table.edges {
+            let paint = solid(edge.color.into());
+            let [x0, y0, x1, y1] = edge.rect;
+            if edge.kind == 0 {
+                if let Some(rect) = Rect::from_xywh(x0, y0, x1, y1) {
+                    self.fill(
+                        &PathBuilder::from_rect(rect),
+                        &paint,
+                        FillRule::Winding,
+                        matrix,
+                    );
+                }
+                continue;
+            }
+            let mut line = PathBuilder::new();
+            line.move_to(x0, y0);
+            line.line_to(x1, y1);
+            let Some(line) = line.finish() else {
+                continue;
+            };
+            let stroke = Stroke {
+                width: edge.width,
+                line_cap: if edge.kind == 2 {
+                    LineCap::Round
+                } else {
+                    LineCap::Butt
+                },
+                dash: StrokeDash::new(edge.intervals.to_vec(), 0.0),
+                ..Stroke::default()
+            };
+            self.stroke(&line, &paint, &stroke, matrix);
+        }
+        self.pop();
+    }
+
     fn decoration(&mut self, node: &SnNode, matrix: Transform) {
-        let outer = [0.0, 0.0, node.width, node.height];
+        let outer = snapped(
+            [0.0, 0.0, node.width, node.height],
+            matrix,
+            self.scale,
+            self.root,
+        );
         let radii = node.border_radius;
         if node.background.a > 0.0
             && let Some(path) = rounded(outer, radii)

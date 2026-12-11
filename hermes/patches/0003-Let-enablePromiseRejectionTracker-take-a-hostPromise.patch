@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:37:43 -0500
+Subject: [PATCH 3/3] Let enablePromiseRejectionTracker take a
+ hostPromiseRejectionTracker
+
+---
+ lib/InternalJavaScript/01-Promise.js          | 16 ++++++
+ test/hermes/promise-rejection-tracker-host.js | 55 +++++++++++++++++++
+ 2 files changed, 71 insertions(+)
+ create mode 100644 test/hermes/promise-rejection-tracker-host.js
+
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index 533a735..d6bddfe 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -447,6 +447,22 @@
+     options = options || {};
+     if (enabled) disable();
+     enabled = true;
++    var host = options.hostPromiseRejectionTracker;
++    if (typeof host === 'function') {
++      core._B = function (promise) {
++        if (promise._y === 2 && promise._F === 1) {
++          promise._F = 0;
++          host(promise, 'handle', promise._z);
++        }
++      };
++      core._C = function (promise, err) {
++        if (promise._x === 0) {
++          promise._F = 1;
++          host(promise, 'reject', err);
++        }
++      };
++      return;
++    }
+     var id = 0;
+     var displayId = 0;
+     var rejections = {};
+diff --git a/test/hermes/promise-rejection-tracker-host.js b/test/hermes/promise-rejection-tracker-host.js
+new file mode 100644
+index 0000000..425ddd6
+--- /dev/null
++++ b/test/hermes/promise-rejection-tracker-host.js
+@@ -0,0 +1,55 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// hostPromiseRejectionTracker receives the HostPromiseRejectionTracker
++// operations as they happen, with the promise and its reason.
++
++var events = [];
++var promises = [];
++function name(promise) {
++  var index = promises.indexOf(promise);
++  if (index < 0) {
++    index = promises.length;
++    promises.push(promise);
++  }
++  return 'p' + index;
++}
++HermesInternal.enablePromiseRejectionTracker({
++  hostPromiseRejectionTracker: function (promise, operation, reason) {
++    events.push(operation + ' ' + name(promise) + ' ' + reason);
++  },
++});
++
++var a = Promise.reject('a');
++print(events.join(', '));
++// CHECK: reject p0 a
++print(promises[0] === a);
++// CHECK-NEXT: true
++
++a.catch(function () {});
++print(events.join(', '));
++// CHECK-NEXT: reject p0 a, handle p0 a
++
++a.catch(function () {});
++print(events.length);
++// CHECK-NEXT: 2
++
++var reject;
++var b = new Promise(function (_, r) {
++  reject = r;
++});
++b.catch(function () {});
++reject('b');
++print(events.length);
++// CHECK-NEXT: 2
++
++var c = Promise.resolve(Promise.reject('c'));
++print(events.slice(2).join(', '));
++// CHECK-NEXT: reject p1 c

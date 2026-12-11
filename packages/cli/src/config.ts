@@ -49,7 +49,7 @@ export type Merged = {
   ios: Platform<IosConfig>;
   android: Platform<AndroidConfig>;
   localized: Record<string, Record<string, string>>;
-  units: { ios: Array<string>; android: Array<string> };
+  units: { ios: Array<string>; android: Array<string>; modules: Array<string> };
 };
 
 type Tree = Record<string, unknown>;
@@ -225,6 +225,9 @@ export function mergeConfig(
     units: {
       ios: families.flatMap((family) => family.units?.ios ?? []),
       android: families.flatMap((family) => family.units?.android ?? []),
+      modules: families.flatMap((family) =>
+        family.units?.hasModules === true ? (family.units.ios ?? []) : [],
+      ),
     },
   };
 }

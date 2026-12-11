@@ -181,7 +181,7 @@ function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
 }
 
-function fireOnWindow(event: Event): void {
+export function fireOnWindow(event: Event): void {
   trust(event);
   dispatch(windowTarget, event);
 }

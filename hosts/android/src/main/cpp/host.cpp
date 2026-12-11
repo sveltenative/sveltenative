@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <sveltenative.h>
+#include <sveltenative_units.hpp>
 #include <sveltenative_workers.hpp>
 #include <android/looper.h>
 #include <sys/eventfd.h>
@@ -2162,6 +2163,7 @@ struct Host {
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
+    sveltenative::installUnit(rt, bridge, "gl", "libsveltenative_gl.so");
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);
@@ -2622,10 +2624,12 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                       jfloat height, jfloat fontScale, jboolean dark,
-                                                                      jboolean reducedMotion, jfloat top, jfloat right,
-                                                                      jfloat bottom, jfloat left, jfloat scale) {
+                                                                      jboolean reducedMotion, jboolean highContrast,
+                                                                      jfloat top, jfloat right, jfloat bottom,
+                                                                      jfloat left, jfloat scale) {
   from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
-                             static_cast<bool>(reducedMotion), {top, right, bottom, left}, scale});
+                             static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
+                             static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,

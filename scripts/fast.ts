@@ -133,6 +133,11 @@ const results = await Promise.all([
       ],
     },
   ]),
+  didPass({
+    name: "gl glue",
+    command: "node",
+    args: ["scripts/gpu/generate-gl.ts", "--check"],
+  }),
   didPassInOrder([
     { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
     ...[

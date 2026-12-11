@@ -457,7 +457,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   rmSync(specDirectory, { recursive: true, force: true });
   for (const spec of specs)
     write(path.join(specDirectory, spec.name), spec.text);
-  write(modules, registration(specs, linked.units.ios));
+  write(modules, registration(specs, linked.units.modules));
   write(
     path.join(generated, "PrivacyInfo.xcprivacy"),
     plist(privacyManifest(linked.ios.privacy)),

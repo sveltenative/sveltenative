@@ -43,6 +43,8 @@ pub struct Viewport {
     pub dark: Option<bool>,
     pub safe_area: Option<Vec<f64>>,
     pub reduced_motion: Option<bool>,
+    pub more_contrast: Option<bool>,
+    pub reduced_transparency: Option<bool>,
     pub scale: Option<f64>,
     pub profile: Option<String>,
 }
@@ -230,6 +232,8 @@ impl Core {
             font_scale: viewport.font_scale.unwrap_or(1.0) as f32,
             dark: viewport.dark.unwrap_or(false),
             reduced_motion: viewport.reduced_motion.unwrap_or(false),
+            more_contrast: viewport.more_contrast.unwrap_or(false),
+            reduced_transparency: viewport.reduced_transparency.unwrap_or(false),
             scale: viewport.scale.unwrap_or(3.0) as f32,
             profile: if viewport.profile.as_deref() == Some("ios") {
                 Profile::Ios

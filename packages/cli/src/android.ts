@@ -225,7 +225,15 @@ function appBuild(
     linked.android.compose === true
       ? "\n  buildFeatures {\n    compose = true\n  }\n"
       : "";
+  const units = new Set(
+    linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+  );
   const dependencies = project.gradle.dependencies
+    .map((item) =>
+      units.has(item) && android.checkout == null
+        ? `${item}:${android.version}`
+        : item,
+    )
     .map((item) => `\n  implementation(${JSON.stringify(item)})`)
     .join("");
   const proguard = project.gradle.proguard
