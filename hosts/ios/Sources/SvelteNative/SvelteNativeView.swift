@@ -38,6 +38,7 @@ private let measure: SnMeasure = { context, text, font in
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
   private(set) lazy var natives = Natives(owner: self)
+  private let modules = NativeModules()
   private lazy var web = WebBridge(
     host: self, transport: transport, store: data, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
@@ -157,6 +158,7 @@ private let measure: SnMeasure = { context, text, font in
 
   isolated deinit {
     natives.reset()
+    modules.reset()
     transport.invalidate()
     engine = nil
     sn_core_free(core)
@@ -168,6 +170,7 @@ private let measure: SnMeasure = { context, text, font in
       core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "",
       files: files?.path ?? "", delegate: self)
     transport.engine = engine
+    modules.attach(engine)
     return engine
   }
 
@@ -196,6 +199,7 @@ private let measure: SnMeasure = { context, text, font in
     sweep = nil
     overlays.reset()
     natives.reset()
+    modules.reset()
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
@@ -981,6 +985,10 @@ private let measure: SnMeasure = { context, text, font in
       }
     }
     return png.base64EncodedString()
+  }
+
+  public func engineNativeModule(_ name: String, hash: String) -> Double {
+    modules.bind(name, hash: hash)
   }
 
   public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {

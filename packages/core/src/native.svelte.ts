@@ -25,25 +25,25 @@ import {
 } from "./native-types.ts";
 import { flush } from "./renderer.ts";
 
-export {
-  hasNativeModule,
-  hasNativeView,
-  nativeModule,
-} from "./native-bridge.ts";
+export { hasNativeView } from "./native-bridge.ts";
 export type {
-  NativeEmitter,
   NativeEvents,
   NativeFunctions,
   NativeHandlers,
-  NativeModule,
-  NativeModuleOptions,
   NativeProps,
   NativeViewFactory,
   NativeViewOptions,
   NativeViewProps,
   NativeViewRef,
-  NativeWebModule,
 } from "./native-types.ts";
+export { defineModule } from "./native/module.ts";
+export type {
+  Event,
+  Int,
+  ModuleOptions,
+  NativeModule,
+  WebModule,
+} from "./native/types.ts";
 
 export function nativeView<
   Props extends NativeProps,

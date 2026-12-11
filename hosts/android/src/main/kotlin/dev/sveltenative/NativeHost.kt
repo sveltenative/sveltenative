@@ -20,6 +20,37 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val measured = FloatArray(10)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private val modules =
+    NativeModules(
+      view,
+      { call, ok, result, name, message -> settleNative(call, ok, result, name, message) },
+      { id, data -> if (handle == 0L) null else nativeEmitSpec(handle, id, data) },
+    )
+
+  fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
+
+  fun nativeModuleOf(name: String): NativeModule? = modules.moduleOf(name)
+
+  fun nativeSignaturesOf(name: String): Array<String> = modules.moduleOf(name)?.nativeSignatures ?: emptyArray()
+
+  fun nativeScratch(buffer: java.nio.ByteBuffer) {
+    modules.scratch = buffer
+  }
+
+  fun nativeErrorName(error: Throwable): String = DOMException.nameOf(error)
+
+  fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
+
+  private fun settleNative(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) {
+    if (handle == 0L) return
+    when (result) {
+      null, NativeResult.Void -> nativeSettleSpec(handle, call, ok, 0, 0.0, name, message, null)
+      is NativeResult.Number -> nativeSettleSpec(handle, call, ok, 1, result.value, null, null, null)
+      is NativeResult.Bool -> nativeSettleSpec(handle, call, ok, 2, if (result.value) 1.0 else 0.0, null, null, null)
+      is NativeResult.Text -> nativeSettleSpec(handle, call, ok, 3, 0.0, result.value, null, null)
+      is NativeResult.Bytes -> nativeSettleSpec(handle, call, ok, 4, 0.0, null, null, result.value)
+    }
+  }
 
   fun setEnv(
     width: Float,
@@ -172,6 +203,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
   fun destroy() {
+    modules.reset()
     for (runnable in timers.values) handler.removeCallbacks(runnable)
     timers.clear()
     nativeDestroy(handle)
@@ -388,6 +420,17 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
+  private external fun nativeSettleSpec(
+    handle: Long,
+    call: Double,
+    ok: Boolean,
+    kind: Int,
+    number: Double,
+    text: String?,
+    message: String?,
+    data: ByteArray?,
+  )
+  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?): ByteArray?
   private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean

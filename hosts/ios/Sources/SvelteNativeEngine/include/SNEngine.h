@@ -4,6 +4,28 @@ NS_ASSUME_NONNULL_BEGIN
 
 struct SnCore;
 
+typedef NS_ENUM(uint8_t, SNValueTag) {
+  SNValueVoid,
+  SNValueNumber,
+  SNValueBool,
+  SNValueString,
+  SNValueBytes,
+  SNValueError,
+};
+
+typedef struct {
+  SNValueTag tag;
+  double number;
+  const void *_Nullable pointer;
+  size_t length;
+  const void *_Nullable message;
+  size_t messageLength;
+} SNValue;
+
+typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *args, size_t count, const uint8_t *_Nullable scratch,
+                                size_t scratchLength);
+typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active);
+
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
@@ -19,6 +41,7 @@ NS_SWIFT_UI_ACTOR
                       name:(NSString *)name
                     method:(NSString *)method
                      props:(NSString *)props NS_SWIFT_NAME(engineNative(_:name:method:props:));
+- (double)engineNativeModule:(NSString *)name hash:(NSString *)hash NS_SWIFT_NAME(engineNativeModule(_:hash:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (void)engineReload:(nullable NSString *)url;
@@ -77,6 +100,11 @@ NS_SWIFT_UI_ACTOR
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
+- (void)setNativeCall:(SNNativeCall)call observe:(SNNativeObserve)observe context:(void *)context
+    NS_SWIFT_NAME(setNative(call:observe:context:));
+- (void)settleNative:(double)call value:(SNValue)value NS_SWIFT_NAME(settleNative(_:value:));
+- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(emitNative(_:bytes:length:));
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));

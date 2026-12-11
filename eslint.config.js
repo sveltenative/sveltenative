@@ -14,6 +14,7 @@ export default antfu(
       ".oracle/**",
       "tools/oracle/*-support.json",
       "packages/core/src/dom/frame-relay.js",
+      "packages/core/test/fixtures/specs/golden/**",
     ],
     stylistic: false,
     markdown: false,
@@ -162,6 +163,22 @@ export default antfu(
       "no-misleading-character-class": "off",
       "sonarjs/cognitive-complexity": "off",
     },
+  },
+  {
+    files: [
+      "packages/core/src/native/generate-*.ts",
+      "packages/core/src/native/spec.ts",
+      "packages/core/src/native/validate.ts",
+    ],
+    rules: { "sonarjs/cognitive-complexity": "off" },
+  },
+  {
+    files: ["packages/core/src/native/types.ts"],
+    rules: { "slop/no-trivial-type-aliases": "off" },
+  },
+  {
+    files: ["packages/core/src/native/wire.ts"],
+    rules: { "unicorn/prefer-code-point": "off" },
   },
   {
     files: ["packages/core/src/web/common.ts"],

@@ -228,6 +228,7 @@ export class HeadlessHost {
         step();
         return result;
       },
+      natives: natives.specs,
       animations: (request) => {
         const result = core.animations(request);
         this.wake(core, host);

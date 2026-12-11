@@ -1,3 +1,4 @@
+import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
 
@@ -166,6 +167,19 @@ export type Host = Backend & {
     props: string,
   ) => string;
   nativeEvent?: (handle: number, type: string, detail: string) => string;
+  nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
+  nativeModule?: (name: string, hash: string) => number;
+  nativeScratch?: (size: number) => ArrayBuffer;
+  nativeObserve?: (id: number, isActive: boolean) => void;
+  nativeSettle?: (
+    call: number,
+    isOk: boolean,
+    value: unknown,
+    message?: string,
+  ) => void;
+  nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
+  nativeError?: (name: string, message: string) => Error;
+  natives?: HeadlessNatives;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   text?: (request: string) => string;

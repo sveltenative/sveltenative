@@ -4,8 +4,9 @@ import type { ReaderTree } from "@sveltenative/core/internal/a11y";
 import { internals } from "#headless-internals";
 import { render, walk } from "@sveltenative/core/headless";
 import { readerMismatches } from "@sveltenative/core/internal/a11y";
+import Clock from "./fixtures/native/clock.native.ts";
 import Native from "./fixtures/native/Native.svelte";
-import { Clock, dial } from "./fixtures/native/native.ts";
+import { dial } from "./fixtures/native/native.ts";
 import Sized from "./fixtures/native/Sized.svelte";
 
 type App = ReturnType<typeof render>;

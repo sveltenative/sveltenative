@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
+import { kotlinSpecs } from "./link.ts";
 
 const ABIS =
   'providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")';
@@ -41,13 +42,22 @@ function settings(shell: Shell, android: Host): string {
 
 const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
 
-function registration(shell: Shell): string {
+function registration(
+  shell: Shell,
+  specs: Array<{ type: string; module: string }>,
+): string {
   const { modules } = shell.linked.android;
-  const body =
-    modules.length === 0
-      ? ""
-      : `\n    registerModules(${modules.map((name) => `{ ${name}() }`).join(", ")})`;
-  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+  const lines: Array<string> = [];
+  if (modules.length > 0)
+    lines.push(
+      `    registerModules(${modules.map((name) => `{ ${name}() }`).join(", ")})`,
+    );
+  if (specs.length > 0)
+    lines.push(
+      `    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`,
+    );
+  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}`;
+  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
 function overlay(shell: Shell): string {
@@ -127,12 +137,21 @@ function generate(shell: Shell, android: Host, project: string): void {
     .split(/\r?\n/)
     .filter((line) => !line.startsWith("hermesVersion="))
     .join("\n");
+  const specs = kotlinSpecs(shell.linked);
+  const specDirectory = path.join(
+    project,
+    "app/src/generated/kotlin/dev/sveltenative/specs",
+  );
+  rmSync(specDirectory, { recursive: true, force: true });
   const files: Record<string, string> = {
     "settings.gradle.kts": settings(shell, android),
     "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version "2.5.0" apply false${shell.linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false' : ""}\n}\n`,
     "app/src/generated/AndroidManifest.xml": overlay(shell),
     "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
-      registration(shell),
+      registration(shell, specs),
+    ...Object.fromEntries(
+      specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
+    ),
     "gradle.properties": properties,
     "gradle/gradle-daemon-jvm.properties": readFileSync(
       path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
