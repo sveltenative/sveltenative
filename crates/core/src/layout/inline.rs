@@ -2885,6 +2885,7 @@ impl Layout<'_> {
         for index in 0..inline.boxes.len() {
             let style = self.style(inline.boxes[index].element);
             let fixed = style.is_some_and(|style| matches!(style.line_height, LineHeight::Px(_)));
+            let normal = style.is_some_and(|style| matches!(style.line_height, LineHeight::Normal));
             let scaled_font = style.filter(|_| fit.font != 1.0).map(|style| {
                 let mut scaled = style.clone();
                 scaled.font_size *= fit.font;
@@ -2930,6 +2931,14 @@ impl Layout<'_> {
                     inline_box.x_height = metrics.x_height * fit.paint;
                 }
                 _ => {
+                    let used = (normal && scaled_font.is_none() && fit.total != 1.0).then(|| {
+                        let above = inline_box.ascent
+                            + crate::device::floor(
+                                (inline_box.line_height - inline_box.ascent - inline_box.descent)
+                                    / 2.0,
+                            );
+                        [scaled(above), scaled(inline_box.line_height - above)]
+                    });
                     inline_box.ascent = scaled(inline_box.ascent);
                     inline_box.descent = scaled(inline_box.descent);
                     if !fixed {
@@ -2939,6 +2948,12 @@ impl Layout<'_> {
                         (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
                     );
                     inline_box.x_height *= fit.total;
+                    if let Some([used_above, used_below]) = used {
+                        let above = inline_box.above().max(used_above);
+                        let below = inline_box.below().max(used_below);
+                        inline_box.leading = above - inline_box.ascent;
+                        inline_box.line_height = above + below;
+                    }
                     if let Some((metrics, _, true)) = scaled_font {
                         let leading = crate::device::floor(
                             (metrics.line_height - metrics.ascent - metrics.descent) / 2.0,
@@ -3014,7 +3029,7 @@ impl Layout<'_> {
                 placed.spaced,
             ));
         }
-        let epsilon = 2.0 / crate::device::scale();
+        let epsilon = 2.0;
         let scale_of = |flexible: f32, total: f32| {
             let remaining = width - total;
             (flexible > 0.0 && remaining.abs() >= epsilon && remaining + flexible > 0.0)
