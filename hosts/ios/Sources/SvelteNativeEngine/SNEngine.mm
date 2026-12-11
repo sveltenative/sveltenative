@@ -24,17 +24,11 @@
 
 using namespace facebook;
 
+static std::unique_ptr<sveltenative::WorkerNative> swiftWorkerNative(std::shared_ptr<sveltenative::WorkerPort> port);
+
 namespace {
 
-class Scratch final : public jsi::MutableBuffer {
- public:
-  explicit Scratch(size_t size) : bytes_(size) {}
-  size_t size() const override { return bytes_.size(); }
-  uint8_t *data() override { return bytes_.data(); }
-
- private:
-  std::vector<uint8_t> bytes_;
-};
+using Scratch = sveltenative::detail::Scratch;
 
 class DataBuffer final : public jsi::Buffer {
  public:
@@ -249,6 +243,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
     return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
   };
   platform->subtle = subtleThroughSwift;
+  platform->native = swiftWorkerNative;
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -466,7 +461,7 @@ static NSData *_Nullable bodyData(jsi::Runtime &rt, const jsi::Value &value) {
   return [NSData dataWithBytes:buffer.data(rt) length:buffer.size(rt)];
 }
 
-static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+static jsi::Value nativeResult(jsi::Runtime &rt, const SNValue &value, uint8_t *scratch, size_t scratchSize) {
   switch (value.tag) {
     case SNValueNumber:
       return jsi::Value(value.number);
@@ -475,9 +470,8 @@ static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue
     case SNValueString:
       return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
     case SNValueBytes: {
-      Scratch *scratch = engine->_scratch.get();
-      if (scratch != nullptr && value.length <= scratch->size()) {
-        if (value.length > 0) memcpy(scratch->data(), value.pointer, value.length);
+      if (scratch != nullptr && value.length <= scratchSize) {
+        if (value.length > 0) memcpy(scratch, value.pointer, value.length);
         return jsi::Value(static_cast<double>(value.length));
       }
       return arrayBuffer(rt, value.pointer, value.length);
@@ -494,10 +488,10 @@ static jsi::Value nativeResult(SNEngine *engine, jsi::Runtime &rt, const SNValue
   }
 }
 
-static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
+                              const jsi::Value *args, size_t count) {
   constexpr size_t limit = 16;
   if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
-  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   SNValue values[limit];
   std::vector<std::string> strings;
   size_t size = count - 1;
@@ -536,11 +530,15 @@ static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Valu
       }
     }
   }
+  SNValue result = call(context, static_cast<uint32_t>(args[0].asNumber()), values, size, scratch, scratchSize);
+  return nativeResult(rt, result, scratch, scratchSize);
+}
+
+static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
   Scratch *scratch = engine->_scratch.get();
-  SNValue result = engine->_nativeCall(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), values, size,
-                                       scratch == nullptr ? nullptr : scratch->data(),
-                                       scratch == nullptr ? 0 : scratch->size());
-  return nativeResult(engine, rt, result);
+  return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
+                     scratch == nullptr ? 0 : scratch->size(), args, count);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -821,13 +819,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *name = string(rt, args[0]);
     double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
-    if (base >= 0) return jsi::Value(base);
-    std::string text = name.UTF8String;
-    std::string message = base == -2 ? "the app was built from an older spec of the native module " + text + "; rebuild the app"
-                                     : "this app links no native module named " + text;
-    jsi::Value error = callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotSupportedError"),
-                                jsi::String::createFromUtf8(rt, message));
-    throw jsi::JSError(rt, std::move(error));
+    if (base < 0) sveltenative::detail::moduleError(rt, name.UTF8String, base);
+    return jsi::Value(base);
   });
   method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeObserve != nullptr)
@@ -1076,9 +1069,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _nativeContext = context;
 }
 
-static jsi::Value deliveredValue(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+static jsi::Value deliveredValue(jsi::Runtime &rt, const SNValue &value) {
   return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
-                                   : nativeResult(engine, rt, value);
+                                   : nativeResult(rt, value, nullptr, 0);
 }
 
 static jsi::Value errorName(jsi::Runtime &rt, const SNValue &value) {
@@ -1094,7 +1087,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
     if (value.tag == SNValueError)
       callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
     else
-      callHost(rt, "nativeSettle", call, true, deliveredValue(self, rt, value));
+      callHost(rt, "nativeSettle", call, true, deliveredValue(rt, value));
   });
 }
 
@@ -1103,7 +1096,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
     if (value.tag == SNValueError)
       callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
     else
-      callHost(rt, "nativeStream", stream, state, deliveredValue(self, rt, value));
+      callHost(rt, "nativeStream", stream, state, deliveredValue(rt, value));
   });
 }
 
@@ -1303,3 +1296,106 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 @end
+
+static SNWorkerNatives workerNatives{};
+
+extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
+
+static sveltenative::NativeOutcome outcomeOf(const SNValue &value) {
+  using Kind = sveltenative::NativeOutcome::Kind;
+  sveltenative::NativeOutcome out;
+  out.number = value.number;
+  const auto *bytes = static_cast<const uint8_t *>(value.pointer);
+  switch (value.tag) {
+    case SNValueNumber:
+      out.kind = Kind::Number;
+      break;
+    case SNValueBool:
+      out.kind = Kind::Bool;
+      break;
+    case SNValueString:
+      out.kind = Kind::String;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      break;
+    case SNValueBytes:
+      out.kind = Kind::Bytes;
+      if (value.length > 0) out.bytes.assign(bytes, bytes + value.length);
+      break;
+    case SNValueError:
+      out.kind = Kind::Error;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      out.message.assign(static_cast<const char *>(value.message), value.messageLength);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+@implementation SNWorkerLink {
+  std::shared_ptr<sveltenative::WorkerPort> _port;
+}
+
+- (instancetype)initWithPort:(std::shared_ptr<sveltenative::WorkerPort>)port {
+  if ((self = [super init])) _port = std::move(port);
+  return self;
+}
+
+- (void)settle:(double)call value:(SNValue)value {
+  _port->settle(call, outcomeOf(value));
+}
+
+- (void)stream:(double)stream state:(int)state value:(SNValue)value {
+  _port->stream(stream, state, outcomeOf(value));
+}
+
+- (nullable NSData *)emit:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+  auto out = _port->emit(slot, 0, static_cast<const uint8_t *>(bytes), length);
+  return out ? [NSData dataWithBytes:out->data() length:out->size()] : nil;
+}
+
+@end
+
+class SwiftWorkerNative final : public sveltenative::WorkerNative {
+ public:
+  SwiftWorkerNative(SNWorkerNatives natives, void *context) : natives_(natives), context_(context) {}
+  ~SwiftWorkerNative() override { natives_.close(context_); }
+
+  jsi::Value bind(jsi::Runtime &rt, const jsi::Value *args) override {
+    std::string name = args[0].asString(rt).utf8(rt);
+    double base = natives_.bind(context_, name.c_str(), args[1].asString(rt).utf8(rt).c_str());
+    if (base < 0) sveltenative::detail::moduleError(rt, name, base);
+    return jsi::Value(base);
+  }
+
+  jsi::Value call(jsi::Runtime &rt, const jsi::Value *args, size_t count) override {
+    return callThrough(rt, natives_.call, context_, scratch_, scratchSize_, args, count);
+  }
+
+  void observe(jsi::Runtime &, uint32_t slot, bool active, double object) override {
+    natives_.observe(context_, slot, active, object);
+  }
+
+  double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
+
+  void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
+    scratch_ = data;
+    scratchSize_ = size;
+  }
+
+ private:
+  SNWorkerNatives natives_;
+  void *context_;
+  uint8_t *scratch_ = nullptr;
+  size_t scratchSize_ = 0;
+};
+
+static std::unique_ptr<sveltenative::WorkerNative> swiftWorkerNative(std::shared_ptr<sveltenative::WorkerPort> port) {
+  if (workerNatives.open == nullptr) return nullptr;
+  @autoreleasepool {
+    SNWorkerLink *link = [[SNWorkerLink alloc] initWithPort:std::move(port)];
+    void *context = workerNatives.open(link);
+    if (context == nullptr) return nullptr;
+    return std::make_unique<SwiftWorkerNative>(workerNatives, context);
+  }
+}

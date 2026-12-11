@@ -1,0 +1,19 @@
+import type { Event } from "@sveltenative/core/native";
+import { defineModule } from "@sveltenative/core/native";
+
+/** Hashes bytes on whichever thread calls it. */
+export interface Hasher {
+  /** Names the thread that runs the call: main or worker. */
+  readonly thread: string;
+  /** Adds numbers synchronously. */
+  sum(values: Array<number>): number;
+  /** Hashes bytes with 32-bit FNV-1a and returns the hex digest. */
+  digest(data: Uint8Array): Promise<string>;
+  /** Fires once per half of the bytes hashed. */
+  progress: Event<{ done: number }>;
+}
+
+export default defineModule<Hasher>("Hasher", {
+  workers: true,
+  web: async () => import("./hasher.web.ts"),
+});

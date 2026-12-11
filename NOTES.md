@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: worker-enabled specs
+
+- A spec opts into Web Workers with `defineModule(name, { workers: true })`, a flag the descriptor carries. `bound()` throws a `NotSupportedError` when a worker uses a module whose spec doesn't opt in. On the web, `web-module.ts` fails the same way inside a `WorkerGlobalScope`.
+- The parser rejects a worker-enabled spec that is a view or declares classes or permissions, and any member or record field that uses a native object, a callback, or a stream. Each of these needs state shared with the page's runtime (handle tables, permission prompts, or a JavaScript function that only the page can call), which is left for later.
+- Each worker runtime gets its own module instance. `sveltenative_workers.hpp` gains a `WorkerNative` interface, which each platform's worker setup provides, plus a `WorkerPort` that settles calls, streams, and emits onto the worker's thread through the worker's task queue. Sync calls, getters, and `observe` run on the worker's thread.
+- On iOS, the generated protocol of a worker-enabled spec drops `@MainActor` and conforms to `NativeWorkerModule`, which is `Sendable`. The CLI registers it with `registerNativeWorkerModules`. The page binds the same type through a `PageSink` that hops to the main thread. Swift reaches the engine through a C table (`SNSetWorkerNatives`).
+- On Android, `Host`'s native-call code moved into a `NativeLink` class, which the page and each worker's `AndroidWorkerNative` both use. A worker's `WorkerNatives` owns a `NativeModules` that settles on `Dispatchers.Default` and rejects modules without `workers = true`.
+- Headless workers run web implementations through `headless-web-natives.ts`. Worker bundles that vitest builds in development mode now keep the web implementation and argument checks, as the page's do.
+- In the proof app, a worker hashed three bytes with the `Hasher` spec on sn-shared, sn-android, Chromium, and the headless host. Each showed the same line: the thread was `worker`, the sum and the FNV-1a digest matched, both progress events arrived, and the `Lab` module threw `NotSupportedError`.
+- Prior art checked: Expo Modules' worklet integration, which builds module objects for each attached runtime, exposes only members marked `@JS` there, and delivers events to listeners in those runtimes.
+
 ### 2026-12-11: built-in web APIs on internal specs, and Web Share with files
 
 - Storage, clipboard, sockets, streamed uploads, file pickers, downloads, Web Share, the editor bridge (`contenteditable` and text selection), form helpers (validation bubbles, `<datalist>` suggestions, value pickers, and field selection), and system facts (`navigator.onLine`, `navigator.languages`, `devicePixelRatio`, and the version that goes into the user agent) now each run on an internal spec in `packages/core/src/web/*.native.ts`: `sn.storage`, `sn.clipboard`, `sn.sockets`, `sn.uploads`, `sn.files`, `sn.share`, `sn.editor`, `sn.forms`, and `sn.system`. Each host implements them as plain classes (`StorageHost`, `ClipboardHost`, and so on) that it registers next to `PermissionsHost`. `host.web`, `host.share`, `WebBridge.swift`, `WebBridge.kt`, `web/channel.ts`, and the JNI and Objective-C entry points behind them are gone.

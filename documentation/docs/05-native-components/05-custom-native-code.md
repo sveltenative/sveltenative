@@ -318,6 +318,30 @@ class Recorder(name: String) : RecorderSpec() {
 
 Each JavaScript runtime creates a module on first use and drops it when the runtime goes away (a reload in development, for example).
 
+### Workers
+
+A module is available in [Web Workers](workers) only when its spec opts in with `workers: true`:
+
+```ts
+/// file: src/hasher.native.ts
+import { defineModule } from "@sveltenative/core/native";
+
+export interface Hasher {
+  /** Hashes bytes and returns the hex digest. */
+  digest(data: Uint8Array): Promise<string>;
+  /** Adds numbers. */
+  sum(values: Array<number>): number;
+}
+
+export default defineModule<Hasher>("Hasher", { workers: true });
+```
+
+Without it, calling the module in a worker throws a `NotSupportedError`.
+
+Each worker gets its own instance of the module, separate from the page's. In a worker, synchronous functions, getters, `observe`, and the `emit` functions run on that worker's thread, while asynchronous functions still run off it and settle their Promise back on the worker's thread. Because one module type can now run on several threads at once, the generated Swift protocol isn't `@MainActor`: it conforms to `NativeWorkerModule`, which requires `Sendable`. You make the module's own state safe to share (with a `Mutex` in Swift or the `java.util.concurrent` types in Kotlin, for example). You move UIKit and View work to the main thread yourself.
+
+The build reports an error if a spec with `workers: true` declares permissions, native objects, callbacks, or streams, or if it is a view. On the web, the module's `web` implementation loads in the worker too.
+
 ### Permissions
 
 A module declares the permissions it needs in `permissions`, which maps each permission's name to its purpose string. A member whose doc comment has `@requires` and the name asks for that permission before it runs:
