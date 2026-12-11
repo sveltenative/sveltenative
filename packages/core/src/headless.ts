@@ -140,6 +140,7 @@ type LoadedImage =
 
 export type HeadlessOptions = {
   viewport?: HeadlessViewport;
+  profile?: "android" | "ios";
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => ImageSize;
@@ -218,11 +219,13 @@ class Headless {
   private time: number;
   private readonly core = shared;
   private readonly internal: HeadlessInternals;
+  private readonly host: Host;
 
   constructor(
     component: Component,
     {
       viewport,
+      profile = "android",
       localStorage,
       data,
       images,
@@ -262,6 +265,7 @@ class Headless {
         configurable: true,
       });
     const host: Host = {
+      profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       scrollSize: (id) => this.core.scrollSize(id),
@@ -331,6 +335,7 @@ class Headless {
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
+    this.host = host;
     this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -454,6 +459,14 @@ class Headless {
         )
           return view.handle;
     return null;
+  }
+
+  get profile(): "android" | "ios" {
+    return this.host.profile ?? "android";
+  }
+
+  set profile(value: "android" | "ios") {
+    this.host.profile = value;
   }
 
   get natives(): HeadlessNativeTools {

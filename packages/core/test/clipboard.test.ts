@@ -16,8 +16,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  const host = nativeHost();
-  if (host != null) host.platform = "headless";
   installWindow();
   await setup.app?.destroy();
 });
@@ -153,10 +151,7 @@ it("throws Chromium's errors", async () => {
 });
 
 it("follows Safari's user activation rule on iOS", async () => {
-  const host = nativeHost();
-  if (host == null) throw new Error("the headless host is not connected");
-  host.platform = "ios";
-  installWindow();
+  app().profile = "ios";
   expect(await rejection(navigator.clipboard.writeText("x"))).toBe(
     "NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.",
   );

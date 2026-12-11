@@ -185,7 +185,13 @@ function interfaceShape(
     else if (ts.isGetAccessorDeclaration(member))
       members.push(
         ts.factory.createPropertySignature(
-          [ts.factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
+          node.members.some(
+            (other) =>
+              ts.isSetAccessorDeclaration(other) &&
+              other.name.getText() === member.name.getText(),
+          )
+            ? undefined
+            : [ts.factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
           member.name,
           undefined,
           member.type,
