@@ -553,4 +553,18 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
       Reflect.deleteProperty(globalThis, "__sveltenative");
     }
   });
+
+  it("keeps Safari's own extensions out of Chrome's list", () => {
+    session.app = render(Canvas);
+    const gl = document.createElement("canvas").getContext("webgl2")!;
+    const supported = gl.getSupportedExtensions() ?? [];
+    for (const name of [
+      "EXT_render_snorm",
+      "EXT_texture_norm16",
+      "KHR_parallel_shader_compile",
+      "WEBGL_blend_func_extended",
+      "WEBGL_provoking_vertex",
+    ])
+      expect(supported).not.toContain(name);
+  });
 });

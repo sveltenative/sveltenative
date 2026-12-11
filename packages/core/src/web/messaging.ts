@@ -463,7 +463,7 @@ function receiveFromWorker(
   } else if (kind === STORAGE && Array.isArray(opened?.data)) {
     state.storage?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === FAILED) {
-    dispatch(worker, new Event("error"));
+    dispatch(worker, new Event("error", { cancelable: true }));
   } else if (kind === ERROR) {
     const detail = (opened?.data ?? {}) as Record<string, unknown>;
     const event = new ErrorEvent("error", {

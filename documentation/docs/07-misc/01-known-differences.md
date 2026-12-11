@@ -22,12 +22,15 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
 - in an import cycle, reading an export declared with `let`, `const`, or `class` before its module runs throws a `ReferenceError` with the message `accessing an uninitialized variable`, while Chromium names the binding (`Cannot access 'x' before initialization`)
 - `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
+- in a release build, a worker fails to start with a plain `error` event when code the build did not include creates it (code passed to `eval` or `new Function`, or a classic script loaded from the network), unless your app's own code mentions `Worker`. The build ships the worker runtime only when some module outside `@sveltenative/core` mentions `Worker`, because the runtime adds about 525 KB to the app. To ship it anyway, mention `Worker` in your app code (for example, `void Worker;` in `main.ts`)
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
 - on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
 - on iOS, `navigator.setAppBadge()` with no number clears the badge, as it does in Safari, because an app icon can only show a count. A badge shows only if the user allows notifications for the app
 - on Android, `navigator.setAppBadge()` and `navigator.clearAppBadge()` resolve but change nothing, because Android launchers draw badges from the app's notifications
 - the `timestamp` of a sensor reading is the time the reading reached the app, where Chromium reports the time the hardware took it
+- when the platform can't find a position, the `POSITION_UNAVAILABLE` error's `message` is always `Position update is unavailable`, while Chrome on Android passes on the location provider's own message
+- on Android, `navigator.geolocation` reads the platform's `LocationManager` and picks its provider the way Chrome does without Google Play services, so a first position can take longer and be less accurate than in Chrome
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 
 ## Intl

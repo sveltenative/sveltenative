@@ -12,6 +12,7 @@ let package = Package(
   platforms: [.iOS(.v26)],
   products: [
     .library(name: "SvelteNative", targets: ["SvelteNative"]),
+    .library(name: "SvelteNativeGeolocation", targets: ["SvelteNativeGeolocation"]),
     .library(name: "SvelteNativeGL", targets: ["SvelteNativeGL"] + angle),
   ],
   dependencies: [
@@ -34,6 +35,12 @@ let package = Package(
       dependencies: ["SvelteNativeEngine", "SvelteNativeCore", .product(name: "Nuke", package: "Nuke")],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
+    ),
+    .target(
+      name: "SvelteNativeGeolocation",
+      dependencies: ["SvelteNative"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("CoreLocation")]
     ),
   ] + angle.map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20
