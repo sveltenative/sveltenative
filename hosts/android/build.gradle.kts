@@ -54,6 +54,13 @@ android {
     }
   }
 
+  sourceSets {
+    getByName("main") {
+      java.srcDir(nativeDir.resolve("decoders/media3/decoder_vp9/src/main/java"))
+      java.srcDir(nativeDir.resolve("decoders/media3/decoder_av1/src/main/java"))
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -110,6 +117,14 @@ val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 
+val buildDecoders = tasks.register<Exec>("buildSvelteNativeDecoders") {
+  workingDir = repoRoot
+  executable = "node"
+  args("scripts/build-android-decoders.ts", nativeDir.path, *abis.toTypedArray())
+  environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
+}
+
 tasks.configureEach {
-  if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(buildCore)
+  if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(buildCore, buildDecoders)
+  if (name == "preBuild") dependsOn(buildDecoders)
 }
