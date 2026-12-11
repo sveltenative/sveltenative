@@ -68,6 +68,7 @@ pub(super) struct InlineBox {
     font: u32,
     ascent: f32,
     descent: f32,
+    glyph: f32,
     leading: f32,
     marks: [f32; 2],
     line_height: f32,
@@ -544,12 +545,20 @@ impl Layout<'_> {
             None => (1.0, shift),
         };
         let is_root = parent.is_none();
+        let (ascent, descent) = if super::writing::is_central(style) {
+            let height = metrics.ascent + metrics.descent;
+            let descent = crate::device::floor(height / 2.0);
+            (height - descent, descent)
+        } else {
+            (metrics.ascent, metrics.descent)
+        };
         InlineBox {
             element,
             parent: parent_index,
             font,
-            ascent: metrics.ascent,
-            descent: metrics.descent,
+            ascent,
+            descent,
+            glyph: metrics.ascent,
             leading,
             marks,
             line_height,
@@ -791,6 +800,10 @@ impl Layout<'_> {
         let collapses = mode.collapses();
         let keeps_newlines = mode.keeps_newlines();
         let font = self.state.fonts.id(style, self.measurer);
+        let font = match super::writing::orientation(style) {
+            crate::text::Orientation::Sideways => font,
+            orientation => self.state.fonts.oriented(style, self.measurer, orientation),
+        };
         let mut buffer = String::new();
         let mut offsets: Vec<u32> = Vec::new();
         let flush = |builder: &mut Builder, buffer: &mut String, offsets: &mut Vec<u32>| {
@@ -1096,16 +1109,29 @@ impl Layout<'_> {
             }
         });
         self.phrase(inline, text, &item_at, &mut breaks);
+        let combined = |item: &Item| {
+            item.kind == ItemKind::Text
+                && self.state.fonts.orientation(item.aux) == crate::text::Orientation::Combined
+        };
+        breaks.retain(|&(at, _)| {
+            item_at
+                .get(at)
+                .filter(|&&index| index != u32::MAX)
+                .is_none_or(|&index| {
+                    let item = &inline.items[index as usize];
+                    at == item.start as usize || !combined(item)
+                })
+        });
         let mut pieces = Vec::new();
         let mut cursor = 0;
         for (index, item) in inline.items.iter().enumerate() {
             let (start, end) = (item.start as usize, item.end as usize);
-            if item.kind != ItemKind::Text || start == end {
+            if item.kind != ItemKind::Text || start == end || combined(item) {
                 pieces.push(Piece {
                     item: index as u32,
                     start: item.start,
                     end: item.end,
-                    flags: 0,
+                    flags: if combined(item) { WORD } else { 0 },
                     level: if start < end { level_at(start) } else { 0 },
                     brk: 0,
                 });
@@ -1605,6 +1631,18 @@ impl Layout<'_> {
             width += style.word_spacing * spaces(slice) as f32;
         }
         width
+    }
+
+    fn used_fonts(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> [f32; 2] {
+        let item = inline.items[item as usize];
+        let Some(style) = self
+            .style(item.style_of)
+            .filter(|style| matches!(style.line_height, LineHeight::Normal))
+        else {
+            return [0.0, 0.0];
+        };
+        let slice = &inline.text[start as usize..end as usize];
+        self.state.fonts.used(item.aux, slice, style, self.measurer)
     }
 
     fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
@@ -2455,7 +2493,7 @@ impl Layout<'_> {
         let margin: [f32; 4] = if anonymous {
             [0.0; 4]
         } else {
-            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))))
+            self.outer_edges(element, width).0.map(snap)
         };
         let horizontal = margin[1] + margin[3];
         let block = !anonymous
@@ -2537,7 +2575,16 @@ impl Layout<'_> {
     ) -> f32 {
         let size = output.size;
         let top = margin[0];
-        let bottom = top + size.height + margin[2];
+        let under = top + size.height + margin[2];
+        let cross = self.state.boxes[child].cross;
+        if cross && super::writing::Mode::of(style).vertical() {
+            return under;
+        }
+        let bottom = if cross || super::writing::is_central(style) {
+            under / 2.0
+        } else {
+            under
+        };
         let mut centered = |floored: bool| {
             let font = self.state.fonts.id(style, self.measurer);
             let metrics = self.state.fonts.metrics(font);
@@ -3455,10 +3502,8 @@ impl Layout<'_> {
                 .map_or(style.rtl, |parent| parent.rtl);
             let is_left = style.float.physical(rtl) != crate::style::Float::Right;
             let size = node.measured;
-            let margin: [f32; 4] = std::array::from_fn(|side| {
-                style.margin[side].map_or(0.0, |m| snap(m.resolve(basis)))
-            });
-            let (padding, border) = super::edges(style, basis);
+            let (margin, padding, border) = self.outer_edges(element, basis);
+            let margin = margin.map(snap);
             let outer = [
                 position.x,
                 position.y,
@@ -3656,6 +3701,7 @@ impl Layout<'_> {
         }
         let mut after_tab = false;
         let mut trimmed = None;
+        let mut used: Vec<[f32; 2]> = Vec::new();
         for k in start..stop {
             let piece = inline.pieces[k];
             let from = if k == start {
@@ -3697,6 +3743,13 @@ impl Layout<'_> {
                     self.slice_width(inline, k, from, to, atomics, width)
                 };
                 run.text(key(piece), width);
+                let extents = self.used_fonts(inline, piece.item, from, to);
+                if extents != [0.0, 0.0] {
+                    used.resize(inline.boxes.len(), [f32::NEG_INFINITY, f32::NEG_INFINITY]);
+                    let owner = &mut used[usize::from(inline.items[piece.item as usize].owner)];
+                    owner[0] = owner[0].max(extents[0]);
+                    owner[1] = owner[1].max(extents[1]);
+                }
                 let count = spaces(&inline.text[from as usize..to as usize]);
                 let graphemes = inline.text[from as usize..to as usize]
                     .graphemes(true)
@@ -4051,10 +4104,14 @@ impl Layout<'_> {
                 if present[b] {
                     let inline_box = &inline.boxes[b];
                     let group = usize::from(groups[b]);
+                    let [above, below] = used
+                        .get(b)
+                        .copied()
+                        .unwrap_or([f32::NEG_INFINITY, f32::NEG_INFINITY]);
                     include(
                         &mut bounds[group],
-                        shifts[b] - inline_box.above(),
-                        shifts[b] + inline_box.below(),
+                        shifts[b] - inline_box.above().max(above),
+                        shifts[b] + inline_box.below().max(below),
                     );
                 }
             }
@@ -4252,6 +4309,30 @@ impl Layout<'_> {
                     ItemKind::Text => {
                         let unit_rtl = unit.level % 2 == 1;
                         let style = self.style(item.style_of).expect("styled");
+                        let orientation = self.state.fonts.orientation(item.aux);
+                        let upright = match orientation {
+                            crate::text::Orientation::Upright => 3,
+                            crate::text::Orientation::Mixed => 4,
+                            crate::text::Orientation::Combined => 5,
+                            crate::text::Orientation::Sideways => 0,
+                        };
+                        let combine =
+                            (orientation == crate::text::Orientation::Combined).then(|| {
+                                let plain = self.state.fonts.id(style, self.measurer);
+                                let natural = self.state.fonts.width(
+                                    plain,
+                                    &inline.text[item.start as usize..item.end as usize],
+                                    style,
+                                    self.measurer,
+                                );
+                                let em = style.font_size;
+                                let size = if natural > em * 1.1 + EPSILON {
+                                    em * 1.1
+                                } else {
+                                    natural
+                                };
+                                ((owner_box.ascent + owner_box.descent - size) / 2.0, size)
+                            });
                         let y = oy + top + base_of(owner) - owner_box.ascent + dy;
                         let length = match &self.tree.node(item.node).kind {
                             Kind::Text(raw) => raw.encode_utf16().count() as u32,
@@ -4284,13 +4365,14 @@ impl Layout<'_> {
                                 node: item.node,
                                 style_of: item.style_of,
                                 x: ox + x + dx,
-                                y,
+                                y: y + combine.map_or(0.0, |(offset, _)| offset),
                                 width: unit_width,
-                                height: owner_box.ascent + owner_box.descent,
+                                height: combine
+                                    .map_or(owner_box.ascent + owner_box.descent, |(_, size)| size),
                                 paint: Paint::Text {
                                     text: Rc::from(&inline.text[unit.start as usize..end as usize]),
                                     source,
-                                    baseline: owner_box.ascent,
+                                    baseline: owner_box.glyph,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing * fit.paint + expansion,
                                     letter_spacing: spread
@@ -4307,8 +4389,14 @@ impl Layout<'_> {
                                     } else {
                                         owner_box.opacity
                                     },
-                                    line: [owner_box.ascent - base_of(owner), height],
+                                    line: [
+                                        owner_box.ascent
+                                            - base_of(owner)
+                                            - combine.map_or(0.0, |(offset, _)| offset),
+                                        height,
+                                    ],
                                     scale: fit.font * fit.paint,
+                                    orientation: upright,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -4354,7 +4442,7 @@ impl Layout<'_> {
                                 paint: Paint::Text {
                                     text: Rc::from(style.text.hyphen()),
                                     source: Rc::from([]),
-                                    baseline: owner_box.ascent,
+                                    baseline: owner_box.glyph,
                                     rtl: unit_rtl,
                                     word_spacing: 0.0,
                                     letter_spacing: 0.0,
@@ -4362,6 +4450,7 @@ impl Layout<'_> {
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
                                     scale: fit.font * fit.paint,
+                                    orientation: upright,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -4395,7 +4484,7 @@ impl Layout<'_> {
                             paint: Paint::Text {
                                 text: Rc::from("\n"),
                                 source: Rc::from([at, at + 1]),
-                                baseline: owner_box.ascent,
+                                baseline: owner_box.glyph,
                                 rtl: false,
                                 word_spacing: 0.0,
                                 letter_spacing: 0.0,
@@ -4403,6 +4492,7 @@ impl Layout<'_> {
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
                                 scale: fit.font * fit.paint,
+                                orientation: 0,
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -4502,7 +4592,7 @@ impl Layout<'_> {
                     paint: Paint::Text {
                         text: Rc::from("\u{2026}"),
                         source: Rc::from([]),
-                        baseline: root_box.ascent,
+                        baseline: root_box.glyph,
                         rtl,
                         word_spacing: 0.0,
                         letter_spacing: 0.0,
@@ -4510,6 +4600,7 @@ impl Layout<'_> {
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
                         scale: fit.font * fit.paint,
+                        orientation: 0,
                     },
                     hidden,
                     margin: [0.0; 4],
@@ -4785,17 +4876,8 @@ impl Layout<'_> {
     }
 
     fn box_edges(&self, b: usize, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
-        match self.state.boxes[b]
-            .element
-            .and_then(|element| self.style(element))
-        {
-            Some(style) => {
-                let (padding, border) = super::edges(style, basis);
-                let margin = std::array::from_fn(|side| {
-                    style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
-                });
-                (margin, padding, border)
-            }
+        match self.state.boxes[b].element {
+            Some(element) => self.outer_edges(element, basis),
             None => ([0.0; 4], [0.0; 4], [0.0; 4]),
         }
     }

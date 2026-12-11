@@ -12,6 +12,7 @@ import android.icu.lang.UProperty
 import android.os.Build
 import android.os.LocaleList
 import android.text.TextPaint
+import java.text.BreakIterator
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -36,6 +37,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val precise = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
+  private val usedMetrics = Paint.FontMetrics()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -165,6 +167,41 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
+  private fun used(segment: Segment, out: FloatArray) {
+    val source = segment.mapped ?: segment.source
+    val start = if (segment.mapped == null) segment.start else 0
+    val end = segment.mapped?.length ?: segment.end
+    if (end <= start) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+      segment.paint.getFontMetrics(usedMetrics)
+      extend(usedMetrics, out)
+      return
+    }
+    val count = end - start
+    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, false, segment.paint)
+    var last: android.graphics.fonts.Font? = null
+    for (index in 0 until glyphs.glyphCount()) {
+      val font = glyphs.getFont(index)
+      if (font === last) continue
+      last = font
+      font.getMetrics(segment.paint, usedMetrics)
+      extend(usedMetrics, out)
+    }
+  }
+
+  private fun extend(metrics: Paint.FontMetrics, out: FloatArray) {
+    var ascent = (-metrics.ascent).roundToInt()
+    var descent = metrics.descent.roundToInt()
+    if (descent < metrics.descent && ascent >= 1) {
+      descent += 1
+      ascent -= 1
+    }
+    val gap = metrics.leading.roundToInt()
+    val above = ascent + Math.floorDiv(gap, 2)
+    out[12] = maxOf(out[12], above / density)
+    out[13] = maxOf(out[13], (ascent + descent + gap - above) / density)
+  }
+
   private fun outlineHeight(paint: TextPaint, glyph: String): Float {
     capPath.reset()
     paint.getTextPath(glyph, 0, 1, 0f, 0f, capPath)
@@ -186,8 +223,31 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
       var width = 0f
-      for (segment in segments(text, paint, family, weight, italic)) width += advance(segment)
+      val extents = out.size > 13
+      if (extents) {
+        out[12] = 0f
+        out[13] = 0f
+      }
+      for (segment in segments(text, paint, family, weight, italic)) {
+        width += advance(segment)
+        if (extents) used(segment, out)
+      }
       out[0] = width / density
+      if (out.size > 11) {
+        out[11] = 0f
+        if (features.split(',').contains("vert=1")) {
+          val cell = cell(paint) / density
+          val breaker = BreakIterator.getCharacterInstance()
+          breaker.setText(text)
+          var start = breaker.first()
+          var end = breaker.next()
+          while (end != BreakIterator.DONE) {
+            out[11] += if (wide(text, start)) size else cell
+            start = end
+            end = breaker.next()
+          }
+        }
+      }
       return
     }
     paint.getFontMetrics(metrics)
@@ -260,6 +320,65 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     path.transform(Matrix().apply { setScale(1f / density, 1f / density) })
     return width / density
+  }
+
+  fun drawVertical(
+    canvas: Canvas,
+    text: String,
+    paint: TextPaint,
+    family: String,
+    weight: Int,
+    italic: Boolean,
+    baseline: Float,
+    mixed: Boolean,
+  ) {
+    paint.getFontMetrics(metrics)
+    val descent = metrics.descent.roundToInt().toFloat()
+    val ascent = (-metrics.ascent).roundToInt().toFloat()
+    val narrow = cell(paint)
+    val spacing = paint.letterSpacing * paint.textSize
+    val breaker = BreakIterator.getCharacterInstance()
+    breaker.setText(text)
+    var pen = 0f
+    var start = breaker.first()
+    var end = breaker.next()
+    while (end != BreakIterator.DONE) {
+      val cluster = text.substring(start, end)
+      var advance = 0f
+      for (segment in segments(cluster, paint, family, weight, italic)) advance += advance(segment)
+      canvas.save()
+      if (!mixed || Vertical.upright(cluster.codePointAt(0))) {
+        val cell = if (wide(cluster, 0)) paint.textSize else narrow
+        canvas.translate(pen, baseline + descent)
+        canvas.rotate(-90f)
+        canvas.translate((ascent + descent - advance + spacing) / 2f, 0f)
+        draw(canvas, cluster, paint, family, weight, italic, advance, ascent + (cell - ascent - descent) / 2f, false, 0f)
+        pen += cell + spacing
+      } else {
+        canvas.translate(pen, 0f)
+        draw(canvas, cluster, paint, family, weight, italic, advance, baseline, false, 0f)
+        pen += advance
+      }
+      canvas.restore()
+      start = end
+      end = breaker.next()
+    }
+  }
+
+  private fun cell(paint: TextPaint): Float {
+    paint.getFontMetrics(metrics)
+    var ascent = (-metrics.ascent).roundToInt()
+    var descent = metrics.descent.roundToInt()
+    if (descent < metrics.descent && ascent >= 1) {
+      descent += 1
+      ascent -= 1
+    }
+    return (ascent + descent).toFloat()
+  }
+
+  private fun wide(text: String, at: Int): Boolean {
+    val width = UCharacter.getIntPropertyValue(text.codePointAt(at), UProperty.EAST_ASIAN_WIDTH)
+    return width == UCharacter.EastAsianWidth.WIDE || width == UCharacter.EastAsianWidth.FULLWIDTH
   }
 
   fun characters(
@@ -621,4 +740,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val CAPS_PROBES = listOf("smcp" to LOWER, "c2sc" to UPPER, "pcap" to LOWER, "c2pc" to UPPER, "unic" to UPPER, "titl" to UPPER)
     val NUMERIC = listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "zero", 32 to "frac", 64 to "afrc", 128 to "ordn")
   }
+}
+
+internal object Vertical {
+  @JvmStatic external fun upright(ch: Int): Boolean
 }

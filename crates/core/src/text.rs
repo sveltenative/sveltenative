@@ -1,5 +1,6 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::style::ComputedStyle;
 
@@ -17,6 +18,7 @@ pub struct Measured {
     pub underline_position: f32,
     pub underline_thickness: f32,
     pub cap_height: f32,
+    pub used: [f32; 2],
 }
 
 pub trait TextMeasurer {
@@ -36,15 +38,27 @@ struct FontKey {
     letter_spacing: u32,
     numeric: u8,
     features: Rc<str>,
+    orientation: Orientation,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Orientation {
+    Sideways,
+    Mixed,
+    Upright,
+    Combined,
 }
 
 const WIDTH_CAPACITY: usize = 200_000;
+
+type Width = (f32, [f32; 2]);
 
 #[derive(Default)]
 pub struct Fonts {
     ids: HashMap<FontKey, u32>,
     metrics: Vec<Measured>,
-    widths: Vec<HashMap<Box<str>, f32>>,
+    orientations: Vec<Orientation>,
+    widths: Vec<HashMap<Box<str>, Width>>,
     entries: usize,
     halts: HashMap<(u32, char), f32>,
     contextual: HashMap<u32, bool>,
@@ -54,6 +68,15 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn id(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> u32 {
+        self.oriented(style, measurer, Orientation::Sideways)
+    }
+
+    pub fn oriented(
+        &mut self,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+        orientation: Orientation,
+    ) -> u32 {
         let key = FontKey {
             family: style.font_family.clone(),
             size: style.font_size.to_bits(),
@@ -62,15 +85,24 @@ impl Fonts {
             letter_spacing: style.letter_spacing.to_bits(),
             numeric: style.numeric,
             features: style.font_settings.clone(),
+            orientation,
         };
         if let Some(&id) = self.ids.get(&key) {
             return id;
         }
         let id = self.metrics.len() as u32;
         self.metrics.push(measurer.measure("", style));
+        self.orientations.push(orientation);
         self.widths.push(HashMap::default());
         self.ids.insert(key, id);
         id
+    }
+
+    pub fn orientation(&self, id: u32) -> Orientation {
+        self.orientations
+            .get(id as usize)
+            .copied()
+            .unwrap_or(Orientation::Sideways)
     }
 
     pub fn metrics(&self, id: u32) -> Measured {
@@ -84,9 +116,29 @@ impl Fonts {
         style: &ComputedStyle,
         measurer: &dyn TextMeasurer,
     ) -> f32 {
-        if let Some(&width) = self.widths[id as usize].get(text) {
+        self.entry(id, text, style, measurer).0
+    }
+
+    pub fn used(
+        &mut self,
+        id: u32,
+        text: &str,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> [f32; 2] {
+        self.entry(id, text, style, measurer).1
+    }
+
+    fn entry(
+        &mut self,
+        id: u32,
+        text: &str,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> Width {
+        if let Some(&entry) = self.widths[id as usize].get(text) {
             self.hits += 1;
-            return width;
+            return entry;
         }
         self.misses += 1;
         if self.entries >= WIDTH_CAPACITY {
@@ -95,10 +147,47 @@ impl Fonts {
             }
             self.entries = 0;
         }
-        let width = measurer.measure(text, style).width;
-        self.widths[id as usize].insert(text.into(), width);
+        let metrics = self.metrics[id as usize];
+        let upright = |text: &str| {
+            let measured = measurer.measure(text, &vertical(style));
+            let count = text
+                .graphemes(true)
+                .filter(|grapheme| !grapheme.chars().all(is_invisible))
+                .count() as f32;
+            let advance = if measured.vertical > 0.0 {
+                measured.vertical
+            } else {
+                count * (metrics.ascent + metrics.descent)
+            };
+            advance + count * style.letter_spacing
+        };
+        let entry = match self.orientations[id as usize] {
+            Orientation::Sideways => {
+                let measured = measurer.measure(text, style);
+                (measured.width, measured.used)
+            }
+            orientation => (
+                match orientation {
+                    Orientation::Combined if text.is_empty() => 0.0,
+                    Orientation::Combined => style.font_size,
+                    Orientation::Upright => upright(text),
+                    _ => upright_runs(text)
+                        .into_iter()
+                        .map(|(range, up)| {
+                            if up {
+                                upright(&text[range])
+                            } else {
+                                measurer.measure(&text[range], style).width
+                            }
+                        })
+                        .sum(),
+                },
+                [0.0, 0.0],
+            ),
+        };
+        self.widths[id as usize].insert(text.into(), entry);
         self.entries += 1;
-        width
+        entry
     }
 }
 
@@ -147,6 +236,38 @@ impl Fonts {
 }
 
 pub struct Ahem;
+
+pub fn upright_runs(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    let mut runs: Vec<(std::ops::Range<usize>, bool)> = Vec::new();
+    for (at, grapheme) in text.grapheme_indices(true) {
+        let up = grapheme
+            .chars()
+            .next()
+            .is_some_and(crate::svg_text::is_upright);
+        match runs.last_mut() {
+            Some((range, last)) if *last == up => range.end = at + grapheme.len(),
+            _ => runs.push((at..at + grapheme.len(), up)),
+        }
+    }
+    runs
+}
+
+fn vertical(style: &ComputedStyle) -> ComputedStyle {
+    let mut out = style.clone();
+    out.flow = crate::style::Flow::default();
+    if !style
+        .font_settings
+        .split(',')
+        .any(|feature| feature == "vert=1")
+    {
+        out.font_settings = if style.font_settings.is_empty() {
+            Rc::from("vert=1")
+        } else {
+            Rc::from(format!("{},vert=1", style.font_settings))
+        };
+    }
+    out
+}
 
 pub fn is_invisible(ch: char) -> bool {
     matches!(ch, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
@@ -204,6 +325,7 @@ impl TextMeasurer for Ahem {
             underline_position: size * 0.1,
             underline_thickness: size * 0.05,
             cap_height: size * 0.8,
+            used: [0.0, 0.0],
         }
     }
 

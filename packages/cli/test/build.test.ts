@@ -187,12 +187,13 @@ it("compiles a fresh binding for each loop iteration", () => {
   }
 });
 
-it("compiles v-flag and modifier regular expressions", () => {
+it("compiles v-flag, modifier, and duplicate-group regular expressions", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
   const patterns = [
     String.raw`/[\p{L}--\p{Script=Latin}]/v`,
     String.raw`/^[\q{abc|d}\p{RGI_Emoji}]+$/v`,
     "/(?i:a)b/",
+    String.raw`/(?:(?<a>x)|(?<a>y))\k<a>/`,
   ];
   try {
     writeFileSync(

@@ -541,6 +541,15 @@ impl Placeholder {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Flow(pub Option<Rc<ComputedStyle>>);
+
+impl PartialEq for Flow {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub placeholder: Option<Rc<Placeholder>>,
@@ -677,6 +686,7 @@ pub struct ComputedStyle {
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
+    pub flow: Flow,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1098,6 +1108,7 @@ impl ComputedStyle {
             multicol: Rc::new(Multicol::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
+            flow: Flow(None),
         }
     }
 
@@ -1418,8 +1429,56 @@ pub fn registered_value(syntax: &str, text: &str, units: &Units, current: Rgba) 
     None
 }
 
-fn is_inline_relative(name: &str) -> bool {
-    name.contains("inline") || name.starts_with("border-start-") || name.starts_with("border-end-")
+fn is_flow_relative(name: &str) -> bool {
+    name.contains("inline")
+        || name.contains("block")
+        || name.starts_with("border-start-")
+        || name.starts_with("border-end-")
+}
+
+pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) -> String {
+    if mode.vertical() {
+        match name {
+            "overflow-x" => return "overflow-y".to_owned(),
+            "overflow-y" => return "overflow-x".to_owned(),
+            _ => {}
+        }
+        if !name.starts_with("border-") {
+            for (from, to) in [("width", "height"), ("height", "width")] {
+                if let Some(prefix) = name.strip_suffix(from)
+                    && (prefix.is_empty() || prefix.ends_with('-'))
+                {
+                    return format!("{prefix}{to}");
+                }
+            }
+        }
+    }
+    let side = |word: &str| -> Option<&'static str> {
+        let logical = match word {
+            "top" => 0,
+            "right" => 1 + 2 * usize::from(rtl),
+            "bottom" => 2,
+            "left" => 3 - 2 * usize::from(rtl),
+            _ => return None,
+        };
+        Some(["top", "right", "bottom", "left"][mode.side(logical)])
+    };
+    let parts: Vec<&str> = name.split('-').collect();
+    if let ["border", first, second, "radius"] = parts.as_slice()
+        && let (Some(first), Some(second)) = (side(first), side(second))
+    {
+        let (vertical, horizontal) = if matches!(first, "top" | "bottom") {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        return format!("border-{vertical}-{horizontal}-radius");
+    }
+    parts
+        .iter()
+        .map(|part| side(part).unwrap_or(part))
+        .collect::<Vec<&str>>()
+        .join("-")
 }
 
 pub(crate) fn logical(name: &str) -> Option<String> {
@@ -4240,6 +4299,10 @@ impl ComputedStyle {
         ))
     }
 
+    pub fn settle_flow(&mut self) {
+        self.flow = Flow(crate::layout::writing::logical(self));
+    }
+
     pub fn ratio(&self) -> Option<f32> {
         self.aspect_ratio.map(|[width, height]| width / height)
     }
@@ -6486,6 +6549,27 @@ impl Styler {
                 _ => {}
             }
         }
+        let mut writing = parent.svg.writing_mode;
+        for m in matched.iter().filter(|m| {
+            matches!(
+                m.declaration.name.as_str(),
+                "writing-mode" | "-webkit-writing-mode"
+            )
+        }) {
+            let value = substitute(&m.declaration.value, &vars, 0).unwrap_or_default();
+            match value.trim() {
+                "initial" => writing = 0,
+                "inherit" | "unset" | "revert" | "revert-layer" => {
+                    writing = parent.svg.writing_mode;
+                }
+                value => {
+                    if let Some(mode) = crate::svg::writing_mode(&m.declaration.name, value) {
+                        writing = mode;
+                    }
+                }
+            }
+        }
+        let mode = crate::layout::writing::Mode::of_index(writing);
         let mut declared: Vec<(String, String)> = Vec::new();
         let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
@@ -6504,13 +6588,13 @@ impl Styler {
                 continue;
             }
             let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
-            let flips = rtl && is_inline_relative(name);
+            let relative = is_flow_relative(name);
             for (longhand, v) in expand(name, value.trim()) {
                 if is_capability && !crate::capability::allows(&longhand) {
                     continue;
                 }
-                let longhand = if flips {
-                    computed::flip(&longhand)
+                let longhand = if relative {
+                    orient(&longhand, mode, rtl)
                 } else {
                     longhand
                 };
