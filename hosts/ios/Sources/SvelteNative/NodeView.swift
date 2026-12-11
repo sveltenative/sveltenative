@@ -671,12 +671,21 @@ final class NodeView: UIView {
         insertSubview(scroller, at: 0)
         self.scroller = scroller
       }
-      inset = borders
+      let padding =
+        node.clipContent
+        ? UIEdgeInsets(top: node.padding[0], left: node.padding[3], bottom: node.padding[2], right: node.padding[1])
+        : .zero
+      inset = UIEdgeInsets(
+        top: borders.top + padding.top, left: borders.left + padding.left,
+        bottom: borders.bottom + padding.bottom, right: borders.right + padding.right)
       scroller.frame = CGRect(origin: .zero, size: size).inset(by: inset)
       scroller.layer.cornerRadius = innerRadii.map { min($0.width, $0.height) }.min() ?? 0
       scroller.isUserInteractionEnabled = node.pointerEvents
+      let content = CGSize(
+        width: node.contentSize.width - padding.left - padding.right,
+        height: node.contentSize.height - padding.top - padding.bottom)
       scroller.update(
-        content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
+        content: content, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     } else if let scroller {
       scroller.contentOffset = .zero
       scroller.removeFromSuperview()
