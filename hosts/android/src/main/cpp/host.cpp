@@ -616,6 +616,7 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID dismissShare;
   jmethodID wantImages;
   jmethodID share;
   jmethodID wordBreaks;
@@ -1730,6 +1731,10 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "dismissShare", hostFunction("dismissShare", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      call(rt, dismissShare);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "wordBreaks", hostFunction("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2441,6 +2446,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->dismissShare = env->GetMethodID(type, "dismissShare", "()V");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
