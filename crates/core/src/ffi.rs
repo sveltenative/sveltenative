@@ -206,8 +206,8 @@ pub struct SnTextPaint {
     pub mark_size: f32,
     pub mark_y: f32,
     pub gaps: *const u32,
+    pub gap_sizes: *const f32,
     pub gap_count: usize,
-    pub gap: f32,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -2303,6 +2303,7 @@ pub(crate) struct TextBuffers {
     shadows: Vec<SnShadow>,
     mark: String,
     gaps: Vec<u32>,
+    gap_sizes: Vec<f32>,
 }
 
 /// # Safety
@@ -2324,7 +2325,6 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             mark_size: 0.0,
             mark_y: 0.0,
             gaps: Vec::new(),
-            gap: 0.0,
         });
     text.lines = paint
         .lines
@@ -2358,6 +2358,7 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         .collect();
     text.mark = paint.mark.unwrap_or_default();
     text.gaps.clear();
+    text.gap_sizes.clear();
     if let Some(Paint::Text { text: content, .. }) = core
         .render_position(id)
         .and_then(|position| core.rendered().get(position))
@@ -2367,8 +2368,10 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             paint
                 .gaps
                 .iter()
-                .map(|&at| content[..at as usize].encode_utf16().count() as u32),
+                .map(|&(at, _)| content[..at as usize].encode_utf16().count() as u32),
         );
+        text.gap_sizes
+            .extend(paint.gaps.iter().map(|&(_, gap)| gap));
     }
     SnTextPaint {
         lines: text.lines.as_ptr(),
@@ -2380,8 +2383,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         mark_size: paint.mark_size,
         mark_y: paint.mark_y,
         gaps: text.gaps.as_ptr(),
+        gap_sizes: text.gap_sizes.as_ptr(),
         gap_count: text.gaps.len(),
-        gap: paint.gap,
     }
 }
 

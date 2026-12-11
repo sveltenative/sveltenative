@@ -244,7 +244,7 @@ final class TextEngine {
   }
 
   func attributed(
-    _ text: String, style raw: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<Int> = [], gap: CGFloat = 0
+    _ text: String, style raw: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<(Int, CGFloat)> = []
   ) -> NSAttributedString {
     let style = settled(raw)
     var attributes: Dictionary<NSAttributedString.Key, Any> = [
@@ -273,10 +273,10 @@ final class TextEngine {
         string.addAttribute(.kern, value: style.letterSpacing + wordSpacing, range: NSRange(location: index, length: 1))
       }
     }
-    if gap != 0, presented.utf16.count == text.utf16.count {
+    if !gaps.isEmpty, presented.utf16.count == text.utf16.count {
       let characters = string.string as NSString
       let shift = rtl ? 1 : 0
-      for offset in gaps where offset > 0 && offset + shift <= characters.length {
+      for (offset, gap) in gaps where offset > 0 && offset + shift <= characters.length {
         let range = characters.rangeOfComposedCharacterSequence(at: offset + shift - 1)
         string.addAttribute(.kern, value: style.letterSpacing + gap, range: range)
       }

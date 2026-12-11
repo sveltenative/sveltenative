@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 8] = [
+const KEYWORDS: [(&str, &[&str]); 9] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -25,6 +25,10 @@ const KEYWORDS: [(&str, &[&str]); 8] = [
         &["auto", "none", "inter-word", "inter-character"],
     ),
     ("text-autospace", &["no-autospace", "normal"]),
+    (
+        "text-spacing-trim",
+        &["normal", "space-all", "space-first", "trim-start"],
+    ),
     ("math-style", &["normal", "compact"]),
     ("math-shift", &["normal", "compact"]),
 ];
@@ -104,7 +108,7 @@ impl Default for Typography {
     }
 }
 
-pub const INHERITED: [&str; 18] = [
+pub const INHERITED: [&str; 19] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -120,6 +124,7 @@ pub const INHERITED: [&str; 18] = [
     "text-align-last",
     "text-justify",
     "text-autospace",
+    "text-spacing-trim",
     "math-style",
     "math-shift",
     "math-depth",
