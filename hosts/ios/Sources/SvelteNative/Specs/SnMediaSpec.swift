@@ -188,13 +188,13 @@ struct MediaPoster: Sendable, Equatable {
 
 extension MediaPoster: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 

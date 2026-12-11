@@ -134,8 +134,8 @@ internal data class MediaPoster(
   val height: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(width)
-    w.f64(height)
+    w.f64(this.width)
+    w.f64(this.height)
   }
 
   companion object {
