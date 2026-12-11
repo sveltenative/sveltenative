@@ -1922,6 +1922,13 @@ impl Core {
                         }
                     }
                 }
+                for url in self.layout.wanted_shape_images() {
+                    if let Some(picture) = self.image(&url) {
+                        for id in self.layout.shape_image(&url, Some(picture)) {
+                            self.layout.invalidate(&self.tree, id);
+                        }
+                    }
+                }
                 let structural = laid.main.is_some() || !laid.surfaces.is_empty();
                 if structural {
                     self.changes.layout = true;
@@ -2711,6 +2718,9 @@ impl Core {
             return;
         };
         *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
+        for id in self.layout.shape_image(url, slot.clone()) {
+            self.layout.invalidate(&self.tree, id);
+        }
         self.images_changed = true;
         self.dirty = true;
         self.image_generation += 1;

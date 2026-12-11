@@ -204,13 +204,12 @@ These properties are not supported:
 
 ## CSS Display
 
-| Property  | Values                                                                                                                                                                                                                                                                                                  | Not supported                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `display` | `block`, `contents`, `flex`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `flow`, `math`, `ruby`, `ruby-text` |
-
-These properties are not supported:
-
-`order`, `reading-flow`, `reading-order`
+| Property        | Values                                                                                                                                                                                                                                                                                                  | Not supported                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `display`       | `block`, `contents`, `flex`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `flow`, `math`, `ruby`, `ruby-text` |
+| `order`         | `<integer>`                                                                                                                                                                                                                                                                                             |                                     |
+| `reading-flow`  | `flex-flow`, `flex-visual`, `grid-columns`, `grid-order`, `grid-rows`, `normal`, `source-order`                                                                                                                                                                                                         |                                     |
+| `reading-order` | `<integer>`                                                                                                                                                                                                                                                                                             |                                     |
 
 ## CSS Flexible Box Layout
 
@@ -440,25 +439,27 @@ These properties are not supported:
 
 ## CSS Positioned Layout
 
-| Property             | Values                                                 | Not supported                   |
-| -------------------- | ------------------------------------------------------ | ------------------------------- |
-| `bottom`             | `<length-percentage>`, `auto`                          | `<anchor-size()>`, `<anchor()>` |
-| `inset`              | Shorthand for `top`, `right`, `bottom`, `left`         |                                 |
-| `inset-block`        | Shorthand for `inset-block-start`, `inset-block-end`   |                                 |
-| `inset-block-end`    | `<length-percentage>`, `auto`                          |                                 |
-| `inset-block-start`  | `<length-percentage>`, `auto`                          |                                 |
-| `inset-inline`       | Shorthand for `inset-inline-start`, `inset-inline-end` |                                 |
-| `inset-inline-end`   | `<length-percentage>`, `auto`                          |                                 |
-| `inset-inline-start` | `<length-percentage>`, `auto`                          |                                 |
-| `left`               | `<length-percentage>`, `auto`                          | `<anchor-size()>`, `<anchor()>` |
-| `position`           | `absolute`, `fixed`, `relative`, `static`, `sticky`    |                                 |
-| `right`              | `<length-percentage>`, `auto`                          | `<anchor-size()>`, `<anchor()>` |
-| `top`                | `<length-percentage>`, `auto`                          | `<anchor-size()>`, `<anchor()>` |
-| `z-index`            | `<integer>`, `auto`                                    |                                 |
+| Property             | Values                                                        | Not supported                   |
+| -------------------- | ------------------------------------------------------------- | ------------------------------- |
+| `bottom`             | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
+| `clear`              | `both`, `inline-end`, `inline-start`, `left`, `none`, `right` |                                 |
+| `float`              | `inline-end`, `inline-start`, `left`, `none`, `right`         |                                 |
+| `inset`              | Shorthand for `top`, `right`, `bottom`, `left`                |                                 |
+| `inset-block`        | Shorthand for `inset-block-start`, `inset-block-end`          |                                 |
+| `inset-block-end`    | `<length-percentage>`, `auto`                                 |                                 |
+| `inset-block-start`  | `<length-percentage>`, `auto`                                 |                                 |
+| `inset-inline`       | Shorthand for `inset-inline-start`, `inset-inline-end`        |                                 |
+| `inset-inline-end`   | `<length-percentage>`, `auto`                                 |                                 |
+| `inset-inline-start` | `<length-percentage>`, `auto`                                 |                                 |
+| `left`               | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
+| `position`           | `absolute`, `fixed`, `relative`, `static`, `sticky`           |                                 |
+| `right`              | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
+| `top`                | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
+| `z-index`            | `<integer>`, `auto`                                           |                                 |
 
 These properties are not supported:
 
-`clear`, `float`, `overlay`
+`overlay`
 
 ## CSS Ruby
 
@@ -514,9 +515,11 @@ These properties are not supported:
 
 ## CSS Shapes
 
-These properties are not supported:
-
-`shape-image-threshold`, `shape-margin`, `shape-outside`
+| Property                | Values                                                           | Not supported  |
+| ----------------------- | ---------------------------------------------------------------- | -------------- |
+| `shape-image-threshold` | `<number>`                                                       | `<percentage>` |
+| `shape-margin`          | `<length-percentage>`                                            |                |
+| `shape-outside`         | `<basic-shape>`, `<image>`, `<visual-box>`, `margin-box`, `none` |                |
 
 ## CSS Speech
 
@@ -778,6 +781,7 @@ These properties are not supported:
 | `-webkit-mask-position`              | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-mask-repeat`                | `repeat`                                                                                                                                                                                                                      |               |
 | `-webkit-mask-size`                  | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-order`                      | `1`                                                                                                                                                                                                                           |               |
 | `-webkit-perspective`                | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-perspective-origin`         | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-tap-highlight-color`        | Accepted, with no effect                                                                                                                                                                                                      |               |

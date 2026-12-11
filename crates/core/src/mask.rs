@@ -276,7 +276,7 @@ impl Picture {
         }
     }
 
-    fn natural(&self) -> [f32; 2] {
+    pub(crate) fn natural(&self) -> [f32; 2] {
         match self {
             Self::Raster(pixmap) => [pixmap.width() as f32, pixmap.height() as f32],
             Self::Vector(tree) => [tree.size().width(), tree.size().height()],
@@ -485,7 +485,7 @@ fn tiles(
     out
 }
 
-fn shader(
+pub(crate) fn shader(
     placed: &paint::Placed,
     transform: Transform,
 ) -> Option<resvg::tiny_skia::Shader<'static>> {

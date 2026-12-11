@@ -363,7 +363,7 @@ impl ClipShape {
 }
 
 impl Shape {
-    fn css(&self) -> String {
+    pub fn css(&self) -> String {
         let center = |at: &Option<[Len; 2]>| at.map(|[x, y]| format!("at {} {}", x.css(), y.css()));
         match self {
             Self::Inset { sides, radii } => {
