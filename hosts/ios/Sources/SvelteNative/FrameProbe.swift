@@ -58,6 +58,7 @@ final class FrameProbe: NSObject {
       dropped += Int((delta / interval).rounded()) - 1
     }
     let sorted = deltas.sorted()
+    let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
     let p95 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
     var total: CFTimeInterval = 0
     for value in work { total += value }
@@ -67,6 +68,7 @@ final class FrameProbe: NSObject {
       "longFrames": NSNumber(value: long),
       "droppedFrames": NSNumber(value: dropped),
       "longestFrameMilliseconds": NSNumber(value: (sorted.last ?? 0) * 1000),
+      "p50FrameMilliseconds": NSNumber(value: p50 * 1000),
       "p95FrameMilliseconds": NSNumber(value: p95 * 1000),
       "maxScrollWorkMilliseconds": NSNumber(value: (work.max() ?? 0) * 1000),
       "meanScrollWorkMilliseconds": NSNumber(value: work.isEmpty ? 0 : total / Double(work.count) * 1000),
