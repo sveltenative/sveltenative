@@ -440,7 +440,11 @@ impl Core {
                         }
                         self.styles[node] = Some(style);
                     }
-                    let count = self.tree.children(node).count();
+                    let count = self
+                        .tree
+                        .children(node)
+                        .filter(|&child| !self.tree.is_first_letter(child))
+                        .count();
                     if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
                         self.set_pseudo_texts(node, initial);
                     }
@@ -480,7 +484,7 @@ impl Core {
         node
     }
 
-    fn pseudo_changed(&mut self, id: NodeId) {
+    pub(crate) fn pseudo_changed(&mut self, id: NodeId) {
         self.layout.invalidate(&self.tree, id);
         let originating = self.tree.originating(id);
         if originating != id {
@@ -489,8 +493,12 @@ impl Core {
         self.a11y.mark(&self.tree, id, true);
     }
 
-    fn set_pseudo_texts(&mut self, node: NodeId, texts: Vec<String>) {
-        let mut children: Vec<NodeId> = self.tree.children(node).collect();
+    pub(crate) fn set_pseudo_texts(&mut self, node: NodeId, texts: Vec<String>) {
+        let mut children: Vec<NodeId> = self
+            .tree
+            .children(node)
+            .filter(|&child| !self.tree.is_first_letter(child))
+            .collect();
         let mut is_changed = false;
         while children.len() > texts.len() {
             let child = children.pop().expect("child");

@@ -709,6 +709,7 @@ pub struct LayoutState {
     cuts: HashMap<NodeId, u8>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
+    pub letters: HashMap<NodeId, u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -798,11 +799,13 @@ impl LayoutState {
         };
         let surfaces = std::mem::take(&mut self.surfaces);
         let remembered = std::mem::take(&mut self.remembered);
+        let letters = std::mem::take(&mut self.letters);
         *self = Self {
             stats: self.stats,
             fonts,
             surfaces,
             remembered,
+            letters,
             restructured: true,
             ..Self::default()
         };

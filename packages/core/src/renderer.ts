@@ -5419,6 +5419,11 @@ function queueScroll(
   queueEvent(target, new Event(type, { bubbles: target !== scroller }), at);
 }
 
+export function pseudoNodeOf(element: SNElement, tag: string): number | null {
+  const found = askCore({ op: "pseudo", id: slots(element).nodeId, tag });
+  return typeof found === "number" ? found : null;
+}
+
 export function isContentSkipped(element: SNElement): boolean {
   return askCore({ op: "skipped", id: slots(element).nodeId }) === true;
 }

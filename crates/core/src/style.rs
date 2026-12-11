@@ -5052,6 +5052,7 @@ pub struct Styler {
     parts: Vec<usize>,
     starting: bool,
     highlights: bool,
+    first_letter: bool,
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
@@ -5489,6 +5490,7 @@ impl Styler {
             parts: Vec::new(),
             starting: false,
             highlights: false,
+            first_letter: false,
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
@@ -5759,6 +5761,7 @@ impl Styler {
         self.parts.clear();
         self.starting = false;
         self.highlights = false;
+        self.first_letter = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 let agent = entry.origin == Origin::Agent;
@@ -5772,6 +5775,9 @@ impl Styler {
                 self.starting |= rule.starting;
                 self.highlights |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::Selection)
+                });
+                self.first_letter |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
@@ -6074,6 +6080,10 @@ impl Styler {
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+    }
+
+    pub fn has_first_letter(&self) -> bool {
+        self.first_letter
     }
 
     pub fn has_highlights(&self) -> bool {

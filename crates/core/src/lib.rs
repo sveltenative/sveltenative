@@ -19,6 +19,7 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod letter;
 mod markup;
 pub mod mask;
 pub mod motion;
@@ -409,6 +410,8 @@ pub struct Core {
     anchor_disabled: rustc_hash::FxHashSet<NodeId>,
     anchored: Vec<(NodeId, f32, f32)>,
     autos: rustc_hash::FxHashSet<NodeId>,
+    letter_blocks: rustc_hash::FxHashSet<NodeId>,
+    letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
     relevant: rustc_hash::FxHashSet<NodeId>,
     determined: rustc_hash::FxHashSet<NodeId>,
     skips: Vec<(NodeId, bool)>,
@@ -488,6 +491,8 @@ impl Core {
             anchor_disabled: rustc_hash::FxHashSet::default(),
             anchored: Vec::new(),
             autos: rustc_hash::FxHashSet::default(),
+            letter_blocks: rustc_hash::FxHashSet::default(),
+            letters: rustc_hash::FxHashMap::default(),
             relevant: rustc_hash::FxHashSet::default(),
             determined: rustc_hash::FxHashSet::default(),
             skips: Vec::new(),
@@ -698,6 +703,15 @@ impl Core {
                 results.push(self.take_skips());
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("pseudo") {
+                let id = op.get("id").and_then(serde_json::Value::as_u64);
+                let tag = op.get("tag").and_then(serde_json::Value::as_str);
+                let found = id
+                    .zip(tag)
+                    .and_then(|(id, tag)| self.pseudo_node(id as NodeId, tag));
+                results.push(serde_json::json!(found));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("skipped") {
                 let skipped = op
                     .get("id")
@@ -844,6 +858,9 @@ impl Core {
             return None;
         }
         let input = element.labeled_input();
+        if tag == tree::FIRST_LETTER {
+            return self.letter_of(id);
+        }
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -2004,6 +2021,7 @@ impl Core {
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
+                    self.track_letter(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden
@@ -2028,6 +2046,7 @@ impl Core {
             }
         }
         self.number();
+        self.sync_letters(rem, &initial);
     }
 
     fn inherit_vars(
@@ -6178,6 +6197,15 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        let mut out = match self.letter_split(id) {
+            Some((letter, _)) => self.placed_fragments(letter),
+            None => Vec::new(),
+        };
+        out.extend(self.placed_fragments(id));
+        out
+    }
+
+    fn placed_fragments(&self, id: NodeId) -> Vec<Frame> {
         if self
             .tree
             .get(id)
