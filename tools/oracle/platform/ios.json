@@ -1059,8 +1059,7 @@
         "isFocused": true,
         "inputMode": "",
         "enterKeyHint": "",
-        "autocapitalize": "",
-        "hasAutocorrect": true
+        "autocapitalize": ""
       },
       "typed": {
         "html": "a",

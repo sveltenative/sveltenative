@@ -394,7 +394,6 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
         inputMode: editor.inputMode,
         enterKeyHint: editor.enterKeyHint,
         autocapitalize: editor.autocapitalize,
-        hasAutocorrect: "autocorrect" in editor,
       };
       await tools.edit(editor, "ab");
       await tools.edit(editor, null);
