@@ -479,8 +479,13 @@ class Worker {
                                         .getPropertyAsObject(rt, "JSON")
                                         .getPropertyAsFunction(rt, "parse")
                                         .call(rt, facebook::jsi::String::createFromUtf8(rt, options_));
-      runtimeURL = parsed.asObject(rt).getProperty(rt, "runtime").asString(rt).utf8(rt);
-      if (!load(rt, runtimeURL)) log(LogLevel::Error, "the worker runtime did not load from " + runtimeURL);
+      facebook::jsi::Object settings = parsed.asObject(rt);
+      runtimeURL = settings.getProperty(rt, "runtime").asString(rt).utf8(rt);
+      if (load(rt, runtimeURL)) return;
+      log(LogLevel::Error, "the worker runtime did not load from " + runtimeURL);
+      static constexpr char failed[] = "2";
+      sn_ports_post(runtime_, detail::id(settings.getProperty(rt, "port")),
+                    {reinterpret_cast<const uint8_t *>(failed), sizeof(failed) - 1}, SnBytes{nullptr, 0}, nullptr, 0);
     });
     while (true) {
       bool woken = false;
