@@ -354,8 +354,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val height = header[1].toInt()
     if (width == 0 || height == 0) return null
     val colors = IntArray((width + 2) * (height + 2))
-    for (row in 0 until height) {
-      for (column in 0 until width) colors[(row + 1) * (width + 2) + column + 1] = (bytes[24 + row * width + column].toInt() and 0xff) shl 24
+    val rows = if (height == 1) 0..2 else 1..height
+    val columns = if (width == 1) 0..2 else 1..width
+    for (row in rows) {
+      val source = 24 + (row - 1).coerceIn(0, height - 1) * width
+      for (column in columns) colors[row * (width + 2) + column] = (bytes[source + (column - 1).coerceIn(0, width - 1)].toInt() and 0xff) shl 24
     }
     val d = root.density
     val rect = RectF(header[2] * d, header[3] * d, (header[2] + header[4]) * d, (header[3] + header[5]) * d)
