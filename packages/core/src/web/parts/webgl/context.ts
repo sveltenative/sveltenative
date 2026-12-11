@@ -43,7 +43,12 @@ export type GLHost = GLNative & {
     height: number,
   ) => number;
   destroy: (ctx: number) => void;
-  resize: (ctx: number, width: number, height: number) => number;
+  resize: (
+    ctx: number,
+    width: number,
+    height: number,
+    format: number,
+  ) => number;
   resolve: (ctx: number) => number;
   clearDrawingBuffer: (ctx: number) => void;
   read: (
@@ -134,6 +139,7 @@ type State = {
   depthTest: boolean;
   stencilTest: boolean;
   drawBuffer: number;
+  format: number;
   readBuffer: number;
   extensions: Map<string, object>;
   supported: Array<string> | null;
@@ -1187,6 +1193,14 @@ function readPixels(s: State, args: Array<unknown>): void {
   });
 }
 
+function isRawBuffer(value: unknown): value is ArrayBufferLike {
+  return (
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer === "function" &&
+      value instanceof SharedArrayBuffer)
+  );
+}
+
 function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
   const target = Number(args[0]) >>> 0;
   const second = args[1];
@@ -1199,7 +1213,7 @@ function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
       );
     const view = ArrayBuffer.isView(data)
       ? data
-      : data instanceof ArrayBuffer
+      : isRawBuffer(data)
         ? new Uint8Array(data)
         : null;
     if (view == null)
@@ -1237,7 +1251,7 @@ function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
   }
   const view = ArrayBuffer.isView(second)
     ? second
-    : second instanceof ArrayBuffer
+    : isRawBuffer(second)
       ? new Uint8Array(second)
       : null;
   if (view == null) {
@@ -1860,6 +1874,16 @@ function isFramebufferTarget(s: State, target: number): boolean {
   );
 }
 
+function isStorageFormat(s: State, format: number): boolean {
+  if (format === C.RGBA8) return true;
+  if (format === C.SRGB8_ALPHA8)
+    return s.version === 2 || s.extensions.has("EXT_sRGB");
+  if (format !== C.RGBA16F) return false;
+  return s.extensions.has(
+    s.version === 2 ? "EXT_color_buffer_float" : "EXT_color_buffer_half_float",
+  );
+}
+
 function boundFramebuffer(s: State, target: number): Binding {
   return target === C.READ_FRAMEBUFFER ? s.readFramebuffer : s.framebuffer;
 }
@@ -1903,11 +1927,24 @@ const IMPL: Record<string, Impl> = {
   getExtension: (s, [name]) =>
     s.isLost ? null : getExtension(s, String(name)),
   drawingBufferStorage: (s, [format, width, height]) => {
-    if (format !== C.RGBA8) {
+    if (!s.attributes.alpha) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    const f = Number(format);
+    if (!isStorageFormat(s, f)) {
       synthesize(s, C.INVALID_ENUM);
       return;
     }
-    resizeDrawingBuffer(s, Number(width), Number(height));
+    const max = getInteger(s, C.MAX_RENDERBUFFER_SIZE);
+    const w = Number(width);
+    const h = Number(height);
+    if (w < 0 || h < 0 || w > max || h > max) {
+      synthesize(s, C.INVALID_VALUE);
+      return;
+    }
+    s.format = f;
+    resizeDrawingBuffer(s, w, h);
   },
   makeXRCompatible: async () => {},
   activeTexture: (s, [texture]) => {
@@ -2525,7 +2562,10 @@ const IMPL: Record<string, Impl> = {
         synthesize(s, error);
         return null;
       }
-      if (kind === NONE) return null;
+      if (kind === NONE) {
+        if (s.version === 1) synthesize(s, C.INVALID_ENUM);
+        return null;
+      }
       return (
         framebufferAttachments
           .get(bound ?? s.self)
@@ -3863,6 +3903,10 @@ function lostDefault(name: string): unknown {
   const creator = CREATORS[name];
   if (creator != null) return makeObject(creator[0], LOST_OWNER, creator[1], 0);
   if (name === "checkFramebufferStatus") return C.FRAMEBUFFER_UNSUPPORTED;
+  return failedDefault(name);
+}
+
+function failedDefault(name: string): unknown {
   if (name === "getAttribLocation" || name === "getFragDataLocation") return -1;
   if (name === "getUniformBlockIndex") return C.INVALID_INDEX;
   if (name === "clientWaitSync") return C.WAIT_FAILED;
@@ -3917,6 +3961,14 @@ function convert(
   return value;
 }
 
+const NAMED = new Map([
+  ["bindAttribLocation", 2],
+  ["getAttribLocation", 1],
+  ["getFragDataLocation", 1],
+  ["getUniformBlockIndex", 1],
+  ["getUniformLocation", 1],
+]);
+
 function attachMethods(
   prototype: object,
   iface: string,
@@ -3941,6 +3993,16 @@ function attachMethods(
         !["getError", "isContextLost", "getExtension"].includes(name)
       )
         return lostDefault(name);
+      if (parsed?.[0] === "oWebGLUniformLocation" && converted[0] == null)
+        return undefined;
+      const limit = NAMED.get(name);
+      if (
+        limit != null &&
+        String(converted[limit]).length > (s.version === 2 ? 1024 : 256)
+      ) {
+        synthesize(s, C.INVALID_VALUE);
+        return failedDefault(name);
+      }
       const impl = IMPL[name];
       if (impl != null) return impl(s, converted);
       return passThrough(s, name, converted);
@@ -3960,11 +4022,11 @@ function passThrough(s: State, name: string, args: Array<unknown>): unknown {
   for (const value of args) {
     if (value instanceof WebGLUniformLocation) {
       const location = locationOf(s, value);
-      if (location == null) return undefined;
+      if (location == null) return failedDefault(name);
       mapped.push(location);
     } else if (value instanceof WebGLObject) {
       const found = nameOf(s, value);
-      if (found == null) return undefined;
+      if (found == null) return failedDefault(name);
       mapped.push(found);
     } else if (value === null) mapped.push(0);
     else mapped.push(value);
@@ -3999,12 +4061,7 @@ function restoreContext(s: State): void {
   if (!s.isRestorable) return;
   setTimeout(() => {
     if (!s.isLost) return;
-    const ctx = s.host.create(
-      s.version,
-      flagsOf(s.attributes),
-      Math.max(s.target.width(), 1),
-      Math.max(s.target.height(), 1),
-    );
+    const ctx = s.host.create(s.version, flagsOf(s.attributes), 1, 1);
     if (ctx === 0) return;
     Object.assign(
       s,
@@ -4072,6 +4129,7 @@ function freshState(
     depthTest: false,
     stencilTest: false,
     drawBuffer: BACK,
+    format: 0,
     readBuffer: BACK,
     extensions: new Map(),
     supported: null,
@@ -4093,10 +4151,17 @@ function freshState(
 
 function resizeDrawingBuffer(s: State, width: number, height: number): void {
   if (s.isLost) return;
-  const max = getInteger(s, C.MAX_RENDERBUFFER_SIZE);
-  const w = Math.min(Math.max(width | 0, 1), max);
-  const h = Math.min(Math.max(height | 0, 1), max);
-  s.fbo = s.host.resize(s.ctx, w, h);
+  absorb(s);
+  const dims = getParameter(s, C.MAX_VIEWPORT_DIMS);
+  const [maxWidth = 0, maxHeight = 0] = dims instanceof Int32Array ? dims : [];
+  const max = Math.min(
+    getInteger(s, C.MAX_RENDERBUFFER_SIZE),
+    getInteger(s, C.MAX_TEXTURE_SIZE),
+  );
+  const w = Math.min(Math.max(width | 0, 1), max, maxWidth);
+  const h = Math.min(Math.max(height | 0, 1), max, maxHeight);
+  s.fbo = s.host.resize(s.ctx, w, h, s.format);
+  for (let i = 0; i < 8; i++) if (s.host.getError(s.ctx) === C.NO_ERROR) break;
   s.width = w;
   s.height = h;
   if (s.framebuffer == null)
@@ -4131,7 +4196,9 @@ export class WebGLRenderingContextBase {
   }
 
   get drawingBufferFormat(): number {
-    return C.RGBA8;
+    const s = stateOf(this);
+    if (s.format !== 0) return s.format;
+    return s.attributes.alpha ? C.RGBA8 : C.RGB8;
   }
 
   get drawingBufferColorSpace(): string {
@@ -4150,11 +4217,20 @@ export class WebGLRenderingContextBase {
 export class WebGLRenderingContext extends WebGLRenderingContextBase {}
 export class WebGL2RenderingContext extends WebGLRenderingContextBase {}
 
-for (const type of [WebGLRenderingContext, WebGL2RenderingContext])
+const BASE_MEMBERS = Object.entries(
+  Object.getOwnPropertyDescriptors(WebGLRenderingContextBase.prototype),
+);
+
+for (const type of [WebGLRenderingContext, WebGL2RenderingContext]) {
+  for (const [key, descriptor] of BASE_MEMBERS)
+    if (key !== "constructor")
+      Object.defineProperty(type.prototype, key, descriptor);
+  Object.setPrototypeOf(type.prototype, Object.prototype);
   Object.defineProperty(type.prototype, Symbol.toStringTag, {
     value: type.name,
     configurable: true,
   });
+}
 
 for (const [name, factory] of Object.entries(CREATORS)) {
   IMPL[name] ??= (s, args) => {
@@ -4203,6 +4279,15 @@ for (const [name, kind] of [
   IMPL[name] = (s, [value]) => isLive(s, value, kind);
 
 IMPL.getParameter = (s, [pname]) => getParameter(s, Number(pname));
+
+IMPL.checkFramebufferStatus = (s, [target]) => {
+  const t = Number(target);
+  if (!isFramebufferTarget(s, t)) {
+    synthesize(s, C.INVALID_ENUM);
+    return 0;
+  }
+  return s.host.checkFramebufferStatus(s.ctx, t);
+};
 
 attachMethods(
   WebGLRenderingContext.prototype,
@@ -4267,12 +4352,7 @@ export function createContext(
   const host = hosts.current;
   if (host == null) return null;
   const attributes = attributesOf(options);
-  const ctx = host.create(
-    version,
-    flagsOf(attributes),
-    Math.max(target.width(), 1),
-    Math.max(target.height(), 1),
-  );
+  const ctx = host.create(version, flagsOf(attributes), 1, 1);
   if (ctx === 0) return null;
   const made =
     version === 2
@@ -4291,6 +4371,7 @@ export function resizeContext(
 ): void {
   const s = states.get(context);
   if (s == null || s.isLost) return;
+  if (width === s.width && height === s.height) return;
   resizeDrawingBuffer(s, width, height);
 }
 

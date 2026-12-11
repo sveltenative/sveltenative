@@ -41,8 +41,8 @@ pub extern "C" fn sn_gl_destroy(ctx: u32) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sn_gl_resize(ctx: u32, width: i32, height: i32) -> u32 {
-    crate::resize(ctx, width, height)
+pub extern "C" fn sn_gl_resize(ctx: u32, width: i32, height: i32, format: u32) -> u32 {
+    crate::resize(ctx, width, height, format)
 }
 
 #[unsafe(no_mangle)]
