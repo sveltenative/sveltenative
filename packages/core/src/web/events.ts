@@ -788,6 +788,12 @@ idl(UserActivation);
 
 export const userActivation = new UserActivation();
 
+export function grantActivation(): void {
+  const state = activation();
+  state.hasBeenActive = true;
+  state.last = performance.now();
+}
+
 export function consumeActivation(): void {
   activation().last = -Infinity;
 }
