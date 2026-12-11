@@ -1,4 +1,5 @@
 import type { SNElement } from "#renderer";
+import type { ModuleRecord } from "#web/modules";
 import {
   isMainDocumentNode,
   onFlush,
@@ -9,6 +10,14 @@ import {
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
 import { dispatch, Event, report, trust } from "#web/events";
+import {
+  evaluateModule,
+  FetchFailure,
+  fetchModule,
+  inlineModule,
+  linkModule,
+  registerImportMap,
+} from "#web/modules";
 
 const JAVASCRIPT = new Set([
   "application/ecmascript",
@@ -68,6 +77,47 @@ async function fetchAndRun(element: SNElement, url: string): Promise<void> {
   fire(element, "load");
 }
 
+async function moduleGraph(
+  src: string | null,
+  source: string,
+): Promise<ModuleRecord> {
+  if (src != null) return fetchModule(src);
+  const url = document.URL;
+  await Promise.resolve();
+  return inlineModule(source, url);
+}
+
+async function reportRejection(evaluation: Promise<void>): Promise<void> {
+  try {
+    await evaluation;
+  } catch (error) {
+    report(error);
+  }
+}
+
+async function runModule(
+  element: SNElement,
+  src: string | null,
+  source: string,
+): Promise<void> {
+  let record: ModuleRecord;
+  try {
+    record = await moduleGraph(src, source);
+    await linkModule(record);
+  } catch (error) {
+    if (error instanceof FetchFailure) fire(element, "error");
+    else report(error);
+    return;
+  }
+  try {
+    const evaluation = evaluateModule(record);
+    if (evaluation != null) void reportRejection(evaluation);
+  } catch (error) {
+    report(error);
+  }
+  if (src != null) fire(element, "load");
+}
+
 function sourceText(element: SNElement): string {
   let text = "";
   for (const child of element.childNodes)
@@ -75,19 +125,35 @@ function sourceText(element: SNElement): string {
   return text;
 }
 
-function kind(element: SNElement): "classic" | "module" | null {
+function essenceOf(type: string | null, language: string | null): string {
+  if (type != null) return type.trim();
+  return language == null || language === "" ? "" : `text/${language}`;
+}
+
+function kind(element: SNElement): "classic" | "module" | "importmap" | null {
   const type = element.getAttribute("type");
-  const language = element.getAttribute("language");
-  const essence =
-    type == null
-      ? language == null || language === ""
-        ? ""
-        : `text/${language}`
-      : type.trim();
+  const essence = essenceOf(type, element.getAttribute("language"));
   if (essence === "") return "classic";
   const lowered = essence.toLowerCase();
   if (JAVASCRIPT.has(lowered)) return "classic";
-  return lowered === "module" && type != null ? "module" : null;
+  if (type == null) return null;
+  return lowered === "module" || lowered === "importmap" ? lowered : null;
+}
+
+function prepareImportMap(
+  element: SNElement,
+  src: string | null,
+  source: string,
+): void {
+  if (src != null) {
+    fire(element, "error");
+    return;
+  }
+  try {
+    registerImportMap(source, document.baseURI);
+  } catch (error) {
+    report(error);
+  }
 }
 
 function prepare(element: SNElement): void {
@@ -98,10 +164,12 @@ function prepare(element: SNElement): void {
   if (type == null) return;
   pending.delete(element);
   if (!isMainDocumentNode(element)) return;
+  if (type === "importmap") {
+    prepareImportMap(element, src, source);
+    return;
+  }
   if (type === "module") {
-    console.warn(
-      "Svelte Native doesn't run module scripts, so it skipped this script element.",
-    );
+    void runModule(element, src == null ? null : element.src, source);
     return;
   }
   if (element.hasAttribute("nomodule")) return;

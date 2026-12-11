@@ -745,6 +745,61 @@ function blobResponse(
   return { response, bytes };
 }
 
+const MIME_TOKEN = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+$/;
+const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+
+function dataType(type: string): string {
+  const [essence = "", ...parameters] = (
+    type.startsWith(";") ? `text/plain${type}` : type
+  ).split(";");
+  const trimmed = essence.replaceAll(ASCII_WHITESPACE, "").toLowerCase();
+  if (!MIME_TOKEN.test(trimmed)) return "text/plain;charset=US-ASCII";
+  const kept: Array<string> = [trimmed];
+  for (const parameter of parameters) {
+    const equals = parameter.indexOf("=");
+    const name = parameter.slice(0, equals).trimStart().toLowerCase();
+    const value = parameter.slice(equals + 1).trimEnd();
+    if (equals !== -1 && TOKEN.test(name) && TOKEN.test(value))
+      kept.push(`${name}=${value}`);
+  }
+  return kept.join(";");
+}
+
+function dataResponse(
+  request: Request,
+  hasBody: boolean,
+): { response: Response; bytes: Uint8Array<ArrayBuffer> } {
+  const url = request.url.split("#", 1)[0] ?? request.url;
+  const comma = url.indexOf(",");
+  if (comma === -1) throw new TypeError("Failed to fetch");
+  let type = url.slice(5, comma).replaceAll(ASCII_WHITESPACE, "");
+  let binary = url
+    .slice(comma + 1)
+    .replaceAll(/%([\dA-F]{2})/gi, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    );
+  const base64 = /;\s*base64$/i.exec(type);
+  if (base64 != null) {
+    type = type.slice(0, base64.index);
+    try {
+      binary = atob(binary.replaceAll(/[\t\n\f\r ]/g, ""));
+    } catch {
+      throw new TypeError("Failed to fetch");
+    }
+  }
+  const bytes = Uint8Array.from(
+    binary,
+    (character) => character.codePointAt(0) ?? 0,
+  );
+  const response = new Response(hasBody ? streamOf(bytes) : null, {
+    status: 200,
+    statusText: "OK",
+    headers: { "content-type": dataType(type) },
+  });
+  setResponse(response, { type: "basic", url });
+  return { response, bytes };
+}
+
 type Tainting = "basic" | "cors" | "opaque";
 
 type Hop = {
@@ -1288,9 +1343,11 @@ export function createFetch(
     sync.fetch = {
       isWorker: native.worker != null,
       send(request, timeout) {
-        if (blobs.has(request)) {
+        if (blobs.has(request) || request.url.startsWith("data:")) {
           try {
-            return blobResponse(request, false);
+            return blobs.has(request)
+              ? blobResponse(request, false)
+              : dataResponse(request, false);
           } catch {
             return "error";
           }
@@ -1320,6 +1377,8 @@ export function createFetch(
     const { signal } = request;
     signal?.throwIfAborted();
     if (blobs.has(request)) return blobResponse(request, true).response;
+    if (request.url.startsWith("data:"))
+      return dataResponse(request, true).response;
     const stream =
       native.web != null && !payloads.has(request) ? request.body : null;
     const body =

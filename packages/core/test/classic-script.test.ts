@@ -1,6 +1,7 @@
 import vm from "node:vm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { runClassicScript } from "#web/classic-script";
+import { transformModule } from "#web/module-transform";
 import { analyzeScript } from "#web/script-parser";
 
 const saved = {
@@ -10,7 +11,7 @@ const saved = {
 
 beforeAll(() => {
   Reflect.set(globalThis, "__sveltenative", {
-    analyze: analyzeScript,
+    scriptTools: { analyze: analyzeScript, transformModule },
     evaluate: (source: string, url: string): unknown =>
       vm.runInThisContext(`{${source}\n}`, { filename: url }),
   });
@@ -50,6 +51,7 @@ it("finds the top-level lexical and var names of a script", () => {
       ["F", false],
     ],
     vars: ["g", "h", "i"],
+    imports: [],
     insert: 13,
   });
   expect(analyzeScript("let a = 1; a")?.insert).toBeNull();
@@ -57,6 +59,11 @@ it("finds the top-level lexical and var names of a script", () => {
   expect(analyzeScript("#!x\nlet a = 1")?.insert).toBeNull();
   expect(analyzeScript("#!x\n\nlet a = 1")?.insert).toBe(4);
   expect(analyzeScript("let a = ;")).toBeNull();
+  expect(
+    analyzeScript(
+      "import('a'); x.import(1); f(import ('b'))",
+    )?.imports.toSorted((a, b) => a - b),
+  ).toEqual([0, 28]);
 });
 
 it("shares top-level let, const, and class declarations across scripts", () => {

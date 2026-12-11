@@ -1,0 +1,482 @@
+import {
+  evaluator,
+  IMPORT_FUNCTION,
+  loadScriptTools,
+  syntaxError,
+} from "./classic-script.ts";
+import { registerSource } from "./events.ts";
+
+type Body = (
+  load: (index: number) => object,
+  bind: (name: string, read: () => unknown) => void,
+  meta: object,
+  dynamicImport: (specifier: unknown, options?: unknown) => Promise<object>,
+) => unknown;
+
+export type ModuleRecord = {
+  url: string;
+  imports: Array<string>;
+  types: Array<string | null>;
+  exports: Array<string>;
+  stars: Array<number>;
+  requests: Array<[index: number, name: string, line: number, column: number]>;
+  isAsync: boolean;
+  deps: Array<ModuleRecord>;
+  bindings: Map<string, () => unknown>;
+  namespace: object | null;
+  body: Body;
+  status: "new" | "evaluating" | "evaluated" | "errored";
+  evaluation: Promise<void> | null;
+  error: unknown;
+};
+
+type SpecifierMap = Map<string, string | null>;
+
+export class FetchFailure extends TypeError {}
+
+const MIME_TYPES: Record<string, RegExp> = {
+  javascript:
+    /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/,
+  json: /^(?:(?:application|text)\/json|[^/]+\/[^/]+\+json)$/,
+  css: /^text\/css$/,
+};
+const records = new Map<string, ModuleRecord>();
+const fetching = new Map<string, Promise<ModuleRecord>>();
+const resolved = new Set<string>();
+const importMap: { imports: SpecifierMap; scopes: Map<string, SpecifierMap> } =
+  { imports: new Map(), scopes: new Map() };
+const inline = { count: 0 };
+
+function urlOf(value: string, base?: string): URL | null {
+  return URL.canParse(value, base) ? new URL(value, base) : null;
+}
+
+function isPathLike(specifier: string): boolean {
+  return (
+    specifier.startsWith("/") ||
+    specifier.startsWith("./") ||
+    specifier.startsWith("../")
+  );
+}
+
+function byLongest<T>(entries: Iterable<[string, T]>): Array<[string, T]> {
+  return [...entries].toSorted(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
+}
+
+function specifierMap(value: unknown, base: string): SpecifierMap {
+  const out: SpecifierMap = new Map();
+  if (value == null || typeof value !== "object") return out;
+  for (const [key, address] of Object.entries(
+    value as Record<string, unknown>,
+  )) {
+    if (key === "") continue;
+    const normalized = isPathLike(key)
+      ? urlOf(key, base)?.href
+      : (urlOf(key)?.href ?? key);
+    if (normalized == null) continue;
+    const target = typeof address === "string" ? urlOf(address, base) : null;
+    out.set(
+      normalized,
+      target == null || (key.endsWith("/") && !target.href.endsWith("/"))
+        ? null
+        : target.href,
+    );
+  }
+  return new Map(byLongest(out));
+}
+
+function isResolved(specifier: string): boolean {
+  for (const used of resolved)
+    if (
+      used === specifier ||
+      (specifier.endsWith("/") && used.startsWith(specifier))
+    )
+      return true;
+  return false;
+}
+
+function merge(into: SpecifierMap, from: SpecifierMap): SpecifierMap {
+  for (const [specifier, address] of from)
+    if (!into.has(specifier) && !isResolved(specifier))
+      into.set(specifier, address);
+  return new Map(byLongest(into));
+}
+
+export function registerImportMap(text: string, base: string): void {
+  const parsed: unknown = JSON.parse(text);
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new TypeError(
+      "Failed to parse import map: the top-level value needs to be a JSON object.",
+    );
+  const { imports, scopes } = parsed as { imports?: unknown; scopes?: unknown };
+  importMap.imports = merge(importMap.imports, specifierMap(imports, base));
+  if (scopes == null || typeof scopes !== "object") return;
+  for (const [prefix, map] of Object.entries(
+    scopes as Record<string, unknown>,
+  )) {
+    const scope = urlOf(prefix, base)?.href;
+    if (scope == null) continue;
+    importMap.scopes.set(
+      scope,
+      merge(
+        importMap.scopes.get(scope) ?? new Map<string, string | null>(),
+        specifierMap(map, base),
+      ),
+    );
+  }
+  importMap.scopes = new Map(byLongest(importMap.scopes));
+}
+
+function fromMap(
+  specifier: string,
+  map: SpecifierMap,
+): string | null | undefined {
+  for (const [key, address] of map) {
+    if (key === specifier) return address;
+    if (key.endsWith("/") && specifier.startsWith(key))
+      return address == null
+        ? null
+        : (urlOf(specifier.slice(key.length), address)?.href ?? null);
+  }
+  return undefined;
+}
+
+export function resolveModule(
+  specifier: string,
+  base: string,
+  isMeta = false,
+): string {
+  const asURL = isPathLike(specifier)
+    ? urlOf(specifier, base)
+    : urlOf(specifier);
+  const key = asURL?.href ?? specifier;
+  let found: string | null | undefined;
+  for (const [scope, map] of importMap.scopes)
+    if (scope === base || (scope.endsWith("/") && base.startsWith(scope))) {
+      found = fromMap(key, map);
+      if (found !== undefined) break;
+    }
+  if (found === undefined) found = fromMap(key, importMap.imports);
+  if (found === undefined) found = asURL?.href ?? null;
+  if (found == null)
+    throw new TypeError(
+      `Failed to resolve module specifier ${isMeta ? `${specifier}:` : `"${specifier}".`} ${isPathLike(specifier) ? "Invalid relative url or base scheme isn't hierarchical." : 'Relative references must start with either "/", "./", or "../".'}`,
+    );
+  resolved.add(key);
+  return found;
+}
+
+function createRecord(
+  url: string,
+  evaluatedAs: string,
+  source: string,
+): ModuleRecord {
+  const transform = loadScriptTools()?.transformModule;
+  if (transform == null)
+    throw new Error(
+      "Module scripts need the script parser, which didn't load.",
+    );
+  const result = transform(source, IMPORT_FUNCTION);
+  if ("error" in result)
+    throw syntaxError(result.error, url, result.line, result.column);
+  registerSource(evaluatedAs, url, result.mappings);
+  return {
+    url,
+    imports: result.imports,
+    types: result.types,
+    exports: result.exports,
+    stars: result.stars,
+    requests: result.requests,
+    isAsync: result.isAsync,
+    deps: [],
+    bindings: new Map(),
+    namespace: null,
+    body: evaluator()(result.code, evaluatedAs) as Body,
+    status: "new",
+    evaluation: null,
+    error: null,
+  };
+}
+
+export function inlineModule(source: string, url: string): ModuleRecord {
+  inline.count += 1;
+  return createRecord(
+    url,
+    `${url.split("#", 1)[0]}#module${inline.count}`,
+    source,
+  );
+}
+
+function valueRecord(url: string, value: unknown): ModuleRecord {
+  return {
+    url,
+    imports: [],
+    types: [],
+    exports: ["default"],
+    stars: [],
+    requests: [],
+    isAsync: false,
+    deps: [],
+    bindings: new Map([["default", () => value]]),
+    namespace: null,
+    body: () => {},
+    status: "evaluated",
+    evaluation: null,
+    error: null,
+  };
+}
+
+async function fetchRecord(url: string, type: string): Promise<ModuleRecord> {
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new FetchFailure(`Failed to fetch module script: ${url}`);
+  }
+  const essence =
+    (response.headers.get("content-type") ?? "")
+      .split(";", 1)[0]
+      ?.trim()
+      .toLowerCase() ?? "";
+  if (!response.ok || MIME_TYPES[type]?.test(essence) !== true)
+    throw new FetchFailure(`Failed to load module script: ${url}`);
+  const text = await response.text();
+  if (type === "json") return valueRecord(url, JSON.parse(text));
+  if (type === "css") {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(text);
+    return valueRecord(url, sheet);
+  }
+  return createRecord(url, url, text);
+}
+
+export async function fetchModule(
+  url: string,
+  type: string | null = null,
+): Promise<ModuleRecord> {
+  const key = `${type ?? "javascript"} ${url}`;
+  const known = records.get(key);
+  if (known != null) return known;
+  const pending = fetching.get(key) ?? fetchRecord(url, type ?? "javascript");
+  fetching.set(key, pending);
+  try {
+    const record = await pending;
+    records.set(key, record);
+    return record;
+  } finally {
+    fetching.delete(key);
+  }
+}
+
+async function linkDep(
+  record: ModuleRecord,
+  index: number,
+  url: string,
+): Promise<ModuleRecord> {
+  const dep = await fetchModule(url, record.types[index] ?? null);
+  record.deps[index] = dep;
+  return dep;
+}
+
+function checkRequests(record: ModuleRecord): void {
+  for (const [index, name, line, column] of record.requests)
+    if (!exportedNames(record.deps[index]!).has(name))
+      throw syntaxError(
+        `The requested module '${record.imports[index]}' does not provide an export named '${name}'`,
+        record.url,
+        line,
+        column,
+      );
+}
+
+export async function linkModule(root: ModuleRecord): Promise<void> {
+  const seen = new Set<ModuleRecord>();
+  let wave = [root];
+  while (wave.length > 0) {
+    const next: Array<Promise<ModuleRecord>> = [];
+    for (const record of wave) {
+      if (seen.has(record)) continue;
+      seen.add(record);
+      if (record.status !== "new") continue;
+      const urls = record.imports.map((specifier) =>
+        resolveModule(specifier, record.url),
+      );
+      for (const [index, url] of urls.entries())
+        next.push(linkDep(record, index, url));
+    }
+    wave = await Promise.all(next);
+  }
+  for (const record of seen) if (record.status === "new") checkRequests(record);
+}
+
+function exportedNames(
+  record: ModuleRecord,
+  visited = new Set<ModuleRecord>(),
+): Set<string> {
+  const names = new Set(record.exports);
+  if (visited.has(record)) return names;
+  visited.add(record);
+  for (const index of record.stars) {
+    const starred = exportedNames(record.deps[index]!, visited);
+    for (const name of starred) if (name !== "default") names.add(name);
+  }
+  return names;
+}
+
+function starOwner(
+  record: ModuleRecord,
+  name: string,
+): ModuleRecord | undefined {
+  for (const index of record.stars) {
+    const dep = record.deps[index]!;
+    if (exportedNames(dep).has(name)) return dep;
+  }
+  return undefined;
+}
+
+function read(record: ModuleRecord, name: string): unknown {
+  let owner: ModuleRecord | undefined = record;
+  while (owner != null) {
+    const local = owner.bindings.get(name);
+    if (local != null) return local();
+    owner = starOwner(owner, name);
+  }
+  return undefined;
+}
+
+function namespaceOf(record: ModuleRecord): object {
+  if (record.namespace != null) return record.namespace;
+  const names = [...exportedNames(record)].toSorted((a, b) =>
+    a < b ? -1 : Number(a > b),
+  );
+  const target = Object.create(null) as object;
+  for (const name of names)
+    Object.defineProperty(target, name, { writable: true, enumerable: true });
+  Object.defineProperty(target, Symbol.toStringTag, { value: "Module" });
+  Object.preventExtensions(target);
+  const isExported = (key: string | symbol): key is string =>
+    typeof key === "string" && names.includes(key);
+  record.namespace = new Proxy(target, {
+    get: (object, key): unknown =>
+      isExported(key) ? read(record, key) : Reflect.get(object, key),
+    getOwnPropertyDescriptor: (object, key) =>
+      isExported(key)
+        ? {
+            value: read(record, key),
+            writable: true,
+            enumerable: true,
+            configurable: false,
+          }
+        : Reflect.getOwnPropertyDescriptor(object, key),
+    set: () => {
+      throw new TypeError("Assignment to constant variable.");
+    },
+    defineProperty: () => false,
+    deleteProperty: (_, key) => !isExported(key),
+  });
+  return record.namespace;
+}
+
+function fail(record: ModuleRecord, error: unknown): never {
+  record.status = "errored";
+  record.error = error;
+  throw error;
+}
+
+function execute(record: ModuleRecord): Promise<void> | null {
+  const meta = {
+    url: record.url,
+    resolve: (specifier: unknown): string =>
+      resolveModule(String(specifier), record.url, true),
+  };
+  try {
+    const { body } = record;
+    const result = body(
+      (index) => namespaceOf(record.deps[index]!),
+      (name, value) => record.bindings.set(name, value),
+      meta,
+      async (specifier, options) =>
+        importModule(String(specifier), record.url, options),
+    );
+    if (!record.isAsync) {
+      record.status = "evaluated";
+      return null;
+    }
+    return settle(record, result);
+  } catch (error) {
+    return fail(record, error);
+  }
+}
+
+async function settle(record: ModuleRecord, result: unknown): Promise<void> {
+  try {
+    await result;
+    record.status = "evaluated";
+  } catch (error) {
+    fail(record, error);
+  }
+}
+
+async function after(
+  waiting: Promise<void>,
+  run: (from: number) => Promise<void> | null,
+  from: number,
+): Promise<void> {
+  await waiting;
+  await run(from);
+}
+
+export function evaluateModule(record: ModuleRecord): Promise<void> | null {
+  if (record.status === "errored") throw record.error;
+  if (record.status !== "new") return record.evaluation;
+  record.status = "evaluating";
+  const run = (from: number): Promise<void> | null => {
+    for (const [index, dep] of record.deps.entries()) {
+      if (index < from) continue;
+      const waiting = evaluateModule(dep);
+      if (waiting != null) return after(waiting, run, index + 1);
+    }
+    return execute(record);
+  };
+  try {
+    record.evaluation = run(0);
+  } catch (error) {
+    fail(record, error);
+  }
+  return record.evaluation;
+}
+
+export async function importModule(
+  specifier: string,
+  base: string,
+  options?: unknown,
+): Promise<object> {
+  const attributes: unknown =
+    options != null && typeof options === "object"
+      ? Reflect.get(options, "with")
+      : null;
+  const type: unknown =
+    attributes != null && typeof attributes === "object"
+      ? Reflect.get(attributes, "type")
+      : null;
+  const record = await fetchModule(
+    resolveModule(specifier, base),
+    type == null ? null : String(type),
+  );
+  await linkModule(record);
+  await evaluateModule(record);
+  return namespaceOf(record);
+}
+
+function documentBase(): string {
+  const document = Reflect.get(globalThis, "document") as Document | undefined;
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  return document?.baseURI ?? location?.href ?? "about:blank";
+}
+
+Object.defineProperty(globalThis, IMPORT_FUNCTION, {
+  configurable: true,
+  writable: true,
+  value: async (specifier: unknown, options?: unknown): Promise<object> =>
+    importModule(String(specifier), documentBase(), options),
+});

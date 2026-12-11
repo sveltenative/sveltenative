@@ -2034,6 +2034,67 @@ export const interfaceProbes = {
         ),
       ].join("|");
     });
+    await t("moduleScripts", async () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(`${event.message}@${event.lineno}:${event.colno}`);
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      const data = (code: string): string =>
+        `data:text/javascript,${encodeURIComponent(code)}`;
+      const settle = async (): Promise<void> =>
+        new Promise((resolve) => setTimeout(resolve, 100));
+      const lib = data(
+        "export let count = 0; export function inc() { count++ } export default 'd'; export * as self from 'probe-lib';",
+      );
+      add(
+        make(JSON.stringify({ imports: { "probe-lib": lib } }), {
+          type: "importmap",
+        }),
+        make(
+          "import d, { count, inc } from 'probe-lib'; import * as ns from 'probe-lib'; __probeLog.push(typeof this, document.currentScript, d, count); inc(); __probeLog.push(count, Object.keys(ns).join('+'), Object.prototype.toString.call(ns), import.meta.url === document.URL); var probeModuleVar = 1;",
+          { type: "module" },
+        ),
+      );
+      log.push("sync");
+      await settle();
+      const first = reset();
+      const src = URL.createObjectURL(
+        new Blob(["__probeLog.push('src', await Promise.resolve(1))"], {
+          type: "text/javascript",
+        }),
+      );
+      const loaded = make("", { type: "module", src });
+      loaded.addEventListener("load", () => log.push("load"));
+      const failed = make("", { type: "module", src: "data:text/plain,x" });
+      failed.addEventListener("error", () => log.push("error"));
+      add(
+        loaded,
+        failed,
+        make(
+          "import('probe-lib').then((m) => __probeLog.push('dynamic', m.count))",
+        ),
+        make("import { nope } from 'probe-lib';", { type: "module" }),
+        make("\nthrow new Error('probe module')", { type: "module" }),
+        make(`import ${JSON.stringify(data("import './x.js'"))}`, {
+          type: "module",
+        }),
+        make("import d, { inc } from 'probe-lib'; inc(d); d.missing.call()", {
+          type: "module",
+        }),
+      );
+      await settle();
+      globalThis.removeEventListener("error", listener);
+      return [
+        first,
+        typeof Reflect.get(globalThis, "probeModuleVar"),
+        reset().split(",").toSorted().join(","),
+        ...messages
+          .map((message) => message.replace(/'data:[^']*'/, "URL"))
+          .toSorted(),
+      ].join("|");
+    });
     await t("customElements", () => {
       customElements.define(
         "probe-script-element",

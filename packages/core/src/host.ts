@@ -1,5 +1,5 @@
 import type { Backend } from "./renderer.ts";
-import type { ScriptAnalysis } from "./web/script-parser.ts";
+import type { ScriptTools } from "./web/classic-script.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -201,7 +201,7 @@ export type Host = Backend & {
   load?: (url: string) => boolean;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
-  analyze?: (source: string) => ScriptAnalysis | null;
+  scriptTools?: ScriptTools;
   lexical?: (
     access: (...args: [string] | [string, unknown]) => unknown,
   ) => void;

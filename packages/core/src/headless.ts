@@ -75,6 +75,8 @@ import {
   IntersectionObserverEntry,
 } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
+import { transformModule } from "./web/module-transform.ts";
+import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage } from "./web/storage.ts";
 
@@ -365,6 +367,7 @@ class Headless {
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
+    scriptHost.tools = { analyze: analyzeScript, transformModule };
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);

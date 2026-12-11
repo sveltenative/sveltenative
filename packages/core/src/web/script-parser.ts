@@ -4,6 +4,7 @@ import { parse } from "acorn";
 export type ScriptAnalysis = {
   lexical: Array<[name: string, isConst: boolean]>;
   vars: Array<string>;
+  imports: Array<number>;
   insert: number | null;
 };
 
@@ -92,6 +93,34 @@ function varsOf(node: Node | null | undefined, out: Array<string>): void {
   }
 }
 
+const NODE_FIELDS = new Set(["type", "start", "end", "loc"]);
+
+export function childrenOf(node: Node): Array<Node> {
+  const out: Array<Node> = [];
+  for (const [key, value] of Object.entries(node)) {
+    if (NODE_FIELDS.has(key)) continue;
+    if (Array.isArray(value)) {
+      for (const item of value as Array<unknown>)
+        if (item != null && typeof item === "object" && "type" in item)
+          out.push(item as Node);
+    } else if (value != null && typeof value === "object" && "type" in value)
+      out.push(value as Node);
+  }
+  return out;
+}
+
+function dynamicImports(program: Program): Array<number> {
+  const out: Array<number> = [];
+  const pending: Array<Node> = [program];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node == null) continue;
+    if (node.type === "ImportExpression") out.push(node.start);
+    pending.push(...childrenOf(node));
+  }
+  return out;
+}
+
 function insertionOf(source: string, program: Program): number | null {
   let start = source.startsWith("#!") ? source.search(LINE_BREAK) + 1 : 0;
   if (start === 0 && source.startsWith("#!")) return null;
@@ -136,6 +165,7 @@ export function analyzeScript(source: string): ScriptAnalysis | null {
   return {
     lexical,
     vars,
+    imports: dynamicImports(program),
     insert: lexical.length > 0 ? insertionOf(source, program) : null,
   };
 }

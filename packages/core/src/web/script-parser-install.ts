@@ -1,4 +1,5 @@
 import { host } from "#host";
+import { transformModule } from "./module-transform.ts";
 import { analyzeScript } from "./script-parser.ts";
 
-host().analyze = analyzeScript;
+host().scriptTools = { analyze: analyzeScript, transformModule };
