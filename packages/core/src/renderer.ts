@@ -240,6 +240,26 @@ const SELECTED_STATE = 32_768;
 const EXPANDED_STATE = 65_536;
 const DOCUMENT_ROOT_STATE = 131_072;
 const GRANTED_STATE = 262_144;
+const QUIRKS_STATE = 524_288;
+const LIMITED_QUIRKS_STATE = 1_048_576;
+
+export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
+const documentModes = new WeakMap<SNDocument, DocumentMode>();
+const MODE_STATES: Record<DocumentMode, number> = {
+  "no-quirks": 0,
+  quirks: QUIRKS_STATE,
+  "limited-quirks": LIMITED_QUIRKS_STATE,
+};
+
+export function documentMode(owner: SNDocument): DocumentMode {
+  return documentModes.get(owner) ?? "no-quirks";
+}
+
+export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
+  documentModes.set(owner, mode);
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement) setDocumentRoot(child, true);
+}
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -2950,14 +2970,14 @@ export class SNElement extends SNNode {
   get scrollWidth(): number {
     return Math.max(
       this.clientWidth,
-      zoomedInt(contentSize(this)[0], this === roots().html),
+      zoomedInt(scrollSize(this)[0], this === roots().html),
     );
   }
 
   get scrollHeight(): number {
     return Math.max(
       this.clientHeight,
-      zoomedInt(contentSize(this)[1], this === roots().html),
+      zoomedInt(scrollSize(this)[1], this === roots().html),
     );
   }
 
@@ -5187,15 +5207,21 @@ function linkDocumentChild(
   if (anchor == null) state.last = node as SNChild;
   else slots(anchor).prev = node as SNChild;
   if (node instanceof SNElement && owner !== roots().document) {
-    setDocumentRoot(node, true);
+    setDocumentRoot(node, true, owner);
     const root = frameRoots.get(owner);
     if (root != null) bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
   }
   treeChanged();
 }
 
-function setDocumentRoot(element: SNElement, isRoot: boolean): void {
-  const state = isRoot ? DOCUMENT_ROOT_STATE : 0;
+function setDocumentRoot(
+  element: SNElement,
+  isRoot: boolean,
+  owner = element.ownerDocument,
+): void {
+  const state = isRoot
+    ? DOCUMENT_ROOT_STATE | MODE_STATES[documentMode(owner)]
+    : 0;
   if (slots(element).rootState === state) return;
   slots(element).rootState = state;
   emitState(element);
@@ -5668,6 +5694,17 @@ export function frameViewport(
   ];
 }
 
+export function viewportElement(owner: SNDocument): SNElement | null {
+  return documentMode(owner) === "quirks" ? owner.body : owner.documentElement;
+}
+
+function scrollSize(element: SNElement): [number, number, number, number] {
+  const owner = ownerOf(element);
+  const isViewport =
+    frameHosts.has(owner) && element === viewportElement(owner);
+  return contentSize(isViewport ? owner.documentElement : element);
+}
+
 function clientSize(element: SNElement): [width: number, height: number] {
   const viewport = nativeHost()?.viewport?.();
   if (viewport != null && element === roots().html) {
@@ -5675,7 +5712,7 @@ function clientSize(element: SNElement): [width: number, height: number] {
     return [width, height];
   }
   const owner = ownerOf(element);
-  if (frameHosts.has(owner) && element === owner.documentElement) {
+  if (frameHosts.has(owner) && element === viewportElement(owner)) {
     const [width = 0, height = 0] = frameViewport(owner).slice(2);
     return [width, height];
   }

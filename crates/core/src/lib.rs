@@ -984,6 +984,7 @@ impl Core {
         self.frame_envs.get(&root).copied().unwrap_or(Env {
             width: 300.0,
             height: 150.0,
+            mode: self.tree.document_mode(root),
             ..self.env
         })
     }
@@ -1015,6 +1016,7 @@ impl Core {
                 Env {
                     width: inner(node.frame.width, 1, 3),
                     height: inner(node.frame.height, 0, 2),
+                    mode: self.tree.document_mode(root),
                     ..self.env
                 },
             );
