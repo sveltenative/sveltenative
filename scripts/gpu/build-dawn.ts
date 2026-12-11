@@ -154,7 +154,7 @@ async function download(names: Array<string>): Promise<void> {
         `https://github.com/google/dawn/releases/download/${DAWN_RELEASE}/${stem}.tar.gz`,
       );
       if (!response.ok)
-        throw new Error(`Dawn ${stem} download failed with ${response.status}`);
+        throw new Error(`downloading ${stem} failed with ${response.status}`);
       writeFileSync(file, new Uint8Array(await response.arrayBuffer()));
     }
     const unpacked = path.join(scratch, archive);
