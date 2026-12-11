@@ -552,7 +552,7 @@ function types(spec: Spec): Array<string> {
       )
       .join("\n");
     const writes = record.fields
-      .map((field) => `    ${write(field.type, name(field.name))}`)
+      .map((field) => `    ${write(field.type, `this.${name(field.name)}`)}`)
       .join("\n");
     const reads = record.fields
       .map((field) => `${name(field.name)} = ${read(field.type)}`)

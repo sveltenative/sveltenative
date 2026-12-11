@@ -20,8 +20,8 @@ data class Digest(
   val length: Int,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(hex)
-    w.int(length)
+    w.string(this.hex)
+    w.int(this.length)
   }
 
   companion object {
@@ -33,7 +33,7 @@ data class HasherProgressDetail(
   val done: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(done)
+    w.f64(this.done)
   }
 
   companion object {

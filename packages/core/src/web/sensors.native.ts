@@ -14,7 +14,7 @@ export interface SensorSample {
   x: number;
   y: number;
   z: number;
-  real: number;
+  w: number;
 }
 
 export interface SensorsHost {

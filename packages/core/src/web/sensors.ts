@@ -34,7 +34,7 @@ const PUMP_FREQUENCY = 60;
 const PUMP_INTERVAL = 16;
 const SENSOR_NAMES = ["accelerometer", "gyroscope", "magnetometer"];
 
-type Vector = { x: number; y: number; z: number; real: number };
+type Vector = { x: number; y: number; z: number; w: number };
 type Reading = Vector & { timestamp: number };
 type Consumer = {
   frequency: number;
@@ -56,10 +56,10 @@ function roundTo(value: number, multiple: number): number {
     : multiple * Math.floor(scaled + 0.5);
 }
 
-function roundQuaternion({ x, y, z, real }: Vector): Vector {
-  const half = Math.acos(real);
+function roundQuaternion({ x, y, z, w }: Vector): Vector {
+  const half = Math.acos(w);
   const rounded = roundTo(half * 2, ANGLE_ROUNDING) / 2;
-  if (rounded === 0) return { x: 0, y: 0, z: 0, real: 1 };
+  if (rounded === 0) return { x: 0, y: 0, z: 0, w: 1 };
   const sine = Math.sin(half);
   const axisX = x / sine;
   const axisY = y / sine;
@@ -74,7 +74,7 @@ function roundQuaternion({ x, y, z, real }: Vector): Vector {
     x: Math.sin(azimuth) * Math.cos(elevation) * roundedSine,
     y: Math.cos(azimuth) * Math.cos(elevation) * roundedSine,
     z: Math.sin(elevation) * roundedSine,
-    real: Math.cos(rounded),
+    w: Math.cos(rounded),
   };
 }
 
@@ -90,12 +90,12 @@ function roundSample(sample: SensorSample): Vector {
     x: roundTo(sample.x, multiple),
     y: roundTo(sample.y, multiple),
     z: roundTo(sample.z, multiple),
-    real: 0,
+    w: 0,
   };
 }
 
 function isSame(a: Vector, b: Vector): boolean {
-  return a.x === b.x && a.y === b.y && a.z === b.z && a.real === b.real;
+  return a.x === b.x && a.y === b.y && a.z === b.z && a.w === b.w;
 }
 
 function received(sample: SensorSample): void {
@@ -173,12 +173,12 @@ function remapped(kind: SensorKind, reading: Reading): Reading {
     const half = (-angle * Math.PI) / 360;
     const qw = Math.cos(half);
     const qz = Math.sin(half);
-    const { x, y, z, real } = reading;
+    const { x, y, z, w } = reading;
     return {
       x: qw * x + qz * y,
       y: qw * y - qz * x,
-      z: qw * z + qz * real,
-      real: qw * real - qz * z,
+      z: qw * z + qz * w,
+      w: qw * w - qz * z,
       timestamp: reading.timestamp,
     };
   }
@@ -487,7 +487,7 @@ export class OrientationSensor extends Sensor {
       reading.x,
       reading.y,
       reading.z,
-      reading.real,
+      reading.w,
     ]);
     return slot.quaternion;
   }
@@ -512,7 +512,7 @@ export class OrientationSensor extends Sensor {
         `${MATRIX}Sensor data is not available.`,
         "NotReadableError",
       );
-    const { x, y, z, real: w } = reading;
+    const { x, y, z, w } = reading;
     const values = [
       1 - 2 * (y * y + z * z),
       2 * (x * y - z * w),
@@ -838,7 +838,7 @@ async function requestSensors(): Promise<PermissionState> {
   return sourceRequest("accelerometer", "prompt");
 }
 
-function eulerAngles({ x, y, z, real: w }: Vector): Angles {
+function eulerAngles({ x, y, z, w }: Vector): Angles {
   const r = [
     1 - 2 * (y * y + z * z),
     2 * (x * y - z * w),

@@ -100,11 +100,11 @@ final class SensorsHost: SnSensorsSpec {
 
   private func emit(_ kind: SensorKind, x: Double, y: Double, z: Double) {
     guard frequencies[kind] != nil else { return }
-    emitSampled(SensorSample(kind: kind, x: x, y: y, z: z, real: 0))
+    emitSampled(SensorSample(kind: kind, x: x, y: y, z: z, w: 0))
   }
 
   private func emit(_ kind: SensorKind, _ q: Quaternion) {
     guard frequencies[kind] != nil else { return }
-    emitSampled(SensorSample(kind: kind, x: q.x, y: q.y, z: q.z, real: q.w))
+    emitSampled(SensorSample(kind: kind, x: q.x, y: q.y, z: q.z, w: q.w))
   }
 }

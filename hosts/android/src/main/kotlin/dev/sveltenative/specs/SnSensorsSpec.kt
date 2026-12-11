@@ -29,18 +29,18 @@ internal data class SensorSample(
   val x: Double,
   val y: Double,
   val z: Double,
-  val real: Double,
+  val w: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.u8(kind.ordinal)
-    w.f64(x)
-    w.f64(y)
-    w.f64(z)
-    w.f64(real)
+    w.u8(this.kind.ordinal)
+    w.f64(this.x)
+    w.f64(this.y)
+    w.f64(this.z)
+    w.f64(this.w)
   }
 
   companion object {
-    fun read(r: NativeReader): SensorSample = SensorSample(kind = nativeEnum(SensorKind.entries, r.u8()), x = r.f64(), y = r.f64(), z = r.f64(), real = r.f64())
+    fun read(r: NativeReader): SensorSample = SensorSample(kind = nativeEnum(SensorKind.entries, r.u8()), x = r.f64(), y = r.f64(), z = r.f64(), w = r.f64())
   }
 }
 
@@ -48,7 +48,7 @@ internal enum class SnSensorsObservable {
   Sampled,
 }
 
-internal abstract class SnSensorsSpec : NativeModule("sn.sensors", "6e354b5b87eee2d8") {
+internal abstract class SnSensorsSpec : NativeModule("sn.sensors", "f5bed3e824098f69") {
   abstract fun has(kind: SensorKind): Boolean
 
   abstract fun start(kind: SensorKind, frequency: Double)

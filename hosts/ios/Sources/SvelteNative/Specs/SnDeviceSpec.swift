@@ -14,13 +14,13 @@ struct OrientationReading: Sendable, Equatable {
 
 extension OrientationReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    angle = try r.f64()
+    self.type = try r.string()
+    self.angle = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.f64(angle)
+    w.string(self.type)
+    w.f64(self.angle)
   }
 }
 
@@ -40,17 +40,17 @@ struct BatteryReading: Sendable, Equatable {
 
 extension BatteryReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    charging = try r.bool()
-    chargingTime = try r.f64()
-    dischargingTime = try r.f64()
-    level = try r.f64()
+    self.charging = try r.bool()
+    self.chargingTime = try r.f64()
+    self.dischargingTime = try r.f64()
+    self.level = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.bool(charging)
-    w.f64(chargingTime)
-    w.f64(dischargingTime)
-    w.f64(level)
+    w.bool(self.charging)
+    w.f64(self.chargingTime)
+    w.f64(self.dischargingTime)
+    w.f64(self.level)
   }
 }
 
@@ -72,19 +72,19 @@ struct NetworkReading: Sendable, Equatable {
 
 extension NetworkReading: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    rtt = try r.f64()
-    downlink = try r.f64()
-    downlinkMax = try r.f64()
-    saveData = try r.bool()
+    self.type = try r.string()
+    self.rtt = try r.f64()
+    self.downlink = try r.f64()
+    self.downlinkMax = try r.f64()
+    self.saveData = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.f64(rtt)
-    w.f64(downlink)
-    w.f64(downlinkMax)
-    w.bool(saveData)
+    w.string(self.type)
+    w.f64(self.rtt)
+    w.f64(self.downlink)
+    w.f64(self.downlinkMax)
+    w.bool(self.saveData)
   }
 }
 

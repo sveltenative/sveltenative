@@ -14,13 +14,13 @@ struct ClipboardItem: Sendable, Equatable {
 
 extension ClipboardItem: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    data = try r.buffer()
+    self.type = try r.string()
+    self.data = try r.buffer()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.buffer(data)
+    w.string(self.type)
+    w.buffer(self.data)
   }
 }
 

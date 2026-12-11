@@ -20,19 +20,19 @@ struct EditorTraits: Sendable, Equatable {
 
 extension EditorTraits: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    inputmode = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    enterkeyhint = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    autocapitalize = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    autocorrect = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    spellcheck = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.inputmode = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.enterkeyhint = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.autocapitalize = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.autocorrect = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.spellcheck = try r.optional { (r: inout NativeReader) throws in try r.string() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.optional(inputmode) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(enterkeyhint) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(autocapitalize) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(autocorrect) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(spellcheck) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.inputmode) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.enterkeyhint) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.autocapitalize) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.autocorrect) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.spellcheck) { (w: inout NativeWriter, x) throws in w.string(x) }
   }
 }
 
@@ -52,17 +52,17 @@ struct EditorState: Sendable, Equatable {
 
 extension EditorState: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    text = try r.string()
-    start = try r.f64()
-    end = try r.f64()
-    composition = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
+    self.text = try r.string()
+    self.start = try r.f64()
+    self.end = try r.f64()
+    self.composition = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(text)
-    w.f64(start)
-    w.f64(end)
-    try w.optional(composition) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
+    w.string(self.text)
+    w.f64(self.start)
+    w.f64(self.end)
+    try w.optional(self.composition) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
   }
 }
 
@@ -80,15 +80,15 @@ struct EditorInput: Sendable, Equatable {
 
 extension EditorInput: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    key = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    text = try r.string()
-    marked = try r.array { (r: inout NativeReader) throws in try r.string() }
+    self.key = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.text = try r.string()
+    self.marked = try r.array { (r: inout NativeReader) throws in try r.string() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.optional(key) { (w: inout NativeWriter, x) throws in w.string(x) }
-    w.string(text)
-    try w.array(marked) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.key) { (w: inout NativeWriter, x) throws in w.string(x) }
+    w.string(self.text)
+    try w.array(self.marked) { (w: inout NativeWriter, x) throws in w.string(x) }
   }
 }
 
@@ -122,31 +122,31 @@ struct HighlightPiece: Sendable, Equatable {
 
 extension HighlightPiece: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    x = try r.f64()
-    y = try r.f64()
-    width = try r.f64()
-    height = try r.f64()
-    background = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    color = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    fragment = try r.f64()
-    left = try r.f64()
-    top = try r.f64()
-    baseline = try r.f64()
-    text = try r.string()
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
+    self.background = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.color = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.fragment = try r.f64()
+    self.left = try r.f64()
+    self.top = try r.f64()
+    self.baseline = try r.f64()
+    self.text = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(x)
-    w.f64(y)
-    w.f64(width)
-    w.f64(height)
-    try w.optional(background) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(color) { (w: inout NativeWriter, x) throws in w.string(x) }
-    w.f64(fragment)
-    w.f64(left)
-    w.f64(top)
-    w.f64(baseline)
-    w.string(text)
+    w.f64(self.x)
+    w.f64(self.y)
+    w.f64(self.width)
+    w.f64(self.height)
+    try w.optional(self.background) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.color) { (w: inout NativeWriter, x) throws in w.string(x) }
+    w.f64(self.fragment)
+    w.f64(self.left)
+    w.f64(self.top)
+    w.f64(self.baseline)
+    w.string(self.text)
   }
 }
 
@@ -162,13 +162,13 @@ struct SelectionCaret: Sendable, Equatable {
 
 extension SelectionCaret: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    rect = try r.array { (r: inout NativeReader) throws in try r.f64() }
-    color = try r.string()
+    self.rect = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.color = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.array(rect) { (w: inout NativeWriter, x) throws in w.f64(x) }
-    w.string(color)
+    try w.array(self.rect) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.string(self.color)
   }
 }
 
@@ -190,19 +190,19 @@ struct SelectionView: Sendable, Equatable {
 
 extension SelectionView: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    pieces = try r.array { (r: inout NativeReader) throws in try HighlightPiece(reading: &r) }
-    handles = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
-    menu = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.string() } }
-    text = try r.string()
-    caret = try r.optional { (r: inout NativeReader) throws in try SelectionCaret(reading: &r) }
+    self.pieces = try r.array { (r: inout NativeReader) throws in try HighlightPiece(reading: &r) }
+    self.handles = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
+    self.menu = try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.string() } }
+    self.text = try r.string()
+    self.caret = try r.optional { (r: inout NativeReader) throws in try SelectionCaret(reading: &r) }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.array(pieces) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
-    try w.optional(handles) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } } }
-    try w.optional(menu) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.string(x) } }
-    w.string(text)
-    try w.optional(caret) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+    try w.array(self.pieces) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+    try w.optional(self.handles) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } } }
+    try w.optional(self.menu) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.string(x) } }
+    w.string(self.text)
+    try w.optional(self.caret) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
   }
 }
 
@@ -220,15 +220,15 @@ struct Marked: Sendable, Equatable {
 
 extension Marked: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    text = try r.string()
-    start = try r.f64()
-    end = try r.f64()
+    self.text = try r.string()
+    self.start = try r.f64()
+    self.end = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(text)
-    w.f64(start)
-    w.f64(end)
+    w.string(self.text)
+    w.f64(self.start)
+    w.f64(self.end)
   }
 }
 
@@ -244,13 +244,13 @@ struct EditHistory: Sendable, Equatable {
 
 extension EditHistory: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    undo = try r.bool()
-    redo = try r.bool()
+    self.undo = try r.bool()
+    self.redo = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.bool(undo)
-    w.bool(redo)
+    w.bool(self.undo)
+    w.bool(self.redo)
   }
 }
 
@@ -266,13 +266,13 @@ struct TextRange: Sendable, Equatable {
 
 extension TextRange: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    start = try r.f64()
-    end = try r.f64()
+    self.start = try r.f64()
+    self.end = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(start)
-    w.f64(end)
+    w.f64(self.start)
+    w.f64(self.end)
   }
 }
 
@@ -288,13 +288,13 @@ struct KeyPress: Sendable, Equatable {
 
 extension KeyPress: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    key = try r.string()
-    shift = try r.bool()
+    self.key = try r.string()
+    self.shift = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(key)
-    w.bool(shift)
+    w.string(self.key)
+    w.bool(self.shift)
   }
 }
 
@@ -310,13 +310,13 @@ struct Surrounding: Sendable, Equatable {
 
 extension Surrounding: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    before = try r.f64()
-    after = try r.f64()
+    self.before = try r.f64()
+    self.after = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(before)
-    w.f64(after)
+    w.f64(self.before)
+    w.f64(self.after)
   }
 }
 
@@ -334,15 +334,15 @@ struct Replacement: Sendable, Equatable {
 
 extension Replacement: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    start = try r.f64()
-    end = try r.f64()
-    text = try r.string()
+    self.start = try r.f64()
+    self.end = try r.f64()
+    self.text = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(start)
-    w.f64(end)
-    w.string(text)
+    w.f64(self.start)
+    w.f64(self.end)
+    w.string(self.text)
   }
 }
 
@@ -358,13 +358,13 @@ struct EditPoint: Sendable, Equatable {
 
 extension EditPoint: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    x = try r.f64()
-    y = try r.f64()
+    self.x = try r.f64()
+    self.y = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(x)
-    w.f64(y)
+    w.f64(self.x)
+    w.f64(self.y)
   }
 }
 
@@ -382,15 +382,15 @@ struct Press: Sendable, Equatable {
 
 extension Press: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    x = try r.f64()
-    y = try r.f64()
-    claimed = try r.bool()
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.claimed = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(x)
-    w.f64(y)
-    w.bool(claimed)
+    w.f64(self.x)
+    w.f64(self.y)
+    w.bool(self.claimed)
   }
 }
 
@@ -410,17 +410,17 @@ struct HandleDrag: Sendable, Equatable {
 
 extension HandleDrag: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    handle = try r.string()
-    x = try r.f64()
-    y = try r.f64()
-    phase = try r.string()
+    self.handle = try r.string()
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.phase = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(handle)
-    w.f64(x)
-    w.f64(y)
-    w.string(phase)
+    w.string(self.handle)
+    w.f64(self.x)
+    w.f64(self.y)
+    w.string(self.phase)
   }
 }
 

@@ -21,9 +21,9 @@ internal data class SystemVersion(
   val model: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.optional(os) { x1 -> this.string(x1) }
-    w.optional(browser) { x1 -> this.string(x1) }
-    w.string(model)
+    w.optional(this.os) { x1 -> this.string(x1) }
+    w.optional(this.browser) { x1 -> this.string(x1) }
+    w.string(this.model)
   }
 
   companion object {

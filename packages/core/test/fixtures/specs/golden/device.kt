@@ -25,7 +25,7 @@ data class DeviceTickDetail(
   val count: Int,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.int(count)
+    w.int(this.count)
   }
 
   companion object {

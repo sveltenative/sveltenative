@@ -27,11 +27,11 @@ internal data class SnCanvasProps(
   val rendering: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.int(canvas)
-    w.bool(live)
-    w.string(fit)
-    w.array(position) { x1 -> this.f64(x1) }
-    w.string(rendering)
+    w.int(this.canvas)
+    w.bool(this.live)
+    w.string(this.fit)
+    w.array(this.position) { x1 -> this.f64(x1) }
+    w.string(this.rendering)
   }
 
   companion object {
@@ -44,8 +44,8 @@ internal data class SnCanvasSize(
   val height: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(width)
-    w.f64(height)
+    w.f64(this.width)
+    w.f64(this.height)
   }
 
   companion object {
