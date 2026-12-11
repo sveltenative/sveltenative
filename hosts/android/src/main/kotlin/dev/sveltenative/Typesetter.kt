@@ -58,10 +58,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       paints.getOrPut(font) {
         TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
           hinting = Paint.HINTING_OFF
-          typeface = primary(family, weight, italic, font)
+          val (resolved, matched) = primary(family, weight, italic, font)
+          typeface = resolved
           textSize = size * this@Typesetter.density
           this.letterSpacing = if (size > 0) letterSpacing / size else 0f
-          fontFeatureSettings = settings(numeric, features)
+          fontFeatureSettings = settings(numeric, features, matched)
           locales(features)?.let { textLocales = it }
           adjust(this, size, letterSpacing, features)
           val synthesis = synthesis(features)
@@ -240,20 +241,20 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     return null
   }
 
-  private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Typeface {
+  private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Pair<Typeface, String> {
     val synthesis = synthesis(font.features)
     for (name in names(family)) {
       if (fonts.faces.containsKey(name)) {
-        web(name, weight, italic, 0x20, font)?.let { return it }
+        web(name, weight, italic, 0x20, font)?.let { return it to name }
         continue
       }
       val base = resolve(name) ?: continue
       val system = system(name)
       val bold = weight >= 600 && synthesis and 1 != 0 && !FontTables.has(system, bold = true, italic = false)
       val slant = italic && (synthesis and 2 == 0 || FontTables.has(system, bold = false, italic = true))
-      return Typeface.create(base, (if (bold) 599 else weight).coerceIn(1, 1000), slant)
+      return Typeface.create(base, (if (bold) 599 else weight).coerceIn(1, 1000), slant) to name
     }
-    return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic)
+    return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic) to ""
   }
 
   private fun face(family: String, weight: Int, italic: Boolean, font: Font): WebFace? {
@@ -413,14 +414,23 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     return LocaleList(*tagged.toTypedArray())
   }
 
-  private fun settings(numeric: Int, features: String): String? {
+  private fun settings(numeric: Int, features: String, family: String): String? {
     val parts = ArrayList<String>()
     for ((bit, tag) in NUMERIC) if (numeric and bit != 0) parts += "'$tag' 1"
     val caps = features.split(',').firstOrNull { it.startsWith('^') }?.trimEnd('!')?.substring(1)?.toIntOrNull() ?: 0
     for (tag in CAPS[caps] ?: emptyList()) parts += "'$tag' 1"
     for (feature in features.split(',')) {
+      if (feature.startsWith('$')) continue
       val (tag, value) = feature.split('=').takeIf { it.size == 2 } ?: continue
       parts += "'$tag' $value"
+    }
+    val prefix = "\$$family:"
+    for (entry in features.split(',')) {
+      if (!entry.startsWith(prefix)) continue
+      for (feature in entry.substring(prefix.length).split(';')) {
+        val (tag, value) = feature.split('=').takeIf { it.size == 2 } ?: continue
+        parts += "'$tag' $value"
+      }
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
   }

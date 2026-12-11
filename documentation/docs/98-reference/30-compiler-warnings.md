@@ -20,7 +20,7 @@ These selectors warn:
 
 These at-rules warn:
 
-`@counter-style`, `@font-feature-values`, `@font-palette-values`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
+`@counter-style`, `@font-palette-values`, `@function`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
 
 These media features warn:
 
