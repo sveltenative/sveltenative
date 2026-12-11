@@ -62,6 +62,7 @@ export type DateFacts = {
   dates?: Record<string, CalendarDate>;
   yearNames?: Array<string>;
   days?: Record<string, Array<string>>;
+  styleDays?: Partial<Record<keyof Styles, Array<string>>>;
   leap?: LeapMonth;
   adarII?: { format: Widths<string>; standalone: Widths<string> };
   dateStyles: Styles;
@@ -96,17 +97,17 @@ export const SYNTHESIZED = new Set([
 
 const STYLES = ["full", "long", "medium", "short"] as const;
 
-const SAMPLE_START = Date.UTC(2026, 2, 14, 8, 25, 47);
+const SAMPLE_START = Date.UTC(2026, 2, 4, 8, 25, 47);
 
 export const SAMPLE_ENDS: Record<string, number> = {
   y: Date.UTC(2031, 4, 27, 16, 46, 47),
   M: Date.UTC(2026, 4, 27, 16, 46, 47),
   d: Date.UTC(2026, 2, 27, 16, 46, 47),
-  a: Date.UTC(2026, 2, 14, 16, 46, 47),
-  B: Date.UTC(2026, 2, 14, 16, 46, 47),
-  h: Date.UTC(2026, 2, 14, 11, 46, 47),
-  H: Date.UTC(2026, 2, 14, 11, 46, 47),
-  m: Date.UTC(2026, 2, 14, 8, 46, 47),
+  a: Date.UTC(2026, 2, 4, 16, 46, 47),
+  B: Date.UTC(2026, 2, 4, 16, 46, 47),
+  h: Date.UTC(2026, 2, 4, 11, 46, 47),
+  H: Date.UTC(2026, 2, 4, 11, 46, 47),
+  m: Date.UTC(2026, 2, 4, 8, 46, 47),
 };
 
 function chain(tag: string): Array<string> {
@@ -203,8 +204,10 @@ function matchHourLength(skeleton: string, pattern: string): string {
 function intervalFields(skeleton: string): Array<string> {
   const letters = new Set(skeleton);
   const fields: Array<string> = [];
-  if (letters.has("G") || letters.has("y")) fields.push("y");
-  if (letters.has("M") || letters.has("L")) fields.push("M");
+  const hasMonth = letters.has("M") || letters.has("L");
+  const isDate = (hasMonth || letters.has("d")) && !/[BhHkKms]/u.test(skeleton);
+  if (isDate || letters.has("G") || letters.has("y")) fields.push("y");
+  if (hasMonth || isDate) fields.push("M");
   if (letters.has("d")) fields.push("d");
   const isTwelve = letters.has("h") || letters.has("K");
   if (letters.has("B")) fields.push("B");
@@ -628,12 +631,20 @@ function quoted(literal: string): string {
     : literal;
 }
 
+function addedTokens(pattern: string): Array<string> {
+  const letters = skeletonOf(pattern);
+  return [
+    ...(/[yrU]/u.test(letters) ? [] : ["y", "r", "U"]),
+    ...(/[ML]/u.test(letters) ? [] : ["M", "MM", "MMM", "MMMM"]),
+  ];
+}
+
 function intervalCandidates(
   facts: DateFacts,
   pattern: string,
   end: number,
 ): Array<[token: string, value: string]> {
-  const tokens = new Set<string>();
+  const tokens = new Set(addedTokens(pattern));
   for (const [token, letter] of pattern.matchAll(PATTERN_FIELD)) {
     if (letter == null) continue;
     tokens.add(token);
@@ -661,9 +672,15 @@ export function intervalPattern(
   let out = "";
   let literal = "";
   let at = 0;
-  let matched = 0;
+  const used = new Set<string>();
   while (at < sample.length) {
-    const found = candidates.find(([, value]) => sample.startsWith(value, at));
+    const longest = candidates.find(([, value]) =>
+      sample.startsWith(value, at),
+    );
+    const found =
+      candidates.find(
+        ([token, value]) => used.has(token) && value === longest?.[1],
+      ) ?? longest;
     if (found == null) {
       literal += sample[at];
       at += 1;
@@ -672,10 +689,10 @@ export function intervalPattern(
     out += quoted(literal) + found[0];
     literal = "";
     at += found[1].length;
-    matched += 1;
+    used.add(found[0]);
   }
   out += quoted(literal);
-  return matched === 0 ? null : out;
+  return used.size === 0 ? null : out;
 }
 
 function widthOfDate(skeleton: string): keyof Styles {
@@ -850,6 +867,37 @@ export const DAY_MARK = "\u{2063}";
 
 export type DayTable = { digits: Array<string>; names: Array<string> };
 
+function isNamed(
+  facts: DateFacts,
+  names: Array<string>,
+  length: number,
+): boolean {
+  return names.some(
+    (name, index) => name !== numeric(facts, index + 1, length),
+  );
+}
+
+function dayMark(token: string, index: number): string {
+  return `${token}'${DAY_MARK}${String.fromCodePoint(0xe0_00 + index)}'`;
+}
+
+function styledDays(
+  facts: DateFacts,
+  register: (table: DayTable) => number,
+): DateFacts {
+  const dateStyles = { ...facts.dateStyles };
+  const styles = Object.entries(facts.styleDays ?? {});
+  for (const [style, names] of styles) {
+    if (!isNamed(facts, names, 1)) continue;
+    const key = style as keyof Styles;
+    const index = register({ digits: facts.digits, names });
+    dateStyles[key] = dateStyles[key].replaceAll(PATTERN_FIELD, (token) =>
+      token === "d" || token === "dd" ? dayMark(token, index) : token,
+    );
+  }
+  return { ...facts, dateStyles };
+}
+
 function markedDays(
   facts: DateFacts,
   register: (table: DayTable) => number,
@@ -857,18 +905,12 @@ function markedDays(
   const marks = new Map<string, string>();
   const days = Object.entries(facts.days ?? {});
   for (const [token, names] of days)
-    if (
-      names.some(
-        (name, index) => name !== numeric(facts, index + 1, token.length),
-      )
-    ) {
-      const index = register({ digits: facts.digits, names });
+    if (isNamed(facts, names, token.length))
       marks.set(
         token,
-        `${token === "dd" ? "dd" : "d"}'${DAY_MARK}${String.fromCodePoint(0xe0_00 + index)}'`,
+        dayMark(token, register({ digits: facts.digits, names })),
       );
-    }
-  if (marks.size === 0) return facts;
+  if (marks.size === 0) return styledDays(facts, register);
   return rewritten(facts, (pattern) =>
     pattern.replaceAll(PATTERN_FIELD, (token) => marks.get(token) ?? token),
   );
@@ -996,11 +1038,27 @@ function dateData(raw: DateFacts, context: Context): unknown {
   };
 }
 
+function gannen(
+  facts: DateFacts,
+  register: (table: DayTable) => number,
+): DateFacts {
+  const mark = dayMark("y", register({ digits: facts.digits, names: ["元"] }));
+  return rewritten(facts, (pattern) =>
+    pattern.includes("年")
+      ? pattern.replaceAll(PATTERN_FIELD, (token) =>
+          token === "y" ? mark : token,
+        )
+      : pattern,
+  );
+}
+
 export function calendarPatch(
   raw: unknown,
   register: (table: DayTable) => number,
+  hasGannen = false,
 ): { formats: FormatSource; data: Record<string, unknown> } {
-  const facts = markedDays(spacedFacts(raw as DateFacts), register);
+  const marked = markedDays(spacedFacts(raw as DateFacts), register);
+  const facts = hasGannen ? gannen(marked, register) : marked;
   return { formats: formatSource(facts), data: calendarFields(facts) };
 }
 

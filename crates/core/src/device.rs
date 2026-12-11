@@ -64,6 +64,15 @@ pub fn round(px: f32) -> f32 {
     (px * scale).round() / scale
 }
 
+pub fn pixels(px: f32) -> f32 {
+    (px * scale() + EPSILON).floor()
+}
+
+pub fn snap(px: f32) -> f32 {
+    let scale = scale();
+    (((px * scale * 64.0).round() / 64.0) + 0.5).floor() / scale
+}
+
 pub fn ceil(px: f32) -> f32 {
     let scale = scale();
     (px * scale - 1e-3).ceil() / scale

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { installWindow } from "#dom/window";
 import { internals, nodeIdOf } from "#headless-internals";
+import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Icon from "./fixtures/Icon.svelte";
 
@@ -34,6 +36,39 @@ describe("svg", () => {
       paint: "linear-gradient",
     });
     expect(internals(app).core.hitTest(20, 20)).toBe(nodeIdOf(svg));
+    await app.destroy();
+  });
+
+  it("reads text positions from the core once per layout and again after the text changes", async () => {
+    const app = render(Icon);
+    installWindow();
+    const host = nativeHost();
+    if (host?.text == null)
+      throw new Error("the headless host is not connected");
+    const query = host.text;
+    let reads = 0;
+    host.text = (request) => {
+      if (request.includes('"svgChars"')) reads += 1;
+      return query(request);
+    };
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    const text = document.createElementNS(ns, "text");
+    text.setAttribute("y", "20");
+    text.textContent = "abc";
+    svg.append(text);
+    document.body.append(svg);
+    const ends = Array.from(
+      { length: 50 },
+      (_, step) => text.getEndPositionOfChar(step % 3).x,
+    );
+    expect(text.getNumberOfChars()).toBe(3);
+    expect(reads).toBe(1);
+    text.textContent = "abcd";
+    expect(text.getNumberOfChars()).toBe(4);
+    expect(text.getEndPositionOfChar(3).x).toBeGreaterThan(Math.max(...ends));
+    expect(reads).toBe(2);
+    host.text = query;
     await app.destroy();
   });
 });

@@ -342,6 +342,16 @@ internal object IntlData {
         put("days", JSONObject().apply {
           for (token in tokens) put(token, JSONArray((0 until count).map { format(token, first + it * 86_400_000L) }))
         })
+        put("styleDays", JSONObject().apply {
+          for ((name, style) in styles) {
+            val styled = DateFormat.getDateInstance(calendarOf(locale), style, locale)
+            put(name, JSONArray((0 until count).map {
+              val position = java.text.FieldPosition(DateFormat.DATE_FIELD)
+              val text = styled.format(java.util.Date(first + it * 86_400_000L), StringBuffer(), position)
+              text.substring(position.beginIndex, position.endIndex)
+            }))
+          }
+        })
       }
       if (calendar.type == "hebrew") {
         put("adarII", JSONObject().apply {

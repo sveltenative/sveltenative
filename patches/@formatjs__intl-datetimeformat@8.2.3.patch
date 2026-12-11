@@ -1,5 +1,5 @@
 diff --git a/polyfill-force.js b/polyfill-force.js
-index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..04d3551abfd3b772194a03fee1e6be53f67ca736 100755
+index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..4ab34c5eb1440c18dc69912818b8214bb1ed84a0 100755
 --- a/polyfill-force.js
 +++ b/polyfill-force.js
 @@ -985,13 +985,14 @@ function CanonicalizeTimeZoneName(tz, { zoneNames, uppercaseLinks }) {
@@ -36,3 +36,33 @@ index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..04d3551abfd3b772194a03fee1e6be53
  			setDataProperty(result, `${result.length}`, {
  				type: p,
  				value
+@@ -2063,7 +2064,7 @@ function parseDateTimeSkeleton(skeleton, rawPattern = skeleton, rangePatterns, i
+ 					const parts = patterns[field].patternParts;
+ 					let range = "";
+ 					for (let partIndex = 0; partIndex < parts.length; partIndex++) range += parts[partIndex].pattern;
+-					if (arraySome(yearFields, (yearField) => !skeletonIncludes(range, yearField))) delete patterns[field];
++					if (!arraySome(YEAR_FIELDS, (yearField) => skeletonIncludes(range, yearField))) delete patterns[field];
+ 				}
+ 			}
+ 		}
+@@ -2202,6 +2203,11 @@ const DATE_FIELDS = [
+ 	"{day}",
+ 	"{weekday}"
+ ];
++const YEAR_FIELDS = [
++	"{year}",
++	"{relatedYear}",
++	"{yearName}"
++];
+ const stringIncludes = Function.prototype.call.bind(String.prototype.includes);
+ function expandRangePattern(parts, pattern) {
+ 	let expanded = "";
+@@ -2272,7 +2278,7 @@ function PartitionDateTimeRangePattern(dtf, x, y, implDetails) {
+ 	}
+ 	const selected = rangePatterns[differentField];
+ 	let rangePattern = selected;
+-	if (!selected || arraySome(DATE_FIELDS, (field) => stringIncludes(pattern, field) && !arraySome(selected.patternParts, (part) => part.pattern === "{0}" || part.pattern === "{1}" || stringIncludes(part.pattern, field)))) rangePattern = rangePatterns.default;
++	if (!selected || arraySome(DATE_FIELDS, (field) => stringIncludes(pattern, field) && !arraySome(selected.patternParts, (part) => part.pattern === "{0}" || part.pattern === "{1}" || stringIncludes(part.pattern, field) || arrayIndexOf(YEAR_FIELDS, field) >= 0 && arraySome(YEAR_FIELDS, (year) => stringIncludes(part.pattern, year))))) rangePattern = rangePatterns.default;
+ 	if (!rangePattern) {
+ 		const parsed = PartitionPattern(dataLocaleData.intervalFormatFallback);
+ 		const patternParts = [];

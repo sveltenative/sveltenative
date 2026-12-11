@@ -257,25 +257,33 @@ it("derives interval patterns from the formatted samples a platform gives back",
   const raw = rawDate("tr");
   const facts = factsFrom(raw, { skeletons: Object.keys(raw.formats.gregory) });
   const pattern = facts.formats.MMMd ?? "";
-  expect(formatPattern(facts, pattern, Date.UTC(2026, 2, 14))).toEqual([
-    ["d", "14"],
+  expect(formatPattern(facts, pattern, Date.UTC(2026, 2, 4))).toEqual([
+    ["d", "4"],
     ["", " "],
     ["MMM", "Mar"],
   ]);
-  expect(intervalPattern(facts, pattern, "14–27 Mar", SAMPLE_ENDS.d ?? 0)).toBe(
+  expect(intervalPattern(facts, pattern, "4–27 Mar", SAMPLE_ENDS.d ?? 0)).toBe(
     "d–d MMM",
   );
   expect(
-    intervalPattern(facts, pattern, "14 Mar – 27 May", SAMPLE_ENDS.M ?? 0),
+    intervalPattern(facts, pattern, "4 Mar – 27 May", SAMPLE_ENDS.M ?? 0),
   ).toBe("d MMM – d MMM");
   expect(
     intervalPattern(
       facts,
       "d MMMM y",
-      "14 Mart – 27 Mayıs 2026",
+      "4 Mart – 27 Mayıs 2026",
       SAMPLE_ENDS.M ?? 0,
     ),
   ).toBe("d MMMM – d MMMM y");
+  expect(
+    intervalPattern(
+      facts,
+      "d.MM",
+      "04.03.2026 – 27.05.2031",
+      SAMPLE_ENDS.y ?? 0,
+    ),
+  ).toBe("dd.MM.y – dd.MM.y");
 });
 
 const NativeDateTimeFormat = Intl.DateTimeFormat;
