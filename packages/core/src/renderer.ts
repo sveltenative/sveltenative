@@ -9,6 +9,7 @@ import type {
   NodeList,
 } from "./dom/lists.ts";
 import type { CaretPosition, TreeNode } from "./dom/selection.ts";
+import type { DOMStringMap } from "./dom/string-map.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
@@ -71,6 +72,7 @@ import {
   Selection,
   selectionHooks,
 } from "./dom/selection.ts";
+import { createStringMap } from "./dom/string-map.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { installTextSelection } from "./dom/text-selection.ts";
 import {
@@ -81,6 +83,7 @@ import {
 } from "./dom/token-list.ts";
 import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import { xmlMarkup } from "./dom/xml-markup.ts";
 import { installXPath } from "./dom/xpath.ts";
 import { NativeView } from "./native-bridge.ts";
 import {
@@ -767,7 +770,7 @@ class ElementSlots extends NodeSlots {
   styleDeclaration: CSSStyleDeclaration | null = null;
   tokenList: DOMTokenList | null = null;
   relations: DOMTokenList | null = null;
-  datasetProxy: Record<string, string | undefined> | null = null;
+  datasetProxy: DOMStringMap | null = null;
   validityObject: ValidityState | null = null;
   readonly contextMenuListeners = [
     new Set<object>(),
@@ -1096,6 +1099,10 @@ export abstract class SNNode extends EventTarget {
       case "attribute": {
         return String(Reflect.get(this, "value"));
       }
+      case "comment":
+      case "instruction": {
+        return String(Reflect.get(this, "data"));
+      }
       default: {
         return textOf(this);
       }
@@ -1422,52 +1429,6 @@ function elementsByClass(root: SNParent, names: string): Array<SNElement> {
   const wanted = names.split(/\s+/).filter((name) => name !== "");
   return [...descendants(root)].filter((element) =>
     wanted.every((name) => element.classList.contains(name)),
-  );
-}
-
-function dataKey(name: string): string {
-  return `data-${name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
-}
-
-function dataset(element: SNElement): Record<string, string | undefined> {
-  return new Proxy<Record<string, string | undefined>>(
-    {},
-    {
-      get: (_, key) =>
-        typeof key === "string"
-          ? (element.getAttribute(dataKey(key)) ?? undefined)
-          : undefined,
-      set: (_, key, value: unknown) => {
-        if (typeof key === "string")
-          element.setAttribute(dataKey(key), String(value));
-        return true;
-      },
-      deleteProperty: (_, key) => {
-        if (typeof key === "string") element.removeAttribute(dataKey(key));
-        return true;
-      },
-      has: (_, key) =>
-        typeof key === "string" && element.hasAttribute(dataKey(key)),
-      ownKeys: () =>
-        [...slots(element).attributes.keys()]
-          .filter((name) => name.startsWith("data-"))
-          .map((name) =>
-            name
-              .slice(5)
-              .replaceAll(/-([a-z])/g, (_, letter: string) =>
-                letter.toUpperCase(),
-              ),
-          ),
-      getOwnPropertyDescriptor: (_, key) =>
-        typeof key === "string" && element.hasAttribute(dataKey(key))
-          ? {
-              value: element.getAttribute(dataKey(key)),
-              enumerable: true,
-              configurable: true,
-              writable: true,
-            }
-          : undefined,
-    },
   );
 }
 
@@ -1806,7 +1767,10 @@ export class SNElement extends SNNode {
   get tagName(): string {
     const { tag, prefix } = slots(this);
     const name = prefix == null ? tag : `${prefix}:${tag}`;
-    return this.namespaceURI === HTML_NAMESPACE ? name.toUpperCase() : name;
+    return this.namespaceURI === HTML_NAMESPACE &&
+      slots(ownerOf(this)).contentType === "text/html"
+      ? name.toUpperCase()
+      : name;
   }
 
   get prefix(): string | null {
@@ -1865,9 +1829,9 @@ export class SNElement extends SNNode {
     writeAttribute(this, "style", value);
   }
 
-  get dataset(): Record<string, string | undefined> {
+  get dataset(): DOMStringMap {
     const state = slots(this);
-    state.datasetProxy ??= dataset(this);
+    state.datasetProxy ??= createStringMap(this);
     return state.datasetProxy;
   }
 
@@ -2900,7 +2864,7 @@ reflect(SNElement.prototype, {
   open: "boolean",
 });
 
-const VOID_TAGS = new Set([
+export const VOID_TAGS = new Set([
   "area",
   "base",
   "br",
@@ -2986,55 +2950,15 @@ function serializedTag(element: SNElement): string {
     : `${prefix}:${tag}`;
 }
 
-function escapeXML(text: string, isAttribute: boolean): string {
-  const escaped = text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-  return isAttribute ? escaped.replaceAll('"', "&quot;") : escaped;
-}
-
-function serializeLeaf(node: SNNode, isXML: boolean): string | null {
+function serializeLeaf(node: SNNode): string | null {
   if (node instanceof SNText)
     return slots(node).kind === "cdata"
       ? `<![CDATA[${node.data}]]>`
-      : isXML
-        ? escapeXML(node.data, false)
-        : escapeText(node.data);
+      : escapeText(node.data);
   if (node instanceof SNComment) return `<!--${node.data}-->`;
   if (node instanceof SNProcessingInstruction)
     return `<?${node.target} ${node.data}?>`;
   return null;
-}
-
-function serializeXML(
-  node: SNNode,
-  scope: ReadonlyMap<string | null, string | null>,
-): string {
-  const leaf = serializeLeaf(node, true);
-  if (leaf != null) return leaf;
-  if (!(node instanceof SNElement))
-    return [...nodesOf(node)]
-      .map((child) => serializeXML(child, scope))
-      .join("");
-  const { prefix, namespaceURI, attributes } = slots(node);
-  const inner = new Map(scope);
-  let text = `<${prefix == null ? node.localName : `${prefix}:${node.localName}`}`;
-  if (
-    !(prefix == null && namespaceURI == null) &&
-    inner.get(prefix) !== namespaceURI
-  ) {
-    inner.set(prefix, namespaceURI);
-    text += ` ${prefix == null ? "xmlns" : `xmlns:${prefix}`}="${escapeXML(namespaceURI ?? "", true)}"`;
-  }
-  for (const [name, value] of attributes.entries())
-    text += ` ${name}="${escapeXML(value, true)}"`;
-  const children = [...nodesOf(node)];
-  if (children.length === 0) {
-    if (namespaceURI !== HTML_NAMESPACE) return `${text}/>`;
-    if (VOID_TAGS.has(node.localName)) return `${text} />`;
-  }
-  return `${text}>${children.map((child) => serializeXML(child, inner)).join("")}</${prefix == null ? node.localName : `${prefix}:${node.localName}`}>`;
 }
 
 function isXMLOwned(node: SNNode): boolean {
@@ -3042,8 +2966,8 @@ function isXMLOwned(node: SNNode): boolean {
 }
 
 function serialize(node: SNChild, options?: HTMLOptions): string {
-  if (isXMLOwned(node)) return serializeXML(node, new Map([[null, null]]));
-  const leaf = serializeLeaf(node, false);
+  if (isXMLOwned(node)) return xmlMarkup(node);
+  const leaf = serializeLeaf(node);
   if (leaf != null || !(node instanceof SNElement)) return leaf ?? "";
   const open = openTag(node);
   if (VOID_TAGS.has(slots(node).tag)) return open;
