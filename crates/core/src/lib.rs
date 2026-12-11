@@ -3403,12 +3403,58 @@ impl Core {
         if self.autos.is_empty() {
             return false;
         }
-        let [width, height] = [self.env.width, self.env.height];
-        let near = |frame: Frame| {
-            frame.x <= width * 2.5
-                && frame.x + frame.width >= -width * 1.5
-                && frame.y <= height * 2.5
-                && frame.y + frame.height >= -height * 1.5
+        let margin = [self.env.width * 1.5, self.env.height * 1.5];
+        let near = |index: usize| {
+            let Some(frame) = self.absolute(index, true) else {
+                return false;
+            };
+            let mut clip = [
+                -margin[0],
+                -margin[1],
+                self.env.width + margin[0],
+                self.env.height + margin[1],
+            ];
+            let mut current = self.render[index].parent;
+            while let Some(parent) = current {
+                let Some(&at) = self.render_index.get(&parent) else {
+                    break;
+                };
+                current = self.render[at].parent;
+                let viewport = parent == HTML
+                    || self
+                        .tree
+                        .element(parent)
+                        .is_some_and(|element| element.tag == "body");
+                let Some(style) = self.style(parent).filter(|_| !viewport) else {
+                    continue;
+                };
+                let axes = [
+                    style.overflow_x != Overflow::Visible,
+                    style.overflow_y != Overflow::Visible,
+                ];
+                if axes == [false, false] {
+                    continue;
+                }
+                let Some(outer) = self.absolute(at, true) else {
+                    continue;
+                };
+                let edges = [
+                    outer.x + style.border(3),
+                    outer.y + style.border(0),
+                    outer.x + outer.width - style.border(1),
+                    outer.y + outer.height - style.border(2),
+                ];
+                for axis in 0..2 {
+                    if axes[axis] {
+                        clip[axis] = clip[axis].max(edges[axis] - margin[axis]);
+                        clip[axis + 2] = clip[axis + 2].min(edges[axis + 2] + margin[axis]);
+                    }
+                }
+            }
+            frame.x <= clip[2]
+                && frame.x + frame.width >= clip[0]
+                && frame.y <= clip[3]
+                && frame.y + frame.height >= clip[1]
         };
         fn within(tree: &Tree, inner: NodeId, outer: NodeId) -> bool {
             std::iter::successors(Some(inner), |&id| tree.get(id).and_then(|node| node.parent))
@@ -3416,18 +3462,16 @@ impl Core {
         }
         let mut autos: Vec<NodeId> = self.autos.iter().copied().collect();
         autos.sort_unstable();
-        let mut changed = false;
+        let mut states = Vec::new();
         for id in autos {
             if self.tree.get(id).is_none() {
-                self.autos.remove(&id);
-                self.relevant.remove(&id);
-                self.determined.remove(&id);
+                states.push((id, None));
                 continue;
             }
             let Some(&index) = self.render_index.get(&id) else {
                 continue;
             };
-            let relevant = self.absolute(index, true).is_some_and(near)
+            let relevant = near(index)
                 || self
                     .focused
                     .iter()
@@ -3437,6 +3481,16 @@ impl Core {
                     .top_layer
                     .iter()
                     .any(|&top| within(&self.tree, top, id));
+            states.push((id, Some(relevant)));
+        }
+        let mut changed = false;
+        for (id, state) in states {
+            let Some(relevant) = state else {
+                self.autos.remove(&id);
+                self.relevant.remove(&id);
+                self.determined.remove(&id);
+                continue;
+            };
             let first = self.determined.insert(id);
             if relevant == self.relevant.contains(&id) {
                 if first {

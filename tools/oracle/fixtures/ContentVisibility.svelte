@@ -7,6 +7,14 @@
 <span class="hidden inline">Span</span>
 <div class="auto"><div class="child">Near</div></div>
 <div class="auto sized"><div class="child">Near sized</div></div>
+<div class="scroller">
+  <div class="gap"></div>
+  <div class="auto"><div class="child">Scrolled away</div></div>
+</div>
+<div class="scroller">
+  <div class="near gap"></div>
+  <div class="auto"><div class="child">Scrolled near</div></div>
+</div>
 <div class="spacer"></div>
 <div class="auto"><div class="child">Far</div></div>
 <div class="auto sized"><div class="child">Far sized</div></div>
@@ -40,6 +48,16 @@
   }
   .inline {
     display: inline-block;
+  }
+  .scroller {
+    height: 100px;
+    overflow: auto;
+  }
+  .gap {
+    height: 1400px;
+  }
+  .near {
+    height: 1200px;
   }
   .spacer {
     height: 3000px;
