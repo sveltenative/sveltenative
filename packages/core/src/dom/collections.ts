@@ -10,7 +10,7 @@ import {
   SNDocument,
   SNElement,
 } from "#renderer";
-import { unsupportedIndex, unsupportedName } from "#web/idl";
+import { newOperatorError, unsupportedIndex, unsupportedName } from "#web/idl";
 import {
   elementCollection,
   HTMLCollection,
@@ -37,10 +37,7 @@ function* tree(root: SNParent): Generator<SNElement> {
 
 function Option(...args: Array<unknown>): SNElement {
   const target: unknown = new.target;
-  if (target == null)
-    throw new TypeError(
-      "Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-    );
+  if (target == null) throw newOperatorError("Option");
   const [text, value, defaultSelected, selected] = args;
   const option = document.createElement("option");
   if (text !== undefined && String(text) !== "")

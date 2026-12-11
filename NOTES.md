@@ -842,3 +842,4 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
 - `styleSheets` on a document other than the main one lists the main document's sheets instead of its own.
 - `setHTMLUnsafe` in an XML document builds a different tree from Chromium's.
+- `Function.prototype.toString` on an interface constructor prints `function () { [native code] }` without the interface name.

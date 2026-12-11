@@ -7,6 +7,7 @@ import {
   EventTarget,
   uncaughtEvent,
 } from "./events.ts";
+import { exposeInterfaces } from "./idl.ts";
 import {
   deliver,
   ERROR,
@@ -217,6 +218,7 @@ listen(settings.port, (kind, data, ports) => {
   }
 });
 
+exposeInterfaces();
 let isLoaded = true;
 try {
   isLoaded = native.load?.(settings.url) === true;

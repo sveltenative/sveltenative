@@ -1661,4 +1661,167 @@ export const interfaceProbes = {
     );
     return out;
   },
+  interfaceConstructors() {
+    const out: Array<unknown> = [];
+    const message = (run: () => unknown): string => {
+      try {
+        return Object.prototype.toString.call(run());
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    };
+    const names = [
+      "Node",
+      "Element",
+      "HTMLElement",
+      "HTMLDivElement",
+      "CharacterData",
+      "Text",
+      "Comment",
+      "DocumentFragment",
+      "Document",
+      "DocumentType",
+      "ShadowRoot",
+      "DOMParser",
+      "XMLSerializer",
+      "Event",
+      "CustomEvent",
+      "MouseEvent",
+      "AbortController",
+      "AbortSignal",
+      "DOMException",
+      "Range",
+      "StaticRange",
+      "TreeWalker",
+      "Selection",
+      "MutationObserver",
+      "CSSStyleSheet",
+      "CSSStyleRule",
+      "CSSRule",
+      "StyleSheet",
+      "MediaList",
+      "CSSStyleDeclaration",
+      "NamedNodeMap",
+      "DOMTokenList",
+      "ValidityState",
+      "Image",
+      "Audio",
+      "Option",
+      "Animation",
+      "IDBRequest",
+      "Blob",
+      "TextEncoder",
+    ];
+    for (const name of names) {
+      const Type = Reflect.get(globalThis, name) as new () => unknown;
+      out.push([
+        name,
+        message(() => Reflect.apply(Type, undefined, [])),
+        message(() => new Type()),
+      ]);
+    }
+    const parser = DOMParser as unknown as () => unknown;
+    const bound = parser.bind(undefined);
+    out.push([
+      "bound",
+      message(() => Reflect.apply(bound, undefined, [])),
+      DOMParser.prototype.constructor === DOMParser,
+      Object.getPrototypeOf(HTMLElement) === Element,
+      Object.getPrototypeOf(Node) === EventTarget,
+      document.body instanceof HTMLElement,
+      document.createElement("div").constructor === HTMLDivElement,
+      Object.keys(DOMParser.prototype).includes("constructor"),
+    ]);
+    class Custom extends HTMLElement {}
+    customElements.define("probe-constructor-custom", Custom);
+    const custom = new Custom();
+    out.push([
+      "subclass",
+      custom instanceof Custom,
+      custom.constructor === Custom,
+      Object.getPrototypeOf(Custom) === HTMLElement,
+    ]);
+    return out;
+  },
+  xmlDeclarations() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    type Declared = Document & {
+      xmlEncoding: string | null;
+      xmlVersion: string | null;
+      xmlStandalone: boolean;
+    };
+    const parse = (
+      markup: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Declared => new DOMParser().parseFromString(markup, type) as Declared;
+    const info = (d: Declared): Array<unknown> => [
+      d.xmlEncoding,
+      d.xmlVersion,
+      d.xmlStandalone,
+    ];
+    t("main", () => info(document as Declared));
+    t("none", () => info(parse("<r/>")));
+    t("version", () => info(parse("<?xml version='1.1'?><r/>")));
+    t("encoding", () =>
+      info(parse("<?xml version='1.0' encoding='utf-8'?><r/>")),
+    );
+    t("latin", () =>
+      info(parse("<?xml version='1.0' encoding='ISO-8859-1'?><r/>")),
+    );
+    t("standalone", () =>
+      info(parse("<?xml version='1.0' standalone='yes'?><r/>")),
+    );
+    t("standaloneNo", () =>
+      info(parse("<?xml version='1.0' standalone='no'?><r/>")),
+    );
+    t("html", () => info(parse("<p>", "text/html")));
+    t("created", () =>
+      info(document.implementation.createDocument(null, "r", null) as Declared),
+    );
+    t("createdHTML", () =>
+      info(document.implementation.createHTMLDocument("x") as Declared),
+    );
+    t("clone", () =>
+      info(
+        parse(
+          "<?xml version='1.0' encoding='ISO-8859-1' standalone='yes'?><r/>",
+        ).cloneNode(true) as Declared,
+      ),
+    );
+    t("setSame", () => {
+      const d = parse("<r/>");
+      d.xmlVersion = "1.0";
+      return d.xmlVersion;
+    });
+    t("setOther", () => {
+      const d = parse("<r/>");
+      d.xmlVersion = "1.1";
+      return d.xmlVersion;
+    });
+    t("setHTML", () => {
+      const d = parse("<p>", "text/html");
+      d.xmlVersion = "1.1";
+      return d.xmlVersion;
+    });
+    t("setStandalone", () => {
+      const d = parse("<?xml version='1.0' standalone='yes'?><r/>");
+      d.xmlStandalone = false;
+      const result: Array<unknown> = [
+        d.xmlStandalone,
+        new XMLSerializer().serializeToString(d),
+      ];
+      return result;
+    });
+    return out;
+  },
 };

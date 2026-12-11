@@ -1,6 +1,7 @@
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { define, native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
+import { exposeInterfaces } from "./idl.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
 import { createStorage, sessionBackend, Storage } from "./storage.ts";
@@ -54,3 +55,5 @@ if (viewport != null) {
       });
   }
 }
+
+exposeInterfaces();

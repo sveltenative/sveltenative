@@ -1041,6 +1041,8 @@ export abstract class SNNode extends EventTarget {
     create: (node: SNNode) => NodeSlots,
     exotic?: (node: SNNode) => SNNode,
   ) {
+    if (typeof create !== "function")
+      throw new TypeError("Illegal constructor");
     super();
     const self = exotic?.(this) ?? this;
     const state = create(self);

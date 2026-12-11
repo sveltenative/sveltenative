@@ -16,6 +16,7 @@ import {
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { declarationOf } from "./xml-markup.ts";
 
 type Kind = "string" | "nullable" | "url" | "boolean";
 
@@ -1051,10 +1052,12 @@ const documentMembers: PropertyDescriptorMap = {
     configurable: true,
     enumerable: true,
     get(this: SNDocument): boolean {
-      return standalone.get(this) ?? false;
+      return standalone.get(this) ?? declarationOf(this)?.standalone ?? false;
     },
     set(this: SNDocument, value: unknown) {
-      standalone.set(this, Boolean(value));
+      const declaration = declarationOf(this);
+      if (declaration == null) standalone.set(this, Boolean(value));
+      else declaration.standalone = Boolean(value);
     },
   },
 };

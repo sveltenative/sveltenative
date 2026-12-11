@@ -217,6 +217,8 @@ class CSSStyleSheet extends cssom.CSSStyleSheet {
   }
 }
 
+idl(CSSStyleSheet);
+
 const sheetScopes = new WeakMap<object, Scope>();
 const LIST = Symbol("StyleSheetList");
 
@@ -288,6 +290,8 @@ class StyleSheetList {
     yield* orderedSheets(listScope(this));
   }
 }
+
+idl(StyleSheetList);
 
 const hiddenFields = new WeakMap<object, Record<string, unknown>>();
 

@@ -87,7 +87,7 @@ export class XMLHttpRequestEventTarget extends EventTarget {
 
   constructor() {
     super();
-    if (this.constructor === XMLHttpRequestEventTarget)
+    if (new.target === XMLHttpRequestEventTarget)
       throw new TypeError(
         "Failed to construct 'XMLHttpRequestEventTarget': Illegal constructor",
       );
