@@ -780,6 +780,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
       px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
     )
+    if (!view.isAttachedToWindow) return requestLayout()
     view.measure(
       MeasureSpec.makeMeasureSpec(embeddedRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(embeddedRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),

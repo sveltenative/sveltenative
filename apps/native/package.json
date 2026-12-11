@@ -16,12 +16,12 @@
   "sveltenative": {
     "ios": {
       "modules": [
-        "DeviceModule"
+        "SliderModule"
       ]
     },
     "android": {
       "modules": [
-        "dev.sveltenative.example.DeviceModule"
+        "dev.sveltenative.example.SliderModule"
       ],
       "permissions": [
         "android.permission.VIBRATE"

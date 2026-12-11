@@ -1,0 +1,402 @@
+{
+  "table": {
+    "Space": ["Space", " ", 32, 0, null, "keydown,keyup"],
+    "Numpad0": ["Numpad0", "0", 96, 0, 48, "keydown,keypress,keyup"],
+    "Numpad5": ["Numpad5", "5", 101, 0, 53, "keydown,keypress,keyup"],
+    "NumpadDecimal": [
+      "NumpadDecimal",
+      ".",
+      110,
+      0,
+      46,
+      "keydown,keypress,keyup"
+    ],
+    "NumpadAdd": ["NumpadAdd", "+", 107, 0, 43, "keydown,keypress,keyup"],
+    "NumpadSubtract": [
+      "NumpadSubtract",
+      "-",
+      109,
+      0,
+      45,
+      "keydown,keypress,keyup"
+    ],
+    "NumpadMultiply": [
+      "NumpadMultiply",
+      "*",
+      106,
+      0,
+      42,
+      "keydown,keypress,keyup"
+    ],
+    "NumpadDivide": ["NumpadDivide", "/", 111, 0, 47, "keydown,keypress,keyup"],
+    "NumpadEnter": [
+      "NumpadEnter",
+      "Enter",
+      13,
+      0,
+      13,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+Space": ["ShiftLeft+Space", " ", 32, 0, null, "keydown,keyup"],
+    "ShiftLeft+Numpad0": [
+      "ShiftLeft+Numpad0",
+      "0",
+      96,
+      0,
+      48,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+Numpad5": [
+      "ShiftLeft+Numpad5",
+      "5",
+      101,
+      0,
+      53,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadDecimal": [
+      "ShiftLeft+NumpadDecimal",
+      ".",
+      110,
+      0,
+      46,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadAdd": [
+      "ShiftLeft+NumpadAdd",
+      "+",
+      107,
+      0,
+      43,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadSubtract": [
+      "ShiftLeft+NumpadSubtract",
+      "-",
+      109,
+      0,
+      45,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadMultiply": [
+      "ShiftLeft+NumpadMultiply",
+      "*",
+      106,
+      0,
+      42,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadDivide": [
+      "ShiftLeft+NumpadDivide",
+      "/",
+      111,
+      0,
+      47,
+      "keydown,keypress,keyup"
+    ],
+    "ShiftLeft+NumpadEnter": [
+      "ShiftLeft+NumpadEnter",
+      "Enter",
+      13,
+      0,
+      13,
+      "keydown,keypress,keyup"
+    ]
+  },
+  "behavior": {
+    "body|CapsLock KeyA CapsLock KeyA|": [
+      "body",
+      "CapsLock KeyA CapsLock KeyA",
+      "",
+      [
+        [
+          "keydown",
+          "body",
+          "CapsLock",
+          "CapsLock",
+          20,
+          0,
+          0,
+          false,
+          "",
+          "CapsLock"
+        ],
+        [
+          "keyup",
+          "body",
+          "CapsLock",
+          "CapsLock",
+          20,
+          0,
+          0,
+          false,
+          "",
+          "CapsLock"
+        ],
+        ["keydown", "body", "A", "KeyA", 65, 0, 0, false, "", "CapsLock"],
+        ["keypress", "body", "A", "KeyA", 65, 65, 0, false, "", "CapsLock"],
+        ["keyup", "body", "A", "KeyA", 65, 0, 0, false, "", "CapsLock"],
+        ["keydown", "body", "CapsLock", "CapsLock", 20, 0, 0, false, "", ""],
+        ["keyup", "body", "CapsLock", "CapsLock", 20, 0, 0, false, "", ""],
+        ["keydown", "body", "a", "KeyA", 65, 0, 0, false, "", ""],
+        ["keypress", "body", "a", "KeyA", 97, 97, 0, false, "", ""],
+        ["keyup", "body", "a", "KeyA", 65, 0, 0, false, "", ""]
+      ],
+      "body",
+      "ab",
+      0,
+      0,
+      "ab",
+      "ab",
+      false,
+      "1",
+      false
+    ],
+    "body|NumLock Numpad1 NumLock Numpad1|": [
+      "body",
+      "NumLock Numpad1 NumLock Numpad1",
+      "",
+      [
+        ["keydown", "body", "Clear", "NumLock", 12, 0, 0, false, "", ""],
+        ["keyup", "body", "Clear", "NumLock", 12, 0, 0, false, "", ""],
+        ["keydown", "body", "1", "Numpad1", 97, 0, 0, false, "", ""],
+        ["keypress", "body", "1", "Numpad1", 49, 49, 0, false, "", ""],
+        ["keyup", "body", "1", "Numpad1", 97, 0, 0, false, "", ""],
+        ["keydown", "body", "Clear", "NumLock", 12, 0, 0, false, "", ""],
+        ["keyup", "body", "Clear", "NumLock", 12, 0, 0, false, "", ""],
+        ["keydown", "body", "1", "Numpad1", 97, 0, 0, false, "", ""],
+        ["keypress", "body", "1", "Numpad1", 49, 49, 0, false, "", ""],
+        ["keyup", "body", "1", "Numpad1", 97, 0, 0, false, "", ""]
+      ],
+      "body",
+      "ab",
+      0,
+      0,
+      "ab",
+      "ab",
+      false,
+      "1",
+      false
+    ],
+    "body|ArrowDown|": [
+      "body",
+      "ArrowDown",
+      "",
+      [
+        ["keydown", "body", "ArrowDown", "ArrowDown", 40, 0, 0, false, "", ""],
+        ["keyup", "body", "ArrowDown", "ArrowDown", 40, 0, 0, false, "", ""]
+      ],
+      "body",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "body|Space|": [
+      "body",
+      "Space",
+      "",
+      [
+        ["keydown", "body", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "body", " ", "Space", 32, 0, 0, false, "", ""]
+      ],
+      "body",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "body|End|": [
+      "body",
+      "End",
+      "",
+      [
+        ["keydown", "body", "End", "End", 35, 0, 0, false, "", ""],
+        ["keyup", "body", "End", "End", 35, 0, 0, false, "", ""]
+      ],
+      "body",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      false
+    ],
+    "input|Numpad1|": [
+      "input",
+      "Numpad1",
+      "",
+      [
+        ["keydown", "input", "1", "Numpad1", 97, 0, 0, false, "", ""],
+        ["keypress", "input", "1", "Numpad1", 49, 49, 0, false, "", ""],
+        ["beforeinput", "input", "insertText", "1"],
+        ["input", "input", "insertText", "1"],
+        ["keyup", "input", "1", "Numpad1", 97, 0, 0, false, "", ""]
+      ],
+      "input",
+      "ab1",
+      3,
+      3,
+      "ab",
+      "ab",
+      false,
+      "1",
+      false
+    ],
+    "button|Space|": [
+      "button",
+      "Space",
+      "",
+      [
+        ["keydown", "button", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "button", " ", "Space", 32, 0, 0, false, "", ""],
+        ["click", "button"]
+      ],
+      "button",
+      "ab",
+      2,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "button|ArrowDown|": [
+      "button",
+      "ArrowDown",
+      "",
+      [
+        [
+          "keydown",
+          "button",
+          "ArrowDown",
+          "ArrowDown",
+          40,
+          0,
+          0,
+          false,
+          "",
+          ""
+        ],
+        ["keyup", "button", "ArrowDown", "ArrowDown", 40, 0, 0, false, "", ""]
+      ],
+      "button",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "check|Space|": [
+      "check",
+      "Space",
+      "",
+      [
+        ["keydown", "check", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "check", " ", "Space", 32, 0, 0, false, "", ""],
+        ["click", "check"],
+        ["input", "check"],
+        ["change", "check"]
+      ],
+      "check",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      true,
+      "1",
+      true
+    ],
+    "link|Space|": [
+      "link",
+      "Space",
+      "",
+      [
+        ["keydown", "link", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "link", " ", "Space", 32, 0, 0, false, "", ""]
+      ],
+      "link",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "plain|Space|": [
+      "plain",
+      "Space",
+      "",
+      [
+        ["keydown", "plain", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "plain", " ", "Space", 32, 0, 0, false, "", ""]
+      ],
+      "plain",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "button|Space|keyup  ": [
+      "button",
+      "Space",
+      "keyup  ",
+      [
+        ["keydown", "button", " ", "Space", 32, 0, 0, false, "", ""],
+        ["keyup", "button", " ", "Space", 32, 0, 0, false, "", ""]
+      ],
+      "button",
+      "ab",
+      2,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      true
+    ],
+    "editor|MetaLeft+KeyB|": [
+      "editor",
+      "MetaLeft+KeyB",
+      "",
+      [
+        ["keydown", "editor", "Meta", "MetaLeft", 91, 0, 1, false, "m", "Meta"],
+        ["keydown", "editor", "b", "KeyB", 66, 0, 0, false, "m", "Meta"],
+        ["beforeinput", "editor", "formatBold", null],
+        ["input", "editor", "formatBold", null],
+        ["keyup", "editor", "b", "KeyB", 66, 0, 0, false, "m", "Meta"],
+        ["keyup", "editor", "Meta", "MetaLeft", 91, 0, 1, false, "", ""]
+      ],
+      "editor",
+      "ab",
+      0,
+      2,
+      "ab",
+      "ab",
+      false,
+      "1",
+      false
+    ]
+  }
+}

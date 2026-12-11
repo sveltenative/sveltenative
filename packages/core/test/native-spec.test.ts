@@ -1,0 +1,237 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInThisContext } from "node:vm";
+import { describe, expect, it } from "vitest";
+import { descriptor, transformSpec } from "#native/generate-js";
+import { generateKotlin } from "#native/generate-kotlin";
+import { generateSwift } from "#native/generate-swift";
+import { parseSpec, SpecError } from "#native/spec";
+import { problem } from "#native/validate";
+import { Reader, Writer } from "#native/wire";
+
+const fixtures = path.join(import.meta.dirname, "fixtures", "specs");
+const golden = path.join(fixtures, "golden");
+
+function load(name: string): NonNullable<ReturnType<typeof parseSpec>> {
+  const file = path.join(fixtures, name);
+  const spec = parseSpec(file, readFileSync(file, "utf8"));
+  if (spec == null) throw new Error(`${name} has no spec`);
+  return spec;
+}
+
+function parse(code: string): ReturnType<typeof parseSpec> {
+  return parseSpec(
+    "inline.native.ts",
+    `import { defineModule, type Event, type Int } from "@sveltenative/core/native";\n${code}`,
+  );
+}
+
+function spec(body: string): string {
+  return `export interface A { ${body} }\nexport default defineModule<A>("A", {});`;
+}
+
+describe("the generators", () => {
+  for (const name of ["kitchen.native.ts", "device.native.ts"]) {
+    const base = name.replace(".native.ts", "");
+    it(`matches the golden files for ${name}`, async () => {
+      const spec = load(name);
+      const code = readFileSync(path.join(fixtures, name), "utf8");
+      await expect(generateSwift(spec, name)).toMatchFileSnapshot(
+        path.join(golden, `${base}.swift`),
+      );
+      await expect(generateKotlin(spec, name)).toMatchFileSnapshot(
+        path.join(golden, `${base}.kt`),
+      );
+      await expect(transformSpec(code, spec, "native")).toMatchFileSnapshot(
+        path.join(golden, `${base}.native.js`),
+      );
+      await expect(transformSpec(code, spec, "web")).toMatchFileSnapshot(
+        path.join(golden, `${base}.web.js`),
+      );
+    });
+  }
+
+  it("changes the hash when the shape changes and keeps it when only docs change", () => {
+    const one = parse(
+      `export interface A { /** one */ f(x: number): void }\nexport default defineModule<A>("A", {});`,
+    );
+    const two = parse(
+      `export interface A { /** two */ f(x: number): void }\nexport default defineModule<A>("A", {});`,
+    );
+    const three = parse(
+      `export interface A { f(x: string): void }\nexport default defineModule<A>("A", {});`,
+    );
+    expect(one?.hash).toBe(two?.hash);
+    expect(one?.hash).not.toBe(three?.hash);
+  });
+
+  it("rejects types that can't cross to native code", () => {
+    expect(() =>
+      parse(
+        `export interface A { f(x: any): void }\nexport default defineModule<A>("A", {});`,
+      ),
+    ).toThrow(SpecError);
+    expect(() =>
+      parse(
+        `export interface A { f(x: [number, string]): void }\nexport default defineModule<A>("A", {});`,
+      ),
+    ).toThrow(SpecError);
+    expect(() =>
+      parse(
+        `export interface A { f(x: Missing): void }\nexport default defineModule<A>("A", {});`,
+      ),
+    ).toThrow(/Missing/);
+  });
+
+  it("allows signals, functions, and streams only where they can cross", () => {
+    expect(() => parse(spec("f(signal: AbortSignal): void"))).toThrow(
+      /must return a Promise or a ReadableStream/,
+    );
+    expect(() => parse(spec("f(): Promise<ReadableStream<number>>"))).toThrow(
+      /a function's|must not be async|which only/,
+    );
+    expect(() => parse(spec("readonly x: ReadableStream<number>"))).toThrow(
+      /which only a method's parameters or result can use/,
+    );
+    expect(() =>
+      parse(spec("f(cb: (a: number, b: number) => void): void")),
+    ).toThrow(/pass one record instead/);
+    expect(() => parse(spec("f(cb?: () => void): void"))).toThrow(
+      /make it required/,
+    );
+    expect(() =>
+      parse(spec("f(a: AbortSignal, b: AbortSignal): Promise<void>")),
+    ).toThrow(/more than one AbortSignal/);
+    expect(() => parse(spec("f(cb: () => () => void): void"))).toThrow(
+      /which only/,
+    );
+  });
+
+  it("leaves files without a definition alone", () => {
+    expect(parse("export const x = 1;")).toBeNull();
+  });
+});
+
+function codec(
+  name: string,
+): Record<string, (...args: Array<unknown>) => unknown> {
+  const { prelude } = descriptor(load(name));
+  const names = [...prelude.matchAll(/function ([ed]\$\w+)/g)].map(
+    (match) => match[1] ?? "",
+  );
+  return runInThisContext(
+    `(() => {\n${prelude}\nreturn { ${names.join(", ")} };\n})()`,
+  ) as Record<string, (...args: Array<unknown>) => unknown>;
+}
+
+function roundTrip(
+  encode: (writer: Writer) => void,
+  decode: (reader: Reader) => unknown,
+): unknown {
+  const writer = new Writer(
+    new ArrayBuffer(4),
+    (size) => new ArrayBuffer(size),
+  );
+  encode(writer);
+  return decode(new Reader(writer.buffer, writer.offset));
+}
+
+describe("the wire format", () => {
+  it("round-trips records and tagged unions", () => {
+    const types = codec("kitchen.native.ts");
+    const circle = { kind: "circle", center: { x: 1.5, y: -2 }, radius: 3 };
+    const square = { kind: "square", side: 4 };
+    for (const shape of [circle, square])
+      expect(
+        roundTrip(
+          (w) => types.e$Shape?.(w, shape),
+          (r) => types.d$Shape?.(r),
+        ),
+      ).toEqual(shape);
+  });
+
+  it("round-trips strings, buffers, maps, optionals, bigints, and JSON", () => {
+    const text = "héllo, 世界 🎉";
+    expect(
+      roundTrip(
+        (w) => w.str(text),
+        (r) => r.str(),
+      ),
+    ).toBe(text);
+    const bytes = new Uint8Array([1, 2, 250]);
+    expect(
+      roundTrip(
+        (w) => w.buf(bytes),
+        (r) => r.buf("Uint8Array"),
+      ),
+    ).toEqual(bytes);
+    const table = { a: 1, b: 2 };
+    expect(
+      roundTrip(
+        (w) => w.dict(table, (writer, value) => writer.f64(value)),
+        (r) => r.dict((reader) => reader.f64()),
+      ),
+    ).toEqual(table);
+    expect(
+      roundTrip(
+        (w) => w.opt(null, (writer, value: number) => writer.f64(value)),
+        (r) => r.opt((reader) => reader.f64(), null),
+      ),
+    ).toBeNull();
+    expect(
+      roundTrip(
+        (w) => w.i64(-(2n ** 60n)),
+        (r) => r.i64(),
+      ),
+    ).toBe(-(2n ** 60n));
+    const json = { list: [1, "two", null, true], nested: { ok: false } };
+    expect(
+      roundTrip(
+        (w) => w.json(json),
+        (r) => r.json(),
+      ),
+    ).toEqual(json);
+  });
+
+  it("rejects truncated data with a DataError", () => {
+    const writer = new Writer(
+      new ArrayBuffer(16),
+      (size) => new ArrayBuffer(size),
+    );
+    writer.str("long text");
+    expect(() => new Reader(writer.buffer, 6).str()).toThrow(
+      expect.objectContaining({ name: "DataError" }),
+    );
+  });
+});
+
+describe("the development validators", () => {
+  it("names the field and the expected type", () => {
+    const spec = load("kitchen.native.ts");
+    const types = structuredClone({
+      enums: Object.fromEntries(
+        spec.enums.map((item) => [item.name, item.values]),
+      ),
+      records: Object.fromEntries(
+        spec.records.map((item) => [item.name, item.fields]),
+      ),
+      unions: Object.fromEntries(spec.unions.map((item) => [item.name, item])),
+    }) as Parameters<typeof problem>[0];
+    expect(
+      problem(types, { kind: "union", name: "Shape" }, { kind: "oval" }),
+    ).toBe('.kind must be "circle" or "square", got "oval"');
+    expect(
+      problem(
+        types,
+        { kind: "union", name: "Shape" },
+        { kind: "circle", center: { x: 1 }, radius: 2 },
+      ),
+    ).toBe(".center .y must be a number, got undefined");
+    expect(problem(types, { kind: "enum", name: "Mode" }, "slow")).toBe(
+      'must be "fast" or "slow-motion", got "slow"',
+    );
+    expect(problem(types, { kind: "int" }, 1.5)).toBe(
+      "must be a 32-bit integer, got 1.5",
+    );
+  });
+});

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Device } from "./native.ts";
+  import Device from "./device.native.ts";
   import Slider from "./Slider.svelte";
 
   const model = Device.model();
@@ -8,6 +8,35 @@
   let battery = $state<number | null>(null);
   let isTicking = $state(false);
   let ticks = $state(0);
+  let counted = $state("idle");
+  let waited = $state("idle");
+  let waiting: AbortController | null = null;
+  let stepped = $state<number | null>(null);
+
+  async function count() {
+    counted = "counting";
+    const reader = Device.count(50).getReader();
+    let last = 0;
+    for (let index = 0; index < 3; index += 1) {
+      const { value } = await reader.read();
+      last = value ?? last;
+    }
+    const during = Device.producers();
+    await reader.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    counted = `${last} read, producers ${during} then ${Device.producers()}`;
+  }
+
+  async function wait() {
+    waiting = new AbortController();
+    waited = "waiting";
+    try {
+      await Device.wait(5000, waiting.signal);
+      waited = "done";
+    } catch (error) {
+      waited = error instanceof Error ? error.name : String(error);
+    }
+  }
 
   $effect(() => {
     if (!isTicking) return;
@@ -33,10 +62,24 @@
     >
     <button onclick={() => slider.reset()}>Reset</button>
   </div>
+  <div class="actions">
+    <button onclick={count}>Count</button>
+    <button onclick={wait}>Wait</button>
+    <button onclick={() => waiting?.abort()}>Abort</button>
+    <button
+      onclick={async () => {
+        stepped = await Device.steps(4, (index) => index * 10);
+      }}>Steps</button
+    >
+  </div>
   <p class="battery">
     Battery {battery == null ? "unknown" : `${Math.round(battery * 100)}%`}
   </p>
   <p class="ticks">Ticks {ticks}</p>
+  <p class="taps">Taps {Device.taps}</p>
+  <p class="counted">Counted {counted}</p>
+  <p class="waited">Waited {waited}</p>
+  <p class="stepped">Steps {stepped ?? "none"}</p>
 </main>
 
 <style>

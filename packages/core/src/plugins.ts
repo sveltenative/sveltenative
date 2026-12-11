@@ -25,6 +25,8 @@ import { rewriteBindings } from "./bind.ts";
 import { Hub } from "./dev/hub.ts";
 import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
+import { transformSpec } from "./native/generate-js.ts";
+import { parseSpec } from "./native/spec.ts";
 import {
   ANIMATE_MARKER,
   NO_NATIVE_EFFECT,
@@ -532,6 +534,30 @@ function nativeSource(entry: string): Plugin {
   };
 }
 
+function nativeSpecs(): Plugin {
+  let isTest = false;
+  let isDev = true;
+  return {
+    name: "sveltenative:native-specs",
+    enforce: "pre",
+    config(_, env) {
+      isTest = env.mode === "test";
+      isDev = env.command === "serve" || isTest;
+    },
+    transform(code, id) {
+      const file = id.split("?", 1)[0] ?? id;
+      if (!file.endsWith(".native.ts")) return null;
+      const spec = parseSpec(file, code);
+      if (spec == null) return null;
+      const isWeb = this.environment.name !== NATIVE && !isTest;
+      return {
+        code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),
+        map: null,
+      };
+    },
+  };
+}
+
 function nativeModules(): Plugin {
   return {
     name: "sveltenative:native-modules",
@@ -970,6 +996,7 @@ export function nativePlugins({
       },
     },
     webViewScripts(),
+    nativeSpecs(),
     ...web,
     ...scoped(
       [

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { host, run, stage, write } from "./hosts.ts";
+import { swiftSpecs } from "./link.ts";
 
 async function prepare(ios: Host): Promise<void> {
   if (ios.checkout != null) {
@@ -89,12 +90,18 @@ function catalog(shell: Shell, project: string): void {
   );
 }
 
-function registration(shell: Shell): string {
+function registration(shell: Shell, specs: Array<{ type: string }>): string {
   const { modules } = shell.linked.ios;
-  const body =
-    modules.length === 0
-      ? ""
-      : `\n  registerModules(${modules.map((name) => `${name}.self`).join(", ")})\n`;
+  const lines: Array<string> = [];
+  if (modules.length > 0)
+    lines.push(
+      `  registerModules(${modules.map((name) => `${name}.self`).join(", ")})`,
+    );
+  if (specs.length > 0)
+    lines.push(
+      `  registerNativeModules(${specs.map((spec) => `${spec.type}.self`).join(", ")})`,
+    );
+  const body = lines.length === 0 ? "" : `\n${lines.join("\n")}\n`;
   return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
 }
 
@@ -107,7 +114,12 @@ function generate(shell: Shell, ios: Host, project: string): void {
   const { linked } = shell;
   catalog(shell, project);
   const modules = path.join(project, "Generated", "Modules.swift");
-  write(modules, registration(shell));
+  const specs = swiftSpecs(linked);
+  const specDirectory = path.join(project, "Generated", "Specs");
+  rmSync(specDirectory, { recursive: true, force: true });
+  for (const spec of specs)
+    write(path.join(specDirectory, spec.name), spec.text);
+  write(modules, registration(shell, specs));
   const packages = Object.fromEntries(
     linked.ios.packages.map((item) => [
       packageName(item.url),
@@ -139,6 +151,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
         sources: [
           "Assets.xcassets",
           modules,
+          ...(specs.length > 0 ? [specDirectory] : []),
           ...linked.ios.sources,
           ...(isDev
             ? [path.join(ios.directory, "DevApp", "App")]

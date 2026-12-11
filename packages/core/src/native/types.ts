@@ -1,0 +1,162 @@
+import type { Reader, Writer } from "./wire.ts";
+
+declare const EVENT: unique symbol;
+declare const OBSERVED: unique symbol;
+declare const LATEST: unique symbol;
+
+export type Int = number;
+
+export type Event<Detail, Result = void> = {
+  readonly [EVENT]: (detail: Detail) => Result;
+};
+
+export type Observed<Value> = { readonly [OBSERVED]: Value };
+
+export type Latest<Item> = { readonly [LATEST]: Item };
+
+export type NativeModule<Spec> = {
+  [
+    Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
+} & {
+  readonly supported: boolean;
+  on: <Name extends keyof Spec & string>(
+    type: Name,
+    listener: Spec[Name] extends Event<infer Detail, infer Result>
+      ? (detail: Detail) => Result
+      : never,
+  ) => () => void;
+};
+
+export type WebModule<Spec> = {
+  [
+    Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
+} & {
+  observe?: (
+    ...args: {
+      [Key in keyof Spec]: Spec[Key] extends Event<infer Detail, infer Result>
+        ? [type: Key, emit: (detail: Detail) => Result]
+        : Spec[Key] extends Observed<unknown>
+          ? [type: Key, changed: () => void]
+          : never;
+    }[keyof Spec]
+  ) => () => void;
+};
+
+export type ModuleOptions<Spec> = {
+  web?: () => Promise<{ default: WebModule<Spec> }>;
+};
+
+export type WireType =
+  | { kind: "number" | "int" | "bigint" | "boolean" | "string" | "void" }
+  | { kind: "unknown" | "date" | "url" | "blob" | "file" | "signal" }
+  | { kind: "buffer"; view: string }
+  | { kind: "enum" | "record" | "union" | "object"; name: string }
+  | { kind: "array"; item: WireType }
+  | { kind: "map"; value: WireType }
+  | { kind: "optional"; inner: WireType; isNull: boolean }
+  | { kind: "callback"; params: Array<WireParam>; returns: WireType }
+  | { kind: "stream"; item: WireType; latest: boolean };
+
+export type WireParam = { name: string; type: WireType; optional: boolean };
+
+export type Binding = {
+  readonly h: NativeCalls;
+  w: () => Writer;
+  index: (values: Array<string>, value: unknown) => number;
+  read: (result: unknown, decode: (reader: Reader) => unknown) => unknown;
+  decode: (value: unknown, decode: (reader: Reader) => unknown) => unknown;
+  async: (
+    start: (call: number) => void,
+    settle: ((value: unknown) => unknown) | null,
+    signal?: unknown,
+  ) => Promise<unknown>;
+  stream: (
+    start: (stream: number) => void,
+    decode: ((value: unknown) => unknown) | null,
+    signal?: unknown,
+  ) => ReadableStream;
+  callback: (
+    callback: unknown,
+    decode: ((reader: Reader) => unknown) | null,
+    encode: ((writer: Writer, value: unknown) => void) | null,
+  ) => number;
+};
+
+export type NativeCalls = {
+  nativeCall: (id: number, ...args: Array<unknown>) => unknown;
+};
+
+export type SlotDescriptor =
+  | {
+      k: "f";
+      name: string;
+      async: boolean;
+      params: Array<WireParam>;
+      returns: WireType;
+      requires: Array<string>;
+      make: (
+        binding: Binding,
+        id: number,
+      ) => (...args: Array<never>) => unknown;
+    }
+  | { k: "o"; name: string }
+  | {
+      k: "g" | "s";
+      name: string;
+      type: WireType;
+      observed: boolean;
+      make: (
+        binding: Binding,
+        id: number,
+      ) => (...args: Array<never>) => unknown;
+    }
+  | {
+      k: "e";
+      name: string;
+      detail: WireType;
+      result: WireType;
+      decode: (reader: Reader) => unknown;
+      answer?: (writer: Writer, value: unknown) => void;
+    };
+
+export type Descriptor = {
+  name: string;
+  hash: string;
+  isDev: boolean;
+  permissions: Array<{ name: string; purpose: string }>;
+  types: {
+    enums: Record<string, Array<string>>;
+    records: Record<string, Array<{ name: string; type: WireType }>>;
+    unions: Record<
+      string,
+      { tag: string; variants: Array<{ value: string; record: string }> }
+    >;
+  };
+  slots: Array<SlotDescriptor>;
+};
+
+export type HeadlessNatives = {
+  bind: (
+    name: string,
+    descriptor: Descriptor,
+    emit: (event: string, detail: unknown) => unknown,
+  ) => void;
+  call: (name: string, member: string, args: Array<unknown>) => unknown;
+  get: (name: string, member: string) => unknown;
+  set: (name: string, member: string, value: unknown) => void;
+  observe: (name: string, member: string, isActive: boolean) => void;
+};

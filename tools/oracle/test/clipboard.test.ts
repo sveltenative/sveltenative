@@ -2,7 +2,12 @@ import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtureNames } from "#fixtures";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import {
+  isolatedFixture,
+  ORACLE_TIMEOUT,
+  startOracle,
+  withClipboard,
+} from "./harness.ts";
 
 installWindow();
 
@@ -167,7 +172,9 @@ const FIXTURE = await isolatedFixture(fixtureNames[0] ?? "");
 
 async function chromium(probe: Probe): Promise<unknown> {
   await page.bringToFront();
-  return page.evaluate(`(${probe.toString()})(${HELPERS})`);
+  return withClipboard(async () =>
+    page.evaluate(`(${probe.toString()})(${HELPERS})`),
+  );
 }
 
 async function headless(probe: Probe): Promise<unknown> {

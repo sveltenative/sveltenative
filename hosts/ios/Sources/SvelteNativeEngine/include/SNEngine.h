@@ -4,6 +4,29 @@ NS_ASSUME_NONNULL_BEGIN
 
 struct SnCore;
 
+typedef NS_ENUM(uint8_t, SNValueTag) {
+  SNValueVoid,
+  SNValueNumber,
+  SNValueBool,
+  SNValueString,
+  SNValueBytes,
+  SNValueError,
+};
+
+typedef struct {
+  SNValueTag tag;
+  double number;
+  const void *_Nullable pointer;
+  size_t length;
+  const void *_Nullable message;
+  size_t messageLength;
+} SNValue;
+
+typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *args, size_t count, const uint8_t *_Nullable scratch,
+                                size_t scratchLength);
+typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active);
+typedef void (*SNNativeControl)(void *context, double target, int op);
+
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
@@ -12,13 +35,14 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineScreenshot;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
-- (void)enginePress:(NSString *)key shift:(BOOL)shift NS_SWIFT_NAME(enginePress(_:shift:));
+- (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));
 - (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
                 surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
 - (NSString *)engineNative:(double)handle
                       name:(NSString *)name
                     method:(NSString *)method
                      props:(NSString *)props NS_SWIFT_NAME(engineNative(_:name:method:props:));
+- (double)engineNativeModule:(NSString *)name hash:(NSString *)hash NS_SWIFT_NAME(engineNativeModule(_:hash:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (void)engineReload:(nullable NSString *)url;
@@ -77,6 +101,17 @@ NS_SWIFT_UI_ACTOR
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
+- (void)setNativeCall:(SNNativeCall)call
+              observe:(SNNativeObserve)observe
+              control:(SNNativeControl)control
+              context:(void *)context NS_SWIFT_NAME(setNative(call:observe:control:context:));
+- (void)streamNative:(double)stream state:(int)state value:(SNValue)value NS_SWIFT_NAME(streamNative(_:state:value:));
+- (nullable NSData *)invokeNative:(double)callback bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(invokeNative(_:bytes:length:));
+- (void)releaseNative:(double)callback NS_SWIFT_NAME(releaseNative(_:));
+- (void)settleNative:(double)call value:(SNValue)value NS_SWIFT_NAME(settleNative(_:value:));
+- (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(emitNative(_:bytes:length:));
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
@@ -84,8 +119,8 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
-- (BOOL)hardwareKey:(NSString *)key down:(BOOL)down shift:(BOOL)shift repeat:(BOOL)repeat
-    NS_SWIFT_NAME(hardwareKey(_:down:shift:repeat:));
+- (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat
+    NS_SWIFT_NAME(hardwareKey(_:key:down:modifiers:repeat:));
 - (void)focused:(int32_t)target;
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;

@@ -57,8 +57,8 @@ native.action = (id, action, value) => {
   settle();
   return isDone;
 };
-native.hardwareKey = (key, isDown, isShift, isRepeat) => {
-  const isDone = didHostKey(key, isDown, isShift, isRepeat);
+native.hardwareKey = (code, key, isDown, modifiers, isRepeat) => {
+  const isDone = didHostKey(code, key, isDown, modifiers, isRepeat);
   settle();
   return isDone;
 };

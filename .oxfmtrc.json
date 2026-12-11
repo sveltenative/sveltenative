@@ -10,6 +10,7 @@
     "dist",
     "target",
     ".oracle",
-    "tools/oracle/*-support.json"
+    "tools/oracle/*-support.json",
+    "packages/core/test/fixtures/specs/golden"
   ]
 }
