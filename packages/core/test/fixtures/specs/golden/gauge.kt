@@ -188,7 +188,7 @@ value class GaugeChanges(val bits: Int) {
   }
 }
 
-class GaugeEvents internal constructor(private val instance: GaugeInstance) {
+class GaugeEvents internal constructor(internal val instance: GaugeInstance) {
   fun settle(detail: GaugeChange) = instance.emitSettle(detail)
 
   /** Asks the app whether a level is allowed. */
@@ -202,6 +202,8 @@ class GaugeEvents internal constructor(private val instance: GaugeInstance) {
 /** A gauge drawn by the platform. */
 interface GaugeViewSpec {
   fun update(props: GaugeProps, changed: GaugeChanges)
+
+  fun close() {}
 
   /** Moves the needle. */
   fun nudge(by: Int)
@@ -228,6 +230,7 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
   }
 
   override fun close() {
+    view?.close()
     nativeEmbed(null, node) {}
     view = null
   }

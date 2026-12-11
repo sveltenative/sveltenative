@@ -1,4 +1,3 @@
-import { callHost, onHostEvent } from "./channel.ts";
 import {
   CloseEvent,
   DOMException,
@@ -9,6 +8,7 @@ import {
 } from "./events.ts";
 import { Blob, blobBytes, bytesOfView, isBufferSource } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import Sockets from "./sockets.native.ts";
 
 const CONNECTING = 0;
 const OPEN = 1;
@@ -126,7 +126,7 @@ export class WebSocket extends EventTarget {
     };
     slots.slots.set(this, slot);
     sockets.set(slot.id, slot);
-    callHost("ws.open", slot.id, { url: slot.url, protocols: list });
+    host()?.open(slot.id, slot.url, list);
   }
 
   get url(): string {
@@ -176,12 +176,10 @@ export class WebSocket extends EventTarget {
       );
     if (slot.readyState === CLOSING || slot.readyState === CLOSED) return;
     slot.readyState = CLOSING;
-    callHost(
-      "ws.close",
+    host()?.close(
       slot.id,
-      code === undefined
-        ? {}
-        : { code: Math.trunc(Number(code)), reason: text },
+      code === undefined ? null : Math.trunc(Number(code)),
+      text,
     );
   }
 
@@ -199,63 +197,63 @@ export class WebSocket extends EventTarget {
     const { text, bytes } = payload(data);
     slot.bufferedAmount += bytes?.byteLength ?? encoder.encode(text).byteLength;
     if (slot.readyState !== OPEN) return;
-    callHost(
-      "ws.send",
-      slot.id,
-      text == null ? {} : { text },
-      bytes == null ? null : new Uint8Array(bytes).buffer,
-    );
+    if (text != null) host()?.sendText(slot.id, text);
+    else if (bytes != null)
+      host()?.sendBytes(slot.id, new Uint8Array(bytes).buffer);
   }
 }
 
 withEventHandlers(WebSocket, ["open", "error", "close", "message"]);
 idl(WebSocket, { CONNECTING, OPEN, CLOSING, CLOSED });
 
-onHostEvent("ws.open", (id, detail) => {
-  const slot = sockets.get(id);
-  if (slot?.readyState !== CONNECTING) return;
-  slot.readyState = OPEN;
-  slot.protocol = String(detail.protocol ?? "");
-  slot.extensions = String(detail.extensions ?? "");
-  slot.socket.dispatchEvent(new Event("open"));
-});
-onHostEvent("ws.message", (id, detail, data) => {
-  const slot = sockets.get(id);
-  if (slot?.readyState !== OPEN) return;
-  const value =
-    typeof detail.text === "string"
-      ? detail.text
-      : slot.binaryType === "blob"
+function listen(module: typeof Sockets): void {
+  module.on("opened", ({ id, protocol, extensions }) => {
+    const slot = sockets.get(id);
+    if (slot?.readyState !== CONNECTING) return;
+    slot.readyState = OPEN;
+    slot.protocol = protocol;
+    slot.extensions = extensions;
+    slot.socket.dispatchEvent(new Event("open"));
+  });
+  module.on("received", ({ id, text, data }) => {
+    const slot = sockets.get(id);
+    if (slot?.readyState !== OPEN) return;
+    const value =
+      text ??
+      (slot.binaryType === "blob"
         ? new Blob([data ?? new ArrayBuffer(0)])
-        : data;
-  slot.socket.dispatchEvent(
-    new MessageEvent("message", {
-      data: value,
-      origin: new URL(slot.url).origin,
-    }),
-  );
-});
-onHostEvent("ws.sent", (id, detail) => {
-  const slot = sockets.get(id);
-  if (slot == null) return;
-  slot.bufferedAmount = Math.max(
-    0,
-    slot.bufferedAmount - Number(detail.size ?? 0),
-  );
-});
-onHostEvent("ws.error", (id) => {
-  sockets.get(id)?.socket.dispatchEvent(new Event("error"));
-});
-onHostEvent("ws.close", (id, detail) => {
-  const slot = sockets.get(id);
-  if (slot == null) return;
-  sockets.delete(id);
-  slot.readyState = CLOSED;
-  slot.socket.dispatchEvent(
-    new CloseEvent("close", {
-      code: Number(detail.code ?? 1006),
-      reason: String(detail.reason ?? ""),
-      wasClean: detail.wasClean === true,
-    }),
-  );
-});
+        : (data ?? new ArrayBuffer(0)));
+    slot.socket.dispatchEvent(
+      new MessageEvent("message", {
+        data: value,
+        origin: new URL(slot.url).origin,
+      }),
+    );
+  });
+  module.on("sent", ({ id, size }) => {
+    const slot = sockets.get(id);
+    if (slot == null) return;
+    slot.bufferedAmount = Math.max(0, slot.bufferedAmount - size);
+  });
+  module.on("failed", ({ id }) => {
+    sockets.get(id)?.socket.dispatchEvent(new Event("error"));
+  });
+  module.on("closed", ({ id, code, reason, wasClean }) => {
+    const slot = sockets.get(id);
+    if (slot == null) return;
+    sockets.delete(id);
+    slot.readyState = CLOSED;
+    slot.socket.dispatchEvent(
+      new CloseEvent("close", { code, reason, wasClean }),
+    );
+  });
+}
+
+const backend = { isListening: false };
+
+function host(): typeof Sockets | null {
+  if (!Sockets.supported) return null;
+  if (!backend.isListening) listen(Sockets);
+  backend.isListening = true;
+  return Sockets;
+}

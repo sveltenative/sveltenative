@@ -212,8 +212,10 @@ export class HeadlessHost {
         })();
       }
     };
-    const natives = new HeadlessNatives(core, () => this.env);
     const web = new HeadlessWeb(this.session, this.data);
+    const natives = new HeadlessNatives(core, () => this.env, {
+      modules: web.stubs(),
+    });
     web.scale = this.env.scale ?? 3;
     this.web = web;
     let isStepping = false;
@@ -225,7 +227,6 @@ export class HeadlessHost {
         if (natives.step()) step();
       }, 0);
     };
-    const shares: Array<number> = [];
     const host: Host = {
       platform: "headless",
       canvas: canvasRun,
@@ -284,7 +285,6 @@ export class HeadlessHost {
           ignoreError: true,
         });
       },
-      web: (op, id, json, data) => web.call(op, id, json, data),
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -365,13 +365,6 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket?.send(text),
-      share: (id) => {
-        shares.push(id);
-      },
-      dismissShare: () => {
-        const id = shares.pop();
-        if (id != null) host.shared?.(id, false);
-      },
       load: (url) => {
         const { context } = this;
         if (context == null || this.script == null) return false;
@@ -403,7 +396,9 @@ export class HeadlessHost {
     this.workers = workers;
     Object.assign(host, workers.host());
     natives.connect(host);
-    web.connect(host);
+    web.connect(host, (name, event, detail) =>
+      natives.isBound(name) ? natives.emit(name, event, detail) : null,
+    );
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => {
         if (isCurrent()) host.receive?.(event.data);

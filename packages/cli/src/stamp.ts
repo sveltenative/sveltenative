@@ -45,7 +45,7 @@ export function sourceStamp(platform: NativePlatform): string {
 
 export function devStamp(platform: NativePlatform, linked: Linked): string {
   const base = sourceStamp(platform);
-  if (!hasNativeCode(linked, platform)) return base;
+  if (!hasNativeCode(linked)) return base;
   const hash = createHash("sha256");
   hash.update(base);
   hash.update(JSON.stringify([linked[platform], linked.localized]));

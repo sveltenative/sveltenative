@@ -157,7 +157,6 @@ export type AppConfig = {
   native?: {
     ios?: {
       sources?: string;
-      modules?: Array<string>;
       info?: Record<string, PlistValue>;
       purposes?: Record<string, string>;
       entitlements?: Record<string, PlistValue>;
@@ -193,7 +192,6 @@ export type AppConfig = {
     };
     android?: {
       sources?: string;
-      modules?: Array<string>;
       manifest?: {
         permissions?: Array<string>;
         features?: Array<{ name: string; required?: boolean }>;

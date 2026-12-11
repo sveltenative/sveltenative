@@ -43,10 +43,7 @@ export type Source = {
   config: NativeConfig;
 };
 
-type Platform<Config> = Omit<Config, "sources" | "modules"> & {
-  sources: Array<string>;
-  modules: Array<string>;
-};
+type Platform<Config> = Omit<Config, "sources"> & { sources: Array<string> };
 
 export type Merged = {
   ios: Platform<IosConfig>;
@@ -222,8 +219,8 @@ export function mergeConfig(
     );
   const android = tree.android as AndroidConfig;
   return {
-    ios: { ...ios, sources: [], modules: ios.modules ?? [] },
-    android: { ...android, sources: [], modules: android.modules ?? [] },
+    ios: { ...ios, sources: [] },
+    android: { ...android, sources: [] },
     localized,
     units: {
       ios: families.flatMap((family) => family.units?.ios ?? []),

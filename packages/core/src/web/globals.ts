@@ -1,11 +1,16 @@
+import "./early-globals.ts";
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { native } from "./common.ts";
-import { hostDataStore } from "./data-store.ts";
 import { define } from "./define.ts";
 import { exposeInterfaces } from "./idl.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
-import { createStorage, sessionBackend, Storage } from "./storage.ts";
+import {
+  createStorage,
+  hostDataStore,
+  sessionBackend,
+  Storage,
+} from "./storage.ts";
 import { URL } from "./url/url.ts";
 
 const page = new URL(native?.url ?? native?.baseURL ?? "about:blank");

@@ -9,6 +9,7 @@ import {
   MessageEvent,
   ProgressEvent,
 } from "./events.ts";
+import { URL, URLSearchParams } from "./url/url.ts";
 
 const globals = {
   DOMException: ConstructedDOMException,
@@ -20,6 +21,8 @@ const globals = {
   ProgressEvent,
   AbortController,
   AbortSignal,
+  URL,
+  URLSearchParams,
 };
 
 for (const [name, value] of Object.entries(globals))

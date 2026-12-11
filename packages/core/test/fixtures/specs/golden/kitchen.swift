@@ -441,12 +441,7 @@ extension SessionSpec {
 
   func emitLevel(_ detail: Double) {
     var w = nativeWriter()
-    do {
-      w.f64(detail)
-    } catch {
-      nativeFailed(error)
-      return
-    }
+    w.f64(detail)
     nativeEmit(34, w)
   }
 }

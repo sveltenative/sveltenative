@@ -122,10 +122,9 @@ export class Writer {
   }
 
   buf(value: View): void {
-    const source =
-      value instanceof ArrayBuffer
-        ? new Uint8Array(value)
-        : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const source = ArrayBuffer.isView(value)
+      ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : new Uint8Array(value);
     this.len(source.byteLength);
     const at = this.reserve(source.byteLength);
     this.bytes.set(source, at);

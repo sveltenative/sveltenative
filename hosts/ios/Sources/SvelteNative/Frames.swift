@@ -6,26 +6,12 @@ private let handlerName = "sveltenative"
 private let mirrorScheme = "sveltenative"
 private let framedSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", mirrorScheme]
 
-final class Frames: Module {
-  func definition() -> ModuleDefinition {
-    Name("#frames")
-
-    View("#iframe", FrameView.init) {
-      Events("message", "open", "navigate")
-      Prop("page") { (view: FrameView, page: Array<String>) in view.load(page) }
-      Function("run") { (view: FrameView, script: String) in view.run(script) }
-      AsyncFunction("evaluate") { (view: FrameView, script: String) async -> String in await view.evaluate(script) }
-      OnDestroy { (view: FrameView) in view.close() }
-    }
-  }
-}
-
 private final class Relay: NSObject, WKScriptMessageHandler {
-  weak var frame: FrameView?
+  weak var frame: SnFrameView?
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard let text = message.body as? String else { return }
-    frame?.context.emit("message", ["data": text])
+    frame?.events.message(FrameMessage(data: text))
   }
 }
 
@@ -91,14 +77,14 @@ private final class AppFiles: NSObject, WKURLSchemeHandler {
   }
 }
 
-final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
-  let context: ViewContext
+final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameViewSpec {
+  let events: SnFrameEvents
   private let files: AppFiles
   private var page: (url: URL, html: String)?
   private var isLoadingPage = false
 
-  init(context: ViewContext) {
-    self.context = context
+  init(events: SnFrameEvents) {
+    self.events = events
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
     configuration.allowsInlineMediaPlayback = true
@@ -106,7 +92,7 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     let relay = Relay()
     configuration.userContentController.add(relay, name: handlerName)
     files = AppFiles()
-    files.root = context.natives?.owner
+    files.root = events.instance?.nativeView
     configuration.setURLSchemeHandler(files, forURLScheme: mirrorScheme)
     super.init(frame: .zero, configuration: configuration)
     relay.frame = self
@@ -129,7 +115,11 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     fatalError("init(coder:) is not supported")
   }
 
-  func load(_ next: Array<String>) {
+  func update(_ props: SnFrameProps, changed: SnFrameProps.Changed) {
+    if changed.contains(.page) { load(props.page) }
+  }
+
+  private func load(_ next: Array<String>) {
     guard next.count >= 2, let url = URL(string: next[0]) else { return }
     let isLocal = next.count > 2 && next[2] == "local"
     page = ((isLocal ? mirrored(url) : nil) ?? url, next[1])
@@ -157,11 +147,11 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     loadHTMLString(page.html, baseURL: page.url)
   }
 
-  func run(_ script: String) {
+  func run(script: String) {
     evaluateJavaScript(script, completionHandler: nil)
   }
 
-  func evaluate(_ script: String) async -> String {
+  func evaluate(script: String) async throws -> String {
     await withCheckedContinuation { continuation in
       evaluateJavaScript(script) { result, _ in continuation.resume(returning: result as? String ?? "") }
     }
@@ -196,12 +186,12 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
         decisionHandler(.allow)
         return
       }
-      context.emit("navigate", ["url": url?.absoluteString ?? ""])
+      events.navigate(FrameLink(url: url?.absoluteString ?? ""))
       decisionHandler(.cancel)
       return
     }
     if let url, let scheme = url.scheme?.lowercased(), !framedSchemes.contains(scheme) {
-      context.emit("open", ["url": url.absoluteString])
+      events.open(FrameLink(url: url.absoluteString))
       decisionHandler(.cancel)
       return
     }
@@ -212,7 +202,7 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let url = action.request.url.map(outward)?.absoluteString, !url.isEmpty { context.emit("open", ["url": url]) }
+    if let url = action.request.url.map(outward)?.absoluteString, !url.isEmpty { events.open(FrameLink(url: url)) }
     return nil
   }
 
