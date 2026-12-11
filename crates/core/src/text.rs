@@ -105,8 +105,9 @@ impl Ahem {
     }
 
     pub fn ascent_descent(size: f32) -> (f32, f32) {
+        let scale = crate::device::scale();
         (
-            crate::device::round(size * 0.8),
+            (size * 0.8 * scale - 0.5).ceil() / scale,
             crate::device::round(size * 0.2),
         )
     }

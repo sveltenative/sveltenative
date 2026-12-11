@@ -2767,3 +2767,23 @@ fn em_sized_line_heights_and_picker_icons_truncate_in_device_units() {
     assert_eq!(height(&mut core, lowered), Some(3417.0 / 128.0));
     assert_eq!(height(&mut core, date), Some(21.328_125));
 }
+
+#[test]
+fn ahem_ascents_round_half_down_in_device_pixels() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } div { font-size: 15px } p { margin: 0; font-size: 20px }");
+    let small = b.element(BODY, "div", &[]);
+    b.text(small, "X");
+    let large = b.element(BODY, "p", &[]);
+    b.text(large, "X");
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let height = |core: &mut Core, id| core.frame(id).map(|frame| frame.height * 2.625);
+    assert_eq!(height(&mut core, small), Some(39.0));
+    assert_eq!(height(&mut core, large), Some(53.0));
+}
