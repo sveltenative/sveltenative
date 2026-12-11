@@ -358,6 +358,18 @@ private let measure: SnMeasure = { context, text, font in
     scheduleRender()
   }
 
+  func setImageData(_ source: String, _ data: Data) {
+    var source = source
+    source.withUTF8 { url in
+      data.withUnsafeBytes { bytes in
+        sn_core_set_image_data(
+          core, SnStr(ptr: url.baseAddress, len: url.count), bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+          bytes.count)
+      }
+    }
+    scheduleRender()
+  }
+
   private func decodeFont(_ data: Data) -> Data {
     data.withUnsafeBytes { bytes in
       let decoded = sn_core_decode_font(

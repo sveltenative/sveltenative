@@ -2177,6 +2177,24 @@ pub unsafe extern "C" fn sn_core_set_image(
 }
 
 /// # Safety
+/// `core` must be live, `url` valid, and `data` must point to `len` readable bytes of an encoded
+/// image, or be null when the image failed to load.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_image_data(
+    core: *mut SnCore,
+    url: SnStr,
+    data: *const u8,
+    len: usize,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    let picture = (!data.is_null())
+        .then(|| crate::mask::Picture::decode(unsafe { std::slice::from_raw_parts(data, len) }))
+        .flatten();
+    core.core.set_picture(&url, picture);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
