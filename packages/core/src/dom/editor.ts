@@ -6,8 +6,17 @@ import {
   isTextControl,
   document as root,
   SNElement,
+  textHooks,
 } from "#renderer";
 import { callHost, onHostEvent } from "#web/channel";
+import {
+  ClipboardEvent,
+  DataTransfer,
+  pastedData,
+  pastedEntries,
+  textEntries,
+  writeClipboard,
+} from "#web/clipboard";
 import {
   CompositionEvent,
   dispatch,
@@ -16,6 +25,8 @@ import {
   trust,
 } from "#web/events";
 import type { EditKind } from "./history.ts";
+import type { Range as TreeRange } from "./selection.ts";
+import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
 import {
   deleteRange,
@@ -460,6 +471,73 @@ function insertPlain(text: string): void {
   didFireInput("input", "insertText", text);
 }
 
+function didCopySelection(type: "copy" | "cut"): boolean {
+  const range = currentRange();
+  const start = range?.startContainer;
+  const element =
+    start == null ? null : isElement(start) ? start : start.parentElement;
+  const target = element == null ? null : asNative(element);
+  if (range == null || target == null) return false;
+  const data = new DataTransfer();
+  const event = new ClipboardEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: data,
+  });
+  trust(event);
+  dispatch(target, event);
+  const tree: unknown = range;
+  const text = event.defaultPrevented
+    ? data.getData("text/plain")
+    : clipboardText(tree as TreeRange);
+  const html = event.defaultPrevented
+    ? data.getData("text/html")
+    : clipboardHtml(tree as TreeRange);
+  if (text !== "" || html !== "") writeClipboard(textEntries(text, html));
+  return !event.defaultPrevented;
+}
+
+function cutSelection(): void {
+  if (
+    !didCopySelection("cut") ||
+    currentRange()?.collapsed !== false ||
+    !didFireInput("beforeinput", "deleteByCut", null)
+  )
+    return;
+  edited((range, host) => {
+    const point = deleteRange(range, host);
+    selection()?.collapse(point.node, point.offset);
+  });
+  didFireInput("input", "deleteByCut", null);
+}
+
+function pasteText(value: string): void {
+  const target = hostTarget();
+  if (target == null) return;
+  const entries = pastedEntries(value);
+  const event = new ClipboardEvent("paste", {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    clipboardData: pastedData(entries),
+  });
+  trust(event);
+  dispatch(target, event);
+  const plain = entries.find((entry) => entry.type === "text/plain");
+  if (
+    plain == null ||
+    event.defaultPrevented ||
+    !didFireInput("beforeinput", "insertFromPaste", null)
+  )
+    return;
+  const text = new TextDecoder().decode(plain.data);
+  edited((range, host) => {
+    insertText(range, host, text);
+  });
+  didFireInput("input", "insertFromPaste", null);
+}
+
 function paragraph(isLineBreak: boolean): void {
   const inputType = isLineBreak ? "insertLineBreak" : "insertParagraph";
   if (!didFireInput("beforeinput", inputType, null)) return;
@@ -480,20 +558,24 @@ function enter(isShift: boolean): void {
   );
 }
 
+function deleteBackward(): void {
+  if (!didFireInput("beforeinput", "deleteContentBackward", null)) return;
+  if (edited(didDeleteBackward) === true)
+    didFireInput("input", "deleteContentBackward", null);
+}
+
+function deleteForward(): void {
+  if (!didFireInput("beforeinput", "deleteContentForward", null)) return;
+  if (edited(didDeleteForward) === true)
+    didFireInput("input", "deleteContentForward", null);
+}
+
 function backspace(): void {
-  withKey({ key: "Backspace", keyCode: 8 }, () => {
-    if (!didFireInput("beforeinput", "deleteContentBackward", null)) return;
-    if (edited(didDeleteBackward) === true)
-      didFireInput("input", "deleteContentBackward", null);
-  });
+  withKey({ key: "Backspace", keyCode: 8 }, deleteBackward);
 }
 
 function forwardDelete(): void {
-  withKey({ key: "Delete", keyCode: 46 }, () => {
-    if (!didFireInput("beforeinput", "deleteContentForward", null)) return;
-    if (edited(didDeleteForward) === true)
-      didFireInput("input", "deleteContentForward", null);
-  });
+  withKey({ key: "Delete", keyCode: 46 }, deleteForward);
 }
 
 function compositionText(): string {
@@ -953,6 +1035,77 @@ function firstPosition(element: Element): Point {
   return [at, 0];
 }
 
+const SHORTCUT_FORMATS: Record<string, [string, string]> = {
+  b: ["bold", "formatBold"],
+  i: ["italic", "formatItalic"],
+  u: ["underline", "formatUnderline"],
+};
+
+function selectAll(): void {
+  const host = session.host;
+  if (host != null) selection()?.selectAllChildren(host);
+}
+
+function didEditorShortcut(key: string, isShift: boolean): boolean {
+  const lower = key.toLowerCase();
+  const format = SHORTCUT_FORMATS[lower];
+  if (format != null) {
+    run(() => {
+      if (profile() === "ios" || didFireInput("beforeinput", format[1], null))
+        textHooks.command(format[0], "");
+    });
+    return true;
+  }
+  switch (lower) {
+    case "a": {
+      run(selectAll);
+      return true;
+    }
+    case "z": {
+      run(isShift ? platformRedo : platformUndo);
+      return true;
+    }
+    case "y": {
+      run(platformRedo);
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+export function didEditorKey(
+  key: string,
+  isShift: boolean,
+  isCommand: boolean,
+): boolean {
+  if (isCommand) return didEditorShortcut(key, isShift);
+  switch (key) {
+    case "Enter": {
+      run(() => {
+        paragraph(isShift);
+      }, "typing");
+      return true;
+    }
+    case "Backspace": {
+      run(deleteBackward, "typing", "backward");
+      return true;
+    }
+    case "Delete": {
+      run(deleteForward, "typing", "forward");
+      return true;
+    }
+    default: {
+      if ([...key].length !== 1) return false;
+      run(() => {
+        insertPlain(key);
+      }, "typing");
+      return true;
+    }
+  }
+}
+
 export function editorFocused(focused: SNElement | null): void {
   const value: unknown = focused;
   const element = value as Element | null;
@@ -994,6 +1147,17 @@ export function installEditor(): void {
   onHostEvent("editor.unmark", () => run(unmark, "ime"));
   onHostEvent("editor.history", () => ({ undo: canUndo(), redo: canRedo() }));
   onHostEvent("editor.undo", () => run(platformUndo));
+  onHostEvent("editor.copy", () =>
+    run(() => {
+      didCopySelection("copy");
+    }),
+  );
+  onHostEvent("editor.cut", () => run(cutSelection, "command"));
+  onHostEvent("editor.paste", (_id, detail) =>
+    run(() => {
+      pasteText(string(detail, "value"));
+    }, "command"),
+  );
   onHostEvent("editor.redo", () => run(platformRedo));
   onHostEvent("editor.region", (_id, detail) =>
     run(() => {

@@ -1,15 +1,17 @@
-import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import type { Keyboard as PageKeyboard } from "playwright-core";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { platformProbes } from "#oracle/platform-probes";
 
 type Capture = {
   browser: string;
   os: string;
   model?: string;
+  keysBrowser?: string;
   userAgent: string;
   probes: Record<string, unknown>;
 };
@@ -34,6 +36,110 @@ const SETTLED = `new Promise((done) => {
   };
   tick();
 })`;
+
+const LINUX_KEYS: Record<string, number> = {
+  Escape: 1,
+  Digit1: 2,
+  Digit2: 3,
+  Digit3: 4,
+  Digit4: 5,
+  Digit5: 6,
+  Digit6: 7,
+  Digit7: 8,
+  Digit8: 9,
+  Digit9: 10,
+  Digit0: 11,
+  Minus: 12,
+  Equal: 13,
+  Backspace: 14,
+  Tab: 15,
+  KeyQ: 16,
+  KeyW: 17,
+  KeyE: 18,
+  KeyR: 19,
+  KeyT: 20,
+  KeyY: 21,
+  KeyU: 22,
+  KeyI: 23,
+  KeyO: 24,
+  KeyP: 25,
+  BracketLeft: 26,
+  BracketRight: 27,
+  Enter: 28,
+  ControlLeft: 29,
+  KeyA: 30,
+  KeyS: 31,
+  KeyD: 32,
+  KeyF: 33,
+  KeyG: 34,
+  KeyH: 35,
+  KeyJ: 36,
+  KeyK: 37,
+  KeyL: 38,
+  Semicolon: 39,
+  Quote: 40,
+  Backquote: 41,
+  ShiftLeft: 42,
+  Backslash: 43,
+  KeyZ: 44,
+  KeyX: 45,
+  KeyC: 46,
+  KeyV: 47,
+  KeyB: 48,
+  KeyN: 49,
+  KeyM: 50,
+  Comma: 51,
+  Period: 52,
+  Slash: 53,
+  ShiftRight: 54,
+  NumpadMultiply: 55,
+  AltLeft: 56,
+  Space: 57,
+  CapsLock: 58,
+  F1: 59,
+  F2: 60,
+  F3: 61,
+  F4: 62,
+  F5: 63,
+  F6: 64,
+  F7: 65,
+  F8: 66,
+  F9: 67,
+  F10: 68,
+  NumLock: 69,
+  ScrollLock: 70,
+  Numpad7: 71,
+  Numpad8: 72,
+  Numpad9: 73,
+  NumpadSubtract: 74,
+  Numpad4: 75,
+  Numpad5: 76,
+  Numpad6: 77,
+  NumpadAdd: 78,
+  Numpad1: 79,
+  Numpad2: 80,
+  Numpad3: 81,
+  Numpad0: 82,
+  NumpadDecimal: 83,
+  F11: 87,
+  F12: 88,
+  NumpadEnter: 96,
+  ControlRight: 97,
+  NumpadDivide: 98,
+  AltRight: 100,
+  Home: 102,
+  ArrowUp: 103,
+  PageUp: 104,
+  ArrowLeft: 105,
+  ArrowRight: 106,
+  End: 107,
+  ArrowDown: 108,
+  PageDown: 109,
+  Insert: 110,
+  Delete: 111,
+  MetaLeft: 125,
+  MetaRight: 126,
+};
 
 const META =
   '<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">';
@@ -159,6 +265,71 @@ function write(platform: string, result: Capture): void {
   );
 }
 
+type Keyboard = {
+  press: (strokes: Array<Array<string>>, hold: number) => Promise<void>;
+  close: () => void;
+};
+
+async function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function uinputKeyboard(serial: string): Keyboard {
+  let child: ReturnType<typeof spawn> | null = null;
+  const send = (command: Record<string, unknown>): void => {
+    child?.stdin?.write(`${JSON.stringify(command)}\n`);
+  };
+  return {
+    async press(strokes, hold) {
+      if (child == null) {
+        child = spawn(adb, ["-s", serial, "shell", "uinput", "-"], {
+          stdio: ["pipe", "ignore", "inherit"],
+        });
+        send({
+          id: 1,
+          command: "register",
+          name: "Svelte Native Keyboard",
+          vid: 6353,
+          pid: 11_330,
+          bus: "usb",
+          configuration: [
+            { type: "UI_SET_EVBIT", data: [1] },
+            { type: "UI_SET_KEYBIT", data: Object.values(LINUX_KEYS) },
+          ],
+        });
+        await pause(2000);
+      }
+      const key = async (
+        code: string,
+        value: number,
+        ms = 40,
+      ): Promise<void> => {
+        const linux = LINUX_KEYS[code];
+        if (linux == null) throw new Error(`no Linux key code for ${code}`);
+        send({ id: 1, command: "inject", events: [1, linux, value, 0, 0, 0] });
+        await pause(ms);
+      };
+      await pause(600);
+      for (const stroke of strokes) {
+        const held = stroke.slice(0, -1);
+        const main = stroke.at(-1) ?? "";
+        for (const code of held) await key(code, 1);
+        await key(main, 1, hold > 0 ? hold : 40);
+        await key(main, 0);
+        for (const code of held.toReversed()) await key(code, 0);
+        await pause(250);
+      }
+      await pause(300);
+    },
+    close() {
+      child?.stdin?.end();
+      child?.kill();
+    },
+  };
+}
+
 function androidSerial(): string | null {
   let devices: Array<string>;
   try {
@@ -200,11 +371,12 @@ async function captureAndroid(serial: string): Promise<void> {
     "localabstract:chrome_devtools_remote",
   ]);
   output(adb, ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
+  const keyboard = uinputKeyboard(serial);
   try {
     shell("am", "force-stop", CHROME);
     const url = `http://127.0.0.1:${port}/blank-${Date.now()}`;
     shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, CHROME);
-    const { userAgent, results } = await probeOverCDP(forward, url);
+    const { userAgent, results } = await probeOverCDP(forward, url, keyboard);
     write("android", {
       browser: `Chrome ${version}`,
       os: `Android ${release} (API ${sdk})`,
@@ -213,6 +385,7 @@ async function captureAndroid(serial: string): Promise<void> {
       probes: results,
     });
   } finally {
+    keyboard.close();
     shell("am", "force-stop", CHROME);
     shell("am", "clear-debug-app");
     shell("rm", "-f", CHROME_FLAGS);
@@ -221,7 +394,11 @@ async function captureAndroid(serial: string): Promise<void> {
   }
 }
 
-async function probeOverCDP(port: string, url: string): Promise<Outcome> {
+async function probeOverCDP(
+  port: string,
+  url: string,
+  keyboard: Keyboard,
+): Promise<Outcome> {
   const deadline = Date.now() + TIMEOUT;
   for (;;) {
     try {
@@ -241,6 +418,13 @@ async function probeOverCDP(port: string, url: string): Promise<Outcome> {
             await tab.keyboard.press(key === " " ? "Space" : key);
             await tab.waitForFunction(SETTLED);
           });
+          await tab.exposeFunction(
+            "snKeys",
+            async (strokes: Array<Array<string>>, hold: number) => {
+              await keyboard.press(strokes, hold);
+              await tab.waitForFunction(SETTLED);
+            },
+          );
           const cdp = await tab.context().newCDPSession(tab);
           await tab.exposeFunction("snChooser", async () => {
             const { root } = (await cdp.send("DOM.getDocument", {
@@ -252,10 +436,20 @@ async function probeOverCDP(port: string, url: string): Promise<Outcome> {
               ? null
               : textOf({ nodeType: 1, children: field.shadowRoots ?? [] });
           });
+          await tab.evaluate(
+            `addEventListener("keydown", () => { window.snWarm = true; }, { once: true, capture: true })`,
+          );
+          const warm = Date.now() + TIMEOUT;
+          while (
+            Date.now() < warm &&
+            (await tab.evaluate("window.snWarm")) !== true
+          )
+            await keyboard.press([["ShiftLeft"]], 0);
           return await tab.evaluate<Outcome>(
             `(${runner})({
               edit: (field, text) => window.snEdit(text),
               press: (key) => window.snPress(key),
+              strike: (strokes, hold) => window.snKeys(strokes, hold ?? 0),
               chooserText: async (field) => {
                 field.dataset.snChooser = "";
                 const text = await window.snChooser();
@@ -317,6 +511,59 @@ async function captureIos({
   });
 }
 
+async function pressOnPage(
+  keyboard: PageKeyboard,
+  strokes: Array<Array<string>>,
+  hold: number,
+): Promise<void> {
+  for (const stroke of strokes) {
+    const held = stroke.slice(0, -1);
+    const main = stroke.at(-1) ?? "";
+    for (const code of held) await keyboard.down(code);
+    await keyboard.down(main);
+    for (let at = 50; at < hold; at += 50) {
+      await pause(50);
+      await keyboard.down(main);
+    }
+    await keyboard.up(main);
+    for (const code of held.toReversed()) await keyboard.up(code);
+  }
+}
+
+async function captureWebKitKeys(): Promise<void> {
+  const file = path.join(root, "tools/oracle/platform/ios.json");
+  const browser = await webkit.launch();
+  try {
+    const context = await browser.newContext({
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 402, height: 874 },
+      deviceScaleFactor: 3,
+    });
+    const tab = await context.newPage();
+    await tab.setContent(`<!doctype html>${META}<body></body>`);
+    await tab.exposeFunction(
+      "snKeys",
+      async (strokes: Array<Array<string>>, hold: number) => {
+        await pressOnPage(tab.keyboard, strokes, hold);
+        await tab.waitForFunction(SETTLED);
+      },
+    );
+    const probe = platformProbes.hardwareKeys?.toString() ?? "";
+    const result = await tab.evaluate<unknown>(
+      `({ ${probe} }).hardwareKeys({ strike: (strokes, hold) => window.snKeys(strokes, hold ?? 0) })`,
+    );
+    const capture = JSON.parse(readFileSync(file, "utf8")) as Capture;
+    write("ios", {
+      ...capture,
+      keysBrowser: `WebKit ${browser.version()} (Playwright, isMobile)`,
+      probes: { ...capture.probes, hardwareKeys: result },
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
 const isLeased =
   process.env.ANDROID_SERIAL != null || process.env.SN_SIMULATOR_UDID != null;
 try {
@@ -332,6 +579,7 @@ try {
   if (sim == null)
     process.stdout.write("no simulator is booted, so Safari was skipped\n");
   else await captureIos(sim);
+  await captureWebKitKeys();
 } finally {
   server.close();
 }

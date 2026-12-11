@@ -33,7 +33,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
-import { HeadlessWorkers } from "./headless-workers.ts";
+import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -41,6 +41,7 @@ import renderer, {
   beginFrame,
   body,
   clear,
+  codeOfKey,
   connect,
   didHostKey,
   didPerformAction,
@@ -320,6 +321,7 @@ class Headless {
       },
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
+      natives: natives.specs,
       web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
@@ -360,10 +362,7 @@ class Headless {
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
-      source: async () => {
-        const { workerRuntime } = await import("./vite-workers.ts");
-        return workerRuntime();
-      },
+      source: workerRuntime,
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
@@ -957,10 +956,12 @@ class Headless {
   }
 
   hardwareKey(key: string, { shiftKey = false } = {}): boolean {
+    const code = codeOfKey(key);
+    const modifiers = shiftKey ? 1 : 0;
     this.settle();
-    const isDone = didHostKey(key, true, shiftKey);
+    const isDone = didHostKey(code, key, true, modifiers);
     this.settle();
-    didHostKey(key, false, shiftKey);
+    didHostKey(code, key, false, modifiers);
     this.settle();
     return isDone;
   }

@@ -1,3 +1,4 @@
+import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
 
@@ -47,6 +48,7 @@ export type Host = Backend & {
   languages?: Array<string>;
   dateFormats?: () => string;
   intlData?: (kind: string, locale: string, request: string) => string;
+  intl?: boolean;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
@@ -80,9 +82,10 @@ export type Host = Backend & {
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
   hardwareKey?: (
+    code: string,
     key: string,
     isDown: boolean,
-    isShift: boolean,
+    modifiers: number,
     isRepeat: boolean,
   ) => boolean;
   reader?: () => string;
@@ -161,7 +164,7 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
-  press?: (key: string, isShift: boolean) => void;
+  press?: (keys: string, isHeld: boolean) => void;
   drag?: (
     x: number,
     y: number,
@@ -177,6 +180,28 @@ export type Host = Backend & {
     props: string,
   ) => string;
   nativeEvent?: (handle: number, type: string, detail: string) => string;
+  nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
+  nativeModule?: (name: string, hash: string) => number;
+  nativeScratch?: (size: number) => ArrayBuffer;
+  nativeObserve?: (id: number, isActive: boolean) => void;
+  nativeSettle?: (
+    call: number,
+    isOk: boolean,
+    value: unknown,
+    message?: string,
+  ) => void;
+  nativeEmit?: (id: number, data: ArrayBuffer | null) => unknown;
+  nativeControl?: (id: number, op: number) => void;
+  nativeStream?: (
+    stream: number,
+    state: number,
+    value: unknown,
+    message?: string,
+  ) => void;
+  nativeInvoke?: (callback: number, data: ArrayBuffer | null) => number;
+  nativeRelease?: (callback: number) => void;
+  nativeError?: (name: string, message: string) => Error;
+  natives?: HeadlessNatives;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   text?: (request: string) => string;
@@ -210,6 +235,7 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   scriptTools?: ScriptTools;

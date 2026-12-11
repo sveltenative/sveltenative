@@ -64,6 +64,7 @@ struct WorkerPlatform {
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
   SubtlePlatform subtle;
+  std::function<std::u16string(const std::string &kind, const std::string &tag, const std::string &request)> intlData;
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
 };
@@ -387,6 +388,13 @@ class Worker {
       return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
+    if (platform_->intlData) {
+      host.setProperty(rt, "intlData", detail::hostFunction(rt, "intlData", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+        std::u16string text =
+            platform_->intlData(args[0].asString(rt).utf8(rt), args[1].asString(rt).utf8(rt), args[2].asString(rt).utf8(rt));
+        return jsi::Value(rt, jsi::String::createFromUtf16(rt, text.data(), text.size()));
+      }));
+    }
     host.setProperty(rt, "close", detail::hostFunction(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
       {
         std::lock_guard<std::mutex> lock(mutex_);

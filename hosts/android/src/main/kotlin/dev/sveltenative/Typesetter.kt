@@ -2,9 +2,14 @@ package dev.sveltenative
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
 import android.os.Build
+import android.os.LocaleList
 import android.text.TextPaint
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -20,13 +25,16 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val features: String,
   )
 
-  private class Segment(val start: Int, val end: Int, val paint: TextPaint)
+  private class Segment(val start: Int, val end: Int, val paint: TextPaint, var source: String = "")
+
+  private class CapsRun(val upper: Boolean, val lower: Boolean, val synthetic: Boolean, val caps: Int)
 
   private val paints = HashMap<Font, TextPaint>()
   private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
+  private val capsSupport = HashMap<Typeface, Int>()
 
   private val metrics = Paint.FontMetrics()
   private val bounds = Rect()
@@ -54,6 +62,13 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           textSize = size * this@Typesetter.density
           this.letterSpacing = if (size > 0) letterSpacing / size else 0f
           fontFeatureSettings = settings(numeric, features)
+          locales(features)?.let { textLocales = it }
+          adjust(this, size, letterSpacing, features)
+          val synthesis = synthesis(features)
+          face(family, weight, italic, font)?.let { face ->
+            isFakeBoldText = weight >= 600 && face.weight.endInclusive < 600 && synthesis and 1 == 0
+            textSkewX = if (italic && face.style == 0 && synthesis and 2 == 0) -0.25f else 0f
+          }
           val axes = axes(font)
           if (axes.isNotEmpty() && names(family).none { fonts.faces.containsKey(it) }) {
             fontVariationSettings = axes.joinToString { "'${it.first}' ${it.second}" }
@@ -77,7 +92,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
       var width = 0f
-      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.getRunAdvance(text, segment.start, segment.end, segment.start, segment.end, false, segment.end)
+      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, false, segment.end)
       out[0] = width / density
       return
     }
@@ -91,8 +106,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[3] = ascent + descent + metrics.leading.roundToInt() / density
     out[4] = -bounds.top / density
     val widths = widths(family, weight, italic, keys[paint])
-    out[5] = (widths?.get(0) ?: 0f).let { (it * size * density).roundToInt() / density }
-    out[6] = (widths?.get(1) ?: 0f).let { (it * size * density).roundToInt() / density }
+    out[5] = (widths?.get(0) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
+    out[6] = (widths?.get(1) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
     out[7] = -metrics.ascent / density
     val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     out[8] = if (modern) paint.underlinePosition / density else 0f
@@ -113,7 +128,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     gaps: IntArray = IntArray(0),
     gap: Float = 0f,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, start, end, left, _ ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, _ ->
       if (piece !== paint) {
         piece.color = paint.color
         piece.shader = paint.shader
@@ -122,7 +137,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         piece.maskFilter = paint.maskFilter
       }
       val half = piece.letterSpacing * piece.textSize / 2f
-      canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) left + half else left - half, baseline, rtl, piece)
+      canvas.drawTextRun(source, start, end, 0, source.length, if (rtl) left + half else left - half, baseline, rtl, piece)
     }
 
   fun characters(
@@ -138,9 +153,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     gap: Float,
     visit: (Int, Int, Float, Float, TextPaint) -> Unit,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, start, end, left, advance ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, source, start, end, left, advance ->
       val widths = FloatArray(end - start)
-      piece.getTextWidths(text, start, end, widths)
+      piece.getTextWidths(source, start, end, widths)
       var offset = 0f
       var index = start
       while (index < end) {
@@ -164,7 +179,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     wordSpacing: Float,
     gaps: IntArray,
     gap: Float,
-    action: (TextPaint, Int, Int, Float, Float) -> Unit,
+    action: (TextPaint, String, Int, Int, Float, Float) -> Unit,
   ) {
     var cursor = if (rtl) width else 0f
     for (segment in segments(text, paint, family, weight, italic)) {
@@ -178,9 +193,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         if (gap != 0f) end = gaps.firstOrNull { it in start + 1 until end } ?: end
         val spaced = gap != 0f && end in gaps
         val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced) gap else 0f
-        val advance = segment.paint.getRunAdvance(text, start, end, start, end, rtl, end)
+        val advance = segment.paint.getRunAdvance(segment.source, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
-        action(segment.paint, start, end, if (rtl) cursor + extra else cursor, advance)
+        action(segment.paint, segment.source, start, end, if (rtl) cursor + extra else cursor, advance)
         if (!rtl) cursor += advance + extra
         start = end
       }
@@ -226,15 +241,30 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   }
 
   private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Typeface {
+    val synthesis = synthesis(font.features)
     for (name in names(family)) {
       if (fonts.faces.containsKey(name)) {
         web(name, weight, italic, 0x20, font)?.let { return it }
         continue
       }
-      resolve(name)?.let { return Typeface.create(it, weight.coerceIn(1, 1000), italic) }
+      val base = resolve(name) ?: continue
+      val system = system(name)
+      val bold = weight >= 600 && synthesis and 1 != 0 && !FontTables.has(system, bold = true, italic = false)
+      val slant = italic && (synthesis and 2 == 0 || FontTables.has(system, bold = false, italic = true))
+      return Typeface.create(base, (if (bold) 599 else weight).coerceIn(1, 1000), slant)
     }
     return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic)
   }
+
+  private fun face(family: String, weight: Int, italic: Boolean, font: Font): WebFace? {
+    for (name in names(family)) {
+      if (!fonts.faces.containsKey(name)) return null
+      matching(name, weight, italic, font)?.firstOrNull { it.covers(0x20) && it.state is WebFace.State.Loaded }?.let { return it }
+    }
+    return null
+  }
+
+  private fun synthesis(features: String): Int = features.split(',').firstOrNull { it.startsWith('~') }?.substring(1)?.toIntOrNull() ?: 0
 
   private fun widths(family: String, weight: Int, italic: Boolean, font: Font?): FloatArray? {
     for (name in names(family)) {
@@ -258,6 +288,97 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
 
   private fun segments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
+    val fonts = faceSegments(text, paint, family, weight, italic)
+    val font = keys[paint]
+    val directive = font?.features?.split(',')?.firstOrNull { it.startsWith('^') }
+    val caps = directive?.trimEnd('!')?.substring(1)?.toIntOrNull() ?: 0
+    val plan = if (font == null || caps == 0) null else plan(caps, !directive!!.endsWith('!'), support(paint.typeface))
+    if (font == null || plan == null) return fonts.onEach { it.source = text }
+    val shown = StringBuilder(text)
+    val out = ArrayList<Segment>()
+    for (segment in fonts) {
+      if (segment.paint !== paint) {
+        out += segment
+        continue
+      }
+      var index = segment.start
+      var same: Boolean? = null
+      while (index < segment.end) {
+        val point = text.codePointAt(index)
+        val next = index + Character.charCount(point)
+        if (same == null || UCharacter.getCombiningClass(point) == 0) same = !UCharacter.hasBinaryProperty(point, UProperty.CHANGES_WHEN_UPPERCASED)
+        val run = if (same) plan.second else plan.first
+        val mapped = if (run.upper) Character.toUpperCase(point) else if (run.lower) Character.toLowerCase(point) else point
+        if (Character.charCount(mapped) == next - index) shown.replace(index, next, String(Character.toChars(mapped)))
+        val size = if (run.synthetic) (font.size * density * 0.7f).roundToInt() / density else font.size
+        val piece = paint(font.family, size, font.weight, font.italic, font.letterSpacing, font.numeric, font.features.replace(directive!!, "^${run.caps}!"))
+        val last = out.lastOrNull()
+        if (last != null && last.paint === piece && last.end == index) out[out.size - 1] = Segment(last.start, next, piece) else out.add(Segment(index, next, piece))
+        index = next
+      }
+    }
+    val source = shown.toString()
+    return out.onEach { it.source = source }
+  }
+
+  private fun support(typeface: Typeface): Int =
+    capsSupport.getOrPut(typeface) {
+      var bits = 0
+      for ((index, probe) in CAPS_PROBES.withIndex()) if (changes(typeface, probe.first, probe.second)) bits = bits or (1 shl index)
+      bits
+    }
+
+  private fun changes(typeface: Typeface, tag: String, sample: String): Boolean {
+    val plain = TextPaint().apply {
+      this.typeface = typeface
+      textSize = 100f
+    }
+    val featured = TextPaint(plain).apply { fontFeatureSettings = "'$tag' 1" }
+    val before = RectF().also { Path().apply { plain.getTextPath(sample, 0, sample.length, 0f, 0f, this) }.computeBounds(it, true) }
+    val after = RectF().also { Path().apply { featured.getTextPath(sample, 0, sample.length, 0f, 0f, this) }.computeBounds(it, true) }
+    return before != after || plain.measureText(sample) != featured.measureText(sample)
+  }
+
+  private fun plan(caps: Int, allowed: Boolean, support: Int): Pair<CapsRun, CapsRun>? {
+    fun has(bits: Int) = support and bits == bits
+    val (full, fallback, lowerTo, upperTo) =
+      when (caps) {
+        1 -> listOf(has(1), false, true, false)
+        2 -> listOf(has(3), false, true, true)
+        3 -> listOf(has(4), has(1), true, false)
+        4 -> listOf(has(12), has(3), true, true)
+        5 -> listOf(has(16), has(1), false, true)
+        else -> return null
+      }
+    if (full) return null
+    fun run(same: Boolean) =
+      CapsRun(
+        allowed && !same && !fallback && lowerTo,
+        allowed && same && fallback && caps == 5,
+        allowed && !fallback && if (same) upperTo else lowerTo,
+        if (!fallback) 0 else if (caps == 4) 2 else if (caps == 3 || (caps == 5 && same)) 1 else 0,
+      )
+    return run(false) to run(true)
+  }
+
+  private fun adjust(paint: TextPaint, size: Float, letterSpacing: Float, features: String) {
+    val (metric, number) = features.split(',').firstOrNull { it.startsWith('@') }?.substring(1)?.split(':')?.takeIf { it.size == 2 } ?: return
+    val ratio = number.toFloatOrNull() ?: return
+    val measure =
+      when (metric) {
+        "0" -> paint.getTextBounds("x", 0, 1, bounds).let { -bounds.top.toFloat() }
+        "1" -> paint.getTextBounds("H", 0, 1, bounds).let { -bounds.top.toFloat() }
+        "2" -> if (paint.hasGlyph("0")) paint.measureText("0") else paint.textSize / 2
+        "3" -> if (paint.hasGlyph("\u6C34")) paint.measureText("\u6C34") else paint.textSize
+        else -> paint.textSize
+      }
+    if (measure <= 0f) return
+    paint.textSize = paint.textSize * ratio * paint.textSize / measure
+    val adjusted = paint.textSize / density
+    paint.letterSpacing = if (adjusted > 0) letterSpacing / adjusted else 0f
+  }
+
+  private fun faceSegments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
     val names = names(family)
     if (names.none { fonts.faces.containsKey(it) }) return listOf(Segment(0, text.length, paint))
     val out = ArrayList<Segment>()
@@ -281,9 +402,22 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private fun isSpace(char: Char) = char == ' ' || char == '\u00A0'
 
+  private fun locales(features: String): LocaleList? {
+    val parts = features.split(',')
+    val language = (parts.firstOrNull { it.startsWith('&') } ?: parts.firstOrNull { it.startsWith('#') })?.substring(1)
+    val emoji = parts.firstOrNull { it.startsWith('%') }?.substring(1)
+    if (language == null && emoji == null) return null
+    val base = language?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getDefault()
+    if (emoji == null) return base
+    val tagged = (0 until base.size()).map { java.util.Locale.Builder().setLocale(base[it]).setUnicodeLocaleKeyword("em", emoji).build() }
+    return LocaleList(*tagged.toTypedArray())
+  }
+
   private fun settings(numeric: Int, features: String): String? {
     val parts = ArrayList<String>()
     for ((bit, tag) in NUMERIC) if (numeric and bit != 0) parts += "'$tag' 1"
+    val caps = features.split(',').firstOrNull { it.startsWith('^') }?.trimEnd('!')?.substring(1)?.toIntOrNull() ?: 0
+    for (tag in CAPS[caps] ?: emptyList()) parts += "'$tag' 1"
     for (feature in features.split(',')) {
       val (tag, value) = feature.split('=').takeIf { it.size == 2 } ?: continue
       parts += "'$tag' $value"
@@ -305,6 +439,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   }
 
   private companion object {
-    val NUMERIC = listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "zero")
+    val CAPS = mapOf(1 to listOf("smcp"), 2 to listOf("c2sc", "smcp"), 3 to listOf("pcap"), 4 to listOf("c2pc", "pcap"), 5 to listOf("unic"), 6 to listOf("titl"))
+    const val LOWER = "abcdefghijklmnopqrstuvwxyz"
+    const val UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    val CAPS_PROBES = listOf("smcp" to LOWER, "c2sc" to UPPER, "pcap" to LOWER, "c2pc" to UPPER, "unic" to UPPER, "titl" to UPPER)
+    val NUMERIC = listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "zero", 32 to "frac", 64 to "afrc", 128 to "ordn")
   }
 }

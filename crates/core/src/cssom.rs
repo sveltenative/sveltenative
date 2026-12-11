@@ -1058,6 +1058,7 @@ enum Kind {
     Font,
     Grid,
     WhiteSpace,
+    Variant,
 }
 
 struct Shorthand {
@@ -1735,6 +1736,32 @@ static SHORTHANDS: &[Shorthand] = &[
         [],
         [0, 1]
     ),
+    sh!(
+        "font-variant",
+        Variant,
+        [
+            "font-variant-ligatures",
+            "font-variant-caps",
+            "font-variant-alternates",
+            "font-variant-numeric",
+            "font-variant-east-asian",
+            "font-variant-position",
+            "font-variant-emoji"
+        ],
+        [],
+        [0, 1, 2, 3, 4, 5, 6]
+    ),
+    sh!(
+        "font-synthesis",
+        Variant,
+        [
+            "font-synthesis-weight",
+            "font-synthesis-style",
+            "font-synthesis-small-caps"
+        ],
+        [],
+        [0, 1, 2]
+    ),
 ];
 
 fn shorthand(name: &str) -> Option<&'static Shorthand> {
@@ -1927,6 +1954,10 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
         }
         Kind::Font => font(&nodes)?,
         Kind::Grid => grid(shorthand, &nodes)?,
+        Kind::Variant => crate::variant::expand(shorthand.name, value)?
+            .into_iter()
+            .map(|(longhand, value)| longhand_value(&longhand, &value))
+            .collect::<Option<_>>()?,
         Kind::WhiteSpace => {
             let pair = match lower.as_str() {
                 "normal" => ("collapse", "wrap"),
@@ -2678,6 +2709,16 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 parts.pop();
             }
             Some(parts.join(" / "))
+        }
+        Kind::Variant => {
+            let read = |longhand: &str| {
+                shorthand
+                    .longhands
+                    .iter()
+                    .position(|name| *name == longhand)
+                    .map(|index| values[index].to_owned())
+            };
+            crate::variant::shorthand(shorthand.name, &read)?.filter(|text| !text.is_empty())
         }
         Kind::WhiteSpace => Some(
             match (values[0], values[1]) {

@@ -1,3 +1,4 @@
+import CoreText
 import SvelteNativeCore
 import UIKit
 
@@ -16,6 +17,7 @@ struct FieldConfig: Equatable {
   var color: UIColor
   var align: NSTextAlignment
   var kern: CGFloat
+  var language: String
   var caret: UIColor
   var placeholder: String
   var placeholderColor: UIColor
@@ -45,6 +47,7 @@ struct FieldConfig: Equatable {
     color = UIColor(snColor: node.color)
     align = [.natural, .center, .right, .justified][Int(min(node.textAlign, 3))]
     kern = node.textStyle.letterSpacing
+    language = node.textStyle.language
     caret = UIColor(snColor: node.caretColor)
     placeholder = attribute("placeholder").map { isArea ? $0 : $0.replacingOccurrences(of: "\n", with: "") } ?? ""
     placeholderColor = UIColor(snColor: node.placeholderColor)
@@ -120,11 +123,16 @@ struct FieldConfig: Equatable {
   }
 
   var attributes: Dictionary<NSAttributedString.Key, Any> {
-    [.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: paragraph]
+    localized([.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: paragraph])
   }
 
   var placeholderAttributes: Dictionary<NSAttributedString.Key, Any> {
-    [.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph]
+    localized([.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph])
+  }
+
+  private func localized(_ attributes: Dictionary<NSAttributedString.Key, Any>) -> Dictionary<NSAttributedString.Key, Any> {
+    guard !language.isEmpty else { return attributes }
+    return attributes.merging([NSAttributedString.Key(kCTLanguageAttributeName as String): language]) { $1 }
   }
 
   func keyboardDiffers(from other: FieldConfig?) -> Bool {
@@ -202,6 +210,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     self.nodeID = nodeID
     super.init(frame: .zero)
     delegate = self
+    smartInsertDeleteType = .no
     borderStyle = .none
     backgroundColor = .clear
     addTarget(self, action: #selector(changed), for: .editingChanged)
@@ -257,7 +266,23 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   override func paste(_ sender: Any?) {
-    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+    guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }
+    insertText(text)
+  }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: true, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
   @objc private func changed() {
@@ -300,6 +325,7 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
     self.nodeID = nodeID
     super.init(frame: .zero, textContainer: nil)
     delegate = self
+    smartInsertDeleteType = .no
     backgroundColor = .clear
     textContainerInset = .zero
     textContainer.lineFragmentPadding = 0
@@ -325,7 +351,23 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   var isUsable: Bool { config?.isDisabled != true }
 
   override func paste(_ sender: Any?) {
-    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+    guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }
+    insertText(text)
+  }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: true, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
   override func layoutSubviews() {

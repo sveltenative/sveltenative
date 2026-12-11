@@ -8,23 +8,25 @@ These declare the [custom native code](custom-native-code) that your components 
 
 ```ts
 import {
-  hasNativeModule,
+  defineModule,
   hasNativeView,
-  nativeModule,
   nativeView,
 } from "@sveltenative/core/native";
 ```
 
 <!-- end generated -->
 
-## hasNativeModule
+## defineModule
 
-Returns whether the running app registered a native module with this name. It always returns `false` in the web build; use it to fall back when an optional module is missing.
+Defines a native module from its spec, the interface you pass as `Spec`. Call it as the default export of a `.native.ts` file, which the Vite plugin compiles into calls to the native side. In the web build, the module uses its `web` implementation.
 
-<!-- generated: native-hasNativeModule -->
+<!-- generated: native-defineModule -->
 
 ```ts
-export function hasNativeModule(name: string): boolean;
+export function defineModule<Spec>(
+  name: string,
+  options: ModuleOptions<Spec>,
+): NativeModule<Spec>;
 ```
 
 <!-- end generated -->
@@ -37,24 +39,6 @@ Returns whether the running app registered a native view with this name. It alwa
 
 ```ts
 export function hasNativeView(name: string): boolean;
-```
-
-<!-- end generated -->
-
-## nativeModule
-
-Declares a native module and returns an object whose functions call the native side, with `on` to listen for its events. In the web build, the object takes its functions and events from the `web` option.
-
-<!-- generated: native-nativeModule -->
-
-```ts
-export function nativeModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents = Record<never, never>,
->(
-  name: string,
-  options?: NativeModuleOptions<Functions, Events>,
-): NativeModule<Functions, Events>;
 ```
 
 <!-- end generated -->
@@ -80,14 +64,54 @@ export function nativeView<
 
 ## Types
 
-### NativeEmitter
+### Event
 
-The function that a web module's event source calls to emit an event.
+Declares an event in a spec, with the type of its detail.
 
-<!-- generated: native-NativeEmitter -->
+<!-- generated: native-Event -->
 
 ```ts
-export type NativeEmitter<Detail> = (detail: Detail) => void;
+export type Event<Detail, Result = void> = {
+  readonly [EVENT]: (detail: Detail) => Result;
+};
+```
+
+<!-- end generated -->
+
+### Int
+
+A number that the native side receives as a 32-bit integer (`Int` in Swift and Kotlin).
+
+<!-- generated: native-Int -->
+
+```ts
+export type Int = number;
+```
+
+<!-- end generated -->
+
+### Latest
+
+Wraps the item type of a stream that keeps only the newest value when the reader falls behind (as in `ReadableStream<Latest<T>>`).
+
+<!-- generated: native-Latest -->
+
+```ts
+export type Latest<Item> = { readonly [LATEST]: Item };
+```
+
+<!-- end generated -->
+
+### ModuleOptions
+
+What you pass to `defineModule` (`web` loads the module's web implementation).
+
+<!-- generated: native-ModuleOptions -->
+
+```ts
+export type ModuleOptions<Spec> = {
+  web?: () => Promise<{ default: WebModule<Spec> }>;
+};
 ```
 
 <!-- end generated -->
@@ -137,35 +161,30 @@ export type NativeHandlers<Events extends NativeEvents> = {
 
 ### NativeModule
 
-The object that `nativeModule` returns.
+The module that `defineModule` returns, with the spec's functions, `supported` to check whether the running app links the module, and `on` to listen for an event.
 
 <!-- generated: native-NativeModule -->
 
 ```ts
-export type NativeModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = Functions & {
-  on: <Type extends keyof Events & string>(
-    type: Type,
-    listener: (detail: Events[Type]) => void,
+export type NativeModule<Spec> = {
+  [
+    Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
+} & {
+  readonly supported: boolean;
+  on: <Name extends keyof Spec & string>(
+    type: Name,
+    listener: Spec[Name] extends Event<infer Detail, infer Result>
+      ? (detail: Detail) => Result
+      : never,
   ) => () => void;
 };
-```
-
-<!-- end generated -->
-
-### NativeModuleOptions
-
-What you pass to `nativeModule`.
-
-<!-- generated: native-NativeModuleOptions -->
-
-```ts
-export type NativeModuleOptions<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = { web?: NativeWebModule<Functions, Events> };
 ```
 
 <!-- end generated -->
@@ -247,21 +266,45 @@ export type NativeViewRef<Methods extends NativeFunctions> = Methods;
 
 <!-- end generated -->
 
-### NativeWebModule
+### Observed
 
-The web build's version of a module, whose `functions` stand in for the native functions. Each source in `events` receives a function that emits the event and returns a function that stops it.
+Declares a property in a spec that the native side reports whenever its value changes, so that reading it in a template or in `$derived` stays current.
 
-<!-- generated: native-NativeWebModule -->
+<!-- generated: native-Observed -->
 
 ```ts
-export type NativeWebModule<
-  Functions extends NativeFunctions,
-  Events extends NativeEvents,
-> = {
-  functions?: Partial<Functions>;
-  events?: {
-    [Type in keyof Events]?: (emit: NativeEmitter<Events[Type]>) => () => void;
-  };
+export type Observed<Value> = { readonly [OBSERVED]: Value };
+```
+
+<!-- end generated -->
+
+### WebModule
+
+The web implementation of a module, with the spec's functions. Its `observe` starts an event and returns a function that stops it.
+
+<!-- generated: native-WebModule -->
+
+```ts
+export type WebModule<Spec> = {
+  [
+    Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
+  ]: Spec[Key] extends Observed<infer Value>
+    ? Value
+    : Spec[Key] extends (
+          ...args: infer Args
+        ) => ReadableStream<Latest<infer Item>>
+      ? (...args: Args) => ReadableStream<Item>
+      : Spec[Key];
+} & {
+  observe?: (
+    ...args: {
+      [Key in keyof Spec]: Spec[Key] extends Event<infer Detail, infer Result>
+        ? [type: Key, emit: (detail: Detail) => Result]
+        : Spec[Key] extends Observed<unknown>
+          ? [type: Key, changed: () => void]
+          : never;
+    }[keyof Spec]
+  ) => () => void;
 };
 ```
 

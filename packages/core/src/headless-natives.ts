@@ -1,6 +1,7 @@
 import type { HeadlessFrame } from "./headless-frames.ts";
 import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
+import type { HeadlessNatives as SpecNatives } from "./native/types.ts";
 import { FRAME_VIEW } from "./dom/frame-wire.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia, MEDIA_VIEW } from "./headless-media.ts";
@@ -51,13 +52,6 @@ export type HeadlessNativeTools = {
   resize: (view: HeadlessView, width: number, height: number) => void;
   frame: (target: Element) => HeadlessFrame;
 };
-
-function handleOf(modules: Map<number, string>, name: string): number {
-  let found: number | null = null;
-  for (const [handle, each] of modules) if (each === name) found = handle;
-  if (found == null) throw new Error(`nothing uses the native module ${name}`);
-  return found;
-}
 
 type Reply = { value?: unknown; error?: string; pending?: boolean };
 
@@ -113,13 +107,50 @@ export class HeadlessNatives implements HeadlessNativeTools {
   private readonly elements: HeadlessElements | undefined;
   private readonly stubs = new Map<string, HeadlessStub>();
   private readonly viewStubs = new Map<string, HeadlessStub>();
-  private readonly modules = new Map<number, string>();
   private readonly observed = new Map<string, Set<string>>();
+  private readonly emitters = new Map<
+    string,
+    (event: string, detail: unknown) => unknown
+  >();
   readonly views = new Map<number, Surface>();
   readonly custom = new Map<number, CustomView>();
   readonly frames = new Map<number, FrameStub>();
   readonly media = new Map<number, HeadlessMedia>();
   readonly log: Array<HeadlessCall> = [];
+  readonly specs: SpecNatives = {
+    bind: (name, _descriptor, emit) => {
+      this.emitters.set(name, emit);
+    },
+    call: (name, member, args) => {
+      this.log.push({ name, method: member, args });
+      const body = this.stubs.get(name)?.[member] as
+        | ((...each: Array<unknown>) => unknown)
+        | undefined;
+      return body?.(...args);
+    },
+    get: (name, member) => {
+      const stub = this.stubs.get(name);
+      const value: unknown =
+        stub == null ? undefined : Reflect.get(stub, member);
+      return typeof value === "function" ? (value as () => unknown)() : value;
+    },
+    set: (name, member, value) => {
+      this.log.push({ name, method: member, args: [value] });
+      const stub = this.stubs.get(name);
+      if (stub != null) Reflect.set(stub, member, value);
+    },
+    observe: (name, member, isActive) => {
+      this.log.push({
+        name,
+        method: isActive ? "observe" : "unobserve",
+        args: [member],
+      });
+      const set = this.observed.get(name) ?? new Set<string>();
+      if (isActive) set.add(member);
+      else set.delete(member);
+      this.observed.set(name, set);
+    },
+  };
 
   constructor(
     core: SurfaceCore,
@@ -140,33 +171,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
     for (const [name, stub] of Object.entries(views))
       this.viewStubs.set(name, stub);
-  }
-
-  private moduleCall(
-    handle: number,
-    name: string,
-    method: string,
-    props: Props,
-  ): string {
-    switch (method) {
-      case "module": {
-        this.modules.set(handle, name);
-        return "true";
-      }
-      case "observe":
-      case "unobserve": {
-        const event = String(props.event);
-        this.log.push({ name, method, args: [event] });
-        const set = this.observed.get(name) ?? new Set<string>();
-        if (method === "observe") set.add(event);
-        else set.delete(event);
-        this.observed.set(name, set);
-        return "";
-      }
-      default: {
-        return this.invoke(handle, name, this.stubs.get(name), props);
-      }
-    }
   }
 
   private invoke(
@@ -443,10 +447,13 @@ export class HeadlessNatives implements HeadlessNativeTools {
     type: string,
     detail: Props = {},
   ): unknown {
-    const handle =
-      typeof target === "string"
-        ? handleOf(this.modules, target)
-        : this.handleOfView(target);
+    if (typeof target === "string") {
+      const emit = this.emitters.get(target);
+      if (emit == null)
+        throw new Error(`nothing uses the native module ${target}`);
+      return emit(type, detail) ?? null;
+    }
+    const handle = this.handleOfView(target);
     const result = this.send(handle, type, detail);
     return result === "" ? null : (JSON.parse(result) as unknown);
   }
@@ -460,12 +467,10 @@ export class HeadlessNatives implements HeadlessNativeTools {
   }
 
   call(handle: number, name: string, method: string, json: string): string {
-    if (method === "has" || method === "hasModule") return "true";
+    if (method === "has") return "true";
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
     if (name === FRAME_VIEW) return this.frameCall(handle, method, props);
     if (name === MEDIA_VIEW) return this.mediaCall(handle, method, props);
-    if (method === "module" || this.modules.has(handle))
-      return this.moduleCall(handle, name, method, props);
     if (this.custom.has(handle) || (method === "create" && !KINDS.has(name)))
       return this.customCall(handle, name, method, props);
     if (method === "create") {

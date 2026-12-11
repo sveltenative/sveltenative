@@ -25,12 +25,15 @@ import { rewriteBindings } from "./bind.ts";
 import { Hub } from "./dev/hub.ts";
 import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
+import { transformSpec } from "./native/generate-js.ts";
+import { parseSpec } from "./native/spec.ts";
 import {
   ANIMATE_MARKER,
   NO_NATIVE_EFFECT,
   TRANSITION_MARKER,
 } from "./special.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
+import { lazyParts } from "./vite-parts.ts";
 import {
   emitWorkers,
   serveWorkers,
@@ -64,7 +67,9 @@ type Compiled = {
 type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
-export const TARGET = "es2017";
+export const TARGET = "es2024";
+const ASYNC_GENERATOR_TARGET = "es2017";
+const ASYNC_GENERATOR = /\basync\s*(?:function\s*)?\*/;
 const EXT = path.extname(import.meta.filename);
 const RENDERER = normalizePath(
   fileURLToPath(new URL(`renderer${EXT}`, import.meta.url)),
@@ -366,6 +371,38 @@ function webViewScripts(): Plugin {
   };
 }
 
+function hasAsyncGenerator(code: string, id: string): boolean {
+  if (!ASYNC_GENERATOR.test(code)) return false;
+  let isFound = false;
+  const visit = (node: { async: boolean; generator: boolean }): void => {
+    if (node.async && node.generator) isFound = true;
+  };
+  new Visitor({ FunctionDeclaration: visit, FunctionExpression: visit }).visit(
+    parseSync(id, code).program,
+  );
+  return isFound;
+}
+
+export function lowerAsyncGenerators(): Plugin {
+  return {
+    name: "sveltenative:async-generators",
+    enforce: "post",
+    async transform(code, id) {
+      if (!SCRIPT.test(id)) return null;
+      const file = `${id.split("?", 1)[0] ?? id}.js`;
+      if (!hasAsyncGenerator(code, file)) return null;
+      const result = await transformWithOxc(code, file, {
+        target: ASYNC_GENERATOR_TARGET,
+        lang: "js",
+        sourcemap: true,
+      });
+      return result.map == null
+        ? { code: result.code }
+        : { code: result.code, map: result.map };
+    },
+  };
+}
+
 function lowerSyntax(): Plugin {
   return {
     name: "sveltenative:lower",
@@ -423,7 +460,7 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
-const RUNTIME_SHIMS: Array<[string, string, string]> = [
+const RUNTIME_SHIMS: Array<[string, string | RegExp, string]> = [
   [
     "/svelte/src/internal/client/dom/operations.js",
     "current_renderer.createElement(tag)",
@@ -434,7 +471,39 @@ const RUNTIME_SHIMS: Array<[string, string, string]> = [
     "node_name(element) === 'foreignObject'",
     "name === 'foreignObject'",
   ],
+  [
+    "/entities/dist/decode.js",
+    "const htmlDecode = /* #__PURE__ */ initDecodeData(htmlDecodeData);",
+    `let htmlDecode, htmlKeys, htmlBuckets, htmlSlotMidOff, htmlLengthBits, htmlMiddles, htmlSlotValue, htmlValues;
+function loadHtmlDecode() {
+  if (htmlDecode !== undefined) return;
+  htmlDecode = initDecodeData(htmlDecodeData);
+  ({ keys: htmlKeys, buckets: htmlBuckets, slotMidOff: htmlSlotMidOff, lengthBits: htmlLengthBits, middles: htmlMiddles, slotValue: htmlSlotValue, values: htmlValues } = htmlDecode);
+}`,
+  ],
+  [
+    "/entities/dist/decode.js",
+    "function decodeHtmlText(input, mode) {",
+    "function decodeHtmlText(input, mode) {\n    loadHtmlDecode();",
+  ],
+  [
+    "/entities/dist/decode.js",
+    "nameBuffer = new Uint8Array(32);",
+    "nameBuffer = (loadHtmlDecode(), new Uint8Array(32));",
+  ],
+  [
+    "/entities/dist/decode.js",
+    /^const html(?:Keys|Buckets|SlotMidOff|LengthBits|Middles|SlotValue|Values) = .*$/gm,
+    "",
+  ],
 ];
+
+export function shimRuntime(file: string, code: string): string {
+  let out = code;
+  for (const [suffix, from, to] of RUNTIME_SHIMS)
+    if (file.endsWith(suffix)) out = out.replace(from, () => to);
+  return out;
+}
 
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
@@ -451,11 +520,8 @@ function nativeSource(entry: string): Plugin {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
-      const shim = RUNTIME_SHIMS.find(
-        ([suffix, from]) => file.endsWith(suffix) && code.includes(from),
-      );
-      if (shim != null)
-        return { code: code.replace(shim[1], () => shim[2]), map: null };
+      const shimmed = shimRuntime(file, code);
+      if (shimmed !== code) return { code: shimmed, map: null };
       if (hasDriver && id === `\0${entry}`)
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
@@ -464,6 +530,30 @@ function nativeSource(entry: string): Plugin {
           map: null,
         };
       return null;
+    },
+  };
+}
+
+function nativeSpecs(): Plugin {
+  let isTest = false;
+  let isDev = true;
+  return {
+    name: "sveltenative:native-specs",
+    enforce: "pre",
+    config(_, env) {
+      isTest = env.mode === "test";
+      isDev = env.command === "serve" || isTest;
+    },
+    transform(code, id) {
+      const file = id.split("?", 1)[0] ?? id;
+      if (!file.endsWith(".native.ts")) return null;
+      const spec = parseSpec(file, code);
+      if (spec == null) return null;
+      const isWeb = this.environment.name !== NATIVE && !isTest;
+      return {
+        code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),
+        map: null,
+      };
     },
   };
 }
@@ -606,6 +696,7 @@ async function buildDevClient(): Promise<string> {
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [lowerAsyncGenerators()],
     build: {
       write: false,
       target: TARGET,
@@ -774,6 +865,13 @@ function native(
                               ? "module.exports = {};"
                               : null,
                         },
+                        {
+                          name: "sveltenative:runtime-shims",
+                          transform: (code, id) => {
+                            const shimmed = shimRuntime(id, code);
+                            return shimmed === code ? null : shimmed;
+                          },
+                        },
                       ],
                     },
                   }
@@ -898,17 +996,20 @@ export function nativePlugins({
       },
     },
     webViewScripts(),
+    nativeSpecs(),
     ...web,
     ...scoped(
       [
         ...(ui ? [uiAliases()] : []),
         intlPolyfills(intl, TARGET),
+        lazyParts(TARGET, [lowerAsyncGenerators()]),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
         ...workerPlugins(workers),
         inlineCss(),
         unicodeSets(),
+        lowerAsyncGenerators(),
         lowerSyntax(),
       ],
       NATIVE,

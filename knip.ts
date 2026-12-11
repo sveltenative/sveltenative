@@ -58,6 +58,7 @@ export default {
         "src/web/globals.ts",
         "src/web/worker-runtime.ts",
         "src/headless-worker.ts",
+        "src/headless-runtime.ts",
         "src/intl.ts",
         "test/fixtures/workers/*",
       ],

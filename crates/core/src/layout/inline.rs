@@ -146,6 +146,7 @@ pub(super) struct Inline {
     pub fragments: Vec<Fragment>,
     pub changed: bool,
     pub height: Option<f32>,
+    pub lead: f32,
 }
 
 pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32 {
@@ -197,6 +198,7 @@ pub(super) struct Cached {
     left: f32,
     right: f32,
     origin: Option<(f32, f32)>,
+    end: f32,
 }
 
 struct Fit {
@@ -297,6 +299,7 @@ pub(super) struct Arranged {
     pub last: Option<f32>,
     pub left: f32,
     pub right: f32,
+    pub end: f32,
     pub oof: OofCandidates,
 }
 
@@ -607,6 +610,7 @@ impl Layout<'_> {
             changed: true,
             fragments: Vec::new(),
             height: None,
+            lead: 0.0,
         };
         self.segment(&mut inline, base);
         Box::new(inline)
@@ -2379,6 +2383,7 @@ impl Layout<'_> {
                 last: cached.last,
                 left: cached.left,
                 right: cached.right,
+                end: cached.end,
                 oof: OofCandidates::new(),
             };
         }
@@ -2424,6 +2429,7 @@ impl Layout<'_> {
             last: None,
             left: 0.0,
             right: 0.0,
+            end: 0.0,
             oof: OofCandidates::new(),
         };
         let count = lines.len();
@@ -2432,11 +2438,7 @@ impl Layout<'_> {
             .boxes
             .iter()
             .any(|inline_box| inline_box.marks != [0.0; 2]);
-        let mut space = if marked {
-            style.padding[0].resolve(width)
-        } else {
-            0.0
-        };
+        let mut space = style.padding[0].resolve(width) + inline.lead.max(0.0);
         for (index, line) in lines.iter().enumerate() {
             let hidden = clamp.is_some_and(|clamp| index >= clamp);
             let truncate = if !emit || hidden {
@@ -2461,11 +2463,12 @@ impl Layout<'_> {
                 hidden,
                 truncate,
                 origin,
-                marked.then_some(space),
+                (marked || index + 1 == count).then_some(space),
                 &mut arranged.oof,
             );
-            if marked && placed.content {
+            if placed.content && (marked || index + 1 == count) {
                 space = placed.space;
+                arranged.end = space;
             }
             if placed.content && !hidden {
                 if arranged.first.is_none() {
@@ -2492,6 +2495,7 @@ impl Layout<'_> {
             left: arranged.left,
             right: arranged.right,
             origin: emit.then_some(origin),
+            end: arranged.end,
         });
         arranged
     }
@@ -2520,6 +2524,7 @@ impl Layout<'_> {
             last: None,
             left: 0.0,
             right: 0.0,
+            end: 0.0,
             oof: OofCandidates::new(),
         };
         let count = inline.pieces.len();
@@ -3330,12 +3335,21 @@ impl Layout<'_> {
         let mut space = 0.0;
         if content && let Some(previous) = annotation {
             let (mut over, mut under) = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut marked = [false; 2];
             for b in 0..boxes {
                 if present[b] && groups[b] == 0 {
                     let inline_box = &inline.boxes[b];
                     over = over.min(shifts[b] - inline_box.ascent - inline_box.marks[0]);
                     under = under.max(shifts[b] + inline_box.descent + inline_box.marks[1]);
+                    marked[0] |= inline_box.marks[0] > 0.0;
+                    marked[1] |= inline_box.marks[1] > 0.0;
                 }
+            }
+            if !marked[0] {
+                over = over.max(line_top);
+            }
+            if !marked[1] {
+                under = under.min(line_bottom);
             }
             if over.is_finite() {
                 let overflow = (line_top - over).max(0.0);
@@ -3766,8 +3780,13 @@ impl Layout<'_> {
         let Some(mut inline) = self.state.boxes[b].inline.take() else {
             return LayoutOutput::HIDDEN;
         };
-        let style = std::mem::take(&mut self.state.boxes[b].style);
         let basis = inputs.parent_size.width.unwrap_or(0.0);
+        let lead = self.annotation_lead(b, basis);
+        if lead != inline.lead {
+            inline.lead = lead;
+            inline.arranged = None;
+        }
+        let style = std::mem::take(&mut self.state.boxes[b].style);
         let element = self.state.boxes[b].element;
         let (padding, mut border) = match element.and_then(|element| self.style(element)) {
             Some(style) => super::edges(style, basis),
@@ -3915,6 +3934,11 @@ impl Layout<'_> {
                     y: false,
                 },
             );
+            self.state.boxes[b].lend = if arranged.end > 0.0 && border[2] == 0.0 {
+                output.size.height - border[2] - inset[0] - arranged.height + arranged.end
+            } else {
+                0.0
+            };
             output.oof_candidates = arranged.oof;
             output.oof_positioning_area = Some(OofPositioningArea {
                 size: Size {
@@ -3934,6 +3958,110 @@ impl Layout<'_> {
         }
         self.state.boxes[b].inline = Some(inline);
         output
+    }
+
+    fn flows(&self, b: usize) -> bool {
+        let style = &self.state.boxes[b].style;
+        style.display == taffy::Display::Block
+            && style.float == taffy::Float::None
+            && style.position != taffy::Position::Absolute
+    }
+
+    fn parent_box(&self, b: usize) -> Option<usize> {
+        let mut current = self.tree.node(self.state.boxes[b].element?).parent;
+        let parent = loop {
+            let id = current?;
+            if let Some(parent) = self.state.box_of(id) {
+                break parent;
+            }
+            current = self.tree.node(id).parent;
+        };
+        let holds = |candidate: usize| self.state.boxes[candidate].children.contains(&b);
+        let parent = if holds(parent) {
+            parent
+        } else {
+            self.state.boxes[parent]
+                .children
+                .iter()
+                .copied()
+                .find(|&child| holds(child))?
+        };
+        matches!(
+            self.state.boxes[parent].style.display,
+            taffy::Display::Block | taffy::Display::FlowRoot
+        )
+        .then_some(parent)
+    }
+
+    fn box_edges(&self, b: usize, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        match self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+        {
+            Some(style) => {
+                let (padding, border) = super::edges(style, basis);
+                let margin = std::array::from_fn(|side| {
+                    style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
+                });
+                (margin, padding, border)
+            }
+            None => ([0.0; 4], [0.0; 4], [0.0; 4]),
+        }
+    }
+
+    fn annotation_lead(&self, b: usize, basis: f32) -> f32 {
+        let (margin, _, border) = self.box_edges(b, basis);
+        if border[0] != 0.0 || !self.flows(b) {
+            return 0.0;
+        }
+        let (mut positive, mut negative) = (margin[0].max(0.0), margin[0].min(0.0));
+        let mut lend = 0.0;
+        let mut node = b;
+        while let Some(parent) = self.parent_box(node) {
+            let children = &self.state.boxes[parent].children;
+            let slot = children
+                .iter()
+                .position(|&child| child == node)
+                .unwrap_or(0);
+            if let Some(&previous) = children[..slot]
+                .iter()
+                .rev()
+                .find(|&&child| self.flows(child))
+            {
+                let bottom = self.box_edges(previous, basis).0[2];
+                positive = positive.max(bottom);
+                negative = negative.min(bottom);
+                if node == b {
+                    lend = self.lend(previous, basis);
+                }
+                break;
+            }
+            let (margin, padding, border) = self.box_edges(parent, basis);
+            if padding[0] != 0.0 || border[0] != 0.0 || !self.flows(parent) {
+                break;
+            }
+            positive = positive.max(margin[0]);
+            negative = negative.min(margin[0]);
+            node = parent;
+        }
+        positive + negative + lend
+    }
+
+    fn lend(&self, b: usize, basis: f32) -> f32 {
+        let node = &self.state.boxes[b];
+        if matches!(node.content, Content::Inline) {
+            return node.lend;
+        }
+        let Some(&last) = node.children.iter().rev().find(|&&child| self.flows(child)) else {
+            return 0.0;
+        };
+        let inner = self.lend(last, basis);
+        let (_, padding, border) = self.box_edges(b, basis);
+        if inner > 0.0 && border[2] == 0.0 {
+            inner + padding[2]
+        } else {
+            0.0
+        }
     }
 
     fn claim_in_inline(

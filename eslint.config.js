@@ -14,6 +14,7 @@ export default antfu(
       ".oracle/**",
       "tools/oracle/*-support.json",
       "packages/core/src/dom/frame-relay.js",
+      "packages/core/test/fixtures/specs/golden/**",
     ],
     stylistic: false,
     markdown: false,
@@ -112,6 +113,7 @@ export default antfu(
       "**/vite.ts",
       "packages/core/src/plugins.ts",
       "packages/core/src/vite-intl.ts",
+      "packages/core/src/vite-parts.ts",
       "packages/core/src/vite-workers.ts",
       "packages/core/src/web/indexeddb.ts",
       "apps/*/api.ts",
@@ -164,6 +166,22 @@ export default antfu(
     },
   },
   {
+    files: [
+      "packages/core/src/native/generate-*.ts",
+      "packages/core/src/native/spec.ts",
+      "packages/core/src/native/validate.ts",
+    ],
+    rules: { "sonarjs/cognitive-complexity": "off" },
+  },
+  {
+    files: ["packages/core/src/native/types.ts"],
+    rules: { "slop/no-trivial-type-aliases": "off" },
+  },
+  {
+    files: ["packages/core/src/native/wire.ts"],
+    rules: { "unicorn/prefer-code-point": "off" },
+  },
+  {
     files: ["packages/core/src/web/common.ts"],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
@@ -187,6 +205,7 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
     ],
     rules: { "no-restricted-imports": "off" },

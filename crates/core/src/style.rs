@@ -26,6 +26,7 @@ use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
 use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
+use crate::variant::{self, Variant};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Env {
@@ -479,12 +480,25 @@ pub mod numeric {
     pub const PROPORTIONAL: u8 = 4;
     pub const TABULAR: u8 = 8;
     pub const SLASHED_ZERO: u8 = 16;
-    pub const KEYWORDS: [(&str, u8); 5] = [
+    pub const DIAGONAL: u8 = 32;
+    pub const STACKED: u8 = 64;
+    pub const ORDINAL: u8 = 128;
+    pub const KEYWORDS: [(&str, u8); 8] = [
         ("lining-nums", LINING),
         ("oldstyle-nums", OLDSTYLE),
         ("proportional-nums", PROPORTIONAL),
         ("tabular-nums", TABULAR),
+        ("diagonal-fractions", DIAGONAL),
+        ("stacked-fractions", STACKED),
+        ("ordinal", ORDINAL),
         ("slashed-zero", SLASHED_ZERO),
+    ];
+    pub const GROUPS: [u8; 5] = [
+        LINING | OLDSTYLE,
+        PROPORTIONAL | TABULAR,
+        DIAGONAL | STACKED,
+        ORDINAL,
+        SLASHED_ZERO,
     ];
 }
 
@@ -615,6 +629,8 @@ pub struct ComputedStyle {
     pub font_stretch: f32,
     pub optical_sizing: bool,
     pub font_settings: Rc<str>,
+    pub language: Rc<str>,
+    pub variant: Variant,
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
@@ -865,6 +881,8 @@ impl ComputedStyle {
             font_stretch: 100.0,
             optical_sizing: true,
             font_settings: Rc::from(""),
+            language: Rc::from(""),
+            variant: Variant::default(),
             appearance: false,
             accent_color: None,
             caret_color: None,
@@ -945,6 +963,8 @@ impl ComputedStyle {
             font_stretch: parent.font_stretch,
             optical_sizing: parent.optical_sizing,
             font_settings: parent.font_settings.clone(),
+            language: parent.language.clone(),
+            variant: parent.variant.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
             decoration: parent.used_decoration(),
@@ -1493,9 +1513,33 @@ fn white_space(name: &str, value: &str, keyword: bool) -> Vec<(String, String)> 
     longhands(mode.unwrap_or("wrap"), other.unwrap_or(initial))
 }
 
+pub(crate) fn numeric_bits(value: &str) -> Option<u8> {
+    if value.trim().eq_ignore_ascii_case("normal") {
+        return Some(0);
+    }
+    let mut bits = 0;
+    for part in value.split_ascii_whitespace() {
+        let (_, bit) = numeric::KEYWORDS
+            .iter()
+            .find(|(keyword, _)| keyword.eq_ignore_ascii_case(part))?;
+        let group = numeric::GROUPS.iter().find(|group| *group & bit != 0)?;
+        if bits & group != 0 {
+            return None;
+        }
+        bits |= bit;
+    }
+    Some(bits)
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(target) = alias(name) {
         return expand(target, value);
+    }
+    if let Some(longhands) = variant::expand(name, value) {
+        return longhands;
+    }
+    if matches!(name, "font-variant" | "font-synthesis") {
+        return Vec::new();
     }
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
@@ -1820,28 +1864,47 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "font" => {
+            const RESET: [(&str, &str); 14] = [
+                ("font-variation-settings", "normal"),
+                ("font-optical-sizing", "auto"),
+                ("font-feature-settings", "normal"),
+                ("font-kerning", "auto"),
+                ("font-variant-ligatures", "normal"),
+                ("font-variant-numeric", "normal"),
+                ("font-variant-east-asian", "normal"),
+                ("font-variant-position", "normal"),
+                ("font-variant-alternates", "normal"),
+                ("font-variant-emoji", "normal"),
+                ("font-size-adjust", "none"),
+                ("font-language-override", "normal"),
+                ("font-variant-caps", "normal"),
+                ("font-family", ""),
+            ];
             if keyword {
                 return [
                     "font-size",
                     "font-weight",
                     "font-style",
-                    "font-family",
                     "line-height",
                     "font-stretch",
-                    "font-variation-settings",
-                    "font-optical-sizing",
                 ]
+                .into_iter()
+                .chain(RESET.iter().map(|(name, _)| *name))
                 .map(|k| (k.to_owned(), value.to_owned()))
-                .to_vec();
+                .collect();
             }
             let mut out = vec![
                 ("font-style".to_owned(), "normal".to_owned()),
                 ("font-weight".to_owned(), "normal".to_owned()),
                 ("line-height".to_owned(), "normal".to_owned()),
                 ("font-stretch".to_owned(), "normal".to_owned()),
-                ("font-variation-settings".to_owned(), "normal".to_owned()),
-                ("font-optical-sizing".to_owned(), "auto".to_owned()),
             ];
+            out.extend(
+                RESET[..13]
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            );
+            let caps = out.len() - 1;
             let mut index = 0;
             while index < parts.len() {
                 let part = parts[index];
@@ -1852,7 +1915,8 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     _ if crate::font::STRETCHES.iter().any(|(name, _)| *name == part) => {
                         out[3].1 = part.to_owned();
                     }
-                    "normal" | "small-caps" => {}
+                    "small-caps" => out[caps].1 = part.to_owned(),
+                    "normal" => {}
                     _ => break,
                 }
                 index += 1;
@@ -2238,16 +2302,34 @@ impl ComputedStyle {
                 axes.push((tag, value.to_owned()));
             }
         }
-        let mut settings: Vec<String> = self
-            .font_features
-            .split(',')
-            .filter(|feature| !feature.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let mut settings = Vec::new();
+        self.variant
+            .features(self.letter_spacing != 0.0, &mut settings);
+        settings.extend(
+            self.font_features
+                .split(',')
+                .filter(|feature| !feature.is_empty())
+                .map(str::to_owned),
+        );
+        if let Some(tag) = self.variant.position() {
+            settings.push(format!("{tag}=1"));
+        }
+        if let Some(presentation) = self.variant.presentation() {
+            settings.push(format!("%{presentation}"));
+        }
+        settings.extend(self.variant.caps_directive());
+        settings.extend(self.variant.adjust_directive());
+        settings.extend(self.variant.synthesis_directive());
+        if let Some(language) = self.variant.shaping_language() {
+            settings.push(format!("&{language}"));
+        }
         settings.extend(
             axes.into_iter()
                 .map(|(tag, value)| format!("{tag}:{value}")),
         );
+        if !self.language.is_empty() {
+            settings.push(format!("#{}", self.language));
+        }
         let settings = settings.join(",");
         if *self.font_settings != *settings {
             self.font_settings = Rc::from(settings);
@@ -2389,7 +2471,10 @@ impl ComputedStyle {
             "text-wrap-mode" => self.white_space.wrap = from.white_space.wrap,
             "text-wrap-style" => self.text_wrap_style = from.text_wrap_style,
             "line-break" => self.line_break = from.line_break,
-            "letter-spacing" => self.letter_spacing = from.letter_spacing,
+            "letter-spacing" => {
+                self.letter_spacing = from.letter_spacing;
+                self.settle_font();
+            }
             "text-transform" => self.text_transform = from.text_transform,
             "direction" => self.rtl = from.rtl,
             "unicode-bidi" => self.unicode_bidi = from.unicode_bidi,
@@ -2458,6 +2543,10 @@ impl ComputedStyle {
             _ if typography::is_longhand(name) => {
                 typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
             }
+            _ if variant::is_longhand(name) => {
+                variant::copy(&mut self.variant, name, &from.variant);
+                self.settle_font();
+            }
             _ if generated::is_longhand(name) => {
                 generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
             }
@@ -2497,6 +2586,13 @@ impl ComputedStyle {
         }
         if typography::is_longhand(name) {
             return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+        }
+        if variant::is_longhand(name) {
+            if !variant::set(&mut self.variant, name, value) {
+                return false;
+            }
+            self.settle_font();
+            return true;
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -3076,15 +3172,18 @@ impl ComputedStyle {
                 self.line_break = line_break;
                 true
             }
-            "letter-spacing" => match value {
-                "normal" => {
-                    self.letter_spacing = 0.0;
-                    true
-                }
-                _ => len(value)
-                    .map(|l| self.letter_spacing = l.resolve(self.font_size))
-                    .is_some(),
-            },
+            "letter-spacing" => {
+                let spacing = match value {
+                    "normal" => Some(0.0),
+                    _ => len(value).map(|l| l.resolve(self.font_size)),
+                };
+                let Some(spacing) = spacing else {
+                    return false;
+                };
+                self.letter_spacing = spacing;
+                self.settle_font();
+                true
+            }
             "direction" => {
                 self.rtl = match value {
                     "ltr" => false,
@@ -3206,23 +3305,9 @@ impl ComputedStyle {
                 };
                 true
             }
-            "font-variant-numeric" => {
-                let mut bits = 0;
-                for part in value.split_whitespace() {
-                    if part == "normal" {
-                        continue;
-                    }
-                    match numeric::KEYWORDS
-                        .iter()
-                        .find(|(keyword, _)| *keyword == part)
-                    {
-                        Some((_, bit)) => bits |= bit,
-                        None => return false,
-                    }
-                }
-                self.numeric = bits;
-                true
-            }
+            "font-variant-numeric" => numeric_bits(value)
+                .map(|bits| self.numeric = bits)
+                .is_some(),
             "font-feature-settings" => {
                 if value == "normal" {
                     self.font_features = Rc::from("");
@@ -3649,6 +3734,7 @@ impl ComputedStyle {
             _ if typography::is_longhand(name) => {
                 typography::css_value(&self.text, name, self.color)?
             }
+            _ if variant::is_longhand(name) => variant::css_value(&self.variant, name, None)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -4344,6 +4430,7 @@ fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Di
 struct Shared {
     declarations: Vec<(usize, u32)>,
     is_root: bool,
+    language: Option<Box<str>>,
     env: Env,
     rem: f32,
     rlh: f32,
@@ -5332,6 +5419,10 @@ impl Styler {
                 .map(|m| (std::ptr::from_ref(m.declaration) as usize, m.context))
                 .collect(),
             is_root: id == crate::tree::HTML,
+            language: tree
+                .element(id)
+                .and_then(|element| element.attr("lang"))
+                .map(Box::from),
             env: *env,
             rem: lookup.rem,
             rlh: lookup.rlh,
@@ -5785,11 +5876,25 @@ impl Styler {
             _ => ComputedStyle::inheriting(parent, initial),
         };
         style.vars = vars;
+        let language = (!is_pseudo)
+            .then(|| {
+                lookup
+                    .tree
+                    .element(id)
+                    .and_then(|element| element.attr("lang"))
+            })
+            .flatten()
+            .map_or_else(|| parent.language.clone(), Rc::from);
+        if style.language != language {
+            style.language = language;
+            style.settle_font();
+        }
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())
                 && !svg::INHERITED.contains(&name.as_str())
                 && !typography::INHERITED.contains(&name.as_str())
+                && !variant::LONGHANDS.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
@@ -5842,6 +5947,7 @@ impl Styler {
                         if INHERITED.contains(&name)
                             || svg::INHERITED.contains(&name)
                             || typography::INHERITED.contains(&name)
+                            || variant::LONGHANDS.contains(&name)
                             || generated::INHERITED.contains(&name)
                         {
                             style.copy(name, parent);

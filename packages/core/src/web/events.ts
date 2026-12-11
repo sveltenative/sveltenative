@@ -944,21 +944,39 @@ export class CustomEvent<T = unknown> extends Event {
   }
 }
 
+const EXTRA_MODIFIERS = [
+  "AltGraph",
+  "CapsLock",
+  "Fn",
+  "FnLock",
+  "Hyper",
+  "NumLock",
+  "ScrollLock",
+  "Super",
+  "Symbol",
+  "SymbolLock",
+] as const;
+
 type ModifierInit = {
   ctrlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
   metaKey?: boolean;
-};
+} & Partial<Record<`modifier${(typeof EXTRA_MODIFIERS)[number]}`, boolean>>;
 
 type Modifiers = {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  modifierStates?: Set<string>;
 };
 
 const modifiers = family<Modifiers>("metaKey");
+
+export const accelerator: { modifier: () => string } = {
+  modifier: () => "Control",
+};
 
 function setModifiers(event: Event, init: ModifierInit): void {
   const slot = eventSlot(event) as EventSlot & Modifiers;
@@ -966,6 +984,9 @@ function setModifiers(event: Event, init: ModifierInit): void {
   slot.shiftKey = init.shiftKey ?? false;
   slot.altKey = init.altKey ?? false;
   slot.metaKey = init.metaKey ?? false;
+  slot.modifierStates = new Set(
+    EXTRA_MODIFIERS.filter((name) => init[`modifier${name}`] === true),
+  );
 }
 
 function isModifierActive(event: object, key: string): boolean {
@@ -983,8 +1004,12 @@ function isModifierActive(event: object, key: string): boolean {
     case "Meta": {
       return slot.metaKey;
     }
+    case "Accel": {
+      const modifier = accelerator.modifier();
+      return modifier !== "" && isModifierActive(event, modifier);
+    }
     default: {
-      return false;
+      return slot.modifierStates?.has(key) === true;
     }
   }
 }
@@ -2333,40 +2358,14 @@ export class PromiseRejectionEvent extends Event {
 }
 
 for (const type of [
-  UIEvent,
   CustomEvent,
-  MouseEvent,
-  WheelEvent,
-  PointerEvent,
-  Touch,
-  TouchList,
-  TouchEvent,
-  KeyboardEvent,
-  FocusEvent,
-  InputEvent,
-  CompositionEvent,
-  SnapEvent,
-  SubmitEvent,
-  FormDataEvent,
-  ToggleEvent,
-  PopStateEvent,
-  HashChangeEvent,
-  MediaQueryListEvent,
-  PageTransitionEvent,
   ErrorEvent,
   MessageEvent,
   CloseEvent,
   ProgressEvent,
   PromiseRejectionEvent,
 ])
-  if (type !== KeyboardEvent && type !== WheelEvent) idl(type);
-idl(KeyboardEvent, {
-  DOM_KEY_LOCATION_STANDARD: 0,
-  DOM_KEY_LOCATION_LEFT: 1,
-  DOM_KEY_LOCATION_RIGHT: 2,
-  DOM_KEY_LOCATION_NUMPAD: 3,
-});
-idl(WheelEvent, { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 });
+  idl(type);
 
 const signals = slotted<{ aborted: boolean; reason: unknown }>();
 const SIGNAL = Symbol("AbortSignal");

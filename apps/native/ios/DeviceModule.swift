@@ -1,57 +1,78 @@
 import SvelteNative
 import UIKit
 
-final class DeviceModule: Module {
+final class DeviceModule: DeviceSpec {
   private var timer: Timer?
   private var count = 0
+  private var tapCount = 0
+  private var producing = 0
 
-  func definition() -> ModuleDefinition {
-    Name("Device")
-    Events("tick")
-
-    Function("haptic") { (style: String) in
-      let strength: UIImpactFeedbackGenerator.FeedbackStyle =
-        switch style {
-        case "heavy": .heavy
-        case "medium": .medium
-        default: .light
-        }
-      UIImpactFeedbackGenerator(style: strength).impactOccurred()
-    }
-
-    Function("model") {
-      UIDevice.current.model
-    }
-
-    AsyncFunction("battery") { () async -> Double in
-      await MainActor.run {
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        return Double(max(0, UIDevice.current.batteryLevel))
+  func haptic(style: ImpactStyle) {
+    let strength: UIImpactFeedbackGenerator.FeedbackStyle =
+      switch style {
+      case .heavy: .heavy
+      case .medium: .medium
+      case .light: .light
       }
-    }
+    UIImpactFeedbackGenerator(style: strength).impactOccurred()
+    tapCount += 1
+    tapsDidChange()
+  }
 
-    OnStartObserving("tick") { [unowned self] in
-      timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [unowned self] _ in
-        MainActor.assumeIsolated {
-          count += 1
-          emit("tick", ["count": count])
+  func model() -> String {
+    UIDevice.current.model
+  }
+
+  @MainActor func battery() async -> Double {
+    UIDevice.current.isBatteryMonitoringEnabled = true
+    return Double(max(0, UIDevice.current.batteryLevel))
+  }
+
+  var taps: Int {
+    tapCount
+  }
+
+  func count(interval: Double) -> AsyncThrowingStream<Int, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task { @MainActor in
+        self.producing += 1
+        defer { self.producing -= 1 }
+        var value = 0
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(interval))
+          value += 1
+          if case .terminated = continuation.yield(value) { break }
         }
       }
+      continuation.onTermination = { _ in task.cancel() }
     }
+  }
 
-    OnStopObserving("tick") { [unowned self] in
-      timer?.invalidate()
-      timer = nil
-    }
+  func producers() -> Int {
+    producing
+  }
 
-    View("Slider", SliderView.init) {
-      Events("change")
-      Prop("value") { (view: SliderView, value: Double) in view.model.value = value }
-      Prop("min") { (view: SliderView, value: Double) in view.model.min = value }
-      Prop("max") { (view: SliderView, value: Double) in view.model.max = value }
-      Prop("step") { (view: SliderView, value: Double) in view.model.step = value }
-      Prop("label") { (view: SliderView, value: String) in view.model.label = value }
-      Function("reset") { (view: SliderView) in view.reset() }
+  func wait(ms: Double) async throws {
+    try await Task.sleep(for: .milliseconds(ms))
+  }
+
+  func steps(total: Int, step: JSFunction<Int, Int>) async throws -> Int {
+    var sum = 0
+    for index in 0..<total { sum += try await step(index + 1) }
+    return sum
+  }
+
+  func observe(_ member: DeviceObservable, active: Bool) {
+    guard member == .tick else { return }
+    timer?.invalidate()
+    timer = nil
+    guard active else { return }
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.count += 1
+        self.emitTick(DeviceTickDetail(count: self.count))
+      }
     }
   }
 }

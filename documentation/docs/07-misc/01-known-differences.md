@@ -25,7 +25,15 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - an error thrown by a call reports the column of the call's opening parenthesis in `colno` and `error.stack`, where Chromium reports the column of the function name or of `new`
 
+## Intl
+
+On Android, `Intl` formats with the system's ICU data. Chrome on Android ships its own trimmed copy of that data, so a few results differ from Chrome:
+
+- calendars other than Gregorian: Chrome on Android has no month or era names for them and prints placeholders such as `M01` and `ERA1`, while the app prints the real names. Pass `calendar: "gregorian"` when you need the same text on both
+- spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
+- locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
+- CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
+
 ## Text
 
-- when emphasis marks (`text-emphasis`) reach past the first or last line of a block, the block grows to fit them, while Chromium lets them hang into the space before or after the block, or into the margins above it (the block's own padding absorbs them on both sides).
 - the document ignores the `lang` attribute on `<html>`, so `hyphens: auto` and the language-dependent `line-break` rules only apply inside an element that sets `lang` itself (set `lang` on your root element)

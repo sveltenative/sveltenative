@@ -1311,9 +1311,33 @@ fn font_spec(font: &SnFont) -> FontSpec {
     FontSpec {
         family: String::from_utf8_lossy(unsafe { slice(font.family.ptr, font.family.len) })
             .into_owned(),
-        size: font.size,
+        size: crate::variant::adjusted_size(
+            font.size,
+            &String::from_utf8_lossy(unsafe { slice(font.features.ptr, font.features.len) }),
+            &crate::variant::AHEM_ASPECTS,
+        ),
         weight: font.weight,
         italic: font.italic,
+        ..caps_spec(unsafe { slice(font.features.ptr, font.features.len) })
+    }
+}
+
+fn caps_spec(features: &[u8]) -> FontSpec {
+    let features = String::from_utf8_lossy(features);
+    let synthesis = features
+        .split(',')
+        .find_map(|part| part.strip_prefix('~')?.parse().ok())
+        .unwrap_or(0);
+    let directive = features
+        .split(',')
+        .find_map(|part| part.strip_prefix('^').map(str::to_owned));
+    let caps = directive
+        .as_deref()
+        .map_or(0, |text| text.trim_end_matches('!').parse().unwrap_or(0));
+    FontSpec {
+        caps,
+        caps_synthesis: !directive.is_some_and(|text| text.ends_with('!')),
+        synthesis,
         ..FontSpec::default()
     }
 }

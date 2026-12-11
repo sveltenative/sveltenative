@@ -44,6 +44,7 @@ pub mod timeline;
 pub mod tree;
 pub mod typography;
 pub mod values;
+pub mod variant;
 pub mod vector;
 
 use std::rc::Rc;

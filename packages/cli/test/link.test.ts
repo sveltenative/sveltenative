@@ -1,0 +1,99 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { kotlinSpecs, link, swiftSpecs } from "#link";
+
+const SPEC = `import { defineModule } from "@sveltenative/core/native";
+export interface Clock { now(): number }
+export default defineModule<Clock>("Clock", {});
+`;
+
+const roots: Array<string> = [];
+
+function app(files: Record<string, string>): string {
+  const root = mkdtempSync(path.join(tmpdir(), "sn-link-"));
+  roots.push(root);
+  const all = { "package.json": JSON.stringify({ name: "fixture" }), ...files };
+  for (const [name, text] of Object.entries(all)) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text);
+  }
+  return root;
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+
+it("finds specs and the classes that implement them", () => {
+  const linked = link(
+    app({
+      "src/clock.native.ts": SPEC,
+      "ios/Clock.swift": "final class SystemClock: NSObject, ClockSpec {}\n",
+      "android/dev/example/Clock.kt":
+        "package dev.example\n\nclass SystemClock : ClockSpec() {}\n",
+    }),
+  );
+  expect(
+    linked.specs.map((entry) => [entry.spec.name, entry.ios, entry.android]),
+  ).toEqual([["Clock", "SystemClock", "dev.example.SystemClock"]]);
+  expect(swiftSpecs(linked)[0]).toMatchObject({
+    name: "ClockSpec.swift",
+    type: "SystemClock",
+  });
+  expect(kotlinSpecs(linked)[0]).toMatchObject({
+    name: "dev/sveltenative/specs/ClockSpec.kt",
+    type: "dev.example.SystemClock",
+  });
+  expect(linked.files.some((file) => file.endsWith("clock.native.ts"))).toBe(
+    true,
+  );
+});
+
+it("reports a platform without an implementation", () => {
+  const linked = link(
+    app({
+      "src/clock.native.ts": SPEC,
+      "ios/Clock.swift": "final class SystemClock: ClockSpec {}\n",
+      "android/.keep": "",
+    }),
+  );
+  expect(() => kotlinSpecs(linked)).toThrow(
+    /Clock .* has no Android implementation/,
+  );
+  expect(swiftSpecs(linked)).toHaveLength(1);
+});
+
+it("rejects two implementations of one spec", () => {
+  expect(() =>
+    link(
+      app({
+        "src/clock.native.ts": SPEC,
+        "ios/A.swift": "final class A: ClockSpec {}\n",
+        "ios/B.swift": "final class B: ClockSpec {}\n",
+        "android/.keep": "",
+      }),
+    ),
+  ).toThrow("A and B both implement ClockSpec; keep one");
+});
+
+it("rejects two modules with one name", () => {
+  expect(() =>
+    link(
+      app({
+        "src/a.native.ts": SPEC,
+        "src/b.native.ts": SPEC,
+        "ios/.keep": "",
+        "android/.keep": "",
+      }),
+    ),
+  ).toThrow(/two native modules are named Clock/);
+});
+
+it("links nothing for an app without native code", () => {
+  const linked = link(app({ "src/App.svelte": "<p>hi</p>" }));
+  expect(linked.specs).toEqual([]);
+  expect(linked.ios.sources).toEqual([]);
+});

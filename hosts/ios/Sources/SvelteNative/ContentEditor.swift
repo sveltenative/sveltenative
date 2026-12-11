@@ -90,6 +90,27 @@ final class ContentEditor: UIView, UITextInput {
   override var canBecomeFirstResponder: Bool { isEditing }
   override var undoManager: UndoManager? { undoHistory }
 
+  override func copy(_ sender: Any?) { _ = call("editor.copy") }
+
+  override func cut(_ sender: Any?) { _ = call("editor.cut") }
+
+  override func paste(_ sender: Any?) { _ = call("editor.paste", ["value": Clipboard.pasteValue()]) }
+
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: true, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+  }
+
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = unroutedPresses(presses, down: false, isComposing: markedTextRange != nil)
+    if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+  }
+
   func history(_ kind: String) -> Bool {
     (call("editor.history") as? Dictionary<String, Any>)?[kind] as? Bool ?? false
   }

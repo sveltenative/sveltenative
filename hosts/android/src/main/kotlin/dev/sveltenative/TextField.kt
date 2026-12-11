@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.LocaleList
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -40,6 +41,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
 
   class Look(
     val typeface: Typeface,
+    val locales: LocaleList,
     val textSize: Float,
     val letterSpacing: Float,
     val lineHeight: Float,
@@ -123,6 +125,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     isFocusableInTouchMode = !options.disabled
 
     if (typeface != look.typeface) typeface = look.typeface
+    if (textLocales != look.locales) textLocales = look.locales
     if (textSize != look.textSize) setTextSize(TypedValue.COMPLEX_UNIT_PX, look.textSize)
     if (letterSpacing != look.letterSpacing) letterSpacing = look.letterSpacing
     if (currentTextColor != look.color) setTextColor(look.color)

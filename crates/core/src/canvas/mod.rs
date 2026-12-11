@@ -765,7 +765,7 @@ impl Registry {
             state.font.size,
             state.font.weight,
             state.font.italic || state.font.oblique,
-            state.font.small_caps,
+            state.font.caps,
             state.letter_spacing,
             state.word_spacing,
             state.kerning,

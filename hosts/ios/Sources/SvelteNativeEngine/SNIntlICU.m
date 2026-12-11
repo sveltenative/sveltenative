@@ -1,0 +1,181 @@
+#import "SNIntlICU.h"
+
+#import <unicode/utypes.h>
+
+enum { LOCALE_CAPACITY = 512 };
+
+typedef struct UCollator UCollator;
+typedef struct UEnumeration UEnumeration;
+
+typedef enum {
+  UCOL_ALTERNATE_HANDLING = 1,
+  UCOL_CASE_FIRST = 2,
+  UCOL_CASE_LEVEL = 3,
+  UCOL_NORMALIZATION_MODE = 4,
+  UCOL_STRENGTH = 5,
+  UCOL_NUMERIC_COLLATION = 7,
+} UColAttribute;
+
+typedef enum {
+  UCOL_PRIMARY = 0,
+  UCOL_SECONDARY = 1,
+  UCOL_TERTIARY = 2,
+  UCOL_OFF = 16,
+  UCOL_ON = 17,
+  UCOL_SHIFTED = 20,
+  UCOL_NON_IGNORABLE = 21,
+  UCOL_LOWER_FIRST = 24,
+  UCOL_UPPER_FIRST = 25,
+} UColAttributeValue;
+
+int32_t ucol_countAvailable(void);
+const char *ucol_getAvailable(int32_t index);
+UCollator *ucol_open(const char *locale, UErrorCode *status);
+void ucol_close(UCollator *collator);
+void ucol_setAttribute(UCollator *collator, UColAttribute attribute, UColAttributeValue value, UErrorCode *status);
+UColAttributeValue ucol_getAttribute(const UCollator *collator, UColAttribute attribute, UErrorCode *status);
+int32_t ucol_getSortKey(const UCollator *collator, const UChar *source, int32_t length, uint8_t *result, int32_t capacity);
+UEnumeration *ucol_getKeywordValuesForLocale(const char *key, const char *locale, UBool commonlyUsed, UErrorCode *status);
+const char *uenum_next(UEnumeration *enumeration, int32_t *length, UErrorCode *status);
+void uenum_close(UEnumeration *enumeration);
+int32_t uloc_toLanguageTag(const char *locale, char *tag, int32_t capacity, UBool strict, UErrorCode *status);
+int32_t uloc_forLanguageTag(const char *tag, char *locale, int32_t capacity, int32_t *parsed, UErrorCode *status);
+const char *uloc_toUnicodeLocaleType(const char *keyword, const char *value);
+const char *uloc_toLegacyType(const char *keyword, const char *value);
+
+static NSMutableArray<NSValue *> *collators;
+static NSMutableDictionary<NSString *, NSString *> *opened;
+
+static NSString *availableLocales(void) {
+  NSMutableArray<NSString *> *tags = [NSMutableArray array];
+  int32_t count = ucol_countAvailable();
+  for (int32_t index = 0; index < count; index++) {
+    char tag[LOCALE_CAPACITY];
+    UErrorCode status = U_ZERO_ERROR;
+    uloc_toLanguageTag(ucol_getAvailable(index), tag, sizeof tag, false, &status);
+    if (U_SUCCESS(status)) [tags addObject:@(tag)];
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:tags options:0 error:nil];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static NSArray<NSString *> *collationTypes(const char *locale) {
+  NSMutableArray<NSString *> *types = [NSMutableArray array];
+  UErrorCode status = U_ZERO_ERROR;
+  UEnumeration *values = ucol_getKeywordValuesForLocale("collation", locale, false, &status);
+  if (U_FAILURE(status)) return types;
+  for (;;) {
+    const char *value = uenum_next(values, NULL, &status);
+    if (value == NULL || U_FAILURE(status)) break;
+    const char *type = uloc_toUnicodeLocaleType("collation", value);
+    [types addObject:@(type ?: value)];
+  }
+  uenum_close(values);
+  return types;
+}
+
+static NSString *_Nullable option(NSDictionary *options, NSString *name) {
+  id value = options[name];
+  return [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+static NSString *_Nullable openCollator(NSString *tag, NSString *request) {
+  NSDictionary *options = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0
+                                                            error:nil];
+  if (![options isKindOfClass:NSDictionary.class]) return nil;
+  char base[LOCALE_CAPACITY];
+  UErrorCode status = U_ZERO_ERROR;
+  uloc_forLanguageTag(tag.UTF8String, base, sizeof base, NULL, &status);
+  if (U_FAILURE(status)) return nil;
+  NSMutableSet<NSString *> *supported = [NSMutableSet setWithArray:collationTypes(base)];
+  [supported minusSet:[NSSet setWithArray:@[ @"standard", @"search" ]]];
+  NSString *fromTag = option(options, @"co");
+  if (![supported containsObject:fromTag]) fromTag = nil;
+  NSString *fromOption = option(options, @"collation");
+  if (![supported containsObject:fromOption]) fromOption = nil;
+  NSString *collation = fromOption ?: fromTag;
+  BOOL isSearch = [option(options, @"usage") isEqualToString:@"search"];
+  NSString *type = isSearch ? @"search" : collation;
+  NSString *locale = @(base);
+  if (type != nil) {
+    const char *legacy = uloc_toLegacyType("collation", type.UTF8String);
+    locale = [NSString stringWithFormat:@"%s@collation=%s", base, legacy ?: type.UTF8String];
+  }
+  UCollator *collator = ucol_open(locale.UTF8String, &status);
+  if (U_FAILURE(status)) return nil;
+  NSString *sensitivity = option(options, @"sensitivity");
+  UColAttributeValue strength = UCOL_TERTIARY;
+  if ([sensitivity isEqualToString:@"base"] || [sensitivity isEqualToString:@"case"]) strength = UCOL_PRIMARY;
+  else if ([sensitivity isEqualToString:@"accent"]) strength = UCOL_SECONDARY;
+  ucol_setAttribute(collator, UCOL_STRENGTH, strength, &status);
+  ucol_setAttribute(collator, UCOL_CASE_LEVEL, [sensitivity isEqualToString:@"case"] ? UCOL_ON : UCOL_OFF, &status);
+  NSString *caseFirst = option(options, @"caseFirst");
+  UColAttributeValue order = UCOL_OFF;
+  if ([caseFirst isEqualToString:@"upper"]) order = UCOL_UPPER_FIRST;
+  else if ([caseFirst isEqualToString:@"lower"]) order = UCOL_LOWER_FIRST;
+  ucol_setAttribute(collator, UCOL_CASE_FIRST, order, &status);
+  id ignorePunctuation = options[@"ignorePunctuation"];
+  if ([ignorePunctuation isKindOfClass:NSNumber.class])
+    ucol_setAttribute(collator, UCOL_ALTERNATE_HANDLING, [ignorePunctuation boolValue] ? UCOL_SHIFTED : UCOL_NON_IGNORABLE, &status);
+  ucol_setAttribute(collator, UCOL_NUMERIC_COLLATION, [options[@"numeric"] boolValue] ? UCOL_ON : UCOL_OFF, &status);
+  ucol_setAttribute(collator, UCOL_NORMALIZATION_MODE, UCOL_ON, &status);
+  BOOL isShifted = ucol_getAttribute(collator, UCOL_ALTERNATE_HANDLING, &status) == UCOL_SHIFTED;
+  if (U_FAILURE(status)) {
+    ucol_close(collator);
+    return nil;
+  }
+  [collators addObject:[NSValue valueWithPointer:collator]];
+  BOOL isTagged = !isSearch && fromTag != nil && (fromOption == nil || [fromOption isEqualToString:fromTag]);
+  NSDictionary *answer = @{
+    @"id" : @(collators.count - 1),
+    @"collation" : isSearch ? @"default" : (collation ?: @"default"),
+    @"tagged" : isTagged ? (NSString *)fromTag : @"",
+    @"caseFirst" : caseFirst ?: @"false",
+    @"ignorePunctuation" : @(isShifted),
+  };
+  NSData *data = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static NSString *sortKey(const UCollator *collator, NSString *text) {
+  NSUInteger length = text.length;
+  unichar *characters = malloc(MAX(length, 1) * sizeof(unichar));
+  [text getCharacters:characters range:NSMakeRange(0, length)];
+  uint8_t buffer[256];
+  uint8_t *key = buffer;
+  int32_t size = ucol_getSortKey(collator, characters, (int32_t)length, key, sizeof buffer);
+  if (size > (int32_t)sizeof buffer) {
+    key = malloc(size);
+    size = ucol_getSortKey(collator, characters, (int32_t)length, key, size);
+  }
+  free(characters);
+  unichar *out = malloc(MAX(size, 1) * sizeof(unichar));
+  NSUInteger count = 0;
+  for (int32_t index = 0; index < size; index++)
+    if (key[index] != 0) out[count++] = key[index];
+  if (key != buffer) free(key);
+  return [[NSString alloc] initWithCharactersNoCopy:out length:count freeWhenDone:YES];
+}
+
+NSString *_Nullable SNIntlICUData(NSString *kind, NSString *tag, NSString *request) {
+  if (collators == nil) {
+    collators = [NSMutableArray array];
+    opened = [NSMutableDictionary dictionary];
+  }
+  if ([kind isEqualToString:@"collatorLocales"]) return availableLocales();
+  if ([kind isEqualToString:@"collator"]) {
+    NSString *key = [NSString stringWithFormat:@"%@ %@", tag, request];
+    NSString *answer = opened[key];
+    if (answer == nil) {
+      answer = openCollator(tag, request) ?: @"";
+      opened[key] = answer;
+    }
+    return answer;
+  }
+  if ([kind isEqualToString:@"collationKey"]) {
+    NSInteger index = tag.integerValue;
+    if (index < 0 || index >= (NSInteger)collators.count || tag.length == 0) return @"";
+    return sortKey(collators[index].pointerValue, request);
+  }
+  return nil;
+}

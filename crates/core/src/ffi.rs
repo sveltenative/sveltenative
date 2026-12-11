@@ -3308,7 +3308,7 @@ impl crate::canvas::text::GlyphSource for HostGlyphs {
         if !request.kerning {
             features.push("\"kern\" 0");
         }
-        if request.font.small_caps {
+        if request.font.caps != 0 {
             features.push("\"smcp\" 1");
         }
         let features = features.join(", ");
