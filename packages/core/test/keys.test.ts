@@ -4,12 +4,16 @@ import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
+const { context: PHONE, meta: PHONE_META } = inject("phone");
+
 const app = render(Counter);
 installWindow();
 
 const browser = await chromium.connect(inject("chromium"));
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-await page.setContent("<!doctype html><html><head></head><body></body></html>");
+const page = await browser.newPage(PHONE);
+await page.setContent(
+  `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+);
 
 afterAll(async () => {
   await browser.close();

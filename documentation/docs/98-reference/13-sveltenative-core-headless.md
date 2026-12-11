@@ -66,6 +66,7 @@ When you call a method on the harness that `render` returns, the app settles bef
 
 ```ts
 export interface Headless {
+  profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
   now(): number;
@@ -420,6 +421,7 @@ The options of `render`. `viewport` describes the screen, and `localStorage` bac
 ```ts
 export type HeadlessOptions = {
   viewport?: HeadlessViewport;
+  profile?: "android" | "ios";
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => [width: number, height: number] | null;

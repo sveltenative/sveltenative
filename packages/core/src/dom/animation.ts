@@ -14,6 +14,7 @@ import {
   Event,
   EventTarget,
   family,
+  missingArguments,
   trust,
   withEventHandlers,
 } from "#web/events";
@@ -799,6 +800,8 @@ class AnimationPlaybackEvent extends Event {
     type: string,
     init: { currentTime?: number | null; timelineTime?: number | null } = {},
   ) {
+    if (arguments.length === 0)
+      throw missingArguments("AnimationPlaybackEvent", 1, 0);
     super(type);
     playback.init(this, {
       currentTime: init.currentTime ?? null,
@@ -833,6 +836,7 @@ class AnimationEvent extends Event {
     type: string,
     init: AnimationEventInit & { animationName?: string } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("AnimationEvent", 1, 0);
     super(type, init);
     animationEvent.init(this, {
       animationName: init.animationName ?? "",
@@ -852,6 +856,16 @@ class AnimationEvent extends Event {
   get pseudoElement(): string {
     return animationEvent.of(this).pseudoElement;
   }
+
+  get pseudoTarget(): null {
+    animationEvent.of(this);
+    return null;
+  }
+
+  get animation(): null {
+    animationEvent.of(this);
+    return null;
+  }
 }
 
 const transitionEvent = family<{
@@ -865,6 +879,7 @@ class TransitionEvent extends Event {
     type: string,
     init: AnimationEventInit & { propertyName?: string } = {},
   ) {
+    if (arguments.length === 0) throw missingArguments("TransitionEvent", 1, 0);
     super(type, init);
     transitionEvent.init(this, {
       propertyName: init.propertyName ?? "",
@@ -883,6 +898,16 @@ class TransitionEvent extends Event {
 
   get pseudoElement(): string {
     return transitionEvent.of(this).pseudoElement;
+  }
+
+  get pseudoTarget(): null {
+    transitionEvent.of(this);
+    return null;
+  }
+
+  get animation(): null {
+    transitionEvent.of(this);
+    return null;
   }
 }
 

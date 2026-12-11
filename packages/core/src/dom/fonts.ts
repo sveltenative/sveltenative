@@ -5,6 +5,7 @@ import {
   Event,
   EventTarget,
   family,
+  missingArguments,
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -334,6 +335,8 @@ export class FontFaceSetLoadEvent extends Event {
     type: string,
     init: EventInit & { fontfaces?: Array<FontFace> } = {},
   ) {
+    if (arguments.length === 0)
+      throw missingArguments("FontFaceSetLoadEvent", 1, 0);
     super(type, init);
     loadEvents.init(this, {
       fontfaces: Object.freeze([...(init.fontfaces ?? [])]),

@@ -817,7 +817,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         let mask = sn_core_mask(core, 4);
         assert_eq!(
             mask.rect.map(|value| (value * 10.0).round()),
-            [-45.0, -45.0, 540.0, 540.0]
+            [-50.0, -50.0, 550.0, 550.0]
         );
         let (width, height) = (mask.width as usize, mask.height as usize);
         let alpha = std::slice::from_raw_parts(mask.alpha, width * height);

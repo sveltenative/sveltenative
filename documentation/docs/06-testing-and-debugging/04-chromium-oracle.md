@@ -70,3 +70,13 @@ Because Chromium comes from Playwright's cache on your machine, the oracle downl
 ```
 
 Each line names the element's index and tag, then what Chromium reported and what the core reported.
+
+## Web gaps
+
+A second tool, `pnpm web-gaps`, finds the edges of the supported subset, while the oracle checks behavior within it. It takes every CSS property, value, selector, at-rule, media feature, and container feature, every HTML element, attribute, and attribute value, and every Web API interface and member, from the W3C's machine-readable specs (`@webref/css`, `@webref/elements`, and `@webref/idl`) and from MDN's browser compatibility data. It then asks the pinned Chromium which of them it ships, and asks the core, the DOM facade, and a headless worker which of them they support.
+
+Each area has a snapshot (`tools/oracle/css-support.json`, `html-support.json`, and `api-support.json`) and a scope file next to it. The scope file lists what's left out on purpose (print-only features, and platform limits with a fallback for each) and gives the reason. If Chromium ships a feature and the native side lacks it, the feature is a gap, unless the scope file lists it. Where Chromium's runtime answer and MDN's data disagree, the snapshot says so instead of picking one.
+
+The snapshots generate the [reference pages](css-properties) and the list of features that cause [compiler warnings](compiler-warnings), so that the docs, the warnings, and the code can't drift apart. A test in `pnpm fast` probes the native side again and fails when it gains or loses support without a new snapshot. `pnpm web-gaps` regenerates every snapshot and prints what changed: features Chromium newly ships, features the native side newly supports, regressions, and disagreements. Run it after you upgrade Playwright (which brings a new Chromium) or the webref and MDN packages.
+
+The snapshots cover only whether a feature is there; how it behaves is the oracle's job.

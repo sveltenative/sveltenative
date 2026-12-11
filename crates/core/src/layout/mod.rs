@@ -143,12 +143,9 @@ struct Sizing {
     control: Control,
     columns: f32,
     rows: f32,
-    decoration: f32,
 }
 
 const OVERLAY_SCROLLBAR: f32 = 4.0;
-
-const SPIN_BUTTON: f32 = 11.0;
 
 fn number_digits(text: &str) -> Option<(usize, usize)> {
     let first = text.chars().next()?;
@@ -1022,20 +1019,16 @@ impl<'a> Layout<'a> {
             && element
                 .attr("type")
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("number"));
-        let (columns, rows, decoration) = match control {
-            Control::TextField if is_number => match number_columns(element) {
-                Some(columns) => (columns, 1.0, SPIN_BUTTON),
-                None => (20.0, 1.0, 0.0),
-            },
-            Control::TextField => (number("size", 20.0), 1.0, 0.0),
-            Control::TextArea => (number("cols", 20.0), number("rows", 2.0), 0.0),
-            Control::Checkbox | Control::Radio => (0.0, 0.0, 0.0),
+        let (columns, rows) = match control {
+            Control::TextField if is_number => (number_columns(element).unwrap_or(20.0), 1.0),
+            Control::TextField => (number("size", 20.0), 1.0),
+            Control::TextArea => (number("cols", 20.0), number("rows", 2.0)),
+            Control::Checkbox | Control::Radio => (0.0, 0.0),
         };
         Some(Sizing {
             control,
             columns,
             rows,
-            decoration,
         })
     }
 
@@ -2175,7 +2168,6 @@ impl<'a> Layout<'a> {
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
                     width: crate::device::ceil(sizing.columns * average + extra)
-                        + sizing.decoration
                         + gutter(style.overflow_y, true),
                     height: sizing.rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),

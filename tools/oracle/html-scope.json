@@ -1,0 +1,11 @@
+{
+  "element:fencedframe": {
+    "class": "PLATFORM",
+    "reason": "Fenced frames need Chromium's Privacy Sandbox ad services.",
+    "fallback": "It renders an empty box of the element's size, as Chromium does without that configuration."
+  },
+  "element:install": {
+    "class": "PLATFORM",
+    "reason": "It asks the browser to install a web app, which native apps can't do because they have no browser to install into."
+  }
+}

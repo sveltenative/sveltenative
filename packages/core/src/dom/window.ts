@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { SNElement } from "#renderer";
+import { profile } from "#profile";
 import {
   beginFrame,
   didRequestClose,
@@ -31,6 +32,7 @@ import {
   DataTransfer,
   DataTransferItem,
   DataTransferItemList,
+  DragEvent,
   installClipboard,
 } from "#web/clipboard";
 import {
@@ -45,6 +47,7 @@ import {
   StorageManager,
 } from "#web/data-store";
 import {
+  CompositionEvent,
   CustomEvent,
   dispatch,
   DOMException,
@@ -62,6 +65,7 @@ import {
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
+  PromiseRejectionEvent,
   SnapEvent,
   SubmitEvent,
   ToggleEvent,
@@ -73,6 +77,7 @@ import {
   uncaughtEvent,
   userActivation,
   UserActivation,
+  WheelEvent,
   withEventHandlers,
 } from "#web/events";
 import { FileList } from "#web/form-data";
@@ -80,6 +85,7 @@ import { DOMRectReadOnly } from "#web/geometry";
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
+import { StorageEvent } from "#web/storage";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -960,7 +966,7 @@ export function installWindow(): void {
       ...installSharing(host, () => location.href),
       ...(hasHostChannel() &&
         installClipboard({
-          platform: host?.platform ?? "",
+          profile,
           hasFocus: () => document.hasFocus(),
           baseURL: () => document.baseURI,
           stage: stagedHtml,
@@ -1058,6 +1064,11 @@ export function installWindow(): void {
     CustomEvent,
     UIEvent,
     MouseEvent,
+    WheelEvent,
+    DragEvent,
+    CompositionEvent,
+    PromiseRejectionEvent,
+    StorageEvent,
     PointerEvent,
     Touch,
     TouchEvent,

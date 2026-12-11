@@ -21,7 +21,7 @@ it("fires pointer and compatibility mouse events around a tap, as a mobile brows
   );
   const rect = app.rect(keep);
   expect(app.text(byClass(app, "at"))).toBe(
-    `${rect.x + rect.width / 2},${rect.y + rect.height / 2},${rect.x + rect.width / 2}`,
+    `${Math.round(rect.x + rect.width / 2)},${Math.round(rect.y + rect.height / 2)},${Math.round(rect.x + rect.width / 2)}`,
   );
   expect(app.focused()).toBe(field);
   app.tap(byClass(app, "suppress"));

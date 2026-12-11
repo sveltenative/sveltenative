@@ -1,0 +1,83 @@
+{
+  "property:page": {
+    "class": "PRINT",
+    "reason": "Applies only to print. It names a page type for paged media, which iOS and Android apps don't have."
+  },
+  "property:page-break-after": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "property:page-break-before": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "property:page-break-inside": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "property:print-color-adjust": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "at-rule:@page": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "selector::first": {
+    "class": "PRINT",
+    "reason": "Applies only to print, where it selects pages inside `@page`."
+  },
+  "selector::left": {
+    "class": "PRINT",
+    "reason": "Applies only to print, where it selects pages inside `@page`."
+  },
+  "selector::right": {
+    "class": "PRINT",
+    "reason": "Applies only to print, where it selects pages inside `@page`."
+  },
+  "property:forced-color-adjust": {
+    "class": "PLATFORM",
+    "reason": "iOS and Android have no forced-colors mode.",
+    "fallback": "The core parses it and behaves as in `forced-colors: none`."
+  },
+  "media-feature:forced-colors": {
+    "class": "PLATFORM",
+    "reason": "iOS and Android have no forced-colors mode.",
+    "fallback": "It evaluates as `none`."
+  },
+  "property:window-drag": {
+    "class": "PLATFORM",
+    "reason": "Only installed desktop web apps can drag their window.",
+    "fallback": "The core parses it with no effect, as a Chromium tab does."
+  },
+  "property:app-region": {
+    "class": "PLATFORM",
+    "reason": "Only installed desktop web apps can drag their window.",
+    "fallback": "The core parses it with no effect, as a Chromium tab does."
+  },
+  "property:scrollbar-color": {
+    "class": "PLATFORM",
+    "reason": "iOS scroll indicators take only a light or dark style.",
+    "fallback": "The color maps to the indicator style on iOS and tints the thumb on Android."
+  },
+  "selector:::spelling-error": {
+    "class": "PLATFORM",
+    "reason": "Native text views draw their own spelling underline and don't let apps style it.",
+    "fallback": "The core parses it, and the system underline stays."
+  },
+  "selector:::grammar-error": {
+    "class": "PLATFORM",
+    "reason": "Native text views draw their own grammar underline and don't let apps style it.",
+    "fallback": "The core parses it, and the system underline stays."
+  },
+  "selector::autofill": {
+    "class": "PLATFORM",
+    "reason": "iOS doesn't tell apps when it autofills a field.",
+    "fallback": "It matches on Android and never matches on iOS."
+  },
+  "selector::xr-overlay": {
+    "class": "PLATFORM",
+    "reason": "Native apps have no WebXR DOM overlay.",
+    "fallback": "It never matches."
+  }
+}

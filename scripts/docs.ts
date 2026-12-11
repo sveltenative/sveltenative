@@ -1,33 +1,22 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
-import type { MdnProperty, Support } from "#oracle/css-probe";
+import type { Area, Snapshot } from "#oracle/gaps/shared";
 import { COMMANDS, FLAGS } from "#cli/commands";
-import { DESCRIPTORS, UNSUPPORTED_CSS } from "#core/css-support";
 import { OPERATIONS } from "#core/dev/protocol";
 import { BINDINGS, HEAD_NO_OPS, NO_NATIVE_EFFECT } from "#core/special";
 import {
-  native,
-  properties,
-  root,
-  rustStrings,
-  supportedProperties,
-} from "#oracle/css-probe";
+  DESCRIPTORS,
+  UNSUPPORTED,
+  UNSUPPORTED_CSS,
+  UNSUPPORTED_HTML,
+} from "#core/web-support";
+import { root, rustStrings } from "#oracle/css-probe";
+import { readScope, readSnapshot } from "#oracle/gaps/shared";
+import { css as webrefCss } from "#oracle/gaps/syntax";
 import { apiSections } from "./api.ts";
 
-type MdnEntry = { syntax: string; status: string };
-
 const reference = path.join(root, "documentation", "docs", "98-reference");
-const require = createRequire(import.meta.url);
-const selectors = require("mdn-data/css/selectors.json") as Record<
-  string,
-  MdnEntry
->;
-const atRules = require("mdn-data/css/at-rules.json") as Record<
-  string,
-  MdnEntry
->;
 
 const LABELS = {
   property: "Property",
@@ -36,22 +25,45 @@ const LABELS = {
   shorthand: "Shorthand for {longhands}",
   noEffect: "Accepted, with no effect",
   unsupportedProperties: "These properties are not supported:",
-  matching: "These pseudo-classes are supported:",
-  neverMatching: "These pseudo-classes parse, but never match:",
-  rejectedPseudoClasses: "These pseudo-classes are not supported:",
-  rendered: "These pseudo-elements are supported:",
-  unrendered: "These pseudo-elements parse, but never render:",
-  rejectedPseudoElements: "These pseudo-elements are not supported:",
-  simple: "These selectors and combinators are supported:",
-  rejectedSimple: "These are not supported:",
+  excluded:
+    "These are left out on purpose, because iOS and Android have no equivalent:",
+  feature: "Feature",
+  reason: "Why",
+  instead: "On iOS and Android",
+  combinators: "These combinators are supported:",
+  missingCombinators: "These combinators are not supported:",
+  pseudoClasses: "These pseudo-classes are supported:",
+  missingPseudoClasses: "These pseudo-classes are not supported:",
+  pseudoElements: "These pseudo-elements are supported:",
+  missingPseudoElements: "These pseudo-elements are not supported:",
   atRules: "The core applies these at-rules:",
-  skippedAtRules: "The core skips these at-rules and every rule inside them:",
-  mediaFeatures: "Media queries support these media types and features:",
-  containerFeatures: "Container queries support these size features:",
+  missingAtRules: "The core skips these at-rules and every rule inside them:",
+  mediaFeatures: "Media queries support these features:",
+  missingMediaFeatures: "Media queries don't support these features:",
+  containerFeatures: "Container queries support these features:",
+  missingContainerFeatures: "Container queries don't support these features:",
   display: "Elements whose default `display` is {display}:",
-  textInputs:
-    "An `<input>` draws a native text field unless its `type` is one of these:",
-  svgSkipped: "Inline SVG skips these elements:",
+  missingElements: "These elements are not supported:",
+  inputTypes: "`<input>` supports these types:",
+  missingInputTypes: "`<input>` doesn't support these types:",
+  missingAttributes: "These attributes and values are not supported:",
+  svgElements: "Inline SVG supports these elements:",
+  missingSvgElements: "Inline SVG doesn't support these elements:",
+  mathmlElements: "These MathML elements are supported:",
+  missingMathmlElements: "These MathML elements are not supported:",
+  interfaces: "These interfaces are available:",
+  missingInterfaces: "These interfaces are not available:",
+  missingMembers: "These interfaces are available, but without these members:",
+  interface: "Interface",
+  members: "Missing members",
+  warnedSelectors: "These selectors warn:",
+  warnedAtRules: "These at-rules warn:",
+  warnedMediaFeatures: "These media features warn:",
+  warnedContainerFeatures: "These container features warn:",
+  descriptors: "Declarations inside these at-rules never warn:",
+  warnedElements: "These elements warn:",
+  warnedAttributes: "These attributes warn:",
+  warnedAttributeValues: "These attribute values warn:",
   flags: "Options:",
   windowAttributes:
     "On `<svelte:window>`, `<svelte:document>`, and `<svelte:body>`, these work, and every other attribute warns:",
@@ -59,7 +71,6 @@ const LABELS = {
   headElements:
     "Inside `<svelte:head>`, `<title>` sets `document.title`, and these elements are ignored without a warning:",
   headWarns: "Every other element, and `{@html}`, warns.",
-  descriptors: "Declarations inside these at-rules never warn:",
 };
 
 function code(values: Iterable<string>): string {
@@ -78,59 +89,159 @@ function byName(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-function propertyRows(): Map<
-  string,
-  { rows: Array<string>; rejected: Array<string> }
-> {
-  const noEffect = new Set(
-    rustStrings("crates/core/src/style.rs", "const NO_EFFECT", "];"),
-  );
-  const supported = supportedProperties(true);
-  const names = Object.keys(properties)
-    .filter(
-      (name) => properties[name]?.status !== "obsolete" || supported.has(name),
-    )
-    .toSorted(byName);
-  const row = (name: string, property: MdnProperty, found: Support): string => {
-    let values = code(found.accepted);
-    let rejected = code(found.refused);
-    const longhands = Array.isArray(property.computed)
-      ? property.computed.filter((longhand) => supported.has(longhand))
-      : [];
-    if (noEffect.has(name)) {
-      values = LABELS.noEffect;
-      rejected = "";
-    } else if (longhands.length > 0) {
-      values = LABELS.shorthand.replaceAll("{longhands}", () =>
-        code(longhands),
-      );
-      rejected = "";
-    }
-    return `| \`${name}\` | ${cell(values)} | ${cell(rejected)} |`;
+type Entry = Snapshot["items"][string];
+
+const snapshots = {
+  css: snapshotOf("css"),
+  html: snapshotOf("html"),
+  api: snapshotOf("api"),
+};
+
+function snapshotOf(area: Area): Snapshot {
+  const snapshot = readSnapshot(area);
+  if (snapshot == null)
+    throw new Error(`there is no ${area} snapshot: run pnpm web-gaps`);
+  return snapshot;
+}
+
+function isMissing(entry: Entry): boolean {
+  return entry.status === "gap";
+}
+
+function pick(area: Area, prefix: string): Array<[string, Entry]> {
+  return Object.entries(snapshots[area].items)
+    .filter(([id]) => id.startsWith(prefix))
+    .map(([id, entry]): [string, Entry] => [id.slice(prefix.length), entry])
+    .toSorted(([a], [b]) => byName(a, b));
+}
+
+function split(entries: Array<[string, Entry]>): {
+  supported: Array<string>;
+  missing: Array<string>;
+} {
+  return {
+    supported: entries
+      .filter(([, entry]) => entry.status === "supported")
+      .map(([name]) => name),
+    missing: entries
+      .filter(([name, entry]) => isMissing(entry) && !isVendor(name))
+      .map(([name]) => name),
   };
-  const groups = new Map<
-    string,
-    { rows: Array<string>; rejected: Array<string> }
-  >();
-  for (const name of names) {
-    const property = properties[name];
-    if (property == null) continue;
-    const group = property.groups.at(-1) ?? "Other";
-    const entry = groups.get(group) ?? { rows: [], rejected: [] };
-    groups.set(group, entry);
-    const found = supported.get(name);
-    if (found != null) entry.rows.push(row(name, property, found));
-    else if (!isVendor(name)) entry.rejected.push(name);
+}
+
+function lists(parts: Array<[string, Array<string>]>): Array<string> {
+  return parts.flatMap(([label, items]) =>
+    items.length === 0 ? [] : ["", label, "", code(items)],
+  );
+}
+
+function feature(id: string): string {
+  const [kind = "", rest = ""] = id.split(/:(.*)/s, 2);
+  if (kind === "element") return `<${rest.replace(/^(?:svg|mathml) /, "")}>`;
+  if (kind === "attribute" || kind === "attribute-value") {
+    const [tag = "", attribute = ""] = rest.split(" ", 2);
+    const [name, value] = attribute.split("=", 2);
+    const shown = value == null ? name : `${name}="${value}"`;
+    return tag === "*" ? (shown ?? "") : `<${tag} ${shown}>`;
   }
-  return groups;
+  if (kind === "media-feature" || kind === "container-feature")
+    return `(${rest})`;
+  if (kind === "descriptor") return rest;
+  return rest.replace(/^(?:interface|member|static):/, "");
+}
+
+function excluded(area: Area, prefix: RegExp | string = ""): Array<string> {
+  const rows = new Map<string, Array<string>>();
+  const scope = Object.entries(readScope(area));
+  for (const [id, entry] of scope) {
+    if (typeof prefix === "string" ? !id.startsWith(prefix) : !prefix.test(id))
+      continue;
+    const key = `${cell(entry.reason)} | ${cell(entry.fallback ?? "")}`;
+    rows.set(key, [...(rows.get(key) ?? []), feature(id)]);
+  }
+  if (rows.size === 0) return [];
+  return [
+    "",
+    "## Left out on purpose",
+    "",
+    LABELS.excluded,
+    "",
+    `| ${LABELS.feature} | ${LABELS.reason} | ${LABELS.instead} |`,
+    "| --- | --- | --- |",
+    ...[...rows].map(
+      ([key, features]) => `| ${cell(code(new Set(features)))} | ${key} |`,
+    ),
+  ];
+}
+
+function propertyRow(
+  name: string,
+  entry: Entry,
+  values: Array<[string, Entry]>,
+  { isInert, parts }: { isInert: boolean; parts: Array<string> },
+): string {
+  const { supported, missing } = split(values);
+  let shown = code(supported.length > 0 ? supported : [entry.example ?? ""]);
+  let rejected = code(missing);
+  if (isInert) {
+    shown = LABELS.noEffect;
+    rejected = "";
+  } else if (parts.length > 0) {
+    shown = LABELS.shorthand.replaceAll("{longhands}", () => code(parts));
+    rejected = "";
+  }
+  return `| \`${name}\` | ${cell(shown)} | ${cell(rejected)} |`;
 }
 
 function cssProperties(): string {
+  const noEffect = new Set(
+    rustStrings("crates/core/src/style.rs", "const NO_EFFECT", "];"),
+  );
+  const longhands = new Map(
+    webrefCss.properties.map((property) => [
+      property.name,
+      property.longhands ?? [],
+    ]),
+  );
+  const properties = pick("css", "property:").filter(
+    ([, entry]) => entry.chromium,
+  );
+  const supportedNames = new Set(
+    properties
+      .filter(([, entry]) => entry.status === "supported")
+      .map(([name]) => name),
+  );
+  const values = new Map<string, Array<[string, Entry]>>();
+  for (const [id, entry] of pick("css", "value:")) {
+    const [name = "", token = ""] = id.split(" ", 2);
+    values.set(name, [...(values.get(name) ?? []), [token, entry]]);
+  }
+  const groups = new Map<
+    string,
+    { rows: Array<string>; missing: Array<string> }
+  >();
+  for (const [name, entry] of properties) {
+    const group = entry.group ?? "Other";
+    const found = groups.get(group) ?? { rows: [], missing: [] };
+    groups.set(group, found);
+    if (entry.status !== "supported") {
+      if (isMissing(entry) && !isVendor(name)) found.missing.push(name);
+      continue;
+    }
+    const parts = (longhands.get(name) ?? []).filter((longhand) =>
+      supportedNames.has(longhand),
+    );
+    found.rows.push(
+      propertyRow(name, entry, values.get(name) ?? [], {
+        isInert: noEffect.has(name),
+        parts,
+      }),
+    );
+  }
   const lines = [];
-  const groups = propertyRows();
   for (const group of [...groups.keys()].toSorted(byName)) {
-    const { rows, rejected } = groups.get(group) ?? { rows: [], rejected: [] };
-    if (rows.length === 0 && rejected.length === 0) continue;
+    const { rows, missing } = groups.get(group) ?? { rows: [], missing: [] };
+    if (rows.length === 0 && missing.length === 0) continue;
     lines.push("", `## ${group}`);
     if (rows.length > 0)
       lines.push(
@@ -139,226 +250,186 @@ function cssProperties(): string {
         "| --- | --- | --- |",
         ...rows,
       );
-    if (rejected.length > 0)
-      lines.push("", LABELS.unsupportedProperties, "", code(rejected));
+    lines.push(...lists([[LABELS.unsupportedProperties, missing]]));
   }
-  return lines.join("\n");
+  return [...lines, ...excluded("css", "property:")].join("\n");
 }
 
-function argument(syntax: string): string {
-  if (syntax.includes("an+b")) return "2";
-  if (syntax.includes("ltr")) return "ltr";
-  if (syntax.includes("language")) return "en";
-  if (syntax.includes("selector")) return "p";
-  if (syntax.includes("form-control")) return "select";
-  return "name";
+function isElement(name: string): boolean {
+  return (
+    name.startsWith("::") ||
+    [":after", ":before", ":first-letter", ":first-line"].includes(name)
+  );
 }
 
 function cssSelectors(): string {
-  const core = new native.Core();
-  const canParse = (selector: string): boolean =>
-    core.query(0, selector) != null;
-  const never = new Set(
-    rustStrings(
-      "crates/core/src/select.rs",
-      "const NEVER_PSEUDO_CLASSES",
-      "];",
-    ),
-  );
-  const unrendered = new Set(
-    rustStrings(
-      "crates/core/src/select.rs",
-      "const UNRENDERED_PSEUDO_ELEMENTS",
-      "];",
-    ),
-  );
-  const classes = { supported: [], inert: [], rejected: [] } as Record<
-    "supported" | "inert" | "rejected",
-    Array<string>
-  >;
-  const elements = { supported: [], inert: [], rejected: [] } as Record<
-    "supported" | "inert" | "rejected",
-    Array<string>
-  >;
-  for (const [name, entry] of Object.entries(selectors)) {
-    if (!name.startsWith(":") || isVendor(name)) continue;
-    const bare = name.replace(/\(\)$/, "");
-    const isFunction = name.endsWith("()");
-    const key = bare.replace(/^:+/, "");
-    const isElement = name.startsWith("::");
-    const target = isElement ? elements : classes;
-    const inert = isElement ? unrendered : never;
-    const label = isFunction ? `${bare}()` : bare;
-    if (!canParse(isFunction ? `${bare}(${argument(entry.syntax)})` : bare))
-      target.rejected.push(label);
-    else if (inert.has(key)) target.inert.push(label);
-    else target.supported.push(label);
-  }
-  const simple = [
-    "*",
-    "p",
-    ".a",
-    "#a",
-    "[a]",
-    "[a=b]",
-    "[a~=b]",
-    "[a|=b]",
-    "[a^=b]",
-    "[a$=b]",
-    "[a*=b]",
-    "[a=b i]",
-    "[a=b s]",
-    "p q",
-    "p > q",
-    "p + q",
-    "p ~ q",
-    "p || q",
-    "p, q",
-  ];
-  const supported = simple.filter((selector) => canParse(selector));
-  const rejected = simple.filter((selector) => !canParse(selector));
-  const section = (
-    title: string,
-    parts: Array<[string, Array<string>]>,
-  ): Array<string> => [
-    "",
-    `## ${title}`,
-    ...parts.flatMap(([label, items]) =>
-      items.length === 0 ? [] : ["", label, "", code(items)],
-    ),
-  ];
+  const selectors = pick("css", "selector:");
+  const kind = (isKind: (name: string) => boolean): ReturnType<typeof split> =>
+    split(selectors.filter(([name]) => isKind(name)));
+  const combinators = kind((name) => !name.startsWith(":"));
+  const classes = kind((name) => name.startsWith(":") && !isElement(name));
+  const elements = kind(isElement);
   return [
-    ...section("Selectors and combinators", [
-      [LABELS.simple, supported],
-      [LABELS.rejectedSimple, rejected],
+    "",
+    "## Combinators",
+    ...lists([
+      [LABELS.combinators, combinators.supported],
+      [LABELS.missingCombinators, combinators.missing],
     ]),
-    ...section("Pseudo-classes", [
-      [LABELS.matching, classes.supported],
-      [LABELS.neverMatching, classes.inert],
-      [LABELS.rejectedPseudoClasses, classes.rejected],
+    "",
+    "## Pseudo-classes",
+    ...lists([
+      [LABELS.pseudoClasses, classes.supported],
+      [LABELS.missingPseudoClasses, classes.missing],
     ]),
-    ...section("Pseudo-elements", [
-      [LABELS.rendered, elements.supported],
-      [LABELS.unrendered, elements.inert],
-      [LABELS.rejectedPseudoElements, elements.rejected],
+    "",
+    "## Pseudo-elements",
+    ...lists([
+      [LABELS.pseudoElements, elements.supported],
+      [LABELS.missingPseudoElements, elements.missing],
     ]),
+    ...excluded("css", "selector:"),
   ].join("\n");
 }
 
 function cssAtRules(): string {
-  const applied = rustStrings(
-    "crates/core/src/css.rs",
-    "impl<'i> AtRuleParser<'i> for SheetParser",
-    "fn rule_without_block",
-  ).filter(
-    (name) =>
-      /^[a-z-]+$/.test(name) &&
-      (Object.hasOwn(atRules, `@${name}`) || isVendor(`@${name}`)),
-  );
-  const known = new Set(applied.map((name) => `@${name}`));
-  const skipped = Object.keys(atRules).filter(
-    (name) => !known.has(name) && !isVendor(name),
-  );
-  const media = rustStrings(
-    "crates/core/src/style.rs",
-    "fn media_feature",
-    "fn media_op",
-  ).filter(
-    (name) =>
-      /^[a-z-]+$/.test(name) &&
-      !["portrait", "dark", "reduce", "coarse", "fine"].includes(name),
-  );
-  const types = rustStrings(
-    "crates/core/src/style.rs",
-    "fn media_query",
-    "pub fn media_matches",
-  ).filter((name) => name === "all" || name === "screen");
-  const container = rustStrings(
-    "crates/core/src/container.rs",
-    "fn feature(",
-    "fn value(",
-  ).filter((name) => name !== "min" && name !== "max");
+  const rules = split(pick("css", "at-rule:"));
+  const media = split(pick("css", "media-feature:"));
+  const container = split(pick("css", "container-feature:"));
   return [
     "",
     "## At-rules",
-    "",
-    LABELS.atRules,
-    "",
-    code(applied.map((name) => `@${name}`)),
-    "",
-    LABELS.skippedAtRules,
-    "",
-    code(skipped),
+    ...lists([
+      [LABELS.atRules, rules.supported],
+      [LABELS.missingAtRules, rules.missing],
+    ]),
     "",
     "## Media queries",
-    "",
-    LABELS.mediaFeatures,
-    "",
-    code([...new Set([...types, ...media])]),
+    ...lists([
+      [LABELS.mediaFeatures, media.supported],
+      [LABELS.missingMediaFeatures, media.missing],
+    ]),
     "",
     "## Container queries",
-    "",
-    LABELS.containerFeatures,
-    "",
-    code(new Set(container)),
+    ...lists([
+      [LABELS.containerFeatures, container.supported],
+      [LABELS.missingContainerFeatures, container.missing],
+    ]),
+    ...excluded("css", /^(?:at-rule|media-feature|container-feature):/),
   ].join("\n");
 }
 
 function htmlElements(): string {
-  const css = readFileSync(path.join(root, "crates/core/src/ua.css"), "utf8")
-    .replaceAll(/\/\*[\s\S]*?\*\//g, "")
-    .replaceAll(/@namespace[^;]*;/g, "");
-  const displays = new Map<string, string>();
-  for (const block of css.split("}")) {
-    const [selectorText = "", body = ""] = block.split("{", 2);
-    const display = /(?:^|;)\s*display:([^;!]*)/.exec(body)?.[1]?.trim();
-    if (display == null) continue;
-    for (const selector of selectorText.split(",")) {
-      const tag = selector.trim();
-      if (/^[a-z][a-z0-9]*$/.test(tag) && !displays.has(tag))
-        displays.set(tag, display);
-    }
-  }
+  const elements = pick("html", "element:");
   const byDisplay = new Map<string, Array<string>>();
-  for (const [tag, display] of displays)
-    byDisplay.set(display, [...(byDisplay.get(display) ?? []), tag]);
-  const notText = rustStrings(
-    "crates/core/src/layout/mod.rs",
-    '"checkbox" => Some(Self::Checkbox)',
-    "=> None,",
-  ).filter((type) => type !== "checkbox" && type !== "radio");
-  const skipped = rustStrings(
-    "crates/core/src/vector.rs",
-    "const SKIPPED",
-    "];",
-  );
-  const lines = ["## Default display"];
-  for (const display of [...byDisplay.keys()].toSorted(byName))
-    lines.push(
-      "",
-      LABELS.display.replaceAll("{display}", () => `\`${display}\``),
-      "",
-      code(
-        (byDisplay.get(display) ?? [])
-          .toSorted(byName)
-          .map((tag) => `<${tag}>`),
-      ),
+  for (const [name, entry] of elements) {
+    if (name.includes(" ") || entry.status !== "supported") continue;
+    const display = entry.example?.split("|", 2)[1] ?? "inline";
+    byDisplay.set(display, [...(byDisplay.get(display) ?? []), `<${name}>`]);
+  }
+  const namespace = (prefix: string): ReturnType<typeof split> => {
+    const found = split(
+      elements
+        .filter(([name]) => name.startsWith(prefix))
+        .map(([name, entry]): [string, Entry] => [
+          `<${name.slice(prefix.length)}>`,
+          entry,
+        ]),
     );
-  lines.push(
+    return prefix === ""
+      ? {
+          ...found,
+          missing: found.missing.filter((name) => !name.includes(" ")),
+        }
+      : found;
+  };
+  const html = namespace("");
+  const svg = namespace("svg ");
+  const mathml = namespace("mathml ");
+  const types = split(pick("html", "attribute-value:input type="));
+  const attributes = Object.entries(snapshots.html.items)
+    .filter(
+      ([id, entry]) =>
+        /^attribute(?:-value)?:/.test(id) &&
+        isMissing(entry) &&
+        !id.startsWith("attribute-value:input type="),
+    )
+    .map(([id]) => feature(id));
+  return [
+    "## Default display",
+    ...[...byDisplay.keys()]
+      .toSorted(byName)
+      .flatMap((display) =>
+        lists([
+          [
+            LABELS.display.replaceAll("{display}", () => `\`${display}\``),
+            byDisplay.get(display) ?? [],
+          ],
+        ]),
+      ),
+    ...lists([[LABELS.missingElements, html.missing]]),
     "",
-    "## Form controls",
-    "",
-    LABELS.textInputs,
-    "",
-    code(["checkbox", "radio", ...notText]),
+    "## Attributes",
+    ...lists([
+      [LABELS.inputTypes, types.supported],
+      [LABELS.missingInputTypes, types.missing],
+      [LABELS.missingAttributes, attributes],
+    ]),
     "",
     "## SVG",
+    ...lists([
+      [LABELS.svgElements, svg.supported],
+      [LABELS.missingSvgElements, svg.missing],
+    ]),
     "",
-    LABELS.svgSkipped,
+    "## MathML",
+    ...lists([
+      [LABELS.mathmlElements, mathml.supported],
+      [LABELS.missingMathmlElements, mathml.missing],
+    ]),
+    ...excluded("html"),
+  ].join("\n");
+}
+
+function apiScope(prefix: string, title: string): Array<string> {
+  const interfaces = split(pick("api", `${prefix}interface:`));
+  const members = new Map<string, Array<string>>();
+  for (const kind of ["member:", "static:"])
+    for (const [id, entry] of pick("api", `${prefix}${kind}`)) {
+      if (!isMissing(entry)) continue;
+      const dot = id.lastIndexOf(".");
+      const owner = id.slice(0, dot);
+      members.set(owner, [...(members.get(owner) ?? []), id.slice(dot + 1)]);
+    }
+  const rows = [...members]
+    .toSorted(([a], [b]) => byName(a, b))
+    .map(([owner, names]) => `| \`${owner}\` | ${cell(code(names))} |`);
+  return [
     "",
-    code(skipped.map((tag) => `<${tag}>`)),
-  );
-  return lines.join("\n");
+    `## ${title}`,
+    ...lists([
+      [LABELS.interfaces, interfaces.supported],
+      [LABELS.missingInterfaces, interfaces.missing],
+    ]),
+    ...(rows.length === 0
+      ? []
+      : [
+          "",
+          LABELS.missingMembers,
+          "",
+          `| ${LABELS.interface} | ${LABELS.members} |`,
+          "| --- | --- |",
+          ...rows,
+        ]),
+  ];
+}
+
+function webApis(): string {
+  return [
+    ...apiScope("", "Window"),
+    ...apiScope("worker-", "Workers"),
+    ...excluded("api"),
+  ].join("\n");
 }
 
 function cli(): string {
@@ -409,6 +480,12 @@ function driver(): string {
   return lines.join("\n");
 }
 
+function warned(prefix: string): Array<string> {
+  return [...UNSUPPORTED]
+    .filter((id) => id.startsWith(prefix))
+    .map((id) => feature(id));
+}
+
 function warnings(): Record<string, string> {
   return {
     "warning-unsupported-css": [
@@ -416,10 +493,24 @@ function warnings(): Record<string, string> {
       "```",
       UNSUPPORTED_CSS,
       "```",
+      ...lists([
+        [LABELS.warnedSelectors, warned("selector:")],
+        [LABELS.warnedAtRules, warned("at-rule:")],
+        [LABELS.warnedMediaFeatures, warned("media-feature:")],
+        [LABELS.warnedContainerFeatures, warned("container-feature:")],
+        [LABELS.descriptors, [...DESCRIPTORS].map((name) => `@${name}`)],
+      ]),
+    ].join("\n"),
+    "warning-unsupported-html": [
       "",
-      LABELS.descriptors,
-      "",
-      code([...DESCRIPTORS].map((name) => `@${name}`)),
+      "```",
+      UNSUPPORTED_HTML,
+      "```",
+      ...lists([
+        [LABELS.warnedElements, warned("element:")],
+        [LABELS.warnedAttributes, warned("attribute:")],
+        [LABELS.warnedAttributeValues, warned("attribute-value:")],
+      ]),
     ].join("\n"),
     "warning-no-native-effect": [
       "",
@@ -446,6 +537,7 @@ const sections: Record<string, string> = {
   "css-selectors": cssSelectors(),
   "css-at-rules": cssAtRules(),
   "html-elements": htmlElements(),
+  "web-apis": webApis(),
   cli: cli(),
   driver: driver(),
   ...warnings(),

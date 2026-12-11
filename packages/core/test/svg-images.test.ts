@@ -4,6 +4,8 @@ import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
+const { context: PHONE, meta: PHONE_META } = inject("phone");
+
 const SOURCES: Record<string, string> = {
   sized: 'width="40" height="20"',
   sizedViewBox: 'width="40" height="20" viewBox="0 0 10 10"',
@@ -75,8 +77,10 @@ afterAll(async () => {
 });
 
 it("sizes and lays out SVG images like Chromium", async () => {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await page.setContent("<!doctype html><html><body></body></html>");
+  const page = await browser.newPage(PHONE);
+  await page.setContent(
+    `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+  );
   const expected: unknown = await page.evaluate(
     `(async () => {
       (${build.toString()})(${JSON.stringify(SOURCES)}, ${JSON.stringify(PLACEMENTS)});

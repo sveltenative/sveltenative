@@ -12,22 +12,39 @@ The core skips any at-rule it doesn't apply, along with everything inside it, so
 
 The core applies these at-rules:
 
-`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@starting-style`, `@namespace`, `@keyframes`, `@-webkit-keyframes`
+`@-webkit-keyframes`, `@container`, `@font-face`, `@keyframes`, `@layer`, `@media`, `@namespace`, `@starting-style`, `@supports`
 
 The core skips these at-rules and every rule inside them:
 
-`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
+`@counter-style`, `@font-feature-values`, `@font-palette-values`, `@function`, `@import`, `@position-try`, `@scope`, `@view-transition`
 
 ## Media queries
 
-Media queries support these media types and features:
+Media queries support these features:
 
-`all`, `screen`, `hover`, `any-hover`, `color`, `pointer`, `any-pointer`, `min-resolution`, `max-resolution`, `resolution`, `-webkit-min-device-pixel-ratio`, `-webkit-max-device-pixel-ratio`, `-webkit-device-pixel-ratio`, `min-width`, `max-width`, `min-height`, `max-height`, `width`, `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`
+`-webkit-device-pixel-ratio`, `any-hover`, `any-pointer`, `color`, `height`, `hover`, `orientation`, `pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `resolution`, `width`
+
+Media queries don't support these features:
+
+`aspect-ratio`, `color-gamut`, `color-index`, `device-aspect-ratio`, `device-height`, `device-width`, `display-mode`, `dynamic-range`, `grid`, `horizontal-viewport-segments`, `monochrome`, `overflow-block`, `overflow-inline`, `prefers-contrast`, `prefers-reduced-transparency`, `scan`, `scripting`, `update`, `vertical-viewport-segments`
 
 ## Container queries
 
-Container queries support these size features:
+Container queries support these features:
 
-`width`, `inline-size`, `height`, `block-size`, `aspect-ratio`, `orientation`
+`aspect-ratio`, `block-size`, `height`, `inline-size`, `orientation`, `width`
+
+Container queries don't support these features:
+
+`scrollable`, `scrolled`, `snapped`, `stuck`
+
+## Left out on purpose
+
+These are left out on purpose, because iOS and Android have no equivalent:
+
+| Feature           | Why                                                                       | On iOS and Android      |
+| ----------------- | ------------------------------------------------------------------------- | ----------------------- |
+| `@page`           | Applies only to print. iOS and Android apps have no print or paged media. |                         |
+| `(forced-colors)` | iOS and Android have no forced-colors mode.                               | It evaluates as `none`. |
 
 <!-- end generated -->

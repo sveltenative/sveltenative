@@ -207,6 +207,12 @@ class IDBVersionChangeEvent extends Event {
     type: string,
     init: { oldVersion?: number; newVersion?: number | null } = {},
   ) {
+    if (arguments.length === 0)
+      throw missingArguments(
+        "Failed to construct 'IDBVersionChangeEvent': ",
+        1,
+        0,
+      );
     super(type);
     versions.slots.set(this, {
       oldVersion: init.oldVersion ?? 0,

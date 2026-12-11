@@ -654,11 +654,7 @@ impl Core {
             counters.reset(&name, value, owner, is_reversed);
         }
         for counter in &generated.counter_reset {
-            let value = match counter.value {
-                Some(value) => value,
-                None => self.reversed_start(id, &counter.name),
-            };
-            counters.reset(&counter.name, value, owner, counter.reversed);
+            counters.reset(&counter.name, counter.value, owner, false);
         }
         let explicit_list_item = generated
             .counter_increment
@@ -672,7 +668,7 @@ impl Core {
         }
         for counter in &generated.counter_increment {
             let instance = counters.innermost(&counter.name, scoped);
-            instance.value = instance.value.saturating_add(counter.value.unwrap_or(1));
+            instance.value = instance.value.saturating_add(counter.value);
         }
         if let Some(value) = element
             .filter(|element| element.tag == "li" && generated.list_item)
@@ -682,7 +678,7 @@ impl Core {
             counters.innermost(&Rc::from("list-item"), scoped).value = value;
         }
         for counter in &generated.counter_set {
-            counters.innermost(&counter.name, scoped).value = counter.value.unwrap_or(0);
+            counters.innermost(&counter.name, scoped).value = counter.value;
         }
     }
 

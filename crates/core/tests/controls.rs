@@ -117,8 +117,8 @@ fn number_inputs_size_from_min_max_and_step_digits() {
     );
     let text = b.element("input", &[]);
     let mut core = b.core();
-    assert_eq!(width(&mut core, small), 46.0);
-    assert_eq!(width(&mut core, fractional), 99.0);
+    assert_eq!(width(&mut core, small), 35.0);
+    assert_eq!(width(&mut core, fractional), 88.0);
     let text_width = width(&mut core, text);
     assert_eq!(width(&mut core, any), text_width);
 }

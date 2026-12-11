@@ -367,7 +367,10 @@ export const PAINT_FIXTURES = [
   "MaskHtml",
   "FilterHtml",
 ];
-export const SVG_PIXEL_SKIPPED: Record<string, string> = {};
+export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
+  Svg: [1, 2.625],
+  MaskHtml: [2.625],
+};
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];

@@ -2,9 +2,10 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import { native, root } from "#oracle/css-probe";
+import { phone, PHONE_ARGS } from "#oracle/phone";
 
-const browser = await chromium.launch();
-const page = await browser.newPage();
+const browser = await chromium.launch({ args: PHONE_ARGS });
+const page = await browser.newPage(phone());
 await page.setContent('<div style="color: rgb(1, 2, 3)"></div>');
 const values = await page.evaluate(() => {
   const style = getComputedStyle(

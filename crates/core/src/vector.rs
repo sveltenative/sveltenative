@@ -2131,15 +2131,15 @@ impl Flattener<'_> {
             .scale
             .min(MAX_BITMAP_SIDE / bounds.width())
             .min(MAX_BITMAP_SIDE / bounds.height());
-        let width = (bounds.width() * scale).ceil().max(1.0);
-        let height = (bounds.height() * scale).ceil().max(1.0);
-        let placement =
-            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
-                .pre_translate(-bounds.x(), -bounds.y())
-                .pre_concat(transform);
+        let [left, top] = [(bounds.x() * scale).floor(), (bounds.y() * scale).floor()];
+        let width = ((bounds.right() * scale).ceil() - left).max(1.0);
+        let height = ((bounds.bottom() * scale).ceil() - top).max(1.0);
+        let placement = usvg::Transform::from_translate(-left, -top)
+            .pre_scale(scale, scale)
+            .pre_concat(transform);
         let alpha = mask_alpha(mask, placement, width as u32, height as u32)?;
         self.list.masks.push(MaskImage {
-            rect: [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+            rect: [left / scale, top / scale, width / scale, height / scale],
             width: width as u32,
             height: height as u32,
             alpha,
