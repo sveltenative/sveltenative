@@ -107,6 +107,7 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
   expect(app.linked.units).toEqual({
     ios: ["SvelteNativeGL"],
     android: ["gl"],
+    modules: [],
   });
   const project = iosProject(app, HOST, "/project", {
     modules: "/project/Modules.swift",
@@ -116,7 +117,7 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
     '"product":"SvelteNativeGL"',
   );
   const unused = await build("unused");
-  expect(unused.linked.units).toEqual({ ios: [], android: [] });
+  expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
 }, 60_000);
 
 it("links a family the analysis can't see when capabilities.include names it", async () => {
