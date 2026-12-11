@@ -120,6 +120,26 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
 }, 60_000);
 
+it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contact Picker", async () => {
+  const app = await build("contacts");
+  expect(app.linked.families).toEqual(["contacts"]);
+  const { info, manifest } = declarations(app);
+  expect(manifest).toContain(
+    '<uses-permission android:name="android.permission.READ_CONTACTS" android:maxSdkVersion="36" />',
+  );
+  expect(info).not.toContain("NSContactsUsageDescription");
+  const project = androidProject(app);
+  project.manifest.permissions = [
+    ...(project.manifest.permissions ?? []),
+    "android.permission.READ_CONTACTS",
+  ];
+  const merged = manifestOverlay(app, project);
+  expect(merged.match(/READ_CONTACTS/g)).toHaveLength(1);
+  expect(merged).toContain(
+    '<uses-permission android:name="android.permission.READ_CONTACTS" />',
+  );
+}, 60_000);
+
 it("links a family the analysis can't see when capabilities.include names it", async () => {
   const app = await build("dynamic");
   expect(app.linked.families).toEqual(["geolocation"]);
