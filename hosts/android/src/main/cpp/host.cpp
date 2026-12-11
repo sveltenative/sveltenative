@@ -1884,10 +1884,11 @@ struct Host {
     return result;
   }
 
-  bool hardwareKey(const std::string& key, bool down, bool shift, bool repeat) {
+  bool hardwareKey(const std::u16string& code, const std::u16string& key, bool down, int modifiers, bool repeat) {
     bool result = false;
     enter([&] {
-      jsi::Value out = callBridge("hardwareKey", jsi::String::createFromUtf8(*runtime, key), down, shift, repeat);
+      jsi::Value out = callBridge("hardwareKey", jsi::String::createFromUtf16(*runtime, code.data(), code.size()),
+                                  jsi::String::createFromUtf16(*runtime, key.data(), key.size()), down, modifiers, repeat);
       result = out.isBool() && out.getBool();
     });
     return result;
@@ -2218,12 +2219,10 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv*
   return from(handle)->action(static_cast<uint32_t>(id), action, nativeString(env, value));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring key,
-                                                                              jboolean down, jboolean shift, jboolean repeat) {
-  const char* chars = env->GetStringUTFChars(key, nullptr);
-  std::string name = chars;
-  env->ReleaseStringUTFChars(key, chars);
-  return from(handle)->hardwareKey(name, down, shift, repeat);
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring code,
+                                                                              jstring key, jboolean down, jint modifiers,
+                                                                              jboolean repeat) {
+  return from(handle)->hardwareKey(nativeString(env, code), nativeString(env, key), down, modifiers, repeat);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {

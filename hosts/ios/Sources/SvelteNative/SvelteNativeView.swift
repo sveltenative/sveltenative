@@ -907,15 +907,19 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   @objc private func tabKey(_ command: UIKeyCommand) {
-    enginePress("Tab", shift: command.modifierFlags.contains(.shift))
+    let modifiers: Int32 = command.modifierFlags.contains(.shift) ? 1 : 0
+    _ = engine?.hardwareKey("Tab", key: "Tab", down: true, modifiers: modifiers, repeat: false)
+    _ = engine?.hardwareKey("Tab", key: "Tab", down: false, modifiers: modifiers, repeat: false)
+    if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
-  public func enginePress(_ key: String, shift: Bool) {
-    let handled = engine?.hardwareKey(key, down: true, shift: shift, repeat: false) ?? false
-    _ = engine?.hardwareKey(key, down: false, shift: shift, repeat: false)
-    if !handled, let control = focusedControl {
-      if key == "Enter" { control.pressReturn() } else if key == " " { control.insert(" ") }
-    }
+  public func enginePress(_ keys: String, held: Bool) {
+    let codes = keys.split(separator: "+").map(String.init)
+    let modifiers: Int32 = codes.contains("ShiftLeft") ? 1 : 0
+    guard let code = codes.last else { return }
+    let key = code == "Space" ? " " : code
+    _ = engine?.hardwareKey(code, key: key, down: true, modifiers: modifiers, repeat: false)
+    _ = engine?.hardwareKey(code, key: key, down: false, modifiers: modifiers, repeat: false)
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
@@ -935,7 +939,9 @@ private let measure: SnMeasure = { context, text, font in
     case .keyboardEnd: name = "End"
     default: return false
     }
-    return engine?.hardwareKey(name, down: down, shift: key.modifierFlags.contains(.shift), repeat: false) ?? false
+    let code = name == " " ? "Space" : name
+    let modifiers: Int32 = key.modifierFlags.contains(.shift) ? 1 : 0
+    return engine?.hardwareKey(code, key: name, down: down, modifiers: modifiers, repeat: false) ?? false
   }
 
   override public func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

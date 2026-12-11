@@ -1,7 +1,7 @@
 import type { DeviceSystem } from "@sveltenative/core/internal/headless";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { internals, nodeIdOf } from "@sveltenative/core/internal/headless";
-import { hostInput } from "@sveltenative/core/internal/renderer";
+import { didHostKey, hostInput } from "@sveltenative/core/internal/renderer";
 import manifest from "@sveltenative/core/package.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
@@ -42,6 +42,130 @@ const shared: PlatformTools = {
   },
 };
 
+const PUNCTUATION: Record<string, [string, string]> = {
+  Minus: ["-", "_"],
+  Equal: ["=", "+"],
+  BracketLeft: ["[", "{"],
+  BracketRight: ["]", "}"],
+  Backslash: ["\\", "|"],
+  Semicolon: [";", ":"],
+  Quote: ["'", '"'],
+  Backquote: ["`", "~"],
+  Comma: [",", "<"],
+  Period: [".", ">"],
+  Slash: ["/", "?"],
+  Space: [" ", " "],
+  Digit1: ["1", "!"],
+  Digit2: ["2", "@"],
+  Digit3: ["3", "#"],
+  Digit4: ["4", "$"],
+  Digit5: ["5", "%"],
+  Digit6: ["6", "^"],
+  Digit7: ["7", "&"],
+  Digit8: ["8", "*"],
+  Digit9: ["9", "("],
+  Digit0: ["0", ")"],
+  NumpadAdd: ["+", "+"],
+  NumpadSubtract: ["-", "-"],
+  NumpadMultiply: ["*", "*"],
+  NumpadDivide: ["/", "/"],
+  NumpadEnter: ["Enter", "Enter"],
+};
+
+const MODIFIER_KEYS: Record<string, [string, number]> = {
+  ShiftLeft: ["Shift", 1],
+  ShiftRight: ["Shift", 1],
+  ControlLeft: ["Control", 2],
+  ControlRight: ["Control", 2],
+  AltLeft: ["Alt", 4],
+  AltRight: ["Alt", 4],
+  MetaLeft: ["Meta", 8],
+  MetaRight: ["Meta", 8],
+  CapsLock: ["CapsLock", 16],
+  NumLock: ["NumLock", 32],
+};
+
+const device = { locks: 0 };
+
+function keyOf(code: string, state: number, hasNumLock: boolean): string {
+  const isShift = (state & 1) !== 0;
+  if (/^Key[A-Z]$/.test(code)) {
+    const letter = code.slice(3);
+    return isShift === ((state & 16) !== 0) ? letter.toLowerCase() : letter;
+  }
+  const typed = PUNCTUATION[code];
+  if (typed != null) return typed[isShift ? 1 : 0];
+  const pad = code === "NumpadDecimal" ? "." : /^Numpad(\d)$/.exec(code)?.[1];
+  if (pad != null)
+    return hasNumLock && (state & 32) === 0 ? "Unidentified" : pad;
+  return MODIFIER_KEYS[code]?.[0] ?? code;
+}
+
+function isEditable(element: Element | null): element is HTMLElement {
+  return (
+    element instanceof HTMLTextAreaElement ||
+    (element instanceof HTMLInputElement && element.type === "text") ||
+    (element instanceof HTMLElement && element.isContentEditable)
+  );
+}
+
+function gboardCommit(text: string): void {
+  const field = document.activeElement;
+  if (
+    field instanceof HTMLInputElement ||
+    field instanceof HTMLTextAreaElement
+  ) {
+    const { selectionStart: start, selectionEnd: end, value } = field;
+    hostInput(
+      nodeIdOf(field),
+      value.slice(0, start ?? 0) + text + value.slice(end ?? 0),
+    );
+    app.settle();
+  } else app.ime("insert", { text });
+}
+
+function strike(
+  profile: "android" | "ios",
+  stroke: Array<string>,
+  hold: number,
+): void {
+  const isGboard = profile === "android";
+  let held = 0;
+  const send = (code: string, isDown: boolean, isRepeat = false): void => {
+    const bit = MODIFIER_KEYS[code]?.[1] ?? 0;
+    const isToggle = isDown && bit >= 16;
+    if (isToggle && !isGboard) device.locks ^= bit;
+    if (bit > 0 && bit < 16) held = isDown ? held | bit : held & ~bit;
+    const state = held | device.locks;
+    if (isToggle && isGboard) device.locks ^= bit;
+    const key = keyOf(code, state, isGboard);
+    const isTyped =
+      isGboard &&
+      isEditable(document.activeElement) &&
+      [...key].length === 1 &&
+      (held & 14) === 0;
+    if (isDown && isTyped) gboardCommit(key);
+    else if (
+      isDown ||
+      !isGboard ||
+      code !== "Backspace" ||
+      !isEditable(document.activeElement)
+    ) {
+      app.settle();
+      didHostKey(code, key, isDown, state, isRepeat);
+      app.settle();
+    }
+  };
+  const main = stroke.at(-1) ?? "";
+  const modifiers = stroke.slice(0, -1);
+  for (const code of modifiers) send(code, true);
+  send(main, true);
+  if (hold > 0)
+    for (let index = 0; index < 3; index += 1) send(main, true, true);
+  send(main, false);
+  for (const code of modifiers.toReversed()) send(code, false);
+}
+
 const tools: Record<"android" | "ios", PlatformTools> = {
   ios: {
     ...shared,
@@ -67,6 +191,9 @@ const tools: Record<"android" | "ios", PlatformTools> = {
       if (!field.isContentEditable) await shared.edit(field, text);
       else if (text == null) app.ime("key", { key: "Backspace", shift: false });
       else app.ime("insert", { text });
+    },
+    strike(strokes, hold = 0) {
+      for (const stroke of strokes) strike("android", stroke, hold);
     },
     chooserText(field) {
       app.settle();

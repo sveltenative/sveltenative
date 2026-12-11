@@ -60,6 +60,22 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - We didn't adopt the editing spec's reference implementation (`editing/include/implementation.js` in WPT, 95 KB minified). Its output differs from Chromium's in most of the WPT editing cases, for example the `<b><span>` nesting and where the caret ends up.
 - Prior art checked: the WPT editing tests and reference implementation, Blink's `EditorCommand` and `InputEvent` types, and the Input Events spec.
 
+### 2026-12-11: hardware keyboards
+
+- Every key on a hardware keyboard fires `keydown`, `keypress` where the browser fires one, and `keyup` at the focused element, or at `body` when nothing has focus. Events carry `key`, `code`, `keyCode`, `charCode`, `location`, `repeat`, and the modifier flags. `getModifierState()` reports the lock keys as well. The host sends the physical code, the key it typed, the modifier bits, and whether it's a repeat. The renderer derives the rest, which is why iOS, Android, and the headless host share one key pipeline (`didHostKey` in `renderer.ts`).
+- When a `keydown` isn't canceled, the renderer runs the browser's default action: Tab and Shift-Tab move focus, Escape closes the open dialog or popover, the arrows step a range or a select, Space and Enter activate buttons, checkboxes, radios, and links, and in text fields and editing hosts the keys edit and move the caret. Shortcuts that `preventDefault()` cancels never reach the platform. Keys the page leaves alone go on to the platform, so system key commands still work.
+- The driver's `key` command now takes physical codes joined with `+`, for example `ControlLeft+KeyA`, and `hold` for a key that repeats. On Android, it dispatches real `KeyEvent`s through the root view and, in the headless host, feeds the renderer directly.
+- Because the root view handles keys before the focused native view on Android, `EditText` and the editing host see a key only when the page leaves it alone. `HardwareKeys.kt` maps Linux scan codes to physical codes. In commit mode, Gboard turns a printable key in a text field into `keydown` with keyCode 229 and key `Unidentified`, then `beforeinput`, `input`, and `keyup`, which is how Chrome reports it.
+- The Android reference is Chrome on the emulator, driven through a uinput keyboard (`adb shell uinput -`), because `adb input keyevent` sends virtual keys that have no scan code. Chrome reports these, and the renderer matches them:
+  - `keypress` fires only without Control or Alt; `repeat` is always false.
+  - A lock key's `keydown` reports the lock state from before the toggle. Its `keyup` reports the state after.
+  - With Num Lock off, the numpad digits report keyCodes 48 to 57 and key `Unidentified`. The quote key reports keyCode 192.
+  - Backspace in a text field fires no `keyup`.
+  - Control-B in an editing host fires `beforeinput` with `formatBold` and no `input`.
+  - Tab past the first or last focusable element leaves the page for Chrome's own UI instead of wrapping.
+- Meta isn't captured on Android, because Chrome hands Meta shortcuts to the system.
+- Prior art checked: the UI Events `code` and `key` tables, Android's `KeyEvent` and `KeyCharacterMap`, and React Native, whose core has no hardware key events.
+
 ### 2026-12-10: navigator identity follows each phone browser
 
 - `navigator.userAgent`, `appVersion`, `platform`, `vendor`, `appCodeName`, `appName`, `product`, `productSub`, and `vendorSub` now report what Chrome on Android and Safari on iOS report, in the window and in workers. They used to report `Mozilla/5.0 (ios) SvelteNative` and the platform's name. Because the user agent ends with ` SvelteNative/<version>`, `appVersion` and the `User-Agent` header that `fetch` sends end with it too.
@@ -911,7 +927,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
-- On Android, a hardware modifier key (Control, Shift, Alt, or Meta) fires no `keydown`, while Chrome fires one (for example, a `keydown` for `Control` before Gboard handles Ctrl+Z).
+- On Android, when a Tab moves focus from a text field into an editing host, it fires no `keyup`, while Chrome fires it at the editing host. Gboard probably sends the key-up to the text field's input connection, which closed when the field lost focus.
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.

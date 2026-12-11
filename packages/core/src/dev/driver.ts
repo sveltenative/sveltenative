@@ -393,32 +393,70 @@ async function frames(args: Array<string>): Promise<unknown> {
 
 const KEY_NAMES: Record<string, string> = {
   Enter: "Enter",
-  Space: " ",
+  Space: "Space",
   Tab: "Tab",
 };
 
 const EDITOR_KEYS = new Set(["Backspace", "Undo", "Redo"]);
 
+function keyOfCode(code: string, isShift: boolean): string {
+  if (/^Key[A-Z]$/.test(code))
+    return isShift ? code.slice(3) : code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (code === "Space") return " ";
+  return code.replace(/^(Shift|Control|Alt|Meta)(?:Left|Right)$/, "$1");
+}
+
+function pressCodes(spec: string, isHeld: boolean): void {
+  const codes = spec.split("+");
+  const held = codes.slice(0, -1);
+  const main = codes.at(-1) ?? "";
+  let modifiers = 0;
+  const send = (code: string, isDown: boolean, isRepeat = false): void => {
+    didHostKey(
+      code,
+      keyOfCode(code, (modifiers & 1) !== 0),
+      isDown,
+      modifiers,
+      isRepeat,
+    );
+    settle();
+  };
+  const bits: Record<string, number> = {
+    Shift: 1,
+    Control: 2,
+    Alt: 4,
+    Meta: 8,
+  };
+  for (const code of held) {
+    modifiers |= bits[keyOfCode(code, false)] ?? 0;
+    send(code, true);
+  }
+  send(main, true);
+  if (isHeld) send(main, true, true);
+  send(main, false);
+  for (const code of held.toReversed()) {
+    modifiers &= ~(bits[keyOfCode(code, false)] ?? 0);
+    send(code, false);
+  }
+}
+
 function press(args: Array<string>): unknown {
   const native = host();
-  const [name = "", modifier] = args;
-  const key = KEY_NAMES[name];
-  if (key == null) {
-    const focused = activeElement();
-    if (focused !== body && EDITOR_KEYS.has(name) && isContentEditable(focused))
-      return driveEditor(focused, { text: "", key: name });
+  const [name = "", option] = args;
+  const active = activeElement();
+  if (active !== body && EDITOR_KEYS.has(name) && isContentEditable(active))
+    return driveEditor(active, { text: "", key: name });
+  const named = KEY_NAMES[name];
+  const spec =
+    named == null ? name : option === "shift" ? `ShiftLeft+${named}` : named;
+  if (spec === "")
     throw new Error(
-      "key takes Enter, Space, or Tab, and Backspace, Undo, or Redo in an editable element",
+      "key takes Enter, Space, Tab, or physical key codes joined with +",
     );
-  }
-  const isShift = modifier === "shift";
-  if (native.press == null) {
-    didHostKey(key, true, isShift);
-    settle();
-    didHostKey(key, false, isShift);
-  } else {
-    native.press(key, isShift);
-  }
+  const isHeld = option === "hold";
+  if (native.press == null) pressCodes(spec, isHeld);
+  else native.press(spec, isHeld);
   settle();
   const focused = activeElement();
   return { key: name, focused: focused === body ? null : slots(focused).tag };

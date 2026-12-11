@@ -35,6 +35,7 @@ import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
 import { editContent } from "./editing.ts";
 import {
+  didEditorKey,
   editorCaret,
   editorFocused,
   installEditor,
@@ -791,6 +792,7 @@ export function installTextSelection(): void {
   };
   installEditor();
   textHooks.focused = editorFocused;
+  textHooks.key = didEditorKey;
   textHooks.tap = tapText;
   textHooks.command = (command, value) => {
     const active = document.activeElement;

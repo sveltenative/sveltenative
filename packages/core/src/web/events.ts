@@ -861,21 +861,39 @@ export class CustomEvent<T = unknown> extends Event {
   }
 }
 
+const EXTRA_MODIFIERS = [
+  "AltGraph",
+  "CapsLock",
+  "Fn",
+  "FnLock",
+  "Hyper",
+  "NumLock",
+  "ScrollLock",
+  "Super",
+  "Symbol",
+  "SymbolLock",
+] as const;
+
 type ModifierInit = {
   ctrlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
   metaKey?: boolean;
-};
+} & Partial<Record<`modifier${(typeof EXTRA_MODIFIERS)[number]}`, boolean>>;
 
 type Modifiers = {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  modifierStates?: Set<string>;
 };
 
 const modifiers = family<Modifiers>("metaKey");
+
+export const accelerator: { modifier: () => string } = {
+  modifier: () => "Control",
+};
 
 function setModifiers(event: Event, init: ModifierInit): void {
   const slot = eventSlot(event) as EventSlot & Modifiers;
@@ -883,6 +901,9 @@ function setModifiers(event: Event, init: ModifierInit): void {
   slot.shiftKey = init.shiftKey ?? false;
   slot.altKey = init.altKey ?? false;
   slot.metaKey = init.metaKey ?? false;
+  slot.modifierStates = new Set(
+    EXTRA_MODIFIERS.filter((name) => init[`modifier${name}`] === true),
+  );
 }
 
 function isModifierActive(event: object, key: string): boolean {
@@ -900,8 +921,12 @@ function isModifierActive(event: object, key: string): boolean {
     case "Meta": {
       return slot.metaKey;
     }
+    case "Accel": {
+      const modifier = accelerator.modifier();
+      return modifier !== "" && isModifierActive(event, modifier);
+    }
     default: {
-      return false;
+      return slot.modifierStates?.has(key) === true;
     }
   }
 }

@@ -129,8 +129,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
 
-  fun hardwareKey(key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean =
-    handle != 0L && nativeHardwareKey(handle, key, down, shift, repeat)
+  fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean =
+    handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
 
   fun reader(): String = view.accessibility.readerJSON()
 
@@ -231,7 +231,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)
 
-  fun press(key: String, shift: Boolean) = view.press(key, shift)
+  fun press(spec: String, isHeld: Boolean) = view.press(spec, isHeld)
 
   fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) =
     view.drag(x, y, toX, toY, duration, surface)
@@ -394,7 +394,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
-  private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
+  private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 
