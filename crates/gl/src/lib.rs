@@ -28,6 +28,12 @@ const RGB8: u32 = 0x8051;
 const RGBA: u32 = 0x1908;
 const RGB: u32 = 0x1907;
 const UNSIGNED_BYTE: u32 = 0x1401;
+const FLOAT: u32 = 0x1406;
+const HALF_FLOAT: u32 = 0x140B;
+const HALF_FLOAT_OES: u32 = 0x8D61;
+const RGBA16F: u32 = 0x881A;
+const SRGB_ALPHA: u32 = 0x8C42;
+const SRGB8_ALPHA8: u32 = 0x8C43;
 const TEXTURE_MIN_FILTER: u32 = 0x2801;
 const TEXTURE_MAG_FILTER: u32 = 0x2800;
 const TEXTURE_WRAP_S: u32 = 0x2802;
@@ -60,6 +66,7 @@ const MAX_SAMPLES: u32 = 0x8D57;
 const PIXEL_PACK_BUFFER_BINDING: u32 = 0x88ED;
 const PIXEL_UNPACK_BUFFER_BINDING: u32 = 0x88EF;
 const PIXEL_PACK_BUFFER: u32 = 0x88EB;
+const PIXEL_UNPACK_BUFFER: u32 = 0x88EC;
 const PACK_ALIGNMENT: u32 = 0x0D05;
 const MAP_READ_BIT: u32 = 0x0001;
 
@@ -84,6 +91,7 @@ static NEXT: AtomicU32 = AtomicU32::new(1);
 struct Buffers {
     width: i32,
     height: i32,
+    format: u32,
     texture: u32,
     framebuffer: u32,
     depth_stencil: u32,
@@ -229,7 +237,7 @@ pub fn create(version: u32, flags: u32, width: i32, height: i32) -> u32 {
         destroy(id);
         return 0;
     }
-    resize(id, width, height);
+    resize(id, width, height, 0);
     id
 }
 
@@ -318,6 +326,8 @@ struct Saved {
 
 fn save(api: &Api, version: u32) -> Saved {
     let es3 = version >= 2;
+    let active = integer(api, ACTIVE_TEXTURE);
+    unsafe { (api.active_texture)(TEXTURE0) };
     let saved = Saved {
         read: integer(
             api,
@@ -337,7 +347,7 @@ fn save(api: &Api, version: u32) -> Saved {
         ),
         renderbuffer: integer(api, RENDERBUFFER_BINDING),
         texture: integer(api, TEXTURE_BINDING_2D),
-        active: integer(api, ACTIVE_TEXTURE),
+        active,
         scissor: unsafe { (api.is_enabled)(SCISSOR_TEST) } != 0,
         discard: es3 && unsafe { (api.is_enabled)(RASTERIZER_DISCARD) } != 0,
         pack: if es3 {
@@ -355,6 +365,8 @@ fn save(api: &Api, version: u32) -> Saved {
         (api.disable)(SCISSOR_TEST);
         if es3 {
             (api.disable)(RASTERIZER_DISCARD);
+            (api.bind_buffer)(PIXEL_PACK_BUFFER, 0);
+            (api.bind_buffer)(PIXEL_UNPACK_BUFFER, 0);
         }
     }
     saved
@@ -368,8 +380,8 @@ fn restore(api: &Api, version: u32, saved: &Saved) {
             if saved.discard {
                 (api.enable)(RASTERIZER_DISCARD);
             }
-            (api.bind_buffer)(0x88EB, saved.pack as u32);
-            (api.bind_buffer)(0x88EC, saved.unpack as u32);
+            (api.bind_buffer)(PIXEL_PACK_BUFFER, saved.pack as u32);
+            (api.bind_buffer)(PIXEL_UNPACK_BUFFER, saved.unpack as u32);
         } else {
             (api.bind_framebuffer)(FRAMEBUFFER, saved.draw as u32);
         }
@@ -409,7 +421,7 @@ fn storage(api: &Api, version: u32, samples: i32, format: u32, width: i32, heigh
     }
 }
 
-pub fn resize(id: u32, width: i32, height: i32) -> u32 {
+pub fn resize(id: u32, width: i32, height: i32, format: u32) -> u32 {
     let Some(shared) = shared() else { return 0 };
     let Some((version, flags, old)) = CONTEXTS.with_borrow_mut(|contexts| {
         let context = contexts.get_mut(&id)?;
@@ -447,6 +459,7 @@ pub fn resize(id: u32, width: i32, height: i32) -> u32 {
         let mut buffers = Buffers {
             width,
             height,
+            format,
             ..Buffers::default()
         };
         unsafe {
@@ -463,11 +476,14 @@ pub fn resize(id: u32, width: i32, height: i32) -> u32 {
             ] {
                 (api.tex_parameteri)(TEXTURE_2D, pname, value);
             }
-            let format = if alpha { RGBA } else { RGB };
-            let internal = if version >= 2 {
-                if alpha { RGBA8 } else { RGB8 }
-            } else {
-                format
+            let es3 = version >= 2;
+            let (internal, layout, kind, sized) = match format {
+                SRGB8_ALPHA8 if es3 => (SRGB8_ALPHA8, RGBA, UNSIGNED_BYTE, SRGB8_ALPHA8),
+                SRGB8_ALPHA8 => (SRGB_ALPHA, SRGB_ALPHA, UNSIGNED_BYTE, SRGB8_ALPHA8),
+                RGBA16F if es3 => (RGBA16F, RGBA, HALF_FLOAT, RGBA16F),
+                RGBA16F => (RGBA, RGBA, HALF_FLOAT_OES, RGBA16F),
+                _ if !alpha => (if es3 { RGB8 } else { RGB }, RGB, UNSIGNED_BYTE, RGB8),
+                _ => (if es3 { RGBA8 } else { RGBA }, RGBA, UNSIGNED_BYTE, RGBA8),
             };
             (api.tex_image_2d_robust_angle)(
                 TEXTURE_2D,
@@ -476,8 +492,8 @@ pub fn resize(id: u32, width: i32, height: i32) -> u32 {
                 width,
                 height,
                 0,
-                format,
-                UNSIGNED_BYTE,
+                layout,
+                kind,
                 0,
                 core::ptr::null_mut(),
             );
@@ -505,14 +521,7 @@ pub fn resize(id: u32, width: i32, height: i32) -> u32 {
                 (api.gen_renderbuffers)(1, name.as_mut_ptr().cast());
                 buffers.multisample_color = name[0];
                 (api.bind_renderbuffer)(RENDERBUFFER, buffers.multisample_color);
-                storage(
-                    api,
-                    version,
-                    samples,
-                    if alpha { RGBA8 } else { RGB8 },
-                    width,
-                    height,
-                );
+                storage(api, version, samples, sized, width, height);
                 (api.framebuffer_renderbuffer)(
                     FRAMEBUFFER,
                     COLOR_ATTACHMENT0,
@@ -651,6 +660,12 @@ pub fn read(id: u32, out: &mut [u8]) -> bool {
     if out.len() < needed {
         return false;
     }
+    let is_float = CONTEXTS.with_borrow(|contexts| {
+        contexts
+            .get(&id)
+            .is_some_and(|context| context.buffers.format == RGBA16F)
+    });
+    let mut floats = vec![0f32; if is_float { needed } else { 0 }];
     let framebuffer = resolve(id);
     with_api(id, false, |api| unsafe {
         let saved = save(api, version);
@@ -665,19 +680,27 @@ pub fn read(id: u32, out: &mut [u8]) -> bool {
         let mut length = 0i32;
         let mut columns = 0i32;
         let mut rows = 0i32;
+        let (kind, size, pointer): (u32, usize, *mut c_void) = if is_float {
+            (FLOAT, needed * 4, floats.as_mut_ptr().cast())
+        } else {
+            (UNSIGNED_BYTE, out.len(), out.as_mut_ptr().cast())
+        };
         (api.read_pixels_robust_angle)(
             0,
             0,
             width,
             height,
             RGBA,
-            UNSIGNED_BYTE,
-            out.len().min(i32::MAX as usize) as i32,
+            kind,
+            size.min(i32::MAX as usize) as i32,
             (&raw mut length).cast(),
             (&raw mut columns).cast(),
             (&raw mut rows).cast(),
-            out.as_mut_ptr().cast(),
+            pointer,
         );
+        for (byte, value) in out.iter_mut().zip(&floats) {
+            *byte = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
         (api.pixel_storei)(PACK_ALIGNMENT, alignment);
         restore(api, version, &saved);
         true

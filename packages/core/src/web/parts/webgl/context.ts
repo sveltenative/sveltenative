@@ -43,7 +43,12 @@ export type GLHost = GLNative & {
     height: number,
   ) => number;
   destroy: (ctx: number) => void;
-  resize: (ctx: number, width: number, height: number) => number;
+  resize: (
+    ctx: number,
+    width: number,
+    height: number,
+    format: number,
+  ) => number;
   resolve: (ctx: number) => number;
   clearDrawingBuffer: (ctx: number) => void;
   read: (
@@ -134,6 +139,7 @@ type State = {
   depthTest: boolean;
   stencilTest: boolean;
   drawBuffer: number;
+  format: number;
   readBuffer: number;
   extensions: Map<string, object>;
   supported: Array<string> | null;
@@ -424,9 +430,14 @@ function unbindEverywhere(s: State, value: object): void {
     if (bound === value) s.samplers[index] = null;
   for (const [target, bound] of s.buffers)
     if (bound === value) s.buffers.set(target, null);
-  for (const list of s.indexed.values())
+  for (const list of [
+    ...s.indexed.values(),
+    indexedList(s, C.TRANSFORM_FEEDBACK_BUFFER),
+  ])
     for (const [index, bound] of list.entries())
       if (bound === value) list[index] = null;
+  for (const [target, bound] of s.queries)
+    if (bound === value) s.queries.set(target, null);
 }
 
 function remove(s: State, value: unknown, kind: ObjectKind): void {
@@ -438,6 +449,14 @@ function remove(s: State, value: unknown, kind: ObjectKind): void {
     return;
   }
   if (entry.kind !== kind || entry.isDeleted) return;
+  if (
+    kind === "transformFeedback" &&
+    s.transformFeedback === value &&
+    isTrue(s, C.TRANSFORM_FEEDBACK_ACTIVE)
+  ) {
+    synthesize(s, C.INVALID_OPERATION);
+    return;
+  }
   entry.isDeleted = true;
   const { host, ctx } = s;
   const { name } = entry;
@@ -461,6 +480,8 @@ function remove(s: State, value: unknown, kind: ObjectKind): void {
       break;
     }
     case "query": {
+      for (const [target, active] of s.queries)
+        if (active === value) host.endQuery(ctx, target);
       deleteName(s, host.deleteQueries, name);
       break;
     }
@@ -694,6 +715,7 @@ function vertexVector(
         list.byteOffset,
         components * 4,
       ]);
+    setAttribType(s, Number(index), type);
   };
 }
 
@@ -903,7 +925,10 @@ function pixelsView(
   }
   const start = (Number(offset ?? 0) >>> 0) * elementSize(value);
   if (start > value.byteLength) {
-    synthesize(s, C.INVALID_VALUE);
+    synthesize(
+      s,
+      method === "readPixels" ? C.INVALID_VALUE : C.INVALID_OPERATION,
+    );
     return false;
   }
   return new Uint8Array(
@@ -1152,6 +1177,10 @@ function readPixels(s: State, args: Array<unknown>): void {
       synthesize(s, C.INVALID_OPERATION);
       return;
     }
+    if (destination < 0) {
+      synthesize(s, C.INVALID_VALUE);
+      return;
+    }
     withResolvedRead(s, () => {
       s.host.readPixels(
         s.ctx,
@@ -1187,6 +1216,14 @@ function readPixels(s: State, args: Array<unknown>): void {
   });
 }
 
+function isRawBuffer(value: unknown): value is ArrayBufferLike {
+  return (
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer === "function" &&
+      value instanceof SharedArrayBuffer)
+  );
+}
+
 function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
   const target = Number(args[0]) >>> 0;
   const second = args[1];
@@ -1199,7 +1236,7 @@ function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
       );
     const view = ArrayBuffer.isView(data)
       ? data
-      : data instanceof ArrayBuffer
+      : isRawBuffer(data)
         ? new Uint8Array(data)
         : null;
     if (view == null)
@@ -1237,7 +1274,7 @@ function bufferData(s: State, args: Array<unknown>, isSub: boolean): void {
   }
   const view = ArrayBuffer.isView(second)
     ? second
-    : second instanceof ArrayBuffer
+    : isRawBuffer(second)
       ? new Uint8Array(second)
       : null;
   if (view == null) {
@@ -1436,6 +1473,10 @@ function getParameter(s: State, pname: number): unknown {
     case UNPACK_FLIP_Y_WEBGL: {
       return s.flipY;
     }
+    case C.MAX_CLIENT_WAIT_TIMEOUT_WEBGL: {
+      if (s.version === 2) return 0;
+      break;
+    }
     case UNPACK_PREMULTIPLY_ALPHA_WEBGL: {
       return s.premultiply;
     }
@@ -1562,10 +1603,9 @@ function getParameter(s: State, pname: number): unknown {
       return getInteger(s, pname);
     }
     if (BOOLEANS2.has(pname))
-      return (
-        (host.isEnabled(ctx, pname) || pname !== C.RASTERIZER_DISCARD) &&
-        isTrue(s, pname)
-      );
+      return pname === C.RASTERIZER_DISCARD
+        ? host.isEnabled(ctx, pname)
+        : isTrue(s, pname);
     if (INTEGERS2.has(pname)) return getInteger(s, pname);
     if (INT64S2.has(pname)) {
       const view = new BigInt64Array(s.scratch, 0, 1);
@@ -1789,6 +1829,12 @@ function readUniform(
 
 const attribBuffers = new WeakMap<object, Map<string, Binding>>();
 const attribTypes = new WeakMap<object, Map<number, "f" | "i" | "u">>();
+const attribNormalized = new WeakMap<object, Map<string, boolean>>();
+
+function attribKey(s: State, index: number): string {
+  const vao = s.vertexArray != null ? (entryOf(s.vertexArray)?.name ?? 0) : 0;
+  return `${vao}:${index}`;
+}
 
 function getVertexAttrib(s: State, index: number, pname: number): unknown {
   const { host, ctx } = s;
@@ -1801,10 +1847,9 @@ function getVertexAttrib(s: State, index: number, pname: number): unknown {
       synthesize(s, C.INVALID_VALUE);
       return null;
     }
-    const vao = s.vertexArray != null ? (entryOf(s.vertexArray)?.name ?? 0) : 0;
     return name === 0
       ? null
-      : (attribBuffers.get(s.self)?.get(`${vao}:${index}`) ?? null);
+      : (attribBuffers.get(s.self)?.get(attribKey(s, index)) ?? null);
   }
   if (pname === C.CURRENT_VERTEX_ATTRIB) {
     const out = new Float32Array(4);
@@ -1827,6 +1872,14 @@ function getVertexAttrib(s: State, index: number, pname: number): unknown {
   const value = scratchInt(s, (buffer, offset, length) => {
     host.getVertexAttribiv(ctx, index, pname, buffer, offset, length);
   });
+  if (pname === C.VERTEX_ATTRIB_ARRAY_NORMALIZED) {
+    const error = host.getError(ctx);
+    if (error !== C.NO_ERROR) {
+      synthesize(s, error);
+      return null;
+    }
+    return attribNormalized.get(s.self)?.get(attribKey(s, index)) ?? false;
+  }
   if (
     [
       C.VERTEX_ATTRIB_ARRAY_ENABLED,
@@ -1858,6 +1911,80 @@ function isFramebufferTarget(s: State, target: number): boolean {
     s.version === 2 &&
     (target === C.READ_FRAMEBUFFER || target === C.DRAW_FRAMEBUFFER)
   );
+}
+
+function isStorageFormat(s: State, format: number): boolean {
+  if (format === C.RGBA8) return true;
+  if (format === C.SRGB8_ALPHA8)
+    return s.version === 2 || s.extensions.has("EXT_sRGB");
+  if (format !== C.RGBA16F) return false;
+  return s.extensions.has(
+    s.version === 2 ? "EXT_color_buffer_float" : "EXT_color_buffer_half_float",
+  );
+}
+
+const feedbackBindings = new WeakMap<object, Array<Binding>>();
+
+function indexedList(s: State, target: number): Array<Binding> {
+  if (target === C.TRANSFORM_FEEDBACK_BUFFER) {
+    const key = s.transformFeedback ?? s.self;
+    const list = feedbackBindings.get(key) ?? [];
+    feedbackBindings.set(key, list);
+    return list;
+  }
+  const list = s.indexed.get(target) ?? [];
+  s.indexed.set(target, list);
+  return list;
+}
+
+function bindIndexed(
+  s: State,
+  target: unknown,
+  index: unknown,
+  buffer: unknown,
+  bind: (name: number) => void,
+): void {
+  absorb(s);
+  const entry = checkBindable(s, buffer);
+  if (entry === false) return;
+  const t = Number(target);
+  const isActive =
+    t === C.TRANSFORM_FEEDBACK_BUFFER && isTrue(s, C.TRANSFORM_FEEDBACK_ACTIVE);
+  if (isActive || entry?.target === C.ELEMENT_ARRAY_BUFFER) {
+    synthesize(s, C.INVALID_OPERATION);
+    return;
+  }
+  bind(entry?.name ?? 0);
+  const error = s.host.getError(s.ctx);
+  if (error !== C.NO_ERROR) {
+    synthesize(s, error);
+    return;
+  }
+  if (entry?.target === 0) entry.target = C.ARRAY_BUFFER;
+  const value = buffer ?? null;
+  s.buffers.set(t, value);
+  indexedList(s, t)[Number(index)] = value;
+}
+
+function attachmentType(s: State, target: number, attachment: number): number {
+  return scratchInt(s, (buffer, offset, length) => {
+    s.host.getFramebufferAttachmentParameteriv(
+      s.ctx,
+      target,
+      attachment,
+      C.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+      buffer,
+      offset,
+      length,
+    );
+  });
+}
+
+function isColorAttachmentBeyond(s: State, attachment: number): boolean {
+  const index = attachment - C.COLOR_ATTACHMENT0;
+  if (index < 1 || index >= 32) return false;
+  if (s.version === 1 && !s.extensions.has("WEBGL_draw_buffers")) return true;
+  return index >= getInteger(s, C.MAX_COLOR_ATTACHMENTS);
 }
 
 function boundFramebuffer(s: State, target: number): Binding {
@@ -1903,11 +2030,24 @@ const IMPL: Record<string, Impl> = {
   getExtension: (s, [name]) =>
     s.isLost ? null : getExtension(s, String(name)),
   drawingBufferStorage: (s, [format, width, height]) => {
-    if (format !== C.RGBA8) {
+    if (!s.attributes.alpha) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    const f = Number(format);
+    if (!isStorageFormat(s, f)) {
       synthesize(s, C.INVALID_ENUM);
       return;
     }
-    resizeDrawingBuffer(s, Number(width), Number(height));
+    const max = getInteger(s, C.MAX_RENDERBUFFER_SIZE);
+    const w = Number(width);
+    const h = Number(height);
+    if (w < 0 || h < 0 || w > max || h > max) {
+      synthesize(s, C.INVALID_VALUE);
+      return;
+    }
+    s.format = f;
+    resizeDrawingBuffer(s, w, h);
   },
   makeXRCompatible: async () => {},
   activeTexture: (s, [texture]) => {
@@ -1925,7 +2065,9 @@ const IMPL: Record<string, Impl> = {
     }
     if (entry != null) {
       const isElement = t === C.ELEMENT_ARRAY_BUFFER;
+      const isCopy = t === C.COPY_READ_BUFFER || t === C.COPY_WRITE_BUFFER;
       if (
+        !isCopy &&
         entry.target !== 0 &&
         (entry.target === C.ELEMENT_ARRAY_BUFFER) !== isElement
       ) {
@@ -1942,43 +2084,21 @@ const IMPL: Record<string, Impl> = {
     else s.buffers.set(t, value);
   },
   bindBufferBase: (s, [target, index, buffer]) => {
-    absorb(s);
-    const entry = checkBindable(s, buffer);
-    if (entry === false) return;
-    if (entry?.target === 0) entry.target = C.ARRAY_BUFFER;
-    s.host.bindBufferBase(
-      s.ctx,
-      Number(target),
-      Number(index),
-      entry?.name ?? 0,
-    );
-    if (s.host.getError(s.ctx) !== C.NO_ERROR) {
-      synthesize(s, C.INVALID_VALUE);
-      return;
-    }
-    const value = buffer ?? null;
-    s.buffers.set(Number(target), value);
-    const list = s.indexed.get(Number(target)) ?? [];
-    list[Number(index)] = value;
-    s.indexed.set(Number(target), list);
+    bindIndexed(s, target, index, buffer, (name) => {
+      s.host.bindBufferBase(s.ctx, Number(target), Number(index), name);
+    });
   },
   bindBufferRange: (s, [target, index, buffer, offset, size]) => {
-    const entry = checkBindable(s, buffer);
-    if (entry === false) return;
-    if (entry?.target === 0) entry.target = C.ARRAY_BUFFER;
-    s.host.bindBufferRange(
-      s.ctx,
-      Number(target),
-      Number(index),
-      entry?.name ?? 0,
-      Number(offset),
-      Number(size),
-    );
-    const value = buffer ?? null;
-    s.buffers.set(Number(target), value);
-    const list = s.indexed.get(Number(target)) ?? [];
-    list[Number(index)] = value;
-    s.indexed.set(Number(target), list);
+    bindIndexed(s, target, index, buffer, (name) => {
+      s.host.bindBufferRange(
+        s.ctx,
+        Number(target),
+        Number(index),
+        name,
+        Number(offset),
+        Number(size),
+      );
+    });
   },
   bindFramebuffer: (s, [target, framebuffer]) => {
     const t = Number(target);
@@ -2229,10 +2349,13 @@ const IMPL: Record<string, Impl> = {
       where,
       0,
     );
-    recordAttribBuffer(s, Number(index));
-    setAttribType(s, Number(index), "f");
+    recordAttribBuffer(s, Number(index), Boolean(normalized));
   },
   vertexAttribIPointer: (s, [index, size, type, stride, offset]) => {
+    if (Math.trunc(Number(offset)) !== 0 && s.array == null) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
     s.host.vertexAttribIPointer(
       s.ctx,
       Number(index),
@@ -2243,7 +2366,7 @@ const IMPL: Record<string, Impl> = {
       Math.trunc(Number(offset)),
       0,
     );
-    recordAttribBuffer(s, Number(index));
+    recordAttribBuffer(s, Number(index), false);
   },
   vertexAttrib1fv: vertexVector("vertexAttrib1fv", 1, "f"),
   vertexAttrib2fv: vertexVector("vertexAttrib2fv", 2, "f"),
@@ -2351,6 +2474,10 @@ const IMPL: Record<string, Impl> = {
       );
     const slice = sliceList(s, destination, dstOffset, length);
     if (slice == null) return;
+    if (Math.trunc(Number(offset)) < 0) {
+      synthesize(s, C.INVALID_VALUE);
+      return;
+    }
     const out = new Uint8Array(slice.byteLength);
     if (
       !s.host.getBufferSubData(
@@ -2362,8 +2489,8 @@ const IMPL: Record<string, Impl> = {
         out.byteLength,
       )
     ) {
-      if (s.host.getError(s.ctx) === C.NO_ERROR) synthesize(s, C.INVALID_VALUE);
-      else synthesize(s, C.INVALID_OPERATION);
+      const error = s.host.getError(s.ctx);
+      synthesize(s, error === C.NO_ERROR ? C.INVALID_VALUE : error);
       return;
     }
     new Uint8Array(slice.buffer, slice.byteOffset, slice.byteLength).set(out);
@@ -2428,10 +2555,32 @@ const IMPL: Record<string, Impl> = {
       synthesize(s, C.INVALID_ENUM);
       return;
     }
+    const format = Number(internalformat);
     s.host.renderbufferStorage(
       s.ctx,
       Number(target),
-      Number(internalformat),
+      s.version === 2 && format === C.DEPTH_STENCIL
+        ? C.DEPTH24_STENCIL8
+        : format,
+      Number(width),
+      Number(height),
+    );
+  },
+  renderbufferStorageMultisample: (
+    s,
+    [target, samples, internalformat, width, height],
+  ) => {
+    const format = Number(internalformat);
+    const count = Number(samples);
+    if (format === C.DEPTH_STENCIL && count > 0) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    s.host.renderbufferStorageMultisample(
+      s.ctx,
+      Number(target),
+      count,
+      format === C.DEPTH_STENCIL ? C.DEPTH24_STENCIL8 : format,
       Number(width),
       Number(height),
     );
@@ -2508,6 +2657,31 @@ const IMPL: Record<string, Impl> = {
         return 0;
       a = mapped;
     }
+    if (bound != null && s.version === 2 && a === C.DEPTH_STENCIL_ATTACHMENT) {
+      const map = framebufferAttachments.get(bound);
+      if (
+        (map?.get(C.DEPTH_ATTACHMENT) ?? null) !==
+        (map?.get(C.STENCIL_ATTACHMENT) ?? null)
+      ) {
+        synthesize(s, C.INVALID_OPERATION);
+        return null;
+      }
+      a = C.DEPTH_ATTACHMENT;
+    }
+    if (bound != null && isColorAttachmentBeyond(s, a)) {
+      synthesize(s, C.INVALID_ENUM);
+      return null;
+    }
+    if (
+      bound != null &&
+      s.version === 2 &&
+      p !== C.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE &&
+      p !== C.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME &&
+      attachmentType(s, t, a) === NONE
+    ) {
+      synthesize(s, C.INVALID_OPERATION);
+      return null;
+    }
     if (p === C.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) {
       const kind = scratchInt(s, (buffer, offset, length) => {
         s.host.getFramebufferAttachmentParameteriv(
@@ -2525,7 +2699,10 @@ const IMPL: Record<string, Impl> = {
         synthesize(s, error);
         return null;
       }
-      if (kind === NONE) return null;
+      if (kind === NONE) {
+        if (s.version === 1) synthesize(s, C.INVALID_ENUM);
+        return null;
+      }
       return (
         framebufferAttachments
           .get(bound ?? s.self)
@@ -2568,6 +2745,10 @@ const IMPL: Record<string, Impl> = {
       return;
     }
     const a = Number(attachment);
+    if (isColorAttachmentBeyond(s, a)) {
+      synthesize(s, C.INVALID_ENUM);
+      return;
+    }
     if (a === C.DEPTH_STENCIL_ATTACHMENT && s.version === 2) {
       s.host.framebufferRenderbuffer(
         s.ctx,
@@ -2610,6 +2791,10 @@ const IMPL: Record<string, Impl> = {
       return;
     }
     const a = Number(attachment);
+    if (isColorAttachmentBeyond(s, a)) {
+      synthesize(s, C.INVALID_ENUM);
+      return;
+    }
     if (a === C.DEPTH_STENCIL_ATTACHMENT && s.version === 2) {
       s.host.framebufferTexture2D(
         s.ctx,
@@ -2645,6 +2830,10 @@ const IMPL: Record<string, Impl> = {
     const bound = boundFramebuffer(s, t);
     if (bound == null) {
       synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    if (isColorAttachmentBeyond(s, Number(attachment))) {
+      synthesize(s, C.INVALID_ENUM);
       return;
     }
     s.host.framebufferTextureLayer(
@@ -2773,12 +2962,13 @@ const IMPL: Record<string, Impl> = {
       t === C.TRANSFORM_FEEDBACK_BUFFER_BINDING ||
       t === C.UNIFORM_BUFFER_BINDING
     ) {
-      const list = s.indexed.get(
+      const list = indexedList(
+        s,
         t === C.UNIFORM_BUFFER_BINDING
           ? C.UNIFORM_BUFFER
           : C.TRANSFORM_FEEDBACK_BUFFER,
       );
-      return list?.[i] ?? null;
+      return list[i] ?? null;
     }
     if (
       [
@@ -2832,6 +3022,10 @@ const IMPL: Record<string, Impl> = {
   createQuery: (s) => create(s, "createQuery", []),
   beginQuery: (s, [target, query]) => {
     absorb(s);
+    if (entryOf(query)?.isDeleted === true) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
     const name = nameOf(s, query, "query");
     if (name == null) return;
     s.host.beginQuery(s.ctx, Number(target), name);
@@ -2910,6 +3104,10 @@ const IMPL: Record<string, Impl> = {
   clientWaitSync: (s, [sync, flags, timeout]) => {
     const name = nameOf(s, sync, "sync");
     if (name == null) return C.WAIT_FAILED;
+    if (Number(timeout) > 0) {
+      synthesize(s, C.INVALID_OPERATION);
+      return C.WAIT_FAILED;
+    }
     if (isPending(sync as object)) return C.TIMEOUT_EXPIRED;
     return s.host.clientWaitSync(
       s.ctx,
@@ -3132,11 +3330,17 @@ function recordAttachment(
   } else map.set(attachment, stored);
 }
 
-function recordAttribBuffer(s: State, index: number): void {
+function recordAttribBuffer(
+  s: State,
+  index: number,
+  isNormalized: boolean,
+): void {
   const map = attribBuffers.get(s.self) ?? new Map<string, Binding>();
   attribBuffers.set(s.self, map);
-  const vao = s.vertexArray != null ? (entryOf(s.vertexArray)?.name ?? 0) : 0;
-  map.set(`${vao}:${index}`, s.array);
+  map.set(attribKey(s, index), s.array);
+  const flags = attribNormalized.get(s.self) ?? new Map<string, boolean>();
+  attribNormalized.set(s.self, flags);
+  flags.set(attribKey(s, index), isNormalized);
 }
 
 function defaultAttachments(
@@ -3863,6 +4067,10 @@ function lostDefault(name: string): unknown {
   const creator = CREATORS[name];
   if (creator != null) return makeObject(creator[0], LOST_OWNER, creator[1], 0);
   if (name === "checkFramebufferStatus") return C.FRAMEBUFFER_UNSUPPORTED;
+  return failedDefault(name);
+}
+
+function failedDefault(name: string): unknown {
   if (name === "getAttribLocation" || name === "getFragDataLocation") return -1;
   if (name === "getUniformBlockIndex") return C.INVALID_INDEX;
   if (name === "clientWaitSync") return C.WAIT_FAILED;
@@ -3917,6 +4125,14 @@ function convert(
   return value;
 }
 
+const NAMED = new Map([
+  ["bindAttribLocation", 2],
+  ["getAttribLocation", 1],
+  ["getFragDataLocation", 1],
+  ["getUniformBlockIndex", 1],
+  ["getUniformLocation", 1],
+]);
+
 function attachMethods(
   prototype: object,
   iface: string,
@@ -3941,6 +4157,16 @@ function attachMethods(
         !["getError", "isContextLost", "getExtension"].includes(name)
       )
         return lostDefault(name);
+      if (parsed?.[0] === "oWebGLUniformLocation" && converted[0] == null)
+        return undefined;
+      const limit = NAMED.get(name);
+      if (
+        limit != null &&
+        String(converted[limit]).length > (s.version === 2 ? 1024 : 256)
+      ) {
+        synthesize(s, C.INVALID_VALUE);
+        return failedDefault(name);
+      }
       const impl = IMPL[name];
       if (impl != null) return impl(s, converted);
       return passThrough(s, name, converted);
@@ -3960,11 +4186,11 @@ function passThrough(s: State, name: string, args: Array<unknown>): unknown {
   for (const value of args) {
     if (value instanceof WebGLUniformLocation) {
       const location = locationOf(s, value);
-      if (location == null) return undefined;
+      if (location == null) return failedDefault(name);
       mapped.push(location);
     } else if (value instanceof WebGLObject) {
       const found = nameOf(s, value);
-      if (found == null) return undefined;
+      if (found == null) return failedDefault(name);
       mapped.push(found);
     } else if (value === null) mapped.push(0);
     else mapped.push(value);
@@ -3999,12 +4225,7 @@ function restoreContext(s: State): void {
   if (!s.isRestorable) return;
   setTimeout(() => {
     if (!s.isLost) return;
-    const ctx = s.host.create(
-      s.version,
-      flagsOf(s.attributes),
-      Math.max(s.target.width(), 1),
-      Math.max(s.target.height(), 1),
-    );
+    const ctx = s.host.create(s.version, flagsOf(s.attributes), 1, 1);
     if (ctx === 0) return;
     Object.assign(
       s,
@@ -4072,6 +4293,7 @@ function freshState(
     depthTest: false,
     stencilTest: false,
     drawBuffer: BACK,
+    format: 0,
     readBuffer: BACK,
     extensions: new Map(),
     supported: null,
@@ -4093,10 +4315,17 @@ function freshState(
 
 function resizeDrawingBuffer(s: State, width: number, height: number): void {
   if (s.isLost) return;
-  const max = getInteger(s, C.MAX_RENDERBUFFER_SIZE);
-  const w = Math.min(Math.max(width | 0, 1), max);
-  const h = Math.min(Math.max(height | 0, 1), max);
-  s.fbo = s.host.resize(s.ctx, w, h);
+  absorb(s);
+  const dims = getParameter(s, C.MAX_VIEWPORT_DIMS);
+  const [maxWidth = 0, maxHeight = 0] = dims instanceof Int32Array ? dims : [];
+  const max = Math.min(
+    getInteger(s, C.MAX_RENDERBUFFER_SIZE),
+    getInteger(s, C.MAX_TEXTURE_SIZE),
+  );
+  const w = Math.min(Math.max(width | 0, 1), max, maxWidth);
+  const h = Math.min(Math.max(height | 0, 1), max, maxHeight);
+  s.fbo = s.host.resize(s.ctx, w, h, s.format);
+  for (let i = 0; i < 8; i++) if (s.host.getError(s.ctx) === C.NO_ERROR) break;
   s.width = w;
   s.height = h;
   if (s.framebuffer == null)
@@ -4131,7 +4360,9 @@ export class WebGLRenderingContextBase {
   }
 
   get drawingBufferFormat(): number {
-    return C.RGBA8;
+    const s = stateOf(this);
+    if (s.format !== 0) return s.format;
+    return s.attributes.alpha ? C.RGBA8 : C.RGB8;
   }
 
   get drawingBufferColorSpace(): string {
@@ -4150,11 +4381,20 @@ export class WebGLRenderingContextBase {
 export class WebGLRenderingContext extends WebGLRenderingContextBase {}
 export class WebGL2RenderingContext extends WebGLRenderingContextBase {}
 
-for (const type of [WebGLRenderingContext, WebGL2RenderingContext])
+const BASE_MEMBERS = Object.entries(
+  Object.getOwnPropertyDescriptors(WebGLRenderingContextBase.prototype),
+);
+
+for (const type of [WebGLRenderingContext, WebGL2RenderingContext]) {
+  for (const [key, descriptor] of BASE_MEMBERS)
+    if (key !== "constructor")
+      Object.defineProperty(type.prototype, key, descriptor);
+  Object.setPrototypeOf(type.prototype, Object.prototype);
   Object.defineProperty(type.prototype, Symbol.toStringTag, {
     value: type.name,
     configurable: true,
   });
+}
 
 for (const [name, factory] of Object.entries(CREATORS)) {
   IMPL[name] ??= (s, args) => {
@@ -4203,6 +4443,26 @@ for (const [name, kind] of [
   IMPL[name] = (s, [value]) => isLive(s, value, kind);
 
 IMPL.getParameter = (s, [pname]) => getParameter(s, Number(pname));
+
+for (const name of [
+  "vertexAttrib1f",
+  "vertexAttrib2f",
+  "vertexAttrib3f",
+  "vertexAttrib4f",
+])
+  IMPL[name] = (s, args) => {
+    passThrough(s, name, args);
+    setAttribType(s, Number(args[0]), "f");
+  };
+
+IMPL.checkFramebufferStatus = (s, [target]) => {
+  const t = Number(target);
+  if (!isFramebufferTarget(s, t)) {
+    synthesize(s, C.INVALID_ENUM);
+    return 0;
+  }
+  return s.host.checkFramebufferStatus(s.ctx, t);
+};
 
 attachMethods(
   WebGLRenderingContext.prototype,
@@ -4267,12 +4527,7 @@ export function createContext(
   const host = hosts.current;
   if (host == null) return null;
   const attributes = attributesOf(options);
-  const ctx = host.create(
-    version,
-    flagsOf(attributes),
-    Math.max(target.width(), 1),
-    Math.max(target.height(), 1),
-  );
+  const ctx = host.create(version, flagsOf(attributes), 1, 1);
   if (ctx === 0) return null;
   const made =
     version === 2
@@ -4291,6 +4546,7 @@ export function resizeContext(
 ): void {
   const s = states.get(context);
   if (s == null || s.isLost) return;
+  if (width === s.width && height === s.height) return;
   resizeDrawingBuffer(s, width, height);
 }
 

@@ -152,6 +152,7 @@ type EventSlot = {
   isStopped: boolean;
   isImmediateStopped: boolean;
   isDispatching: boolean;
+  isInitialized: boolean;
   isPassive: boolean;
   dispatchTarget: EventTarget | null;
   path: Array<EventTarget>;
@@ -272,6 +273,7 @@ export class Event {
       isStopped: false,
       isImmediateStopped: false,
       isDispatching: false,
+      isInitialized: true,
       isPassive: false,
       dispatchTarget: null,
       path: [],
@@ -355,6 +357,7 @@ export class Event {
       );
     const slot = eventSlot(this);
     if (slot.isDispatching) return;
+    slot.isInitialized = true;
     slot.type = String(type);
     slot.bubbles = Boolean(isBubbling);
     slot.cancelable = Boolean(isCancelable);
@@ -700,6 +703,11 @@ export class EventTarget {
         "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.",
         "InvalidStateError",
       );
+    if (!slot.isInitialized)
+      throw new DOMException(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': The event provided is uninitialized.",
+        "InvalidStateError",
+      );
     slot.isTrusted = false;
     operations.during(
       "Failed to execute 'dispatchEvent' on 'EventTarget': ",
@@ -754,13 +762,35 @@ function eventPath(
 const ACTIVATION_LIFESPAN = 5000;
 const ACTIVATION = Symbol.for("sveltenative.activation");
 
-function activation(): { last: number; hasBeenActive: boolean } {
+type Activation = {
+  last: number;
+  hasHistoryAction: boolean;
+  hasBeenActive: boolean;
+};
+
+function activation(): Activation {
   const existing: unknown = Reflect.get(globalThis, ACTIVATION);
-  if (existing != null)
-    return existing as { last: number; hasBeenActive: boolean };
-  const created = { last: -Infinity, hasBeenActive: false };
+  if (existing != null) return existing as Activation;
+  const created = {
+    last: -Infinity,
+    hasHistoryAction: false,
+    hasBeenActive: false,
+  };
   Reflect.set(globalThis, ACTIVATION, created);
   return created;
+}
+
+export const activationHooks: {
+  activate: (() => void) | null;
+  reset: (() => void) | null;
+} = { activate: null, reset: null };
+
+export function hasHistoryActivation(): boolean {
+  return activation().hasHistoryAction;
+}
+
+export function consumeHistoryActivation(): void {
+  activation().hasHistoryAction = false;
 }
 
 function isActivating(event: Event, { isTrusted, type }: EventSlot): boolean {
@@ -788,12 +818,19 @@ idl(UserActivation);
 
 export const userActivation = new UserActivation();
 
+export function grantActivation(): void {
+  const state = activation();
+  state.hasBeenActive = true;
+  state.last = performance.now();
+}
+
 export function consumeActivation(): void {
   activation().last = -Infinity;
 }
 
 export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
+  activationHooks.reset?.();
 }
 
 function invokeStep(
@@ -825,6 +862,8 @@ export function dispatch(target: EventTarget, event: Event): void {
     const state = activation();
     state.hasBeenActive = true;
     state.last = performance.now();
+    state.hasHistoryAction = true;
+    activationHooks.activate?.();
   }
   const related = relatedOf(slot);
   slot.dispatchTarget = target;

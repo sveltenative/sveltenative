@@ -1,0 +1,510 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 15:15:21 -0500
+Subject: [PATCH] Support duplicate named capture groups
+
+A capture group name may repeat when the groups sit in different
+alternatives (ES2025). The regex engine already resolves \k<name> to every
+group with the name; the VM now maps such a name to an array of match
+indices, both for regex literals (IRGen) and for new RegExp
+(JSRegExp::initializeGroupNameMappingObj), and builds `groups` from the
+group that participated. This follows static_h.
+
+Restores upstream's Regex.DuplicateNamedGroups and
+Regex.DuplicateNamedGroupsBackRef unit tests, the regexp_bytecode.js case,
+and regexp-duplicate-named-groups.js, and enables the
+regexp-duplicate-named-groups test262 feature.
+---
+ lib/IRGen/ESTreeIRGen-expr.cpp               |  18 ++-
+ lib/Regex/RegexParser.cpp                    |   2 +-
+ lib/VM/JSLib/RegExp.cpp                      |  43 ++++--
+ lib/VM/JSRegExp.cpp                          |  27 +++-
+ test/hermes/regexp-duplicate-named-groups.js | 149 +++++++++++++++++++
+ test/hermes/regexp_bytecode.js               |  23 +++
+ unittests/Support/RegexTest.cpp              | 100 ++++++++++++-
+ utils/testsuite/skiplist.json                |   2 -
+ 8 files changed, 342 insertions(+), 22 deletions(-)
+ create mode 100644 test/hermes/regexp-duplicate-named-groups.js
+
+diff --git a/lib/IRGen/ESTreeIRGen-expr.cpp b/lib/IRGen/ESTreeIRGen-expr.cpp
+index 74a1e38..7e35489 100644
+--- a/lib/IRGen/ESTreeIRGen-expr.cpp
++++ b/lib/IRGen/ESTreeIRGen-expr.cpp
+@@ -2472,8 +2472,22 @@ Value *ESTreeIRGen::genRegExpLiteral(ESTree::RegExpLiteralNode *RE) {
+       assert(
+           groupIdxRes != mapping.end() &&
+           "identifier not found in named groups");
+-      auto groupIdx = groupIdxRes->second;
+-      auto *val = Builder.getLiteralNumber(groupIdx.front());
++      const regex::GroupNums &groupIdxs = groupIdxRes->second;
++      Value *val;
++      if (LLVM_LIKELY(groupIdxs.size() == 1)) {
++        val = Builder.getLiteralNumber(groupIdxs.front());
++      } else {
++        // Several mutually exclusive capture groups share this name, so it maps
++        // to an array of their match array indices rather than to a single one.
++        // This is the same encoding JSRegExp::initializeGroupNameMappingObj
++        // builds on the `new RegExp` path, where the pattern is only known at
++        // runtime. The array is not a Literal, so lowering stores it into the
++        // object after allocating it.
++        AllocArrayInst::ArrayValueList elems;
++        for (uint32_t groupIdx : groupIdxs)
++          elems.push_back(Builder.getLiteralNumber(groupIdx));
++        val = Builder.createAllocArrayInst(elems, elems.size());
++      }
+       propMap.emplace_back(key, val);
+     }
+     auto literalObj = Builder.createAllocObjectLiteralInst(propMap);
+diff --git a/lib/Regex/RegexParser.cpp b/lib/Regex/RegexParser.cpp
+index 00a90e0..f073ec7 100644
+--- a/lib/Regex/RegexParser.cpp
++++ b/lib/Regex/RegexParser.cpp
+@@ -462,7 +462,7 @@ class Parser {
+     // openGroup() enters the group's own Disjunction.
+     llvh::Optional<uint32_t> prevMexp =
+         re_->addNamedCaptureGroup(std::move(identifier), elem.mexp);
+-    if (LLVM_UNLIKELY(prevMexp)) {
++    if (LLVM_UNLIKELY(prevMexp && !isSeparatedFromHere(*prevMexp))) {
+       setError(constants::ErrorType::DuplicateCaptureGroupName);
+       return;
+     }
+diff --git a/lib/VM/JSLib/RegExp.cpp b/lib/VM/JSLib/RegExp.cpp
+index 41e19d8..4e70e81 100644
+--- a/lib/VM/JSLib/RegExp.cpp
++++ b/lib/VM/JSLib/RegExp.cpp
+@@ -478,9 +478,32 @@ static ExecutionStatus regExpConstructorFastCopy(
+   return ExecutionStatus::RETURNED;
+ }
+ 
++/// \param mapping one capture group name's entry in a JSRegExp's mapping
++///   object: normally that name's match array index, or a JSArray of indices
++///   when several mutually exclusive capture groups share the name.
++/// \return `source[mapping]`, or for a shared name the first element of
++///   \p source named by \p mapping that is defined, or undefined.
++static SmallHermesValue
++resolveGroupValue(Runtime &runtime, SmallHermesValue mapping, JSArray *source) {
++  if (LLVM_LIKELY(!mapping.isObject()))
++    return source->at(runtime, mapping.getNumber(runtime));
++  NoAllocScope noAlloc{runtime};
++  auto *matchIndices = vmcast<JSArray>(mapping.getObject(runtime));
++  for (uint32_t i = 0, e = JSArray::getLength(matchIndices, runtime); i < e;
++       ++i) {
++    SmallHermesValue value = source->at(
++        runtime,
++        static_cast<uint32_t>(matchIndices->at(runtime, i).getNumber(runtime)));
++    if (!value.isUndefined())
++      return value;
++  }
++  return SmallHermesValue::encodeUndefinedValue();
++}
++
+ /// Build an object whose property keys are identical to \p mappingObj. Each
+ /// value for a given property key `k` in this object is
+-/// `source[mappingObj[k]]`. The result has a null prototype.
++/// `resolveGroupValue(mappingObj[k], source)`. The result has a null
++/// prototype.
+ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
+     Runtime &runtime,
+     Handle<JSObject> mappingObj,
+@@ -505,11 +528,13 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
+           assert(
+               !desc.flags.privateName &&
+               "private name not expected in regex mapping object");
+-          auto idx =
+-              JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot)
+-                  .getNumber(runtime);
++          auto mapping =
++              JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot);
+           JSObject::setNamedSlotValueUnsafe(
+-              lv.groupsObj.get(), runtime, desc.slot, source->at(runtime, idx));
++              lv.groupsObj.get(),
++              runtime,
++              desc.slot,
++              resolveGroupValue(runtime, mapping, *source));
+         });
+     return PseudoHandle<JSObject>::create(lv.groupsObj.get());
+   }
+@@ -531,10 +556,10 @@ static CallResult<PseudoHandle<JSObject>> buildGroupsObject(
+       lv.clazz,
+       runtime,
+       [&](Runtime &, SymbolID id, NamedPropertyDescriptor desc) -> bool {
+-        auto idx =
+-            JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot)
+-                .getNumber(runtime);
+-        lv.tmpVal = source->at(runtime, idx).unboxToHV(runtime);
++        auto mapping =
++            JSObject::getNamedSlotValueUnsafe(*mappingObj, runtime, desc.slot);
++        lv.tmpVal =
++            resolveGroupValue(runtime, mapping, *source).unboxToHV(runtime);
+         if (LLVM_UNLIKELY(
+                 JSObject::defineNewOwnProperty(
+                     lv.groupsObj,
+diff --git a/lib/VM/JSRegExp.cpp b/lib/VM/JSRegExp.cpp
+index 868772e..474a9b0 100644
+--- a/lib/VM/JSRegExp.cpp
++++ b/lib/VM/JSRegExp.cpp
+@@ -12,6 +12,7 @@
+ #include "hermes/Regex/RegexTraits.h"
+ #include "hermes/Support/UTF8.h"
+ #include "hermes/VM/BuildMetadata.h"
++#include "hermes/VM/JSArray.h"
+ #include "hermes/VM/Operations.h"
+ #include "hermes/VM/RegExpMatch.h"
+ #include "hermes/VM/Runtime-inline.h"
+@@ -220,8 +221,30 @@ ExecutionStatus JSRegExp::initializeGroupNameMappingObj(
+     if (LLVM_UNLIKELY(symbolRes == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    auto idx = parsedMappings[identifier].front();
+-    numberHandle.set(HermesValue::encodeTrustedNumberValue(idx));
++    const regex::GroupNums &matchIndices = parsedMappings[identifier];
++    if (LLVM_LIKELY(matchIndices.size() == 1)) {
++      numberHandle.set(
++          HermesValue::encodeTrustedNumberValue(matchIndices.front()));
++    } else {
++      // Several mutually exclusive capture groups share this name, so it maps
++      // to an array of their match array indices rather than to a single one.
++      uint32_t count = matchIndices.size();
++      auto arrRes = JSArray::create(runtime, count, count);
++      if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      Handle<JSArray> arr = runtime.makeHandle(std::move(*arrRes));
++      if (LLVM_UNLIKELY(
++              JSArray::setStorageEndIndex(arr, runtime, count) ==
++              ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      for (uint32_t i = 0; i < count; ++i) {
++        // Encoding a number may allocate, so do it before touching the array.
++        SmallHermesValue shv =
++            SmallHermesValue::encodeNumberValue(matchIndices[i], runtime);
++        JSArray::unsafeSetExistingElementAt(*arr, runtime, i, shv);
++      }
++      numberHandle.set(arr.getHermesValue());
++    }
+     auto res = JSObject::defineNewOwnProperty(
+         lv.obj,
+         runtime,
+diff --git a/test/hermes/regexp-duplicate-named-groups.js b/test/hermes/regexp-duplicate-named-groups.js
+new file mode 100644
+index 0000000..cbb5d4a
+--- /dev/null
++++ b/test/hermes/regexp-duplicate-named-groups.js
+@@ -0,0 +1,149 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O -target=HBC %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O0 -target=HBC %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -target=HBC -emit-binary -out %t.hbc %s && %hermes %t.hbc | %FileCheck --match-full-lines %s
++// RUN: %hermes -O0 -lazy -target=HBC %s | %FileCheck --match-full-lines %s
++// RUN: %shermes -exec %s | %FileCheck --match-full-lines %s
++
++// ES2025 duplicate named capturing groups: the same name may be used by
++// several capture groups as long as they are in different alternatives, so
++// that they can never both participate in a single match.
++
++print('duplicate named capture groups');
++// CHECK-LABEL: duplicate named capture groups
++
++/// Print whether \p source is accepted as a RegExp, and the error if not.
++function checkSyntax(source) {
++  try {
++    new RegExp(source);
++    print(source, '-> ok');
++  } catch (e) {
++    print(source, '->', e.message);
++  }
++}
++
++// The syntax rule itself is covered exhaustively by unittests/Support/RegexTest;
++// this only checks that it surfaces through the RegExp constructor.
++checkSyntax('(?<a>x)|(?<a>y)');
++// CHECK-NEXT: (?<a>x)|(?<a>y) -> ok
++checkSyntax('(?:(?<a>1)|(?<a>2))+');
++// CHECK-NEXT: (?:(?<a>1)|(?<a>2))+ -> ok
++checkSyntax('(?<a>x)(?<a>y)');
++// CHECK-NEXT: (?<a>x)(?<a>y) -> Invalid RegExp: Duplicate capture group name
++checkSyntax('(?=(?<a>x))(?<a>y)');
++// CHECK-NEXT: (?=(?<a>x))(?<a>y) -> Invalid RegExp: Duplicate capture group name
++// A name that is never defined is still an error.
++checkSyntax('(?:(?<a>x)|(?<a>y))\\k<zz>');
++// CHECK-NEXT: (?:(?<a>x)|(?<a>y))\k<zz> -> Invalid RegExp: Nonexistent named capture reference
++
++print('groups object');
++// CHECK-LABEL: groups object
++
++// The groups object has one property per distinct name, holding the value of
++// whichever group participated.
++var date = /(?<year>\d{4})-(?<month>\d{2})|(?<month>\d{2})-(?<year>\d{4})/;
++print(JSON.stringify(date.exec('2024-12').groups));
++// CHECK-NEXT: {"year":"2024","month":"12"}
++print(JSON.stringify(date.exec('12-2024').groups));
++// CHECK-NEXT: {"year":"2024","month":"12"}
++
++// Property order is first appearance in the pattern, whichever branch matched.
++print(Object.keys(/(?:(?<b>1)|(?<b>2))(?<a>x)/.exec('2x').groups).join(','));
++// CHECK-NEXT: b,a
++
++// The numbered captures are unaffected: each group keeps its own slot.
++var m = /(?<a>x)|(?<a>y)/.exec('y');
++print(m.length, m[1], m[2]);
++// CHECK-NEXT: 3 undefined y
++
++// The groups object still has a null prototype.
++print(Object.getPrototypeOf(m.groups));
++// CHECK-NEXT: null
++
++// If no group with the name participated, the property exists and is undefined.
++var none = /(?:(?<a>x)|(?<a>y))?z/.exec('z');
++print(Object.keys(none.groups).join(','), none.groups.a, 'a' in none.groups);
++// CHECK-NEXT: a undefined true
++
++// Only the last iteration of a quantified group is visible.
++print(JSON.stringify(/(?:(?<a>1)|(?<a>2))+/.exec('12').groups));
++// CHECK-NEXT: {"a":"2"}
++
++print('indices');
++// CHECK-LABEL: indices
++
++var d = /(?:(?<a>x)|(?<a>y))/d.exec('__y');
++print(JSON.stringify(d.indices.groups));
++// CHECK-NEXT: {"a":[2,3]}
++var dNone = /(?:(?<a>x)|(?<a>y))?z/d.exec('z');
++print(Object.keys(dNone.indices.groups).join(','), dNone.indices.groups.a);
++// CHECK-NEXT: a undefined
++
++print('backreferences');
++// CHECK-LABEL: backreferences
++
++// \k<a> refers to whichever group named "a" participated.
++var back = /^(?:(?<a>x)|(?<a>y))\k<a>$/;
++print(back.test('xx'), back.test('yy'), back.test('xy'));
++// CHECK-NEXT: true true false
++
++// A backreference resolves against every group with the name, including ones
++// defined later in the pattern.
++var fwd = /^(?:(?<a>x)\k<a>|q(?<a>y)\k<a>)$/;
++print(fwd.test('xx'), fwd.test('qyy'), fwd.test('qyx'));
++// CHECK-NEXT: true true false
++
++// If no group named "a" participated, the backreference matches empty.
++print(/^(?:z|(?<a>x)|(?<a>y))\k<a>$/.test('z'));
++// CHECK-NEXT: true
++
++// Case-insensitive multi-group backreferences.
++print(/^(?:(?<a>x)|(?<a>y))\k<a>$/i.test('xX'));
++// CHECK-NEXT: true
++
++// Without the unicode flag, \k is only a backreference if the pattern has named
++// groups, which requires reparsing the whole pattern once they are found.
++print(/\k<a>(?:(?<a>x)|(?<a>y))\k<a>$/.test('yy'));
++// CHECK-NEXT: true
++
++print('substitution');
++// CHECK-LABEL: substitution
++
++print('12-2024'.replace(/(?<y>\d{4})-\d{2}|\d{2}-(?<y>\d{4})/, '$<y>'));
++// CHECK-NEXT: 2024
++print('a-2b'.replace(/(?:(?<v>1)|(?<v>2))/, '[$<v>]'));
++// CHECK-NEXT: a-[2]b
++// The functional replacer receives the groups object as its last argument.
++print('y'.replace(/(?<a>x)|(?<a>y)/, function () {
++  return JSON.stringify(arguments[arguments.length - 1]);
++}));
++// CHECK-NEXT: {"a":"y"}
++
++print('literals');
++// CHECK-LABEL: literals
++
++// Regexp literals carry their group name mapping separately from the pattern,
++// so exercise a literal with both plain and duplicated names.
++var lit = /(?<pre>a)(?<mid>-)(?:(?<v>1)|(?<v>2))(?<post>b)/.exec('a-2b');
++print(Object.keys(lit.groups).join(','), JSON.stringify(lit.groups));
++// CHECK-NEXT: pre,mid,v,post {"pre":"a","mid":"-","v":"2","post":"b"}
++
++print('new RegExp');
++// CHECK-LABEL: new RegExp
++
++// new RegExp builds the group name mapping at runtime rather than taking it
++// from the compiled literal, so read a shared name back through every consumer.
++var dyn = new RegExp('(?<y>\\d{4})-(?<m>\\d{2})|(?<m>\\d{2})-(?<y>\\d{4})', 'd');
++var dynMatch = dyn.exec('12-2024');
++print(JSON.stringify(dynMatch.groups));
++// CHECK-NEXT: {"y":"2024","m":"12"}
++print(JSON.stringify(dynMatch.indices.groups));
++// CHECK-NEXT: {"y":[3,7],"m":[0,2]}
++print('12-2024'.replace(dyn, '$<y>/$<m>'));
++// CHECK-NEXT: 2024/12
+diff --git a/test/hermes/regexp_bytecode.js b/test/hermes/regexp_bytecode.js
+index 97cec11..22d74ec 100644
+--- a/test/hermes/regexp_bytecode.js
++++ b/test/hermes/regexp_bytecode.js
+@@ -303,3 +303,26 @@ print(/(abc|def)/);
+ // CHECK-NEXT:    0014  MatchNChar8: 'def'
+ // CHECK-NEXT:    0019  EndMarkedSubexpression: 0
+ // CHECK-NEXT:    001c  Goal
++
++// A name shared by mutually exclusive capture groups makes \k<a> refer to all
++// of them: one BackRefInsn per group, since a backreference to a group that did
++// not participate matches empty. An ordinary backreference emits just one.
++print(/(?:(?<a>x)|(?<a>y))\k<a>(?<b>z)\k<b>/);
++// CHECK:       28: /(?:(?<a>x)|(?<a>y))\k<a>(?<b>z)\k<b>/
++// CHECK-NEXT:    Header: marked: 3 loops: 0 flags: 0 constraints: 4
++// CHECK-NEXT:    StartSet: 0x78-0x79
++// CHECK-NEXT:    0000  Alternation: Target 0x14, constraints 4,4
++// CHECK-NEXT:    0007  BeginMarkedSubexpression: 0
++// CHECK-NEXT:    000a  MatchChar8: 'x'
++// CHECK-NEXT:    000c  EndMarkedSubexpression: 0
++// CHECK-NEXT:    000f  Jump32: 0x1c
++// CHECK-NEXT:    0014  BeginMarkedSubexpression: 1
++// CHECK-NEXT:    0017  MatchChar8: 'y'
++// CHECK-NEXT:    0019  EndMarkedSubexpression: 1
++// CHECK-NEXT:    001c  BackRefInsn: 0
++// CHECK-NEXT:    001f  BackRefInsn: 1
++// CHECK-NEXT:    0022  BeginMarkedSubexpression: 2
++// CHECK-NEXT:    0025  MatchChar8: 'z'
++// CHECK-NEXT:    0027  EndMarkedSubexpression: 2
++// CHECK-NEXT:    002a  BackRefInsn: 2
++// CHECK-NEXT:    002d  Goal
+diff --git a/unittests/Support/RegexTest.cpp b/unittests/Support/RegexTest.cpp
+index a255091..d419a95 100644
+--- a/unittests/Support/RegexTest.cpp
++++ b/unittests/Support/RegexTest.cpp
+@@ -1659,19 +1659,107 @@ TEST(Regex, StartFilterAvoidsOverflow) {
+ 
+ TEST(Regex, DuplicateNamedGroups) {
+   using namespace constants;
++  // A capture group name may be reused only when some enclosing disjunction
++  // puts the two groups in different alternatives, so that they can never both
++  // participate in a match (ES2025 duplicate named capturing groups).
++  EXPECT_EQ(error_for(u"(?<a>x)|(?<a>y)"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?<a>x)|(?<a>y)|(?<a>z)"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?:(?<a>x)|(?<a>y))|(?<a>z)"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?:(?:(?<a>1)|(?<a>2))|(?<a>3))"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?:(?<a>x)|(?<a>y))(?<b>z)"), ErrorType::None);
++  // Quantifying the disjunction does not let both groups participate at once.
++  EXPECT_EQ(error_for(u"(?:(?<a>1)|(?<a>2))+"), ErrorType::None);
++  // A group can be separated by a disjunction at any enclosing depth.
++  EXPECT_EQ(error_for(u"(?:(?<a>1)(?:q))|(?<a>2)"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?<a>x)|(?:(?:(?<a>y)))"), ErrorType::None);
++  // Modifier groups and lookarounds delimit disjunctions too.
++  EXPECT_EQ(error_for(u"(?i:(?<a>x))|(?<a>y)"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?=(?<a>x))|(?<a>y)"), ErrorType::None);
++
+   EXPECT_EQ(error_for(u"(?<a>x)(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
+   EXPECT_EQ(
+-      error_for(u"(?<a>x)|(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
++      error_for(u"(?<a>x)(?:(?<a>y))"), ErrorType::DuplicateCaptureGroupName);
+   EXPECT_EQ(
+-      error_for(u"^(?:(?<a>x)|(?<a>y))\\k<a>$"),
++      error_for(u"(?:(?<a>x))(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
++  EXPECT_EQ(
++      error_for(u"(?:(?<a>x)|(?<a>y))(?<a>z)"),
++      ErrorType::DuplicateCaptureGroupName);
++  // Mutual exclusion is not transitive: a and b are separated from c, but not
++  // from each other.
++  EXPECT_EQ(
++      error_for(u"(?<a>1)(?<a>2)|(?<a>3)"),
++      ErrorType::DuplicateCaptureGroupName);
++  // Lookarounds are not special; the rule is purely syntactic.
++  EXPECT_EQ(
++      error_for(u"(?=(?<a>x))(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
++  EXPECT_EQ(
++      error_for(u"(?!(?<a>x))(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
++  EXPECT_EQ(
++      error_for(u"(?<=(?<a>x))(?<a>y)"), ErrorType::DuplicateCaptureGroupName);
++  // Two sibling disjunctions inside one alternative separate nothing.
++  EXPECT_EQ(
++      error_for(u"(a|(?<n>b))((?<n>c)|d)"),
+       ErrorType::DuplicateCaptureGroupName);
+   EXPECT_EQ(
+-      error_for(u"(?<a>x)|(?<a>y)", u"u"),
++      error_for(u"(?:(?<a>1)|(?<a>2))(?:(?<a>3)|(?<a>4))"),
+       ErrorType::DuplicateCaptureGroupName);
++
++  // A named backreference refers to every group with that name, so it is only
++  // an error when no group defines the name at all.
++  EXPECT_EQ(error_for(u"(?:(?<a>x)|(?<a>y))\\k<a>"), ErrorType::None);
+   EXPECT_EQ(
+-      error_for(u"(?<a>x)|(?<a>y)", u"v"),
+-      ErrorType::DuplicateCaptureGroupName);
+-  EXPECT_EQ(error_for(u"(?<a>x)|(?<b>y)\\k<a>"), ErrorType::None);
++      error_for(u"(?:(?<a>x)|(?<a>y))\\k<b>"),
++      ErrorType::NonexistentNamedCaptureReference);
++  // The name may be defined after the reference, in either alternative.
++  EXPECT_EQ(error_for(u"\\k<a>(?:(?<a>x)|(?<a>y))"), ErrorType::None);
++  EXPECT_EQ(error_for(u"(?:\\k<a>|(?<a>y))"), ErrorType::None);
++
++  // Many mutually exclusive groups may share one name. Validating this must
++  // not degenerate into comparing every use of the name against every other.
++  {
++    std::u16string manyAlternatives;
++    for (int i = 0; i < 20000; i++) {
++      if (i)
++        manyAlternatives += u'|';
++      manyAlternatives += u"(?<a>x)";
++    }
++    EXPECT_EQ(error_for(manyAlternatives.c_str()), ErrorType::None);
++    // The same groups in sequence rather than in alternation are a conflict.
++    EXPECT_EQ(
++        error_for((manyAlternatives + u"(?<a>x)").c_str()),
++        ErrorType::DuplicateCaptureGroupName);
++  }
++
++  // All of the above also holds with the unicode flag, which skips the
++  // reparsing that a non-unicode pattern needs to resolve \k.
++  EXPECT_EQ(error_for(u"(?<a>x)|(?<a>y)", u"u"), ErrorType::None);
++  EXPECT_EQ(
++      error_for(u"(?<a>x)(?<a>y)", u"u"), ErrorType::DuplicateCaptureGroupName);
++  EXPECT_EQ(error_for(u"\\k<a>(?:(?<a>x)|(?<a>y))", u"u"), ErrorType::None);
++}
++
++TEST(Regex, DuplicateNamedGroupsBackRef) {
++  cmatch matchRanges;
++  // A backreference to a duplicated name matches whichever group participated.
++  cregex re(u"^(?:(?<a>x)|(?<a>y))\\k<a>$");
++  EXPECT_TRUE(search(u"xx", matchRanges, re));
++  EXPECT_TRUE(search(u"yy", matchRanges, re));
++  EXPECT_FALSE(search(u"xy", matchRanges, re));
++  EXPECT_FALSE(search(u"yx", matchRanges, re));
++
++  // When no group with the name participated, the backreference matches empty.
++  cregex none(u"^(?:z|(?<a>x)|(?<a>y))\\k<a>$");
++  EXPECT_TRUE(search(u"z", matchRanges, none));
++
++  // Case-insensitive comparison still applies.
++  cregex icase(u"^(?:(?<a>x)|(?<a>y))\\k<a>$", u"i");
++  EXPECT_TRUE(search(u"xX", matchRanges, icase));
++  EXPECT_FALSE(search(u"xY", matchRanges, icase));
++
++  // Only the group that participated is captured; the other stays unmatched.
++  cregex groups(u"^(?:(?<a>x)|(?<a>y))$");
++  ASSERT_TRUE(search(u"y", matchRanges, groups));
++  EXPECT_EQ("(0-1) nm (0-1)", flatten(matchRanges));
+ }
+ 
+ } // end anonymous namespace
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 966c9f7..7d54933 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -2194,7 +2194,6 @@
+     "mjsunit/regexp-14098.js",
+     "mjsunit/regexp-444637793.js",
+     "mjsunit/regexp-backtrack-limit.js",
+-    "mjsunit/regexp-duplicate-named-groups.js",
+     "mjsunit/regexp-fallback-large-default.js",
+     "mjsunit/regexp-fallback.js",
+     "mjsunit/regexp-modifiers.js",
+@@ -4414,7 +4413,6 @@
+     "u180e",
+     "Intl.NumberFormat-v3",
+     "Intl.DurationFormat",
+-    "regexp-duplicate-named-groups",
+     "arraybuffer-transfer",
+     "Array.fromAsync",
+     "json-parse-with-source",

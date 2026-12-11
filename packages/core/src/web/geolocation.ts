@@ -5,6 +5,7 @@ import type {
   GeolocationReading,
 } from "./geolocation.native.ts";
 import { missingArguments, report } from "./events.ts";
+import { installGeolocationElement } from "./geolocation-element.ts";
 import Native from "./geolocation.native.ts";
 import { idl, slotted } from "./idl.ts";
 
@@ -557,6 +558,8 @@ function isLinked(): boolean {
   return Native.supported && hasFamily("geolocation");
 }
 
+const element: { type: unknown } = { type: null };
+
 export function installGeolocation(): Record<string, unknown> {
   if (!isLinked()) return {};
   stopUpdating();
@@ -572,6 +575,7 @@ export function installGeolocation(): Record<string, unknown> {
     state.isListening = true;
   }
   const geolocation = new Geolocation(INTERNAL);
+  element.type = installGeolocationElement(geolocation).HTMLGeolocationElement;
   return {
     get geolocation() {
       useFamily("geolocation");
@@ -587,5 +591,6 @@ export function geolocationInterfaces(): Record<string, unknown> {
     GeolocationCoordinates,
     GeolocationPosition,
     GeolocationPositionError,
+    HTMLGeolocationElement: element.type,
   };
 }

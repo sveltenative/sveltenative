@@ -50,6 +50,7 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
+import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
@@ -99,6 +100,11 @@ import {
 } from "#web/events";
 import { FileList } from "#web/form-data";
 import {
+  gamepadVisibility,
+  installGamepad,
+  navigatorGamepad,
+} from "#web/gamepad";
+import {
   geolocationInterfaces,
   geolocationVisibility,
   installGeolocation,
@@ -127,6 +133,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import type { SavedFormState } from "./form-state.ts";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -136,9 +143,11 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
-import { installFrames } from "./frame.ts";
+import { restoreFormState, saveFormState } from "./form-state.ts";
+import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
+import { installNamedProperties } from "./named-properties.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
@@ -158,11 +167,13 @@ type Entry = {
   state: unknown;
   document: number;
   scrollRestoration: ScrollRestoration;
+  formState?: SavedFormState | undefined;
 };
 type Saved = {
   entries: Array<Omit<Entry, "url"> & { url: string }>;
   index: number;
   document: number;
+  isTraversal: boolean;
 };
 
 const SESSION_HISTORY = "sveltenative:history";
@@ -205,6 +216,7 @@ class SessionHistory {
   entries: Array<Entry> = [];
   index = 0;
   document = 0;
+  isTraversal = false;
 
   get current(): Entry {
     return (
@@ -277,7 +289,7 @@ class SessionHistory {
       ? Storage.session(SESSION_HISTORY).history
       : undefined;
     if (history != null) {
-      const { entries, index, document } = deserialize(
+      const { entries, index, document, isTraversal } = deserialize(
         Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
       ) as Saved;
       this.document = document + 1;
@@ -288,6 +300,7 @@ class SessionHistory {
       this.index = index;
       if (this.current.url.href === url.href) {
         this.current.document = this.document;
+        if (isTraversal) restoreFormState(this.current.formState);
         this.save();
         return;
       }
@@ -303,6 +316,7 @@ class SessionHistory {
       entries: this.entries.map((entry) => ({ ...entry, url: entry.url.href })),
       index: this.index,
       document: this.document,
+      isTraversal: this.isTraversal,
     };
     if (Storage.supported)
       Storage.setSession(
@@ -332,6 +346,7 @@ class SessionHistory {
       if (target.document !== this.document) {
         unload(target.url, () => {
           this.index = index;
+          this.isTraversal = true;
           this.save();
         });
         return;
@@ -420,6 +435,7 @@ function queueHashChange(oldURL: URL, newURL: URL): void {
 
 function unload(url: URL, commit: () => void): void {
   fireOnWindow(new Event("beforeunload", { cancelable: true }));
+  session.current.formState = saveFormState();
   commit();
   fireOnWindow(new PageTransitionEvent("pagehide", { persisted: false }));
   connected().reload?.(url.href);
@@ -827,11 +843,14 @@ export function getComputedStyle(
 ): ReturnType<typeof computedStyle> {
   const lowered = pseudo?.toLowerCase() ?? "";
   const isSelection = lowered === "::selection";
-  const tag = GENERATED_PSEUDOS.find(
-    (candidate) =>
-      lowered === candidate ||
-      (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-  );
+  const tag =
+    lowered === "::permission-icon" && slots(element).tag === "geolocation"
+      ? "::before"
+      : GENERATED_PSEUDOS.find(
+          (candidate) =>
+            lowered === candidate ||
+            (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
+        );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -1096,6 +1115,8 @@ export function installWindow(): void {
   const host = nativeHost();
   session.load(initialURL());
   installFrames();
+  installNamedProperties();
+  exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
   installScripts();
@@ -1168,6 +1189,7 @@ export function installWindow(): void {
       })),
     ...installStorageManager(),
     ...installPermissions(),
+    ...navigatorGamepad(),
   });
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
@@ -1242,6 +1264,7 @@ export function installWindow(): void {
     },
   );
   define("reportError", reportError);
+  define("postMessage", postMessage);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -1320,6 +1343,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1335,6 +1359,7 @@ export function installWindow(): void {
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
     sensorsVisibility(isHidden);
+    gamepadVisibility(isHidden);
     geolocationVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);

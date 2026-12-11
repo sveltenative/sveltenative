@@ -806,6 +806,10 @@ impl VarsChange {
 }
 
 impl ChangedVars {
+    pub fn reads(&self, refs: VarRefs) -> bool {
+        self.refs.meets(refs)
+    }
+
     pub fn resets(&self) -> bool {
         self.resets
     }
@@ -2655,7 +2659,7 @@ fn overflow(value: &str) -> Option<Overflow> {
 }
 
 impl ComputedStyle {
-    fn settle_font(&mut self) {
+    pub(crate) fn settle_font(&mut self) {
         let mut axes: Vec<(&str, String)> = Vec::new();
         if self.font_stretch != 100.0 {
             axes.push(("wdth", values::serialize_number(self.font_stretch)));
@@ -4226,14 +4230,14 @@ impl ComputedStyle {
             .and_then(|slot| self.content_size[slot])
     }
 
-    fn inert_value(&self, name: &str) -> Option<&str> {
+    pub(crate) fn inert_value(&self, name: &str) -> Option<&str> {
         self.inert
             .iter()
             .find(|(known, _)| *known == name)
             .map(|(_, value)| value.as_str())
     }
 
-    fn store_inert(&mut self, name: &str, value: Option<String>) {
+    pub(crate) fn store_inert(&mut self, name: &str, value: Option<String>) {
         let Some(key) = NO_EFFECT.iter().find(|known| **known == name) else {
             return;
         };
@@ -5116,6 +5120,7 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     first_letter: bool,
+    highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
@@ -5554,6 +5559,7 @@ impl Styler {
             starting: false,
             highlights: false,
             first_letter: false,
+            highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
@@ -5825,6 +5831,7 @@ impl Styler {
         self.starting = false;
         self.highlights = false;
         self.first_letter = false;
+        self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 let agent = entry.origin == Origin::Agent;
@@ -5836,9 +5843,18 @@ impl Styler {
                     continue;
                 }
                 self.starting |= rule.starting;
-                self.highlights |= rule.selectors.iter().any(|selector| {
+                if rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::Selection)
-                });
+                }) {
+                    self.highlights = true;
+                    for declaration in &rule.declarations {
+                        if declaration.name.starts_with("--") {
+                            self.highlight_refs.add(&declaration.name);
+                        }
+                        self.highlight_refs
+                            .scan(&declaration.value, &HashMap::default());
+                    }
+                }
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
@@ -6151,6 +6167,10 @@ impl Styler {
 
     pub fn has_highlights(&self) -> bool {
         self.highlights
+    }
+
+    pub fn highlight_refs(&self) -> VarRefs {
+        self.highlight_refs
     }
 
     pub fn highlight(
@@ -6494,6 +6514,15 @@ impl Styler {
     ) -> (ComputedStyle, Vec<String>) {
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
+        let is_capability = !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(crate::capability::is_capability);
+        if is_capability {
+            matched
+                .retain(|m| !m.declaration.name.starts_with("--") && m.declaration.name != "all");
+        }
         matched.sort_by(compare);
         let mut var_refs = VarRefs::default();
         for m in &matched {
@@ -6561,6 +6590,9 @@ impl Styler {
             let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             let relative = is_flow_relative(name);
             for (longhand, v) in expand(name, value.trim()) {
+                if is_capability && !crate::capability::allows(&longhand) {
+                    continue;
+                }
                 let longhand = if relative {
                     orient(&longhand, mode, rtl)
                 } else {

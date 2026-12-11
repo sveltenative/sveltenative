@@ -462,7 +462,11 @@ export function webglContext(
         state.isScheduled = true;
         schedule(() => {
           state.isScheduled = false;
-          if (surface.context != null) webgl.present(surface.context);
+          if (
+            surface.context != null &&
+            Reflect.get(canvas, "isConnected") !== false
+          )
+            webgl.present(surface.context);
         });
       },
     },

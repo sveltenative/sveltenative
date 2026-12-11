@@ -4,6 +4,7 @@ mod anchor;
 pub mod animation;
 mod bsp;
 pub mod canvas;
+pub mod capability;
 pub mod codec;
 pub mod compositor;
 pub mod computed;
@@ -1913,6 +1914,9 @@ impl Core {
                 let mut style = self.gate_fonts(style);
                 if let Some(element) = self.tree.element(id) {
                     parts::reset_fallback(element, &mut style);
+                    if capability::is_capability(element) {
+                        capability::adjust(&mut style, &initial);
+                    }
                 }
                 style.skipped = match style.content_visibility {
                     container::HIDDEN => true,
@@ -1953,7 +1957,7 @@ impl Core {
                         if !is_resample || self.animation.inherits(id) {
                             if !self.children_inherit(previous, &style, &initial) {
                                 reset_children = true;
-                            } else if force_children || self.styler.has_highlights() {
+                            } else if force_children {
                                 force_children = true;
                             } else {
                                 match style::VarsChange::between(
@@ -1964,6 +1968,11 @@ impl Core {
                                 ) {
                                     style::VarsChange::Full => force_children = true,
                                     style::VarsChange::Unchanged => reset_children = true,
+                                    style::VarsChange::Changed(change)
+                                        if change.reads(self.styler.highlight_refs()) =>
+                                    {
+                                        force_children = true;
+                                    }
                                     style::VarsChange::Changed(change) => {
                                         reset_children = change.resets();
                                         changed_vars = Some(change);
@@ -3741,6 +3750,11 @@ impl Core {
             let style = self.style(id)?;
             let physical = style::orient(&physical, layout::writing::Mode::of(style), style.rtl);
             return self.computed_value(id, &physical);
+        }
+        if matches!(name, "min-width" | "max-width")
+            && self.tree.element(id).is_some_and(capability::is_capability)
+        {
+            return capability::serialize_width(self.style(id)?, name == "min-width");
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();

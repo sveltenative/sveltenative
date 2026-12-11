@@ -314,6 +314,9 @@ pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
 fn lpa(value: Option<Len>) -> LengthPercentageAuto {
     match value {
         None => LengthPercentageAuto::auto(),
+        Some(len) if len.expr != 0 && len.fixed().is_some() => {
+            LengthPercentageAuto::length(snap(len.fixed().unwrap_or_default()))
+        }
         Some(len) if is_mixed(len) => LengthPercentageAuto::calc(calc_handle(len)),
         Some(len) if len.pct != 0.0 => LengthPercentageAuto::percent(len.pct / 100.0),
         Some(len) => LengthPercentageAuto::length(snap(len.px)),
@@ -321,7 +324,11 @@ fn lpa(value: Option<Len>) -> LengthPercentageAuto {
 }
 
 pub(crate) fn lp(len: Len) -> LengthPercentage {
-    if is_mixed(len) {
+    if len.expr != 0
+        && let Some(px) = len.fixed()
+    {
+        LengthPercentage::length(snap(px))
+    } else if is_mixed(len) {
         LengthPercentage::calc(calc_handle(len))
     } else if len.pct != 0.0 {
         LengthPercentage::percent(len.pct / 100.0)
@@ -342,6 +349,9 @@ fn sized(style: &ComputedStyle, name: &str, value: Option<Len>) -> Dimension {
 fn dimension(value: Option<Len>) -> Dimension {
     match value {
         None => Dimension::auto(),
+        Some(len) if len.expr != 0 && len.fixed().is_some() => {
+            Dimension::length(snap(len.fixed().unwrap_or_default()))
+        }
         Some(len) if is_mixed(len) => Dimension::calc(calc_handle(len)),
         Some(len) if len.pct != 0.0 => Dimension::percent(len.pct / 100.0),
         Some(len) => Dimension::length(snap(len.px)),
@@ -1272,6 +1282,13 @@ impl<'a> Layout<'a> {
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
             crate::parts::size(widget, style, &mut node_style);
         }
+        if element.is_some_and(crate::capability::is_capability) {
+            node_style.display = TaffyDisplay::Flex;
+            node_style.flex_direction = taffy::FlexDirection::Row;
+            node_style.flex_wrap = taffy::FlexWrap::NoWrap;
+            node_style.justify_content = taffy::JustifyContent::CENTER;
+            node_style.align_items = taffy::AlignItems::CENTER;
+        }
         let fallback = element.and_then(|element| crate::parts::fallback(element, style));
         if fallback.is_some() {
             node_style.display = TaffyDisplay::FlowRoot;
@@ -1694,10 +1711,9 @@ impl<'a> Layout<'a> {
                         .is_some_and(|element| element.tag == "summary")
                 })
             });
-        let menu = self
-            .tree
-            .element(id)
-            .is_some_and(crate::tree::Element::is_menu_list);
+        let menu = self.tree.element(id).is_some_and(|element| {
+            element.is_menu_list() || crate::capability::is_capability(element)
+        });
         let lifted = if id == HTML {
             self.state
                 .top_layer
