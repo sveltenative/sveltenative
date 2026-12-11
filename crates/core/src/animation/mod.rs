@@ -632,6 +632,26 @@ impl Engine {
         self.bases.contains_key(&id)
     }
 
+    pub fn inherit_vars(&mut self, id: NodeId, changed: &crate::style::ChangedVars) -> bool {
+        let texts = self
+            .animations
+            .iter()
+            .filter(|a| a.target == Some(id))
+            .flat_map(|a| {
+                a.properties().chain(
+                    a.frames
+                        .iter()
+                        .flat_map(|frame| frame.values.iter().map(|(_, value)| value.as_str())),
+                )
+            });
+        if changed.mentioned(texts) {
+            return false;
+        }
+        self.bases
+            .get_mut(&id)
+            .is_none_or(|base| changed.inherit(&mut base.style).is_some())
+    }
+
     pub fn animations(&self) -> &[Animation] {
         &self.animations
     }
