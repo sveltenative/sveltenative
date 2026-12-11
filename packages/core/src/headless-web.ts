@@ -10,6 +10,7 @@ import { directionOf } from "./dom/selection.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
@@ -115,6 +116,9 @@ export class HeadlessWeb {
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly gamepads = new HeadlessGamepads((event, detail) =>
+    this.emit("sn.gamepad", event, detail),
+  );
 
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
@@ -421,6 +425,7 @@ export class HeadlessWeb {
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {
         share: async (
           title: string,

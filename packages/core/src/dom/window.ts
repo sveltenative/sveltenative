@@ -99,6 +99,11 @@ import {
 } from "#web/events";
 import { FileList } from "#web/form-data";
 import {
+  gamepadVisibility,
+  installGamepad,
+  navigatorGamepad,
+} from "#web/gamepad";
+import {
   geolocationInterfaces,
   geolocationVisibility,
   installGeolocation,
@@ -1169,6 +1174,7 @@ export function installWindow(): void {
       })),
     ...installStorageManager(),
     ...installPermissions(),
+    ...navigatorGamepad(),
   });
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
@@ -1322,6 +1328,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1337,6 +1344,7 @@ export function installWindow(): void {
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
     sensorsVisibility(isHidden);
+    gamepadVisibility(isHidden);
     geolocationVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);

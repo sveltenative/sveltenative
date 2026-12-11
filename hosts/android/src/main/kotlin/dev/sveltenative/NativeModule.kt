@@ -489,6 +489,7 @@ internal class NativeModules(
         "sn.files" to ::FilesHost,
         "sn.share" to ::ShareHost,
         "sn.contacts" to ::ContactsHost,
+        "sn.gamepad" to ::GamepadHost,
         "sn.device" to ::DeviceHost,
         "sn.sensors" to ::SensorsHost,
         "sn.geolocation" to ::GeolocationHost,

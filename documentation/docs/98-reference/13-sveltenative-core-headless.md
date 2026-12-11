@@ -71,6 +71,7 @@ export interface Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly contacts: HeadlessContacts;
+  readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -406,6 +407,50 @@ export interface HeadlessContacts {
   choose(contacts: Array<HeadlessContact>): void;
   cancel(): void;
   fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessGamepad
+
+The gamepad that `app.gamepads.connect()` plugs in. Each field is optional; by default, it is a standard gamepad with 17 buttons, four axes at rest, and a dual-rumble actuator.
+
+<!-- generated: headless-HeadlessGamepad -->
+
+```ts
+export type HeadlessGamepad = {
+  id?: string;
+  isStandard?: boolean;
+  axes?: Array<number>;
+  buttons?: number;
+  vibration?: "none" | "dual-rumble" | "trigger-rumble";
+};
+```
+
+<!-- end generated -->
+
+### HeadlessGamepads
+
+`app.gamepads` stands in for the controllers connected to the device during a headless test. `connect()` returns the new gamepad's index, and `press()`, `move()`, and `disconnect()` change it. As in Chromium, `navigator.getGamepads()` reports no gamepads until a button is pressed or an axis moves past half its range. `isActive` tells you whether the app is reading gamepads, and `vibrations` lists every vibration the app asked for.
+
+<!-- generated: headless-HeadlessGamepads -->
+
+```ts
+export interface HeadlessGamepads {
+  isActive;
+  readonly vibrations: Array<{
+    index: number;
+    strong: number;
+    weak: number;
+    leftTrigger: number;
+    rightTrigger: number;
+  }>;
+  connect(gamepad?: HeadlessGamepad): number;
+  disconnect(index: number): void;
+  press(index: number, button: number, value?: number): void;
+  move(index: number, axis: number, value: number): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
