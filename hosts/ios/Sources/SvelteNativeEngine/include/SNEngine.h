@@ -25,6 +25,7 @@ typedef struct {
 typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *args, size_t count, const uint8_t *_Nullable scratch,
                                 size_t scratchLength);
 typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active);
+typedef void (*SNNativeControl)(void *context, double target, int op);
 
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
@@ -100,8 +101,14 @@ NS_SWIFT_UI_ACTOR
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
-- (void)setNativeCall:(SNNativeCall)call observe:(SNNativeObserve)observe context:(void *)context
-    NS_SWIFT_NAME(setNative(call:observe:context:));
+- (void)setNativeCall:(SNNativeCall)call
+              observe:(SNNativeObserve)observe
+              control:(SNNativeControl)control
+              context:(void *)context NS_SWIFT_NAME(setNative(call:observe:control:context:));
+- (void)streamNative:(double)stream state:(int)state value:(SNValue)value NS_SWIFT_NAME(streamNative(_:state:value:));
+- (nullable NSData *)invokeNative:(double)callback bytes:(const void *_Nullable)bytes length:(size_t)length
+    NS_SWIFT_NAME(invokeNative(_:bytes:length:));
+- (void)releaseNative:(double)callback NS_SWIFT_NAME(releaseNative(_:));
 - (void)settleNative:(double)call value:(SNValue)value NS_SWIFT_NAME(settleNative(_:value:));
 - (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *_Nullable)bytes length:(size_t)length
     NS_SWIFT_NAME(emitNative(_:bytes:length:));

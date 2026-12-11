@@ -40,8 +40,10 @@ export { defineModule } from "./native/module.ts";
 export type {
   Event,
   Int,
+  Latest,
   ModuleOptions,
   NativeModule,
+  Observed,
   WebModule,
 } from "./native/types.ts";
 

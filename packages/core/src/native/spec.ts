@@ -111,6 +111,7 @@ export type Slot =
   | { kind: "function"; member: FunctionMember }
   | { kind: "get"; member: PropertyMember }
   | { kind: "set"; member: PropertyMember }
+  | { kind: "observe"; member: PropertyMember }
   | { kind: "event"; member: EventMember };
 
 type Node = {
@@ -826,7 +827,8 @@ export function slotsOf(members: Array<Member>): Array<Slot> {
     else if (member.kind === "event") slots.push({ kind: "event", member });
     else {
       slots.push({ kind: "get", member });
-      if (!member.isReadonly) slots.push({ kind: "set", member });
+      if (member.isObserved) slots.push({ kind: "observe", member });
+      else if (!member.isReadonly) slots.push({ kind: "set", member });
     }
   }
   return slots;
@@ -953,6 +955,8 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
     workers,
     hash: "",
   };
+  const problem = placementProblem(spec);
+  if (problem != null) parser.fail(declaration, problem);
   spec.hash = hashOf(spec);
   return {
     ...spec,
@@ -963,6 +967,103 @@ export function parseSpec(file: string, code: string): ParsedSpec | null {
       web: definition.web,
     },
   };
+}
+
+const SPECIAL = {
+  signal: "an AbortSignal",
+  callback: "a function",
+  stream: "a ReadableStream",
+};
+
+function special(type: SpecType): string | null {
+  let current = type;
+  for (;;) {
+    switch (current.kind) {
+      case "signal":
+      case "callback":
+      case "stream": {
+        return SPECIAL[current.kind];
+      }
+      case "array": {
+        current = current.item;
+        break;
+      }
+      case "map": {
+        current = current.value;
+        break;
+      }
+      case "optional": {
+        current = current.inner;
+        break;
+      }
+      default: {
+        return null;
+      }
+    }
+  }
+}
+
+function placed(owner: string, type: SpecType): string | null {
+  const found = special(type);
+  return found == null
+    ? null
+    : `${owner} uses ${found}, which only a method's parameters or result can use`;
+}
+
+function functionProblem(owner: string, member: FunctionMember): string | null {
+  const { returns, isAsync } = member;
+  const isStream = returns.kind === "stream";
+  if (isStream && isAsync)
+    return `${owner} returns a ReadableStream, so it must not be async; return ReadableStream<T> directly`;
+  const result = placed(`${owner}'s result`, isStream ? returns.item : returns);
+  if (result != null) return result;
+  let signals = 0;
+  for (const param of member.params) {
+    const type = param.type.kind === "optional" ? param.type.inner : param.type;
+    const at = `${owner}(${param.name})`;
+    if (type.kind === "signal") {
+      signals += 1;
+      if (!isAsync && !isStream)
+        return `${at} is an AbortSignal, so ${owner} must return a Promise or a ReadableStream`;
+      continue;
+    }
+    if (type.kind === "callback") {
+      if (param.type.kind === "optional")
+        return `${at} is an optional function; make it required`;
+      if (type.params.length > 1)
+        return `${at} takes more than one argument; pass one record instead`;
+      const inner = [...type.params.map((each) => each.type), type.returns];
+      for (const each of inner) {
+        const problem = placed(at, each);
+        if (problem != null) return problem;
+      }
+      continue;
+    }
+    const problem = placed(at, type);
+    if (problem != null) return problem;
+  }
+  return signals > 1 ? `${owner} takes more than one AbortSignal` : null;
+}
+
+function placementProblem(spec: Spec): string | null {
+  const checks: Array<[string, SpecType]> = [];
+  for (const record of spec.records)
+    for (const field of record.fields)
+      checks.push([`${record.name}.${field.name}`, field.type]);
+  for (const member of spec.members) {
+    const owner = `${spec.interface}.${member.name}`;
+    if (member.kind === "function") {
+      const problem = functionProblem(owner, member);
+      if (problem != null) return problem;
+    } else if (member.kind === "property") checks.push([owner, member.type]);
+    else
+      checks.push([owner, member.detail], [`${owner}'s result`, member.result]);
+  }
+  for (const [owner, type] of checks) {
+    const problem = placed(owner, type);
+    if (problem != null) return problem;
+  }
+  return null;
 }
 
 function hashOf(spec: Spec): string {

@@ -1,4 +1,4 @@
-import type { Event, Int } from "@sveltenative/core/native";
+import type { Event, Int, Latest, Observed } from "@sveltenative/core/native";
 import { defineModule } from "@sveltenative/core/native";
 
 export type Mode = "fast" | "slow-motion";
@@ -27,10 +27,15 @@ export interface Kitchen {
   bytes(data: Uint8Array): ArrayBuffer;
   echo(value: unknown): unknown;
   load(url: string): Promise<Array<Point>>;
-  pause(ms: number): Promise<void>;
+  pause(ms: number, signal?: AbortSignal): Promise<void>;
+  ticks(interval: number, signal?: AbortSignal): ReadableStream<Int>;
+  headings(): ReadableStream<Latest<Point>>;
+  each(items: Array<string>, isKept: (item: string) => boolean): Int;
+  ping(done: () => void): Promise<void>;
   big(value: bigint): bigint;
   readonly version: string;
   volume: number;
+  readonly level: Observed<number>;
   moved: Event<Point>;
   ready: Event<void>;
 }

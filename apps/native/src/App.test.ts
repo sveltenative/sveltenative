@@ -10,10 +10,44 @@ function byClass(app: Rendered, name: string): HTMLElement {
   );
 }
 
+const counts = { taps: 0, producing: 0 };
+
+async function* count(): AsyncGenerator<number> {
+  counts.producing += 1;
+  try {
+    for (let value = 1; ; value += 1) yield value;
+  } finally {
+    counts.producing -= 1;
+  }
+}
+
 function stubbed(): Rendered {
+  counts.taps = 0;
   return render(App, {
-    modules: { Device: { model: () => "Test", battery: async () => 0.5 } },
+    modules: {
+      Device: {
+        model: () => "Test",
+        battery: async () => 0.5,
+        haptic: () => {
+          counts.taps += 1;
+        },
+        taps: () => counts.taps,
+        count,
+        producers: () => counts.producing,
+        wait: async () => new Promise(() => {}),
+        steps: async (total: number, step: (index: number) => number) => {
+          let sum = 0;
+          for (let index = 1; index <= total; index += 1) sum += step(index);
+          return sum;
+        },
+      },
+    },
   });
+}
+
+async function settled(app: Rendered, ms = 0): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  app.settle();
 }
 
 it("binds the native slider to the app's state both ways", async () => {
@@ -70,5 +104,45 @@ it("listens for ticks only while ticking", async () => {
   expect(app.text(byClass(app, "ticks"))).toBe("Ticks 3");
   app.tap(app.byText("Stop"));
   expect(app.natives.isObserved("Device", "tick")).toBe(false);
+  await app.destroy();
+});
+
+it("observes taps only while the template reads them", async () => {
+  const app = stubbed();
+  expect(app.natives.isObserved("Device", "taps")).toBe(true);
+  expect(app.text(byClass(app, "taps"))).toBe("Taps 0");
+  app.tap(app.byText("Tap"));
+  app.natives.emit("Device", "taps");
+  expect(app.text(byClass(app, "taps"))).toBe("Taps 1");
+  await app.destroy();
+  expect(app.natives.isObserved("Device", "taps")).toBe(false);
+});
+
+it("cancels the producer when the reader cancels", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Count"));
+  await settled(app, 400);
+  expect(app.text(byClass(app, "counted"))).toBe(
+    "Counted 3 read, producers 1 then 0",
+  );
+  await app.destroy();
+});
+
+it("rejects a wait with AbortError when aborted", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Wait"));
+  await settled(app);
+  expect(app.text(byClass(app, "waited"))).toBe("Waited waiting");
+  app.tap(app.byText("Abort"));
+  await settled(app);
+  expect(app.text(byClass(app, "waited"))).toBe("Waited AbortError");
+  await app.destroy();
+});
+
+it("passes a callback that native code calls", async () => {
+  const app = stubbed();
+  app.tap(app.byText("Steps"));
+  await settled(app);
+  expect(app.text(byClass(app, "stepped"))).toBe("Steps 100");
   await app.destroy();
 });

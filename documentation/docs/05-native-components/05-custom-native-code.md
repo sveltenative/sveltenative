@@ -6,7 +6,7 @@ When HTML and `@sveltenative/ui` don't cover what you need, you can write the na
 
 ## Native modules
 
-You write a module as a TypeScript interface, the module's spec, in a file whose name ends in `.native.ts`. From that spec, the CLI generates the Swift protocol and the Kotlin class your native code implements. The Vite plugin generates the JavaScript that calls them:
+You write a module as a TypeScript interface (the module's spec) in a file whose name ends in `.native.ts`. From that spec, the CLI generates the Swift protocol and the Kotlin class your native code implements. The Vite plugin generates the JavaScript that calls them:
 
 ```ts
 /// file: src/device.native.ts
@@ -56,25 +56,30 @@ Because `Device.on` returns a cleanup function, it fits in `$effect`. The native
 
 A spec can use these types:
 
-| TypeScript                                          | Swift                         | Kotlin             |
-| --------------------------------------------------- | ----------------------------- | ------------------ |
-| `number`                                            | `Double`                      | `Double`           |
-| `Int`                                               | `Int`                         | `Int`              |
-| `bigint`                                            | `Int64`                       | `Long`             |
-| `boolean`                                           | `Bool`                        | `Boolean`          |
-| `string`                                            | `String`                      | `String`           |
-| a union of string literals                          | `enum`                        | `enum class`       |
-| an interface or an object type                      | `struct`                      | `data class`       |
-| a union of object types that share a literal field  | `enum` with associated values | `sealed interface` |
-| `Array<T>`                                          | `[T]`                         | `List<T>`          |
-| `Record<string, T>`                                 | `[String: T]`                 | `Map<String, T>`   |
-| `T \| null`, `T \| undefined`, or an optional field | `T?`                          | `T?`               |
-| `ArrayBuffer` or a typed array                      | `Data`                        | `ByteArray`        |
-| `unknown`                                           | `JSONValue`                   | `JSONValue`        |
-| `Date`                                              | `Date`                        | `java.util.Date`   |
-| `URL`                                               | `URL`                         | `java.net.URI`     |
+| TypeScript                                          | Swift                           | Kotlin                 |
+| --------------------------------------------------- | ------------------------------- | ---------------------- |
+| `number`                                            | `Double`                        | `Double`               |
+| `Int`                                               | `Int`                           | `Int`                  |
+| `bigint`                                            | `Int64`                         | `Long`                 |
+| `boolean`                                           | `Bool`                          | `Boolean`              |
+| `string`                                            | `String`                        | `String`               |
+| a union of string literals                          | `enum`                          | `enum class`           |
+| an interface or an object type                      | `struct`                        | `data class`           |
+| a union of object types that share a literal field  | `enum` with associated values   | `sealed interface`     |
+| `Array<T>`                                          | `[T]`                           | `List<T>`              |
+| `Record<string, T>`                                 | `[String: T]`                   | `Map<String, T>`       |
+| `T \| null`, `T \| undefined`, or an optional field | `T?`                            | `T?`                   |
+| `ArrayBuffer` or a typed array                      | `Data`                          | `ByteArray`            |
+| `unknown`                                           | `JSONValue`                     | `JSONValue`            |
+| `Date`                                              | `Date`                          | `java.util.Date`       |
+| `URL`                                               | `URL`                           | `java.net.URI`         |
+| `AbortSignal` (a parameter)                         | task cancellation               | coroutine cancellation |
+| a function type (a parameter)                       | `JSFunction<A, R>`              | `JSFunction<A, R>`     |
+| `ReadableStream<T>` (a result)                      | `AsyncThrowingStream<T, Error>` | `Flow<T>`              |
 
-Inline object types take their names from their owner, so the detail of the `tick` event above is `DeviceTickDetail`. Any other type (such as `any`, a tuple, or a generic) fails the build with an error that points to its line. In development, each call checks its arguments against the spec and throws a `TypeError` that names the argument that doesn't match.
+Inline object types take their names from their owner, which is why the detail of the `tick` event above is `DeviceTickDetail`. Any other type (such as `any`, a tuple, or a generic) fails the build with an error that points to its line. In development, each call checks its arguments against the spec and throws a `TypeError` that names the argument that doesn't match.
+
+An `AbortSignal`, a function, or a `ReadableStream` can appear only directly in a method's parameters or result. Anywhere else, the build fails.
 
 A native error reaches JavaScript as a `DOMException`. To choose its name, throw `DOMError.notAllowed("...")` in Swift or `DOMException.notAllowed("...")` in Kotlin. Any other error becomes an `OperationError`, except a canceled task, which becomes an `AbortError`.
 
@@ -95,7 +100,7 @@ final class DeviceModule: DeviceSpec {
     UIImpactFeedbackGenerator(style: style == .heavy ? .heavy : .light).impactOccurred()
   }
 
-  func battery() async -> Double {
+  @MainActor func battery() async -> Double {
     UIDevice.current.isBatteryMonitoringEnabled = true
     return Double(UIDevice.current.batteryLevel)
   }
@@ -141,7 +146,85 @@ Because the Swift and Kotlin compilers check the native code against the spec, a
 
 ### Threads
 
-Because JavaScript, synchronous functions, and the `emit` functions all run on the main thread, a native call never makes JavaScript wait on a round trip. Keep synchronous functions quick, since a slow one holds up the frame. Asynchronous functions also start on the main thread (the Swift protocol is `@MainActor`, and Kotlin uses `Dispatchers.Main`). Move slow work, such as a network request, a file read, or a database query, off it with a `@concurrent` function in Swift or with `withContext(Dispatchers.IO)` in Kotlin. The Promise settles back on the main thread.
+JavaScript, synchronous functions, and the `emit` functions all run on the main thread, so a native call never makes JavaScript wait on a round trip. Keep synchronous functions quick, since a slow one holds up the frame.
+
+Asynchronous functions run off the main thread, which keeps slow work in them from blocking JavaScript. In Swift, the protocol marks them `@concurrent`, which puts them on the global executor. In Kotlin, they run on `Dispatchers.Default`. When one needs the main thread (for UIKit or a View, for example), mark it `@MainActor` in Swift, as `battery` does above, or wrap its body in `withContext(Dispatchers.Main)` in Kotlin. The Promise settles back on the main thread either way.
+
+### Observed values
+
+A property typed `Observed<T>` is a current value that changes, such as a battery level or a network type:
+
+```ts
+export interface Device {
+  /** How many haptic impacts have played. */
+  readonly taps: Observed<Int>;
+}
+```
+
+Reading `Device.taps` in a template or in `$derived` subscribes to it. While something reads it, the native side observes it and caches its value. When the native code calls the generated `tapsDidChange()` after a change, the next read fetches the new value. The generated `observe` function is called with `.taps` when the first reader arrives and when the last one leaves, the same as for events.
+
+### Streams
+
+A method that returns `ReadableStream<T>` produces values until the reader stops. Its return type is an `AsyncThrowingStream` in Swift and a `Flow` in Kotlin:
+
+```ts
+export interface Device {
+  /** Counts up every `interval` milliseconds until the reader cancels. */
+  count(interval: number): ReadableStream<Int>;
+}
+```
+
+```swift
+func count(interval: Double) -> AsyncThrowingStream<Int, Error> {
+  AsyncThrowingStream { continuation in
+    let task = Task {
+      var value = 0
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(interval))
+        value += 1
+        continuation.yield(value)
+      }
+    }
+    continuation.onTermination = { _ in task.cancel() }
+  }
+}
+```
+
+```kotlin
+override fun count(interval: Double): Flow<Int> = flow {
+  var value = 0
+  while (true) {
+    delay(interval.toLong())
+    emit(++value)
+  }
+}
+```
+
+JavaScript reads it with `getReader()` or `for await` and pulls one value at a time. A Kotlin flow suspends until the reader asks for the next value. A Swift stream buffers what it yields. When the reader cancels, the Swift stream terminates and the Kotlin flow's coroutine is canceled, which stops the producer. For a sensor that produces faster than JavaScript reads, `ReadableStream<Latest<T>>` keeps only the newest value.
+
+### Cancellation
+
+An asynchronous method or a stream can take an `AbortSignal`:
+
+```ts
+export interface Device {
+  wait(ms: number, signal?: AbortSignal): Promise<void>;
+}
+```
+
+The signal doesn't appear in Swift or Kotlin. When it aborts, the Promise rejects at once with the signal's reason, as `fetch` does, and the native task or coroutine is canceled. A Swift `Task.sleep`, a Kotlin `delay`, and other cancelable calls then stop the work.
+
+### Callbacks
+
+A parameter with a function type passes a JavaScript function that native code can call later:
+
+```ts
+export interface Device {
+  steps(total: Int, step: (index: Int) => Int): Promise<Int>;
+}
+```
+
+Native code receives a `JSFunction`. It can call one from any thread with `try await step(1)` in Swift or `step(1)` in a Kotlin coroutine, which runs the function on the main thread. On the main thread, `callSync` calls it and returns at once. Pass a record when a function needs more than one value, since a function takes at most one argument. The JavaScript function stays alive until the native code releases its `JSFunction`.
 
 ### Lifecycle
 
@@ -319,7 +402,7 @@ class SliderModule : Module() {
 }
 ```
 
-Any Android `View` works, including a Compose view (`AbstractComposeView` or `ComposeView`). Props decode from JSON into the types you declare (`Decodable` types in Swift, and strings, numbers, booleans, lists, and maps in Kotlin). Event details encode back the same way. Props, functions, and `emit` run on the main thread, and an `AsyncFunction` runs off it.
+Any Android `View` works, including a Compose view (`AbstractComposeView` or `ComposeView`). Props decode from JSON into the types you declare (`Decodable` types in Swift, and strings, numbers, booleans, lists, and maps in Kotlin). Event details encode back the same way. Props, functions, and `emit` run on the main thread, but an `AsyncFunction` runs off it.
 
 ## Linking the native code
 
@@ -382,7 +465,9 @@ export default {
 } satisfies WebModule<Device>;
 ```
 
-The web build bundles this file, but native builds leave it out. Without a web implementation, `Device.supported` is `false` on the web, and a call throws a `NotSupportedError` naming the missing function.
+For an `Observed` property, the web implementation has a getter, and `observe` receives the property's name with a function to call when the value changes. Stream methods return a `ReadableStream`, and methods that take an `AbortSignal` receive one.
+
+The web build bundles this file, but native builds leave it out. Without a web implementation, `Device.supported` is `false` on the web, where a call throws a `NotSupportedError` naming the missing function.
 
 Because there's no native code on the web, `nativeView` requires a `web` component. The attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
 
@@ -446,7 +531,7 @@ it("binds the slider and reads the battery", async () => {
 });
 ```
 
-`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
+`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 ## Accessibility
 

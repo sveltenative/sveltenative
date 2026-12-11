@@ -1,4 +1,5 @@
 import { flushSync } from "svelte";
+import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { flush, nativeHost } from "#renderer";
 import type {
@@ -18,14 +19,39 @@ type Pending = {
   settle: ((value: unknown) => unknown) | null;
 };
 
+type Stream = {
+  controller: ReadableStreamDefaultController;
+  decode: ((value: unknown) => unknown) | null;
+  pulled: (() => void) | null;
+};
+
+type Callback = {
+  fn: (argument?: unknown) => unknown;
+  decode: ((reader: Reader) => unknown) | null;
+  encode: ((writer: Writer, value: unknown) => void) | null;
+};
+
 type Receiver = { module: ModuleState; slot: number };
 
 type Shared = {
   writer: Writer;
   pending: Map<number, Pending>;
+  streams: Map<number, Stream>;
+  callbacks: Map<number, Callback>;
   receivers: Map<number, Receiver>;
   next: number;
 };
+
+const CANCEL = 0;
+const PULL = 1;
+
+function failure(name: unknown, message: string): DOMException {
+  return new DOMException(message, String(name));
+}
+
+function abortSignal(signal: unknown): AbortSignal | null {
+  return signal instanceof AbortSignal ? signal : null;
+}
 
 const shared = new WeakMap<Host, Shared>();
 
@@ -42,6 +68,8 @@ function sharedOf(host: Host): Shared {
   const state: Shared = {
     writer: new Writer(grow(256), grow),
     pending: new Map(),
+    streams: new Map(),
+    callbacks: new Map(),
     receivers: new Map(),
     next: 0,
   };
@@ -52,7 +80,7 @@ function sharedOf(host: Host): Shared {
     if (waiting == null) return;
     state.pending.delete(call);
     if (!isOk) {
-      waiting.reject(new DOMException(message, String(value)));
+      waiting.reject(failure(value, message));
       return;
     }
     try {
@@ -60,6 +88,56 @@ function sharedOf(host: Host): Shared {
     } catch (error) {
       waiting.reject(error);
     }
+  };
+  host.nativeStream = (id, kind, value, message = "") => {
+    const stream = state.streams.get(id);
+    if (stream == null) return;
+    try {
+      if (kind === 0)
+        stream.controller.enqueue(
+          stream.decode == null ? value : stream.decode(value),
+        );
+      else {
+        state.streams.delete(id);
+        if (kind === 1) stream.controller.close();
+        else stream.controller.error(failure(value, message));
+      }
+    } catch (error) {
+      state.streams.delete(id);
+      host.nativeControl?.(id, CANCEL);
+      stream.controller.error(error);
+    }
+    stream.pulled?.();
+    stream.pulled = null;
+  };
+  host.nativeInvoke = (id, data) => {
+    const writer = state.writer.reset();
+    try {
+      const callback = state.callbacks.get(id);
+      if (callback == null)
+        throw new DOMException(
+          "the callback was released",
+          "InvalidStateError",
+        );
+      const result =
+        callback.decode == null
+          ? callback.fn()
+          : callback.fn(
+              data == null ? undefined : callback.decode(new Reader(data)),
+            );
+      writer.u8(0);
+      callback.encode?.(writer, result);
+    } catch (error) {
+      writer.reset();
+      writer.u8(1);
+      writer.str(error instanceof Error ? error.name : "Error");
+      writer.str(error instanceof Error ? error.message : String(error));
+    }
+    settle();
+    return writer.offset;
+  };
+  host.nativeRelease = (id) => {
+    state.callbacks.delete(id);
   };
   host.nativeEmit = (id, data) => {
     const receiver = state.receivers.get(id);
@@ -69,6 +147,43 @@ function sharedOf(host: Host): Shared {
     return result;
   };
   return state;
+}
+
+async function abortable(
+  start: () => Promise<unknown>,
+  signal: AbortSignal | null,
+): Promise<unknown> {
+  if (signal == null) return start();
+  signal.throwIfAborted();
+  const { promise, reject } = Promise.withResolvers<never>();
+  const onAbort = (): void => reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([start(), promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function streamOf(value: unknown): unknown {
+  const iterate = (value as Partial<AsyncIterable<unknown>> | null)?.[
+    Symbol.asyncIterator
+  ];
+  if (iterate == null || value instanceof ReadableStream) return value;
+  const iterator = iterate.call(value);
+  return new ReadableStream(
+    {
+      pull: async (controller) => {
+        const next = await iterator.next();
+        if (next.done === true) controller.close();
+        else controller.enqueue(next.value);
+      },
+      cancel: async () => {
+        await iterator.return?.();
+      },
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 function notSupported(message: string): DOMException {
@@ -111,27 +226,101 @@ class NativeBinding implements Binding {
   async async(
     start: (call: number) => void,
     settle: ((value: unknown) => unknown) | null,
+    signal?: unknown,
   ): Promise<unknown> {
-    const state = this.state;
+    const { state, h } = this;
+    const abort = abortSignal(signal);
+    if (abort?.aborted === true) throw abort.reason;
     state.next += 1;
     const call = state.next;
     return new Promise((resolve, reject) => {
-      state.pending.set(call, { resolve, reject, settle });
+      const onAbort = (): void => {
+        if (!state.pending.delete(call)) return;
+        h.nativeControl?.(call, CANCEL);
+        reject(abort?.reason);
+      };
+      const done = (): void => abort?.removeEventListener("abort", onAbort);
+      state.pending.set(call, {
+        resolve: (value) => {
+          done();
+          resolve(value);
+        },
+        reject: (error) => {
+          done();
+          reject(error);
+        },
+        settle,
+      });
+      abort?.addEventListener("abort", onAbort);
       try {
         start(call);
       } catch (error) {
         state.pending.delete(call);
+        done();
         reject(error);
       }
     });
   }
 
-  signal(): number {
-    return 0;
+  stream(
+    start: (stream: number) => void,
+    decode: ((value: unknown) => unknown) | null,
+    signal?: unknown,
+  ): ReadableStream {
+    const { state, h } = this;
+    const abort = abortSignal(signal);
+    if (abort?.aborted === true) throw abort.reason;
+    state.next += 1;
+    const id = state.next;
+    const cancel = (): void => {
+      if (state.streams.delete(id)) h.nativeControl?.(id, CANCEL);
+    };
+    return new ReadableStream(
+      {
+        start: (controller) => {
+          state.streams.set(id, { controller, decode, pulled: null });
+          try {
+            start(id);
+          } catch (error) {
+            state.streams.delete(id);
+            throw error;
+          }
+          abort?.addEventListener("abort", () => {
+            if (!state.streams.has(id)) return;
+            cancel();
+            controller.error(abort.reason);
+          });
+        },
+        pull: async () =>
+          new Promise<void>((resolve) => {
+            const stream = state.streams.get(id);
+            if (stream == null) {
+              resolve();
+              return;
+            }
+            stream.pulled = resolve;
+            h.nativeControl?.(id, PULL);
+          }),
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
   }
 
-  callback(): number {
-    return 0;
+  callback(
+    fn: unknown,
+    decode: ((reader: Reader) => unknown) | null,
+    encode: ((writer: Writer, value: unknown) => void) | null,
+  ): number {
+    if (typeof fn !== "function")
+      throw new TypeError("the callback must be a function");
+    this.state.next += 1;
+    this.state.callbacks.set(this.state.next, {
+      fn: fn as Callback["fn"],
+      decode,
+      encode,
+    });
+    return this.state.next;
   }
 }
 
@@ -140,6 +329,8 @@ class ModuleState {
     string,
     Set<(detail: unknown) => unknown>
   >();
+  private readonly cache = new Map<number, unknown>();
+  private readonly watchers = new Map<number, () => void>();
   private host: Host | null = null;
   private base = 0;
   private members: Array<((...args: Array<never>) => unknown) | null> = [];
@@ -175,13 +366,19 @@ class ModuleState {
     const { name } = this.descriptor;
     switch (slot.k) {
       case "f": {
+        const signalAt = slot.params.findIndex(
+          (param) =>
+            (param.type.kind === "optional" ? param.type.inner : param.type)
+              .kind === "signal",
+        );
         return this.checked(slot, (...args: Array<never>) => {
+          if (slot.returns.kind === "stream")
+            return streamOf(headless.call(name, slot.name, args));
           if (!slot.async) return headless.call(name, slot.name, args);
-          try {
-            return Promise.resolve(headless.call(name, slot.name, args));
-          } catch (error) {
-            return Promise.reject(error);
-          }
+          return abortable(
+            async () => headless.call(name, slot.name, args),
+            abortSignal(args[signalAt]),
+          );
         });
       }
       case "g": {
@@ -205,13 +402,28 @@ class ModuleState {
     return index;
   }
 
-  private observe(type: string, isActive: boolean): void {
+  private observe(slot: number, isActive: boolean): void {
     const host = this.host;
-    if (host == null) return;
+    if (host == null || host !== nativeHost()) return;
     const headless = this.headless(host);
+    const name = this.descriptor.slots[slot]?.name ?? "";
     if (headless != null)
-      headless.observe(this.descriptor.name, type, isActive);
-    else host.nativeObserve?.(this.base + this.slotOf(type), isActive);
+      headless.observe(this.descriptor.name, name, isActive);
+    else host.nativeObserve?.(this.base + slot, isActive);
+  }
+
+  private changed(getter: number): void {
+    this.cache.delete(getter);
+    this.watchers.get(getter)?.();
+  }
+
+  private emitted(type: string, detail: unknown): unknown {
+    const getter = this.descriptor.slots.findIndex(
+      (slot) => slot.k === "g" && slot.observed && slot.name === type,
+    );
+    if (getter === -1) return this.dispatch(type, detail);
+    this.changed(getter);
+    return undefined;
   }
 
   bound(): this {
@@ -224,7 +436,7 @@ class ModuleState {
     const headless = this.headless(host);
     if (headless != null) {
       headless.bind(this.descriptor.name, this.descriptor, (event, detail) => {
-        const result = this.dispatch(event, detail);
+        const result = this.emitted(event, detail);
         settle();
         return result;
       });
@@ -243,7 +455,7 @@ class ModuleState {
       );
       const state = sharedOf(host);
       this.members = this.descriptor.slots.map((slot, index) => {
-        if (slot.k === "e") {
+        if (slot.k === "e" || slot.k === "o") {
           state.receivers.set(base + index, { module: this, slot: index });
           return null;
         }
@@ -259,7 +471,8 @@ class ModuleState {
     }
     this.host = host;
     for (const [type, set] of this.listeners)
-      if (set.size > 0) this.observe(type, true);
+      if (set.size > 0) this.observe(this.slotOf(type), true);
+    for (const getter of this.watchers.keys()) this.observe(getter + 1, true);
     return this;
   }
 
@@ -279,15 +492,32 @@ class ModuleState {
     }
     set.add(listener);
     if (set.size === 1) {
-      if (this.host === nativeHost()) this.observe(type, true);
+      if (this.host === nativeHost()) this.observe(this.slotOf(type), true);
       else this.bound();
     }
     return () => {
       const current = this.listeners.get(type);
       if (current?.delete(listener) !== true || current.size > 0) return;
-      if (this.host != null && this.host === nativeHost())
-        this.observe(type, false);
+      this.observe(this.slotOf(type), false);
     };
+  }
+
+  watch(getter: number, update: () => void): () => void {
+    this.watchers.set(getter, update);
+    if (this.host === nativeHost()) this.observe(getter + 1, true);
+    else this.bound();
+    return () => {
+      this.watchers.delete(getter);
+      this.cache.delete(getter);
+      this.observe(getter + 1, false);
+    };
+  }
+
+  observed(getter: number): unknown {
+    if (this.cache.has(getter)) return this.cache.get(getter);
+    const value = this.member(getter)();
+    if (this.watchers.has(getter)) this.cache.set(getter, value);
+    return value;
   }
 
   dispatch(type: string, detail: unknown): unknown {
@@ -299,6 +529,10 @@ class ModuleState {
 
   receive(slot: number, data: ArrayBuffer | null): unknown {
     const event = this.descriptor.slots[slot];
+    if (event?.k === "o") {
+      this.changed(slot - 1);
+      return undefined;
+    }
     if (event?.k !== "e") return undefined;
     const detail = data == null ? undefined : event.decode(new Reader(data));
     const result = this.dispatch(event.name, detail);
@@ -347,7 +581,18 @@ export function defineModule<Spec>(
         enumerable: true,
         configurable: true,
       });
-    else if (slot.k === "g") {
+    else if (slot.k === "g" && slot.observed) {
+      const subscribe = createSubscriber((update) =>
+        state.watch(index, update),
+      );
+      Object.defineProperty(target, slot.name, {
+        get: () => {
+          subscribe();
+          return state.observed(index);
+        },
+        enumerable: true,
+      });
+    } else if (slot.k === "g") {
       const setter = descriptor.slots[index + 1];
       const hasSetter = setter?.k === "s" && setter.name === slot.name;
       Object.defineProperty(target, slot.name, {

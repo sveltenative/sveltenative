@@ -39,7 +39,7 @@ public protocol DeviceSpec: NativeModule {
   /// The device's model name.
   func model() throws -> String
   /// The battery level, from 0 to 1.
-  func battery() async throws -> Double
+  @concurrent func battery() async throws -> Double
   func observe(_ member: DeviceObservable, active: Bool)
 }
 

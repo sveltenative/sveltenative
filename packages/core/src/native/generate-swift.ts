@@ -6,7 +6,7 @@ import type {
   Spec,
   SpecType,
 } from "./spec.ts";
-import { isDirect } from "./generate-js.ts";
+import { isDeferred, isDirect } from "./generate-js.ts";
 import { camel, pascal, slotsOf } from "./spec.ts";
 
 const RESERVED = new Set(
@@ -83,7 +83,8 @@ export function swiftType(type: SpecType): string {
       return `${swiftType(type.inner)}?`;
     }
     case "callback": {
-      return "JSFunction";
+      const [param] = type.params;
+      return `JSFunction<${param == null ? "Void" : swiftType(param.type)}, ${swiftType(type.returns)}>`;
     }
     case "stream": {
       return `AsyncThrowingStream<${swiftType(type.item)}, Error>`;
@@ -230,6 +231,18 @@ function argument(type: SpecType, index: number): string {
     case "buffer": {
       return `a.buffer(${index})`;
     }
+    case "callback": {
+      const [param] = type.params;
+      const encode =
+        param == null
+          ? "{ _, _ in }"
+          : `{ (w: inout NativeWriter, x) throws in ${write(param.type, "x")} }`;
+      const decode =
+        type.returns.kind === "void"
+          ? "{ _ in }"
+          : `{ (r: inout NativeReader) throws in try ${read(type.returns)} }`;
+      return `a.callback(${index}, encode: ${encode}, decode: ${decode})`;
+    }
     default: {
       return `a.unsupported(${index})`;
     }
@@ -268,15 +281,13 @@ function decodeArguments(member: FunctionMember): {
 } {
   const lines: Array<string> = [];
   const labels: Array<string> = [];
-  let direct = member.isAsync ? 1 : 0;
-  const hasReader = member.params.some(
-    (param) =>
-      param.type.kind !== "signal" && !isDirect(param.type, member.isAsync),
-  );
-  if (hasReader) lines.push("var r = a.reader");
-  for (const [index, param] of member.params.entries()) {
-    if (param.type.kind === "signal") continue;
-    const value = isDirect(param.type, member.isAsync)
+  const isDeferredCall = isDeferred(member);
+  let direct = isDeferredCall ? 1 : 0;
+  const params = member.params.filter((param) => !isSignal(param.type));
+  if (params.some((param) => !isDirect(param.type, isDeferredCall)))
+    lines.push("var r = a.reader");
+  for (const [index, param] of params.entries()) {
+    const value = isDirect(param.type, isDeferredCall)
       ? argument(param.type, direct++)
       : read(param.type);
     lines.push(`let p${index} = try ${value}`);
@@ -285,11 +296,18 @@ function decodeArguments(member: FunctionMember): {
   return { lines, call: `self.${name(member.name)}(${labels.join(", ")})` };
 }
 
+function isSignal(type: SpecType): boolean {
+  return (type.kind === "optional" ? type.inner : type).kind === "signal";
+}
+
 function slotCode(slot: Slot, spec: Spec): string {
   switch (slot.kind) {
     case "function": {
       const { lines, call } = decodeArguments(slot.member);
       const body = lines.map((line) => `      ${line}\n`).join("");
+      const { returns } = slot.member;
+      if (returns.kind === "stream")
+        return `.stream { a in\n${body}      return NativeStream(try ${call}, latest: ${returns.latest}) { item in\n        ${result(returns.item, "item").replaceAll("\n      ", "\n        ")}\n      }\n    }`;
       if (slot.member.isAsync)
         return `.async { a in\n${body}      return {\n        ${result(slot.member.returns, `try await ${call}`).replaceAll("\n      ", "\n        ")}\n      }\n    }`;
       return `.sync { a in\n${body}      ${result(slot.member.returns, `try ${call}`)}\n    }`;
@@ -302,7 +320,8 @@ function slotCode(slot: Slot, spec: Spec): string {
       const value = isDirect(type) ? argument(type, 0) : read(type);
       return `.sync { a in\n${isDirect(type) ? "" : "      var r = a.reader\n"}      self.${name(slot.member.name)} = try ${value}\n      return .void\n    }`;
     }
-    case "event": {
+    case "event":
+    case "observe": {
       return `.event { active in self.observe(.${caseName(slot.member.name)}, active: active) }`;
     }
     default: {
@@ -313,19 +332,23 @@ function slotCode(slot: Slot, spec: Spec): string {
 
 function signature(member: FunctionMember): string {
   const params = member.params
-    .filter((param) => param.type.kind !== "signal")
+    .filter((param) => !isSignal(param.type))
     .map((param) => `${param.name}: ${swiftType(param.type)}`)
     .join(", ");
   const effects = member.isAsync ? " async throws" : " throws";
   const returns =
     member.returns.kind === "void" ? "" : ` -> ${swiftType(member.returns)}`;
-  return `func ${name(member.name)}(${params})${effects}${returns}`;
+  return `${member.isAsync ? "@concurrent " : ""}func ${name(member.name)}(${params})${effects}${returns}`;
 }
 
 function requirement(member: FunctionMember | PropertyMember): string {
   if (member.kind === "function")
     return `${comment(member.doc, "  ")}  ${signature(member)}`;
   return `${comment(member.doc, "  ")}  var ${name(member.name)}: ${swiftType(member.type)} { get${member.isReadonly ? "" : " set"} }`;
+}
+
+function changer(property: PropertyMember, index: number): string {
+  return `${comment(property.doc, "  ")}  public func ${property.name}DidChange() {\n    nativeEmit(${index}, nil)\n  }`;
 }
 
 function emitter(event: EventMember, index: number): string {
@@ -399,7 +422,11 @@ function records(spec: Spec): Array<string> {
 
 export function generateSwift(spec: Spec, source: string): string {
   const type = `${pascal(spec.name)}Spec`;
-  const observable = spec.members.filter((member) => member.kind === "event");
+  const observable = spec.members.filter(
+    (member) =>
+      member.kind === "event" ||
+      (member.kind === "property" && member.isObserved),
+  );
   const observableType = `${pascal(spec.name)}Observable`;
   const requirements = spec.members
     .filter((member) => member.kind !== "event")
@@ -419,6 +446,8 @@ export function generateSwift(spec: Spec, source: string): string {
     );
   for (const [index, slot] of slots.entries()) {
     if (slot.kind === "event") extensions.push(emitter(slot.member, index));
+    else if (slot.kind === "observe")
+      extensions.push(changer(slot.member, index));
   }
   extensions.push(
     `  public func nativeSlots() -> [NativeSlot] {\n    [\n    ${slots.map((slot) => slotCode(slot, spec)).join(",\n    ")},\n    ]\n  }`,

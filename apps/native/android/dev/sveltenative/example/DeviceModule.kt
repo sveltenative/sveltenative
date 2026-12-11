@@ -6,14 +6,21 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import dev.sveltenative.JSFunction
 import dev.sveltenative.specs.DeviceObservable
 import dev.sveltenative.specs.DeviceSpec
 import dev.sveltenative.specs.DeviceTickDetail
 import dev.sveltenative.specs.ImpactStyle
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 class DeviceModule : DeviceSpec() {
   private val handler = Handler(Looper.getMainLooper())
+  private val producing = AtomicInteger()
   private var count = 0
+  private var tapCount = 0
   private val tick =
     object : Runnable {
       override fun run() {
@@ -38,6 +45,8 @@ class DeviceModule : DeviceSpec() {
         VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE)
       }
     vibrator?.vibrate(effect)
+    tapCount += 1
+    tapsDidChange()
   }
 
   override fun model(): String = Build.MODEL
@@ -47,7 +56,38 @@ class DeviceModule : DeviceSpec() {
     return (battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0) / 100.0
   }
 
+  override val taps: Int
+    get() = tapCount
+
+  override fun count(interval: Double): Flow<Int> =
+    flow {
+      producing.incrementAndGet()
+      try {
+        var value = 0
+        while (true) {
+          delay(interval.toLong())
+          value += 1
+          emit(value)
+        }
+      } finally {
+        producing.decrementAndGet()
+      }
+    }
+
+  override fun producers(): Int = producing.get()
+
+  override suspend fun wait(ms: Double) {
+    delay(ms.toLong())
+  }
+
+  override suspend fun steps(total: Int, step: JSFunction<Int, Int>): Int {
+    var sum = 0
+    for (index in 1..total) sum += step(index)
+    return sum
+  }
+
   override fun observe(member: DeviceObservable, active: Boolean) {
+    if (member != DeviceObservable.Tick) return
     handler.removeCallbacks(tick)
     if (active) handler.postDelayed(tick, 1000)
   }

@@ -269,6 +269,7 @@ static void wakePorts(void *context) {
   std::unique_ptr<sveltenative::Workers> _workers;
   SNNativeCall _nativeCall;
   SNNativeObserve _nativeObserve;
+  SNNativeControl _nativeControl;
   void *_nativeContext;
   std::shared_ptr<Scratch> _scratch;
 }
@@ -780,6 +781,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool());
     return jsi::Value::undefined();
   });
+  method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_nativeControl != nullptr)
+      engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber()));
+    return jsi::Value::undefined();
+  });
   method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *result = [engine->_delegate engineNative:args[0].asNumber()
                                                   name:string(rt, args[1])
@@ -1011,24 +1017,62 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
 }
 
-- (void)setNativeCall:(SNNativeCall)call observe:(SNNativeObserve)observe context:(void *)context {
+- (void)setNativeCall:(SNNativeCall)call
+              observe:(SNNativeObserve)observe
+              control:(SNNativeControl)control
+              context:(void *)context {
   _nativeCall = call;
   _nativeObserve = observe;
+  _nativeControl = control;
   _nativeContext = context;
+}
+
+static jsi::Value deliveredValue(SNEngine *engine, jsi::Runtime &rt, const SNValue &value) {
+  return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
+                                   : nativeResult(engine, rt, value);
+}
+
+static jsi::Value errorName(jsi::Runtime &rt, const SNValue &value) {
+  return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+}
+
+static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
+  return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength);
 }
 
 - (void)settleNative:(double)call value:(SNValue)value {
   enter(self, [&](jsi::Runtime &rt) {
-    if (value.tag == SNValueError) {
-      callHost(rt, "nativeSettle", call, false,
-               jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length),
-               jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength));
-      return;
-    }
-    jsi::Value result = value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
-                                                  : nativeResult(self, rt, value);
-    callHost(rt, "nativeSettle", call, true, std::move(result));
+    if (value.tag == SNValueError)
+      callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
+    else
+      callHost(rt, "nativeSettle", call, true, deliveredValue(self, rt, value));
   });
+}
+
+- (void)streamNative:(double)stream state:(int)state value:(SNValue)value {
+  enter(self, [&](jsi::Runtime &rt) {
+    if (value.tag == SNValueError)
+      callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
+    else
+      callHost(rt, "nativeStream", stream, state, deliveredValue(self, rt, value));
+  });
+}
+
+- (nullable NSData *)invokeNative:(double)callback bytes:(const void *)bytes length:(size_t)length {
+  NSData *out = nil;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+    jsi::Value result = callHost(rt, "nativeInvoke", callback, std::move(data));
+    if (result.isNumber() && _scratch != nullptr) {
+      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+      out = [NSData dataWithBytes:_scratch->data() length:size];
+    }
+  });
+  return out;
+}
+
+- (void)releaseNative:(double)callback {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
 }
 
 - (nullable NSData *)emitNative:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {

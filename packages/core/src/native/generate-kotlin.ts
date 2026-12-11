@@ -1,5 +1,11 @@
-import type { FunctionMember, Slot, Spec, SpecType } from "./spec.ts";
-import { isDirect } from "./generate-js.ts";
+import type {
+  FunctionMember,
+  PropertyMember,
+  Slot,
+  Spec,
+  SpecType,
+} from "./spec.ts";
+import { isDeferred, isDirect } from "./generate-js.ts";
 import { pascal, slotsOf } from "./spec.ts";
 
 export const KOTLIN_PACKAGE = "dev.sveltenative.specs";
@@ -68,10 +74,21 @@ export function kotlinType(type: SpecType): string {
     case "optional": {
       return `${kotlinType(type.inner)}?`;
     }
+    case "callback": {
+      const [param] = type.params;
+      return `JSFunction<${param == null ? "Unit" : kotlinType(param.type)}, ${kotlinType(type.returns)}>`;
+    }
+    case "stream": {
+      return `Flow<${kotlinType(type.item)}>`;
+    }
     default: {
       return "Nothing";
     }
   }
+}
+
+function isSignal(type: SpecType): boolean {
+  return (type.kind === "optional" ? type.inner : type).kind === "signal";
 }
 
 const nesting = { depth: 0 };
@@ -211,6 +228,9 @@ function jni(type: SpecType): string {
     case "void": {
       return "V";
     }
+    case "callback": {
+      return "D";
+    }
     default: {
       return "[B";
     }
@@ -218,10 +238,19 @@ function jni(type: SpecType): string {
 }
 
 function jvm(type: SpecType): string {
+  if (type.kind === "callback") return "Double";
   return type.kind === "enum" ? "Int" : kotlinType(type);
 }
 
 function argument(type: SpecType, value: string): string {
+  if (type.kind === "callback") {
+    const [param] = type.params;
+    const encode =
+      param == null ? "{}" : `{ x -> ${write(param.type, "x", "this")} }`;
+    const decode =
+      type.returns.kind === "void" ? "{}" : `{ ${read(type.returns, "this")} }`;
+    return `${kotlinType(type).replace("JSFunction", "nativeCallback")}(${value}, ${encode}, ${decode})`;
+  }
   return type.kind === "enum"
     ? `nativeEnum(${type.name}.entries, ${value})`
     : value;
@@ -287,18 +316,16 @@ function functionThunk(
   const descriptors: Array<string> = [];
   const lines: Array<string> = [];
   const labels: Array<string> = [];
-  if (member.isAsync) {
+  const isDeferredCall = isDeferred(member);
+  if (isDeferredCall) {
     params.push("call: Double");
     descriptors.push("D");
   }
-  const hasReader = member.params.some(
-    (param) =>
-      param.type.kind !== "signal" && !isDirect(param.type, member.isAsync),
-  );
-  if (hasReader) lines.push("val r = nativeReader()");
-  for (const [position, param] of member.params.entries()) {
-    if (param.type.kind === "signal") continue;
-    if (isDirect(param.type, member.isAsync)) {
+  const kept = member.params.filter((param) => !isSignal(param.type));
+  if (kept.some((param) => !isDirect(param.type, isDeferredCall)))
+    lines.push("val r = nativeReader()");
+  for (const [position, param] of kept.entries()) {
+    if (isDirect(param.type, isDeferredCall)) {
       params.push(`a${position}: ${jvm(param.type)}`);
       descriptors.push(jni(param.type));
       labels.push(argument(param.type, `a${position}`));
@@ -309,6 +336,12 @@ function functionThunk(
   }
   const call = `${name(member.name)}(${labels.join(", ")})`;
   const head = lines.map((line) => `    ${line}\n`).join("");
+  const { returns: produced } = member;
+  if (produced.kind === "stream")
+    return {
+      signature: `(${descriptors.join("")})V`,
+      thunk: `  @Keep\n  protected fun __sn${index}(${params.join(", ")}) {\n${head}    nativeStream(call, ${call}, ${produced.latest}) { item ->\n      ${asyncResult(produced.item, "item")}\n    }\n  }`,
+    };
   if (member.isAsync)
     return {
       signature: `(${descriptors.join("")})V`,
@@ -358,7 +391,7 @@ function slotThunk(
 
 function signatureOf(member: FunctionMember): string {
   const params = member.params
-    .filter((param) => param.type.kind !== "signal")
+    .filter((param) => !isSignal(param.type))
     .map((param) => `${name(param.name)}: ${kotlinType(param.type)}`)
     .join(", ");
   const returns =
@@ -420,10 +453,18 @@ function types(spec: Spec): Array<string> {
   return out;
 }
 
+function changer(property: PropertyMember, index: number): string {
+  return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativeEmit(${index}, null)\n  }`;
+}
+
 export function generateKotlin(spec: Spec, source: string): string {
   const type = `${pascal(spec.name)}Spec`;
   const observableType = `${pascal(spec.name)}Observable`;
-  const events = spec.members.filter((member) => member.kind === "event");
+  const events = spec.members.filter(
+    (member) =>
+      member.kind === "event" ||
+      (member.kind === "property" && member.isObserved),
+  );
   const slots = slotsOf(spec.members);
   const body: Array<string> = [];
   for (const member of spec.members) {
@@ -445,12 +486,16 @@ export function generateKotlin(spec: Spec, source: string): string {
     const { signature, thunk } = slotThunk(slot, index);
     signatures.push(JSON.stringify(signature));
     if (thunk != null) thunks.push(thunk);
-    if (slot.kind !== "event") continue;
+    if (slot.kind !== "event" && slot.kind !== "observe") continue;
+    observed.push(
+      `      ${index} -> observe(${observableType}.${pascal(slot.member.name)}, active)`,
+    );
+    if (slot.kind === "observe") {
+      body.push(changer(slot.member, index));
+      continue;
+    }
     const member = slot.member;
     const method = `emit${pascal(member.name)}`;
-    observed.push(
-      `      ${index} -> observe(${observableType}.${pascal(member.name)}, active)`,
-    );
     body.push(
       member.detail.kind === "void"
         ? `${comment(member.doc, "  ")}  fun ${method}() {\n    nativeEmit(${index}, null)\n  }`
@@ -467,7 +512,7 @@ export function generateKotlin(spec: Spec, source: string): string {
   body.push(...thunks);
   const parts = [
     `// Generated from ${source} by Svelte Native. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
-    "import androidx.annotation.Keep\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum",
+    "import androidx.annotation.Keep\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
     ...types(spec),
   ];
   if (events.length > 0)

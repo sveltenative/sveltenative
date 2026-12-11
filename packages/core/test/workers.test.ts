@@ -19,6 +19,7 @@ import Counter from "./fixtures/Counter.svelte";
 import { errorProbes } from "./fixtures/error-probes.ts";
 import Echo from "./fixtures/workers/echo.ts?worker";
 import echoURL from "./fixtures/workers/echo.ts?worker&url";
+import SpecWorker from "./fixtures/workers/spec.ts?worker";
 
 type Listener = { addEventListener: EventTarget["addEventListener"] };
 
@@ -184,6 +185,13 @@ describe("workers", () => {
     expect(await reply(worker)).toEqual({ echoed: "hi" });
     worker.terminate();
     expect(echoURL).toMatch(/^file:.*echo-\w+\.js$/);
+  });
+
+  it("refuses a native module call from a worker", async () => {
+    const worker = new SpecWorker();
+    worker.postMessage(null);
+    expect(await reply(worker)).toEqual({ name: "NotSupportedError" });
+    worker.terminate();
   });
 
   it("gives the worker a global scope without the DOM", async () => {

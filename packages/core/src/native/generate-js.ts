@@ -1,5 +1,15 @@
-import type { ParsedSpec, Slot, Spec, SpecType } from "./spec.ts";
+import type {
+  FunctionMember,
+  ParsedSpec,
+  Slot,
+  Spec,
+  SpecType,
+} from "./spec.ts";
 import { slotsOf } from "./spec.ts";
+
+export function isDeferred(member: FunctionMember): boolean {
+  return member.isAsync || member.returns.kind === "stream";
+}
 
 export function isDirect(type: SpecType, isAsync = false): boolean {
   switch (type.kind) {
@@ -7,7 +17,8 @@ export function isDirect(type: SpecType, isAsync = false): boolean {
     case "int":
     case "boolean":
     case "string":
-    case "enum": {
+    case "enum":
+    case "callback": {
       return true;
     }
     case "buffer": {
@@ -204,40 +215,54 @@ function result(type: SpecType, call: string): string {
   return `n.read(${call}, (r) => ${decode(type)})`;
 }
 
+function callbackArgument(type: SpecType, name: string): string {
+  if (type.kind !== "callback") return name;
+  const [param] = type.params;
+  const decoder = param == null ? "null" : `(r) => ${decode(param.type)}`;
+  const encoder =
+    type.returns.kind === "void"
+      ? "null"
+      : `(w, v) => { ${encode(type.returns, "v")} }`;
+  return `n.callback(${name}, ${decoder}, ${encoder})`;
+}
+
+function functionMake(member: FunctionMember): string {
+  const { params, returns } = member;
+  const isDeferredCall = isDeferred(member);
+  const names = params.map((_, index) => `a${index}`);
+  const direct: Array<string> = [];
+  const writes: Array<string> = [];
+  let signal = "";
+  for (const [index, param] of params.entries()) {
+    const name = names[index] ?? "";
+    const type = param.type.kind === "optional" ? param.type.inner : param.type;
+    if (type.kind === "signal") signal = `, ${name}`;
+    else if (type.kind === "callback")
+      direct.push(callbackArgument(type, name));
+    else if (param.type.kind === "enum")
+      direct.push(`n.index(${param.type.name}$, ${name})`);
+    else if (isDirect(param.type, isDeferredCall)) direct.push(name);
+    else writes.push(encode(param.type, name));
+  }
+  const prefix =
+    writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `;
+  const list = names.join(", ");
+  if (isDeferredCall) {
+    const args = ["id", "c", ...direct].join(", ");
+    const start = `(c) => { ${prefix}h.nativeCall(${args}); }`;
+    return returns.kind === "stream"
+      ? `(n, id) => { const h = n.h; return (${list}) => n.stream(${start}, ${settle(returns.item)}${signal}); }`
+      : `(n, id) => { const h = n.h; return (${list}) => n.async(${start}, ${settle(returns)}${signal}); }`;
+  }
+  const args = ["id", ...direct].join(", ");
+  const body = result(returns, `h.nativeCall(${args})`);
+  return `(n, id) => { const h = n.h; return (${list}) => { ${prefix}return ${body}; }; }`;
+}
+
 function make(slot: Slot): string {
   switch (slot.kind) {
     case "function": {
-      const { params, returns, isAsync } = slot.member;
-      const names = params.map((_, index) => `a${index}`);
-      const direct: Array<string> = [];
-      const writes: Array<string> = [];
-      for (const [index, param] of params.entries()) {
-        const name = names[index] ?? "";
-        if (param.type.kind === "signal") {
-          direct.push(`n.signal(${name})`);
-          continue;
-        }
-        if (param.type.kind === "callback") {
-          direct.push(`n.callback(${name})`);
-          continue;
-        }
-        if (isDirect(param.type, isAsync))
-          direct.push(
-            param.type.kind === "enum"
-              ? `n.index(${param.type.name}$, ${name})`
-              : name,
-          );
-        else writes.push(encode(param.type, name));
-      }
-      const prefix =
-        writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `;
-      if (isAsync) {
-        const args = ["id", "c", ...direct].join(", ");
-        return `(n, id) => { const h = n.h; return (${names.join(", ")}) => n.async((c) => { ${prefix}h.nativeCall(${args}); }, ${settle(returns)}); }`;
-      }
-      const args = ["id", ...direct].join(", ");
-      const body = result(returns, `h.nativeCall(${args})`);
-      return `(n, id) => { const h = n.h; return (${names.join(", ")}) => { ${prefix}return ${body}; }; }`;
+      return functionMake(slot.member);
     }
     case "get": {
       return `(n, id) => { const h = n.h; return () => ${result(slot.member.type, "h.nativeCall(id)")}; }`;
@@ -262,8 +287,10 @@ function make(slot: Slot): string {
 }
 
 function slotEntry(slot: Slot): string {
-  const kind = { function: "f", get: "g", set: "s", event: "e" }[slot.kind];
   const member = slot.member;
+  if (slot.kind === "observe")
+    return `{"k":"o","name":${JSON.stringify(member.name)}}`;
+  const kind = { function: "f", get: "g", set: "s", event: "e" }[slot.kind];
   const info: Record<string, unknown> = { k: kind, name: member.name };
   if (member.kind === "function") {
     info.async = member.isAsync;

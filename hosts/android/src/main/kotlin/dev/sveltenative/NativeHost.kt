@@ -20,12 +20,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val measured = FloatArray(10)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
-  private val modules =
-    NativeModules(
-      view,
-      { call, ok, result, name, message -> settleNative(call, ok, result, name, message) },
-      { id, data -> if (handle == 0L) null else nativeEmitSpec(handle, id, data) },
-    )
+  private val modules = NativeModules(view, this)
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
 
@@ -41,15 +36,31 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
 
-  private fun settleNative(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) {
+  fun nativeControl(target: Double, op: Int) = modules.control(target, op)
+
+  fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
+    deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
+
+  fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
+    deliverSpec(stream, state, result, name, message, true)
+
+  private fun deliverSpec(target: Double, state: Int, result: NativeResult?, name: String, message: String, isStream: Boolean) {
     if (handle == 0L) return
     when (result) {
-      null, NativeResult.Void -> nativeSettleSpec(handle, call, ok, 0, 0.0, name, message, null)
-      is NativeResult.Number -> nativeSettleSpec(handle, call, ok, 1, result.value, null, null, null)
-      is NativeResult.Bool -> nativeSettleSpec(handle, call, ok, 2, if (result.value) 1.0 else 0.0, null, null, null)
-      is NativeResult.Text -> nativeSettleSpec(handle, call, ok, 3, 0.0, result.value, null, null)
-      is NativeResult.Bytes -> nativeSettleSpec(handle, call, ok, 4, 0.0, null, null, result.value)
+      null, NativeResult.Void -> nativeDeliverSpec(handle, isStream, target, state, 0, 0.0, name, message, null)
+      is NativeResult.Number -> nativeDeliverSpec(handle, isStream, target, state, 1, result.value, null, null, null)
+      is NativeResult.Bool -> nativeDeliverSpec(handle, isStream, target, state, 2, if (result.value) 1.0 else 0.0, null, null, null)
+      is NativeResult.Text -> nativeDeliverSpec(handle, isStream, target, state, 3, 0.0, result.value, null, null)
+      is NativeResult.Bytes -> nativeDeliverSpec(handle, isStream, target, state, 4, 0.0, null, null, result.value)
     }
+  }
+
+  fun emitSpec(id: Int, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeEmitSpec(handle, id, data)
+
+  fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
+
+  fun releaseSpec(id: Double) {
+    if (handle != 0L) nativeReleaseSpec(handle, id)
   }
 
   fun setEnv(
@@ -420,10 +431,11 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
-  private external fun nativeSettleSpec(
+  private external fun nativeDeliverSpec(
     handle: Long,
-    call: Double,
-    ok: Boolean,
+    isStream: Boolean,
+    target: Double,
+    state: Int,
     kind: Int,
     number: Double,
     text: String?,
@@ -431,6 +443,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     data: ByteArray?,
   )
   private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?): ByteArray?
+  private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
+  private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
