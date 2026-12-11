@@ -211,15 +211,16 @@ async function probe(): Promise<Record<string, unknown>> {
       String((b as Array<unknown>)[0]),
     ),
   );
-  const motionEvent = Reflect.get(globalThis, "DeviceMotionEvent") as {
-    requestPermission: () => Promise<string>;
-  };
+  const requestPermission = Reflect.get(
+    DeviceMotionEvent,
+    "requestPermission",
+  ) as () => Promise<string>;
   const status = await navigator.permissions.query({
     name: "accelerometer" as PermissionName,
   });
   result.permission = [
-    motionEvent.requestPermission.length,
-    await motionEvent.requestPermission(),
+    requestPermission.length,
+    await requestPermission(),
     status.state,
   ];
   return result;
