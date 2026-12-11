@@ -2816,3 +2816,49 @@ fn ahem_ascents_round_half_down_in_device_pixels() {
     assert_eq!(height(&mut core, small), Some(39.0));
     assert_eq!(height(&mut core, large), Some(53.0));
 }
+
+#[test]
+fn auto_phrase_breaks_where_chromium_does() {
+    let expected = [
+        "今日は|天気です。|あなたに|寄り添う|最先端の|テクノロジー。",
+        "テスト|ABCと|テスト|123です",
+        "ABCテストです",
+        "「今日」|は|（晴れ）|です、|明日も。",
+        "東京都に|住んでいます。|ｶﾀｶﾅも|ﾃｽﾄです",
+        "私は|Svelteで|2025年に|アプリを|作りました",
+        "これは|😀|絵文字ですね",
+        "日本語の|テキストです",
+        "ﾃｽﾄ|（テスト）|です。",
+        "今日、|雨が|降った。",
+        "ウェブブラウザ",
+    ];
+    for sample in expected {
+        let body: String = sample.chars().filter(|&ch| ch != '|').collect();
+        let text = format!("A {body}");
+        let count = text.chars().count();
+        let mut found = String::new();
+        for (index, ch) in body.chars().enumerate() {
+            let at = index + 2;
+            if index > 0 && at < count {
+                let mut b = Builder::new();
+                let style = format!("width: {}px; word-break: auto-phrase", at * 16);
+                let div = b.element(BODY, "div", &[("lang", "ja"), ("style", &style)]);
+                let node = b.text(div, &text);
+                let mut core = b.core();
+                core.update();
+                let lines = fragments(&mut core, node);
+                let first = lines[0].1.y;
+                let line: String = lines
+                    .iter()
+                    .filter(|(_, frame)| frame.y == first)
+                    .map(|(text, _)| text.as_str())
+                    .collect();
+                if line.trim_end().chars().count() == at {
+                    found.push('|');
+                }
+            }
+            found.push(ch);
+        }
+        assert_eq!(found, sample);
+    }
+}

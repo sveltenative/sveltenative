@@ -1,9 +1,11 @@
+mod autospace;
 mod breaks;
 mod exclusion;
 mod fieldset;
 mod hyphenate;
 mod inline;
 mod limits;
+mod phrase;
 mod table;
 mod wrap;
 
@@ -66,6 +68,8 @@ pub enum Paint {
         rtl: bool,
         word_spacing: f32,
         letter_spacing: f32,
+        gaps: Rc<[u32]>,
+        gap: f32,
         opacity: f32,
         line: [f32; 2],
     },
@@ -898,6 +902,8 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.unicode_bidi != b.unicode_bidi
         || a.vertical_align != b.vertical_align
         || a.text_indent != b.text_indent
+        || a.text_indent_hanging != b.text_indent_hanging
+        || a.text_indent_each_line != b.text_indent_each_line
         || a.word_spacing != b.word_spacing
         || a.overflow_wrap != b.overflow_wrap
         || a.word_break != b.word_break

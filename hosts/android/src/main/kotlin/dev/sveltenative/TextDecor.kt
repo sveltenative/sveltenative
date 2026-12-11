@@ -30,6 +30,8 @@ internal class TextDecor(val key: Long, values: FloatArray) {
   val markSize: Float
   val markY: Float
   val mark: String
+  val gap: Float
+  val gaps: IntArray
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -39,6 +41,8 @@ internal class TextDecor(val key: Long, values: FloatArray) {
     markSize = reader.float()
     markY = reader.float()
     mark = String(ByteArray(reader.int()) { reader.int().toByte() }, Charsets.UTF_8)
+    gap = reader.float()
+    gaps = IntArray(reader.int()) { reader.int() }
   }
 }
 
@@ -68,11 +72,16 @@ internal class TextLayout(
   val wordSpacing: Float,
   val density: Float,
 ) {
+  private var gaps = IntArray(0)
+  private var gap = 0f
+
   private fun characters(visit: (Int, Int, Float, Float, TextPaint) -> Unit) =
-    typesetter.characters(text, paint, family, weight, italic, width, rtl, wordSpacing, visit)
+    typesetter.characters(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap, visit)
 
   fun ink(decor: TextDecor): TextInk {
     val d = density
+    gaps = decor.gaps
+    gap = decor.gap * d
     val lines = decor.lines.map { InkLine(linePath(it), it.color, it.overText) }
     var marks = FloatArray(0)
     var markPaint: TextPaint? = null

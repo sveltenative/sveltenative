@@ -110,8 +110,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     baseline: Float,
     rtl: Boolean,
     wordSpacing: Float,
+    gaps: IntArray = IntArray(0),
+    gap: Float = 0f,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing) { piece, start, end, left, _ ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, start, end, left, _ ->
       if (piece !== paint) {
         piece.color = paint.color
         piece.shader = paint.shader
@@ -132,9 +134,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     width: Float,
     rtl: Boolean,
     wordSpacing: Float,
+    gaps: IntArray,
+    gap: Float,
     visit: (Int, Int, Float, Float, TextPaint) -> Unit,
   ) =
-    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing) { piece, start, end, left, advance ->
+    pieces(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gap) { piece, start, end, left, advance ->
       val widths = FloatArray(end - start)
       piece.getTextWidths(text, start, end, widths)
       var offset = 0f
@@ -158,6 +162,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     width: Float,
     rtl: Boolean,
     wordSpacing: Float,
+    gaps: IntArray,
+    gap: Float,
     action: (TextPaint, Int, Int, Float, Float) -> Unit,
   ) {
     var cursor = if (rtl) width else 0f
@@ -169,7 +175,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
           while (end < segment.end && !isSpace(text[end])) end++
           while (end < segment.end && isSpace(text[end])) end++
         }
-        val extra = wordSpacing * (start until end).count { isSpace(text[it]) }
+        if (gap != 0f) end = gaps.firstOrNull { it in start + 1 until end } ?: end
+        val spaced = gap != 0f && end in gaps
+        val extra = wordSpacing * (start until end).count { isSpace(text[it]) } + if (spaced) gap else 0f
         val advance = segment.paint.getRunAdvance(text, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
         action(segment.paint, start, end, if (rtl) cursor + extra else cursor, advance)
