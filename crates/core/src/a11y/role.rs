@@ -164,7 +164,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
         "aside" => Role::Complementary,
         "blockquote" => Role::Blockquote,
         "br" => Role::LineBreak,
-        "button" => Role::Button,
+        "button" | "geolocation" => Role::Button,
         "canvas" => Role::Canvas,
         "caption" => Role::Caption,
         "code" => Role::Code,

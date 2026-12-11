@@ -22,6 +22,7 @@ import {
 } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import { formStateHooks } from "./form-state.ts";
 import { bindConstruct } from "./html-element.ts";
 
 type Callback = (...args: Array<unknown>) => unknown;
@@ -201,6 +202,19 @@ function markUndefined(element: SNElement): void {
   states.set(element, "undefined");
   setDefined(element, false);
 }
+
+formStateHooks.custom = (element) =>
+  definitionOf(element)?.isFormAssociated === true
+    ? slots(element).association
+    : null;
+
+formStateHooks.restore = (element, saved) => {
+  const { association } = slots(element);
+  if (association != null && saved.value != null)
+    association.value = saved.value;
+  if (saved.state != null)
+    customCall(element, "formStateRestoreCallback", [saved.state, "restore"]);
+};
 
 setCustomHooks({
   isActive: () => byName.size > 0,
@@ -722,10 +736,12 @@ class ElementInternals {
     );
   }
 
-  setFormValue(value: unknown): void {
+  setFormValue(value: unknown, state: unknown = value): void {
     const element = associated(this, "setFormValue");
     const { association } = slots(element);
-    if (association != null) association.value = value;
+    if (association == null) return;
+    association.value = value;
+    association.state = state;
   }
 
   setValidity(

@@ -5,6 +5,7 @@ import path from "node:path";
 const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
 const SOURCE = /\bsrc\s*=\s*["']([^"']+)["']/i;
 const TYPE = /\btype\s*=\s*["']([^"']+)["']/i;
+const LANGUAGE = /\blanguage\s*=\s*["']([^"']+)["']/i;
 const TIMEOUT = 20_000;
 const FOLDERS = [
   "conformance/attribs",
@@ -39,7 +40,11 @@ const UNSUPPORTED =
   /\.(?:png|jpe?g|gif|svg|webm|mp4|ogv)\b|<iframe|<img|<video|Worker\(|OffscreenCanvas|createImageBitmap|getContext\(\s*["']2d|ImageData|XMLHttpRequest|fetch\(|loadTexture|loadImage|loadStandard\w+|loadProgramFromFile|loadShaderFromFile|setupSimpleTexturedProgram|readFile|window\.open|location\.search/;
 
 function isScript(attributes: string): boolean {
-  const type = TYPE.exec(attributes)?.[1]?.toLowerCase();
+  const language = LANGUAGE.exec(attributes)?.[1];
+  const type = (
+    TYPE.exec(attributes)?.[1] ??
+    (language == null ? undefined : `text/${language}`)
+  )?.toLowerCase();
   return type == null || type === "text/javascript" || type === "module";
 }
 
@@ -176,15 +181,6 @@ export function khronosCase(root: string, page: string): string {
     notifyFinished: finish,
   };
   document.body.innerHTML = ${JSON.stringify(markup)};
-  for (const element of document.querySelectorAll("[id]"))
-    if (!(element.id in window)) window[element.id] = element;
-  if (typeof window.postMessage !== "function")
-    window.postMessage = (data) =>
-      timers.setTimeout.call(window, () =>
-        window.dispatchEvent(
-          Object.assign(new Event("message"), { data, source: window }),
-        ),
-      );
   for (const source of ${JSON.stringify(scripts)}) {
     try {
       (0, eval)(source);

@@ -35,6 +35,7 @@ struct Node {
   var baseline: CGFloat
   var rtl: Bool
   var wordSpacing: CGFloat
+  var orientation: UInt8
   var color: SnColor
   var textStyle: TextStyle
   var placeholderStyle: TextStyle
@@ -104,6 +105,7 @@ struct Node {
     baseline = CGFloat(node.baseline)
     rtl = node.rtl
     wordSpacing = CGFloat(node.word_spacing)
+    orientation = node.text_orientation
     color = node.color
     textStyle = TextStyle(node.font)
     placeholderStyle = TextStyle(node.placeholder_font)
@@ -693,7 +695,7 @@ final class NodeView: UIView {
       let key = TextKey(
         text: node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl, color: node.color.rgba,
         paint: effects.text == nil ? 0 : effects.key, baseline: node.baseline, size: size, scale: scale,
-        fonts: engine.generation)
+        fonts: engine.generation, orientation: node.orientation)
       if text.key != key {
         text.key = key
         text.show(node, engine: engine, color: node.color, paint: effects.text, in: CGRect(origin: .zero, size: size))
@@ -1246,6 +1248,7 @@ struct TextKey: Equatable {
   var size: CGSize
   var scale: CGFloat
   var fonts: Int
+  var orientation: UInt8
 }
 
 final class TextLayer: CALayer {
@@ -1262,6 +1265,8 @@ final class TextLayer: CALayer {
   private var letterSpacing: CGFloat = 0
   private var origin: CGPoint = .zero
   private var inks: Dictionary<Array<CGFloat>, Array<(CGFloat, CGFloat)>> = [:]
+  private var clusters: Array<(line: CTLine, upright: Bool, advance: CGFloat, cell: CGFloat)> = []
+  private var compression: CGFloat = 1
 
   @MainActor
   func show(_ node: Node, engine: TextEngine, color: SnColor, paint: TextPaint?, in content: CGRect) {
@@ -1284,9 +1289,28 @@ final class TextLayer: CALayer {
     baseline = node.baseline
     start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
     letterSpacing = node.textStyle.letterSpacing
+    let turned = (1...4).contains(node.orientation)
+    let logical = turned ? CGSize(width: content.height, height: content.width) : content.size
+    clusters = []
+    if node.orientation == 3 || node.orientation == 4 {
+      let font = engine.font(for: node.textStyle)
+      let fallback = CTFontGetAscent(font) + CTFontGetDescent(font)
+      let whole = node.text as NSString
+      whole.enumerateSubstrings(in: NSRange(location: 0, length: whole.length), options: .byComposedCharacterSequences) {
+        cluster, _, _, _ in
+        guard let cluster else { return }
+        let piece = engine.line(cluster, style: node.textStyle)
+        let upright = node.orientation == 3 || cluster.unicodeScalars.first.map { sn_char_upright($0.value) } == true
+        let vertical = engine.verticalAdvance(cluster, style: node.textStyle)
+        self.clusters.append(
+          (piece, upright, CTLineGetTypographicBounds(piece, nil, nil, nil), vertical > 0 ? vertical : fallback))
+      }
+    }
+    let natural = CTLineGetTypographicBounds(line, nil, nil, nil)
+    compression = node.orientation == 5 && natural > content.width ? content.width / natural : 1
     let scale = contentsScale
     let overhang = (node.textStyle.size / 2).rounded(.up)
-    var box = CGRect(origin: .zero, size: content.size).insetBy(dx: -overhang / 2, dy: -overhang)
+    var box = CGRect(origin: .zero, size: logical).insetBy(dx: -overhang / 2, dy: -overhang)
     if let paint {
       let ink = paint.ink(around: box, baseline: baseline)
       let grow = { (amount: CGFloat) in (max(0, amount) * scale).rounded(.up) / scale }
@@ -1296,9 +1320,20 @@ final class TextLayer: CALayer {
         height: box.height + top + grow(ink.maxY - box.maxY))
     }
     origin = CGPoint(x: -box.minX, y: -box.minY)
-    frame = CGRect(
-      origin: CGPoint(x: content.minX + box.minX, y: content.minY + box.minY),
-      size: CGSize(width: (box.width * scale).rounded(.up) / scale, height: (box.height * scale).rounded(.up) / scale))
+    let size = CGSize(width: (box.width * scale).rounded(.up) / scale, height: (box.height * scale).rounded(.up) / scale)
+    setAffineTransform(.identity)
+    if turned {
+      bounds = CGRect(origin: .zero, size: size)
+      let clockwise = node.orientation != 2
+      let placed =
+        clockwise
+        ? CGRect(x: content.width - box.minY - size.height, y: box.minX, width: size.height, height: size.width)
+        : CGRect(x: box.minY, y: content.height - box.minX - size.width, width: size.height, height: size.width)
+      position = CGPoint(x: content.minX + placed.midX, y: content.minY + placed.midY)
+      setAffineTransform(CGAffineTransform(rotationAngle: clockwise ? .pi / 2 : -.pi / 2))
+    } else {
+      frame = CGRect(origin: CGPoint(x: content.minX + box.minX, y: content.minY + box.minY), size: size)
+    }
     contents = rasterized(in: color.isNarrow && paint?.isNarrow != false ? Self.narrowSpace : Self.wideSpace)
   }
 
@@ -1359,23 +1394,47 @@ final class TextLayer: CALayer {
     context.textMatrix = .identity
     context.setFillColor(color)
     context.setStrokeColor(color)
+    context.scaleBy(x: compression, y: 1)
     context.translateBy(x: start, y: baseline)
     context.scaleBy(x: 1, y: -1)
-    context.textPosition = .zero
-    CTLineDraw(line, context)
+    drawGlyphs(line, in: context)
     if let paint, paint.strokeWidth > 0, let stroke = tint ?? paint.strokeColor.cgColor {
       context.setTextDrawingMode(.stroke)
       context.setLineWidth(paint.strokeWidth)
       context.setLineJoin(.miter)
       context.setStrokeColor(stroke)
-      context.textPosition = .zero
-      CTLineDraw(line, context)
+      drawGlyphs(line, in: context)
     }
     context.restoreGState()
     for decoration in lines where decoration.overText {
       draw(decoration, in: context, tint: tint)
     }
     drawMarks(in: context, tint: tint)
+  }
+
+  private func drawGlyphs(_ line: CTLine, in context: CGContext) {
+    guard !clusters.isEmpty else {
+      context.textPosition = .zero
+      CTLineDraw(line, context)
+      return
+    }
+    var pen: CGFloat = 0
+    for cluster in clusters {
+      context.saveGState()
+      if cluster.upright {
+        let descent = cluster.cell - baseline
+        context.translateBy(x: pen, y: -descent)
+        context.rotate(by: .pi / 2)
+        context.textPosition = CGPoint(x: (cluster.cell - cluster.advance + letterSpacing) / 2, y: -baseline)
+        CTLineDraw(cluster.line, context)
+        pen += cluster.cell + letterSpacing
+      } else {
+        context.textPosition = CGPoint(x: pen, y: 0)
+        CTLineDraw(cluster.line, context)
+        pen += cluster.advance
+      }
+      context.restoreGState()
+    }
   }
 
   private func draw(_ decoration: TextPaint.Line, in context: CGContext, tint: CGColor?) {

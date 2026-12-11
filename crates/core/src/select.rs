@@ -79,6 +79,7 @@ pub enum PseudoClass {
     Open,
     Modal,
     PopoverOpen,
+    Granted,
     Indeterminate,
     ListBox,
     Dir(bool),
@@ -185,6 +186,7 @@ impl ToCss for PseudoClass {
             Self::Open => ":open",
             Self::Modal => ":modal",
             Self::PopoverOpen => ":popover-open",
+            Self::Granted => ":granted",
             Self::Indeterminate => ":indeterminate",
             Self::ListBox => ":-sn-list-box",
             Self::Dir(rtl) => {
@@ -230,6 +232,7 @@ pub enum PseudoElement {
     Placeholder,
     Marker,
     FileSelectorButton,
+    PermissionIcon,
     Backdrop,
     Selection,
     FirstLetter,
@@ -244,6 +247,7 @@ impl ToCss for PseudoElement {
             Self::Placeholder => "::placeholder",
             Self::Marker => "::marker",
             Self::FileSelectorButton => "::file-selector-button",
+            Self::PermissionIcon => "::permission-icon",
             Self::Backdrop => "::backdrop",
             Self::Selection => "::selection",
             Self::FirstLetter => "::first-letter",
@@ -369,6 +373,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "open" => PseudoClass::Open,
             "modal" => PseudoClass::Modal,
             "popover-open" => PseudoClass::PopoverOpen,
+            "granted" => PseudoClass::Granted,
             "indeterminate" => PseudoClass::Indeterminate,
             "-sn-list-box" => PseudoClass::ListBox,
             other => {
@@ -425,6 +430,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "file-selector-button" | "-webkit-file-upload-button" => {
                 PseudoElement::FileSelectorButton
             }
+            "permission-icon" => PseudoElement::PermissionIcon,
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()
@@ -758,6 +764,7 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::Modal => data.state.has(State::MODAL),
             PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
+            PseudoClass::Granted => data.state.has(State::GRANTED),
             PseudoClass::Indeterminate => {
                 data.state.has(State::INDETERMINATE)
                     || data.tag == "progress" && data.attr("value").is_none()

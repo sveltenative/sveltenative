@@ -52,14 +52,17 @@ describe.runIf(ROOT != null)(
       await session.browser?.close();
     });
 
-    it.each(ROOT == null ? [] : khronosPages(ROOT))(
+    it.for<string>(ROOT == null ? [] : khronosPages(ROOT))(
       "%s",
-      async (name) => {
+      { timeout: 180_000 },
+      async (name, { skip }) => {
         const { page } = session;
         if (page == null) throw new Error("Chromium did not start");
         const source = khronosCase(ROOT ?? "", name);
         await page.goto(ORIGIN);
         const expected = JSON.parse(await page.evaluate(source)) as Results;
+        if (failures(expected).includes("timed out"))
+          skip("the page times out in Chromium");
         const actual = JSON.parse(
           await (runInThisContext(source) as Promise<string>),
         ) as Results;
@@ -68,7 +71,6 @@ describe.runIf(ROOT != null)(
           failures: failures(expected),
         });
       },
-      180_000,
     );
   },
 );
