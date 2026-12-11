@@ -2,7 +2,8 @@ import Foundation
 import SvelteNativeEngine
 
 enum IntlFacts {
-  static func install() {
+  static func install(files: URL?) {
+    if let files { SNIntlData.gapPack = files.appending(path: "intl/ios.gaps").path }
     guard SNIntlData.facts == nil else { return }
     SNIntlData.facts = { kind, identifier, request in
       data(kind, Locale(identifier: identifier), request)

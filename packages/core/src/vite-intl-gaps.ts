@@ -1,7 +1,9 @@
+import { Buffer } from "node:buffer";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
+import { deflateRawSync } from "node:zlib";
 
 type Json =
   | string
@@ -160,16 +162,13 @@ function nameGaps(data: Tree): Tree {
   const dialectNames = Object.entries(tree(dialect.long));
   for (const [code, name] of dialectNames)
     if (standardLong[code] !== name) dialects[code] = name;
-  const overrides = (type: string): Tree =>
-    pick(tree(types[type]), ["short", "narrow"]);
   return {
     patterns: tree(data.patterns),
-    dialect: { long: dialects, ...pick(dialect, ["short", "narrow"]) },
-    standard: pick(standard, ["short", "narrow"]),
-    region: overrides("region"),
-    script: overrides("script"),
-    currency: overrides("currency"),
-    calendar: overrides("calendar"),
+    dialect: { long: dialects, ...pick(dialect, ["short"]) },
+    standard: pick(standard, ["short"]),
+    region: pick(tree(types.region), ["short"]),
+    script: pick(tree(types.script), ["short"]),
+    calendar: pick(tree(types.calendar), ["short", "narrow"]),
     dateTimeField: tree(types.dateTimeField),
   };
 }
@@ -202,22 +201,48 @@ function difference(value: Json, base: Json | undefined): Json | undefined {
   return Object.keys(out).length === 0 ? undefined : out;
 }
 
-export const GAP_DIRECTORY = "intl";
+export type GapPlatform = "ios" | "android";
+
+export const GAP_PLATFORMS: Array<GapPlatform> = ["ios", "android"];
+
+function forAndroid(gap: Tree): Tree {
+  const number = tree(gap.number);
+  const names = tree(gap.names);
+  return {
+    list: tree(gap.list),
+    number: {
+      ...pick(number, ["narrow", "symbols", "minimumGroupingDigits"]),
+      units: pick(tree(number.units), ["percent"]),
+    },
+    names: {
+      patterns: tree(names.patterns),
+      region: tree(names.region),
+      dateTimeField: pick(tree(names.dateTimeField), ["short", "narrow"]),
+    },
+  };
+}
+
+function forIos(gap: Tree): Tree {
+  const number = { ...tree(gap.number) };
+  delete number.narrow;
+  return { ...gap, list: pick(tree(gap.list), ["unit"]), number };
+}
 
 export function numberingSystems(): Array<string> {
   const systems = localeData("intl-numberformat", "en")?.nu;
   return Array.isArray(systems) ? systems.map(String) : ["latn"];
 }
 
-export function gapFiles(): Map<string, string> {
+function gapTables(platform: GapPlatform): Map<string, Tree> {
   const locales = readdirSync(folder("intl-listformat"))
     .filter((file) => file.endsWith(".js"))
     .map((file) => file.slice(0, -3))
     .toSorted((left, right) => left.length - right.length);
+  const trim = platform === "ios" ? forIos : forAndroid;
   const gaps = new Map<string, Tree>();
-  const files = new Map<string, string>();
+  const tables = new Map<string, Tree>();
   for (const locale of locales) {
-    const gap = gapOf(locale);
+    const gap = trim(gapOf(locale));
     gaps.set(locale, gap);
     let parent: Tree | undefined;
     for (
@@ -227,11 +252,30 @@ export function gapFiles(): Map<string, string> {
     )
       parent = gaps.get(locale.slice(0, cut));
     const changed = parent == null ? gap : difference(gap, parent);
-    if (changed !== undefined)
-      files.set(
-        locale,
-        `globalThis.__sveltenativeIntlGap = ${JSON.stringify(changed)};`,
-      );
+    if (changed !== undefined) tables.set(locale, tree(changed));
   }
-  return files;
+  return tables;
+}
+
+export function gapPack(platform: GapPlatform): {
+  locales: Array<string>;
+  pack: Uint8Array;
+} {
+  const index: Record<string, [number, number, number]> = {};
+  const chunks: Array<Uint8Array> = [];
+  let offset = 0;
+  for (const [locale, table] of gapTables(platform)) {
+    const json = Buffer.from(JSON.stringify(table));
+    const chunk = deflateRawSync(json, { level: 9 });
+    index[locale] = [offset, chunk.length, json.length];
+    chunks.push(chunk);
+    offset += chunk.length;
+  }
+  const header = Buffer.from(JSON.stringify(index));
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(header.length);
+  return {
+    locales: Object.keys(index),
+    pack: Buffer.concat([size, header, ...chunks]),
+  };
 }

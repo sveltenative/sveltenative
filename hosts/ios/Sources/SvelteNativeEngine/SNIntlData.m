@@ -1,4 +1,6 @@
 #import "SNIntlData.h"
+
+#import <compression.h>
 #import <UIKit/UIKit.h>
 
 static NSTimeZone *utc(void) { return [NSTimeZone timeZoneForSecondsFromGMT:0]; }
@@ -427,8 +429,46 @@ static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
 }
 
 static SNIntlFacts hostedFacts;
+static NSString *gapPath;
+static NSData *gapData;
+static NSDictionary<NSString *, NSArray<NSNumber *> *> *gapIndex;
+
+static NSString *gapTable(NSString *tag) {
+  if (gapData == nil && gapPath != nil) {
+    NSData *data = [NSData dataWithContentsOfFile:gapPath options:NSDataReadingMappedIfSafe error:nil];
+    uint32_t size = 0;
+    if (data.length >= sizeof size) [data getBytes:&size length:sizeof size];
+    NSDictionary *index =
+      data.length >= sizeof size + size
+        ? [NSJSONSerialization JSONObjectWithData:[data subdataWithRange:NSMakeRange(sizeof size, size)] options:0 error:nil]
+        : nil;
+    if ([index isKindOfClass:NSDictionary.class]) {
+      gapData = [data subdataWithRange:NSMakeRange(sizeof size + size, data.length - sizeof size - size)];
+      gapIndex = index;
+    }
+  }
+  NSArray<NSNumber *> *entry = gapIndex[tag];
+  if (entry.count != 3) return @"";
+  NSUInteger offset = entry[0].unsignedIntegerValue, length = entry[1].unsignedIntegerValue, size = entry[2].unsignedIntegerValue;
+  if (offset + length > gapData.length) return @"";
+  NSMutableData *out = [NSMutableData dataWithLength:size];
+  size_t decoded = compression_decode_buffer(out.mutableBytes, size, (const uint8_t *)gapData.bytes + offset, length, NULL, COMPRESSION_ZLIB);
+  if (decoded != size) return @"";
+  return [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] ?: @"";
+}
 
 @implementation SNIntlData
+
++ (NSString *)gapPack {
+  return gapPath;
+}
+
++ (void)setGapPack:(NSString *)path {
+  if (path == gapPath || [path isEqualToString:gapPath]) return;
+  gapPath = [path copy];
+  gapData = nil;
+  gapIndex = nil;
+}
 
 + (SNIntlFacts)facts {
   return hostedFacts;
@@ -439,6 +479,7 @@ static SNIntlFacts hostedFacts;
 }
 
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
+  if ([kind isEqualToString:@"gap"]) return gapTable(tag);
   NSSet<NSString *> *hosted = [NSSet setWithArray:@[ @"ListFormat", @"RelativeTimeFormat", @"NumberFormat", @"currency", @"unit", @"DisplayNames" ]];
   BOOL isCached = [@[ @"DateTimeFormat", @"ListFormat", @"RelativeTimeFormat", @"NumberFormat" ] containsObject:kind];
   NSURL *file = cacheFile(kind, tag, request);

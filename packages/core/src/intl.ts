@@ -40,7 +40,6 @@ type IntlHost = {
   platform?: string;
   languages?: Array<string>;
   intlData?: Call;
-  load?: (url: string) => boolean;
 };
 
 type CalendarDay = {
@@ -108,8 +107,6 @@ function replace(
 function placeholder(): void {}
 
 const HOST_DEFAULT_LOCALE = Symbol.for("@formatjs/intlHostDefaultLocale");
-
-const GAP = "__sveltenativeIntlGap";
 
 Object.defineProperty(Intl, HOST_DEFAULT_LOCALE, {
   value: undefined,
@@ -426,9 +423,8 @@ export function installIntl(
   let gaps: ((tag: string) => Record<string, unknown>) | undefined;
   const gapFor = (tag: string): Record<string, unknown> => {
     gaps ??= gapLoader(loaded().tables.gaps, (locale) => {
-      Reflect.deleteProperty(globalThis, GAP);
-      host()?.load?.(new URL(`/intl/${locale}.js`, location.href).href);
-      return Reflect.get(globalThis, GAP) as unknown;
+      const text = host()?.intlData?.("gap", locale, "{}") ?? "";
+      return text === "" ? {} : (JSON.parse(text) as unknown);
     });
     return gaps(tag);
   };

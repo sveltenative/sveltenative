@@ -229,7 +229,7 @@ export async function buildIos(
   const ios = host("ios");
   await prepare(ios);
   const project = path.join(app.root, ".sveltenative", "ios");
-  stage(app.bundle, path.join(project, "app"));
+  stage(app.bundle, path.join(project, "app"), "ios");
   write(
     path.join(project, "Sources", "main.swift"),
     "import SvelteNative\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(SvelteNativeAppDelegate.self))\n",
