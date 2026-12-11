@@ -4,6 +4,24 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: the native layer and Intl data
+
+- The owner accepted the native layer design, including every recommendation on its open questions:
+  - Device web APIs follow Chrome for Android's default-enabled set, which leaves out the desktop-only APIs. Feature detection reports those APIs as missing.
+  - Push uses the standard `PushManager` and `PushSubscription`, with `apns:` and `fcm:` endpoint URLs. A small server package sends a push to either kind of endpoint (there is no hosted relay). UnifiedPush is an option on Android.
+  - Background work runs the app's service worker in a Hermes runtime with no UI.
+  - Each module has one TypeScript spec, which generates the Swift and Kotlin interfaces. Native authors implement the generated protocols.
+  - Libraries configure the native projects declaratively in `package.json`, while only apps get typed hooks.
+  - Platform APIs come first. Google Play services are linked only for FCM push and Google Pay.
+  - 1.0 has no direct native API access, no modules written in Rust, and no native containers with element children.
+  - Web content inside a web view gets native access only through an allowlist of specs per origin.
+  - A custom module opts in to workers in its spec.
+  - Permission states stay standard. Platform extras (limited, provisional, precise, and background) go through `permissionDetails()` and `requestPermission()`.
+  - Web Audio starts by evaluating react-native-audio-api's engine.
+  - There is no hosted build service (the docs cover the CI recipes).
+- On iOS, `Intl.Collator` links the system's libicucore.
+- On Android, Intl uses the OS's ICU data. Where Chrome's trimmed ICU data gives a different answer, the difference goes on Known differences.
+
 ### 2026-12-10: floats, order, and shapes
 
 - Floats use Taffy's float layout. Like Blink, a run of inline, floated, and out-of-flow siblings that holds real inline content goes into one anonymous block; a run with only floats and out-of-flow boxes stays as block children. Inline content places a float on the current line when the line's content so far (without trailing spaces) plus the float fits, and after the line otherwise.
