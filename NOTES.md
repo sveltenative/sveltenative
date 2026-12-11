@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: we build our own Hermes
+
+- We build Hermes from source, with our own patches for iOS, Android, and the headless host, instead of using the published hermes-android and hermesvm.xcframework binaries. Each patch also goes upstream as an issue or a pull request. We drop it once a Hermes release ships the fix.
+- The reason is the Known differences page. Several of its entries come from Hermes itself, not from the platforms: top-level `let`, `const`, and `class` shared across classic scripts, the temporal dead zone, a falsy `document.all`, `Float16Array`, `SharedArrayBuffer`, and `Atomics`, error columns, `eval` syntax error messages, and the promise in rejection tracking. Hermes is our choice of engine, so none of these is a platform limit. Waiting for upstream releases would leave them on the page at 1.0.
+- The cost is maintaining the Hermes build and rebasing our patches on each Hermes release.
+
 ### 2026-12-11: crypto.subtle
 
 - `crypto.subtle`, `SubtleCrypto`, `CryptoKey`, and the `Crypto` interface follow Chromium 159 for Web Crypto Level 2 plus Ed25519 and X25519, down to the order of the checks and the error names and messages. The JS layer (`web/parts/subtle/`) mirrors Blink's algorithm normalization and Chromium's `components/webcrypto`. It reads and writes the key formats (JWK, SPKI, PKCS #8, raw, and the `raw-*` formats Chromium accepts) and validates parameters. It also splits the AES-CTR counter where it wraps, checks EC points with BigInt, and handles AES-GCM tags shorter than 128 bits. All cryptographic primitives run natively, through one host function: `host.subtle(op, args, outputs)`.
