@@ -2500,6 +2500,19 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* e
   host->sync(true);
 }
 
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImageData(JNIEnv* env, jobject, jlong handle,
+                                                                          jstring url, jbyteArray data) {
+  Host* host = from(handle);
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string source(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(data)));
+  env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  sn_core_set_image_data(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, bytes.data(),
+                         bytes.size());
+  host->sync(true);
+}
+
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
   host->enter([&] { host->callBridge("fontsChanged"); });

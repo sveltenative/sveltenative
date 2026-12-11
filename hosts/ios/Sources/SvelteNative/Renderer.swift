@@ -60,25 +60,23 @@ final class Renderer {
   func want(_ sources: String) {
     for source in sources.split(separator: "\n").map(String.init) {
       guard let url = imageURL(source) else { continue }
-      if let image = maskImage(url) {
-        owner.setImage(source, image)
-      } else {
-        masks[url, default: []].append(source)
-      }
+      if !deliver(source, url) { masks[url, default: []].append(source) }
     }
   }
 
-  private func maskImage(_ url: URL) -> CGImage? {
+  private func deliver(_ source: String, _ url: URL) -> Bool {
     switch images.background(url) {
-    case .bitmap(let image): image
-    case .vector(let vector): images.raster(vector, url: url, size: vector.natural, scale: scale).image
-    case nil: nil
+    case .bitmap(let image): owner.setImage(source, image)
+    case .vector(let vector): owner.setImageData(source, vector.data)
+    case nil: return false
     }
+    return true
   }
 
   private func loaded(_ url: URL) {
-    if let sources = masks.removeValue(forKey: url), let image = maskImage(url) {
-      for source in sources { owner.setImage(source, image) }
+    if let sources = masks.removeValue(forKey: url) {
+      let waiting = sources.filter { !deliver($0, url) }
+      if !waiting.isEmpty, !images.didFail(url) { masks[url] = waiting }
     }
     guard let ids = waiting.removeValue(forKey: url) else { return }
     begin()

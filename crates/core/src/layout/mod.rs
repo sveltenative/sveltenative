@@ -1,8 +1,11 @@
+mod breaks;
 mod exclusion;
 mod fieldset;
+mod hyphenate;
 mod inline;
 mod limits;
 mod table;
+mod wrap;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
@@ -19,7 +22,7 @@ use taffy::{
     TraverseTree,
 };
 
-use crate::style::{ComputedStyle, ContentSize, Display, Position, WhiteSpace};
+use crate::style::{ComputedStyle, ContentSize, Display, Position};
 use crate::text::{Fonts, TextMeasurer};
 use crate::tree::{HTML, Kind, NodeId, NodeVec, Pseudo, Tree, is_pseudo};
 use crate::values::{Len, Rgba};
@@ -62,6 +65,7 @@ pub enum Paint {
         baseline: f32,
         rtl: bool,
         word_spacing: f32,
+        letter_spacing: f32,
         opacity: f32,
         line: [f32; 2],
     },
@@ -880,6 +884,9 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.line_height != b.line_height
         || a.letter_spacing != b.letter_spacing
         || a.white_space != b.white_space
+        || a.text_wrap_style != b.text_wrap_style
+        || a.line_break != b.line_break
+        || a.text.affects_layout(&b.text)
         || a.text_transform != b.text_transform
         || a.text_align != b.text_align
         || a.appearance != b.appearance
@@ -1579,12 +1586,7 @@ impl<'a> Layout<'a> {
                         .node(node)
                         .parent
                         .and_then(|parent| self.style(parent))
-                        .is_some_and(|style| {
-                            matches!(
-                                style.white_space,
-                                WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-                            )
-                        })
+                        .is_some_and(|style| style.white_space.collapses())
             }
             _ => false,
         })

@@ -559,18 +559,7 @@ impl<'a> El<'a> {
     }
 
     fn language(&self) -> Option<&'a str> {
-        let mut current = Some(self.id);
-        while let Some(id) = current {
-            if let Some(language) = self
-                .tree
-                .element(id)
-                .and_then(|element| element.attr("lang"))
-            {
-                return Some(language);
-            }
-            current = self.tree.composed_parent(id);
-        }
-        None
+        self.tree.language(self.id)
     }
 
     fn directionality(&self) -> bool {

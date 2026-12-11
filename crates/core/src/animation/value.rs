@@ -146,7 +146,9 @@ pub const ANIMATABLE: &[&str] = &[
     "outline-style",
     "font-style",
     "text-align",
-    "white-space",
+    "white-space-collapse",
+    "text-wrap-mode",
+    "text-wrap-style",
     "justify-content",
     "align-items",
     "flex-direction",
@@ -196,7 +198,9 @@ pub fn inherited(name: &str) -> bool {
             | "word-spacing"
             | "text-indent"
             | "text-align"
-            | "white-space"
+            | "white-space-collapse"
+            | "text-wrap-mode"
+            | "text-wrap-style"
             | "visibility"
             | "pointer-events"
             | "accent-color"

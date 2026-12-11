@@ -1,7 +1,7 @@
 use taffy::style::{AlignContent, AlignItems, AlignmentSafety, FlexDirection, FlexWrap, Overflow};
 
 use crate::style::{
-    self, ComputedStyle, OverflowWrap, TextAlign, TextTransform, WhiteSpace, WordBreak, numeric,
+    self, ComputedStyle, OverflowWrap, TextAlign, TextTransform, WordBreak, numeric,
 };
 use crate::values::{ColorValue, Len, serialize_number, split_top_level};
 
@@ -93,23 +93,19 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             TextAlign::WebkitRight => "-webkit-right",
             TextAlign::Justify => "justify",
         }),
-        "white-space" => keyword(match style.white_space {
-            WhiteSpace::Normal => "normal",
-            WhiteSpace::Pre => "pre",
-            WhiteSpace::NoWrap => "nowrap",
-            WhiteSpace::PreWrap => "pre-wrap",
-            WhiteSpace::BreakSpaces => "break-spaces",
-            WhiteSpace::PreLine => "pre-line",
+        "white-space" => Some(style.white_space.css()),
+        "white-space-collapse" => keyword(style.white_space.collapse.name()),
+        "text-wrap-mode" => keyword(if style.white_space.wrap {
+            "wrap"
+        } else {
+            "nowrap"
         }),
-        "white-space-collapse" => keyword(match style.white_space {
-            WhiteSpace::Normal | WhiteSpace::NoWrap => "collapse",
-            WhiteSpace::Pre | WhiteSpace::PreWrap => "preserve",
-            WhiteSpace::BreakSpaces => "break-spaces",
-            WhiteSpace::PreLine => "preserve-breaks",
-        }),
-        "text-wrap-mode" => keyword(match style.white_space {
-            WhiteSpace::Pre | WhiteSpace::NoWrap => "nowrap",
-            _ => "wrap",
+        "text-wrap-style" => keyword(style.text_wrap_style.name()),
+        "line-break" => keyword(style.line_break.name()),
+        "text-wrap" => Some(match (style.white_space.wrap, style.text_wrap_style) {
+            (true, wrap) => wrap.name().replace("auto", "wrap"),
+            (false, crate::style::WrapStyle::Auto) => "nowrap".to_owned(),
+            (false, wrap) => format!("nowrap {}", wrap.name()),
         }),
         "letter-spacing" if style.letter_spacing == 0.0 => keyword("normal"),
         "letter-spacing" => Some(format!("{}px", serialize_number(style.letter_spacing))),

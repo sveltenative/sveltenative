@@ -11,6 +11,7 @@ struct Run<'a> {
     source: &'a [u32],
     rtl: bool,
     word_spacing: f32,
+    letter_spacing: f32,
     width: f32,
     style_of: NodeId,
 }
@@ -24,6 +25,7 @@ impl Core {
                 source,
                 rtl,
                 word_spacing,
+                letter_spacing,
                 ..
             } if (!node.hidden || &**text == "\n") && !source.is_empty() => Some(Run {
                 index,
@@ -31,6 +33,7 @@ impl Core {
                 source,
                 rtl: *rtl,
                 word_spacing: *word_spacing,
+                letter_spacing: *letter_spacing,
                 width: node.frame.width,
                 style_of: node.style_of,
             }),
@@ -64,7 +67,10 @@ impl Core {
             .chars()
             .filter(|ch| matches!(ch, ' ' | '\u{a0}'))
             .count();
-        self.measurer.measure(prefix, style).width + run.word_spacing * spaces as f32
+        let graphemes = unicode_segmentation::UnicodeSegmentation::graphemes(prefix, true).count();
+        self.measurer.measure(prefix, style).width
+            + run.word_spacing * spaces as f32
+            + run.letter_spacing * graphemes as f32
     }
 
     fn edge(&self, run: &Run, count: usize) -> f32 {
