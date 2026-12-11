@@ -353,6 +353,10 @@ function expose(
   return type;
 }
 
+export function looksNative(value: object, name: string): void {
+  interfaceNames.set(value, name);
+}
+
 function installToString(): void {
   const descriptor = Object.getOwnPropertyDescriptor(
     Function.prototype,

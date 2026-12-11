@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { runClassicScript } from "#web/classic-script";
 import { transformModule } from "#web/module-transform";
 import { analyzeScript } from "#web/script-parser";
+import { functionFailure, syntaxFailure } from "#web/syntax-error";
 
 const saved = {
   host: Reflect.get(globalThis, "__sveltenative") as unknown,
@@ -11,7 +12,12 @@ const saved = {
 
 beforeAll(() => {
   Reflect.set(globalThis, "__sveltenative", {
-    scriptTools: { analyze: analyzeScript, transformModule },
+    scriptTools: {
+      analyze: analyzeScript,
+      transformModule,
+      syntaxFailure,
+      functionFailure,
+    },
     evaluate: (source: string, url: string): unknown =>
       vm.runInThisContext(`{${source}\n}`, { filename: url }),
   });

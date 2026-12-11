@@ -1,14 +1,15 @@
-import { document as root, SNElement } from "#renderer";
+import type { Change } from "#renderer";
+import { journal, document as root, SNElement } from "#renderer";
 import { dispatch, InputEvent, trust } from "#web/events";
+import { isContentEditable } from "./document-members.ts";
 
 export type EditKind = "typing" | "ime" | "compose" | "command";
 
-type Point = [Array<number>, number];
+type Point = [Node, number];
 type Mark = { anchor: Point; focus: Point } | null;
 type Step = {
   host: Element;
-  before: Array<Node>;
-  after: Array<Node>;
+  changes: Array<Change>;
   undoMark: Mark;
   redoMark: Mark;
   kind: EditKind;
@@ -18,61 +19,120 @@ const history: {
   undo: Array<Step>;
   redo: Array<Step>;
   open: Step | null;
-  last: string;
-  isRestoring: boolean;
-} = { undo: [], redo: [], open: null, last: "", isRestoring: false };
+  last: Mark;
+} = { undo: [], redo: [], open: null, last: null };
 
 function page(): Document {
   const value: unknown = root;
   return value as Document;
 }
 
-function pathOf(host: Node, node: Node): Array<number> | null {
-  const path: Array<number> = [];
-  for (let at = node; at !== host;) {
-    const parent = at.parentNode;
-    if (parent == null) return null;
-    path.unshift(Array.prototype.indexOf.call(parent.childNodes, at));
-    at = parent;
-  }
-  return path;
-}
-
-function nodeAt(host: Node, path: Array<number>): Node | null {
-  let at: Node | null = host;
-  for (const index of path) at = at?.childNodes[index] ?? null;
-  return at;
+function asNode(value: object): Node {
+  const node: unknown = value;
+  return node as Node;
 }
 
 function markOf(host: Element): Mark {
   const selection = page().getSelection();
   const { anchorNode, focusNode } = selection ?? {};
-  if (selection == null || anchorNode == null || focusNode == null) return null;
-  const anchor = pathOf(host, anchorNode);
-  const focus = pathOf(host, focusNode);
-  if (anchor == null || focus == null) return null;
+  if (
+    selection == null ||
+    anchorNode == null ||
+    focusNode == null ||
+    !host.contains(anchorNode) ||
+    !host.contains(focusNode)
+  )
+    return null;
   return {
-    anchor: [anchor, selection.anchorOffset],
-    focus: [focus, selection.focusOffset],
+    anchor: [anchorNode, selection.anchorOffset],
+    focus: [focusNode, selection.focusOffset],
   };
+}
+
+function isSameMark(a: Mark, b: Mark): boolean {
+  if (a == null || b == null) return false;
+  const other = [...b.anchor, ...b.focus];
+  return [...a.anchor, ...a.focus].every(
+    (part, index) => part === other[index],
+  );
 }
 
 function select(host: Element, mark: Mark): void {
   if (mark == null) return;
-  const anchor = nodeAt(host, mark.anchor[0]);
-  const focus = nodeAt(host, mark.focus[0]);
-  if (anchor == null || focus == null) return;
+  const [anchor, anchorOffset] = mark.anchor;
+  const [focus, focusOffset] = mark.focus;
+  if (!host.contains(anchor) || !host.contains(focus)) return;
   page()
     .getSelection()
-    ?.setBaseAndExtent(anchor, mark.anchor[1], focus, mark.focus[1]);
+    ?.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
 }
 
-function cloneChildren(host: Element): Array<Node> {
-  return Array.from(host.childNodes, (child) => child.cloneNode(true));
+function isEditable(parent: unknown): boolean {
+  return (
+    parent instanceof SNElement &&
+    parent.isConnected &&
+    isContentEditable(parent)
+  );
 }
 
-function restore(host: Element, nodes: Array<Node>): void {
-  host.replaceChildren(...nodes.map((node) => node.cloneNode(true)));
+function place(change: Extract<Change, { kind: "tree" }>): void {
+  const { node, parent, next } = change;
+  if (!isEditable(parent)) return;
+  if (next != null && next.parentNode !== parent) return;
+  asNode(parent).insertBefore(asNode(node), next == null ? null : asNode(next));
+}
+
+function take(change: Extract<Change, { kind: "tree" }>): void {
+  const { node, parent } = change;
+  const child: unknown = node;
+  if (node.parentNode === parent && isEditable(parent))
+    (child as ChildNode).remove();
+}
+
+function splice(
+  change: Extract<Change, { kind: "text" }>,
+  removed: string,
+  added: string,
+): void {
+  const { node, offset } = change;
+  if (!isEditable(node.parentNode) || offset > node.length) return;
+  const text: unknown = node;
+  (text as CharacterData).replaceData(offset, removed.length, added);
+}
+
+function writeAttribute(
+  element: Element,
+  name: string,
+  value: string | null,
+): void {
+  if (value == null) {
+    element.removeAttribute(name);
+    return;
+  }
+  element.setAttribute(name, value);
+}
+
+function apply(change: Change, isForward: boolean): void {
+  switch (change.kind) {
+    case "tree": {
+      if (change.isInsert === isForward) place(change);
+      else take(change);
+      return;
+    }
+    case "text": {
+      if (isForward) splice(change, change.removed, change.added);
+      else splice(change, change.added, change.removed);
+      return;
+    }
+    case "attribute": {
+      const element: unknown = change.element;
+      writeAttribute(
+        element as Element,
+        change.name,
+        isForward ? change.value : change.old,
+      );
+    }
+  }
 }
 
 function isContinuing(host: Element): boolean {
@@ -80,7 +140,7 @@ function isContinuing(host: Element): boolean {
   return (
     step?.host === host &&
     history.undo.at(-1) === step &&
-    JSON.stringify(markOf(host)) === history.last
+    isSameMark(markOf(host), history.last)
   );
 }
 
@@ -102,17 +162,10 @@ function deletionMark(
 function opened(
   host: Element,
   kind: EditKind,
-  before: Array<Node>,
+  changes: Array<Change>,
   mark: Mark,
 ): Step {
-  const step: Step = {
-    host,
-    before,
-    after: [],
-    undoMark: mark,
-    redoMark: null,
-    kind,
-  };
+  const step: Step = { host, changes, undoMark: mark, redoMark: null, kind };
   history.undo.push(step);
   history.redo = [];
   return step;
@@ -124,22 +177,31 @@ export function recordEdit<T>(
   body: () => T,
   deleted?: "backward" | "forward",
 ): T {
-  if (history.isRestoring) return body();
+  if (journal.log != null) return body();
   const isJoined = kind !== "command" && isContinuing(host);
-  const before = isJoined ? [] : cloneChildren(host);
   const mark = markOf(host);
   const html = isJoined ? "" : host.getHTML();
-  const result = body();
-  if (!isJoined && host.getHTML() === html) return result;
+  const changes: Array<Change> = [];
+  journal.log = changes;
+  let result: T;
+  try {
+    result = body();
+  } finally {
+    journal.log = null;
+  }
+  if (changes.length === 0 || (!isJoined && host.getHTML() === html))
+    return result;
   const step =
     isJoined && history.open != null
       ? history.open
-      : opened(host, kind, before, mark);
+      : opened(host, kind, [], mark);
+  step.changes.push(...changes);
   if (deleted != null)
     step.undoMark = deletionMark(step, isJoined, mark, deleted, markOf(host));
   const isOpen = kind === "typing" || kind === "compose";
   history.open = isOpen ? step : null;
-  history.last = JSON.stringify(markOf(host));
+  history.last = markOf(host);
+  step.redoMark = history.last;
   return result;
 }
 
@@ -174,12 +236,8 @@ export function didUndo(): boolean {
   const step = history.undo.pop();
   if (step == null) return false;
   history.open = null;
-  step.after = cloneChildren(step.host);
-  step.redoMark = markOf(step.host);
-  history.isRestoring = true;
-  restore(step.host, step.before);
+  for (const change of step.changes.toReversed()) apply(change, false);
   select(step.host, step.undoMark);
-  history.isRestoring = false;
   history.redo.push(step);
   fire(step.host, "historyUndo");
   return true;
@@ -190,10 +248,8 @@ export function didRedo(): boolean {
   const step = history.redo.pop();
   if (step == null) return false;
   history.open = null;
-  history.isRestoring = true;
-  restore(step.host, step.after);
+  for (const change of step.changes) apply(change, true);
   select(step.host, step.redoMark);
-  history.isRestoring = false;
   history.undo.push(step);
   fire(step.host, "historyRedo");
   return true;

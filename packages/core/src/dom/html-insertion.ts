@@ -6,12 +6,16 @@ import {
   parseHTML,
   replaceAll,
   SNCharacterData,
+  SNDocument,
   SNElement,
   SNShadowRoot,
   templateContent,
 } from "#renderer";
+import { looksNative } from "#web/idl";
+import { renderDocument } from "./document-members.ts";
+import { newDocument } from "./documents.ts";
 import { HTML_NAMESPACE, SVG_NAMESPACE } from "./interfaces.ts";
-import { method } from "./node-members.ts";
+import { method, required } from "./node-members.ts";
 import { invoke, safeConfig, sanitize, sanitizerConfig } from "./sanitizer.ts";
 
 type Place = "set" | "before" | "after" | "append" | "prepend" | "replaceWith";
@@ -48,29 +52,38 @@ function contextOf(target: Target, place: Place): SNElement | null {
   return parent instanceof SNElement ? parent : null;
 }
 
-function build(
-  target: Target,
-  place: Place,
-  markup: string,
+type Config = ReturnType<typeof sanitizerConfig>;
+
+function configOf(
   options: unknown,
   isSafe: boolean,
   member: string,
-): SNFragment {
-  const owner =
-    target instanceof SNShadowRoot
-      ? "ShadowRoot"
-      : target instanceof SNElement
-        ? "Element"
-        : "CharacterData";
+  owner: string,
+  dictionary = isSafe ? "SetHTMLOptions" : "SetHTMLUnsafeOptions",
+): Config | null {
   const sanitizer: unknown =
     options != null && typeof options === "object"
       ? Reflect.get(options, "sanitizer")
       : undefined;
-  const config = isSafe
-    ? safeConfig(sanitizerConfig(sanitizer, member, owner))
-    : sanitizer === undefined
-      ? null
-      : sanitizerConfig(sanitizer, member, owner);
+  if (isSafe)
+    return safeConfig(sanitizerConfig(sanitizer, member, owner, dictionary));
+  return sanitizer === undefined
+    ? null
+    : sanitizerConfig(sanitizer, member, owner, dictionary);
+}
+
+function ownerName(target: Target): string {
+  if (target instanceof SNShadowRoot) return "ShadowRoot";
+  return target instanceof SNElement ? "Element" : "CharacterData";
+}
+
+function build(
+  target: Target,
+  place: Place,
+  markup: string,
+  config: Config | null,
+  isSafe: boolean,
+): SNFragment {
   const context = contextOf(target, place);
   if (isSafe && isScript(context)) return createFragment();
   const fragment = parseHTML(context, markup, "body", !isSafe);
@@ -124,9 +137,8 @@ function place(
 function streamInto(
   target: Target,
   where: Place,
-  options: unknown,
+  config: Config | null,
   isSafe: boolean,
-  member: string,
 ): WritableStream<unknown> {
   let buffer = "";
   let inserted: Array<SNNode> = [];
@@ -134,7 +146,7 @@ function streamInto(
   return new WritableStream<unknown>({
     write(chunk: unknown): void {
       buffer += String(chunk);
-      const fragment = build(target, where, buffer, options, isSafe, member);
+      const fragment = build(target, where, buffer, config, isSafe);
       for (const node of inserted) (node as SNChild).remove();
       if (where === "replaceWith") {
         const parent = nodeTree.parent(target) as SNNode | null;
@@ -161,9 +173,16 @@ function descriptor(
   const member = memberName(where, isSafe, isStream);
   if (isStream)
     return method(owner, member, 0, (self: Target, [options]) =>
-      streamInto(self, where, options, isSafe, member),
+      streamInto(
+        self,
+        where,
+        configOf(options, isSafe, member, ownerName(self)),
+        isSafe,
+      ),
     );
   return method(owner, member, 1, (self: Target, [markup, options]) => {
+    const text = String(markup);
+    const config = configOf(options, isSafe, member, ownerName(self));
     if (
       where !== "set" &&
       where !== "append" &&
@@ -171,11 +190,7 @@ function descriptor(
       nodeTree.parent(self) == null
     )
       return;
-    place(
-      self,
-      where,
-      build(self, where, String(markup), options, isSafe, member),
-    );
+    place(self, where, build(self, where, text, config, isSafe));
   });
 }
 
@@ -196,7 +211,41 @@ function descriptors(
   return out;
 }
 
+function parser(isSafe: boolean): (...args: Array<unknown>) => SNDocument {
+  const member = isSafe ? "parseHTML" : "parseHTMLUnsafe";
+  const parse = (...args: Array<unknown>): SNDocument => {
+    required(args.length, 1, member, "Document");
+    const markup = String(args[0]);
+    const config = configOf(
+      args[1],
+      isSafe,
+      member,
+      "Document",
+      isSafe ? "SetHTMLOptions" : "ParseHTMLUnsafeOptions",
+    );
+    const created = newDocument("text/html", "about:blank");
+    renderDocument(created, markup, !isSafe);
+    if (config != null) sanitize(config, created);
+    return created;
+  };
+  Object.defineProperties(parse, {
+    name: { value: member },
+    length: { value: 1 },
+  });
+  looksNative(parse, member);
+  return parse;
+}
+
 export function installHTMLInsertion(): void {
+  for (const isSafe of [false, true]) {
+    const parse = parser(isSafe);
+    Object.defineProperty(SNDocument, parse.name, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: parse,
+    });
+  }
   Object.defineProperties(
     SNElement.prototype,
     descriptors(

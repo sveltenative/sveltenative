@@ -1,4 +1,4 @@
-import type { SNNode } from "#renderer";
+import type { SNDocument, SNNode } from "#renderer";
 import {
   document,
   nodeTree,
@@ -568,13 +568,14 @@ export function sanitizerConfig(
   value: unknown,
   method: string,
   owner: string,
+  dictionary: string,
 ): Config {
   if (value instanceof Sanitizer) return structuredCopy(configOf(value));
   if (value == null || typeof value !== "object") {
     const preset = value === undefined ? "default" : String(value);
     if (preset !== "default")
       throw new TypeError(
-        `Failed to execute '${method}' on '${owner}': Failed to read the 'sanitizer' property from 'SetHTMLOptions': The provided value '${preset}' is not a valid enum value of type SanitizerPresets.`,
+        `Failed to execute '${method}' on '${owner}': Failed to read the 'sanitizer' property from '${dictionary}': The provided value '${preset}' is not a valid enum value of type SanitizerPresets.`,
       );
     return defaultConfig();
   }
@@ -758,7 +759,7 @@ function sanitizeChild(config: Config, child: SNNode): void {
   sanitizeAttributes(config, child);
 }
 
-export function sanitize(config: Config, parent: SNNode): void {
+export function sanitize(config: Config, parent: SNNode | SNDocument): void {
   let child = parent.firstChild as SNNode | null;
   while (child != null) {
     const next = child.nextSibling as SNNode | null;

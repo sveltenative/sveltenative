@@ -398,57 +398,6 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       await tools.edit(editor, "ab");
       await tools.edit(editor, null);
       const typed = { html: editor.getHTML(), events: events.splice(0) };
-      const commands: Array<unknown> = [];
-      const legacy: {
-        execCommand: (name: string, isUi: boolean, value: string) => boolean;
-        queryCommandState: (name: string) => boolean;
-        queryCommandValue: (name: string) => string;
-      } = document;
-      for (const [command = "", value = "", markup = ""] of [
-        ["insertParagraph", "", "foo|"],
-        ["insertParagraph", "", "<p>foo|bar</p>"],
-        ["insertLineBreak", "", "foo|"],
-        ["bold", "", "f[o]o"],
-        ["italic", "", "f[o]o"],
-        ["underline", "", "f[o]o"],
-        ["strikethrough", "", "f[o]o"],
-        ["foreColor", "red", "f[o]o"],
-        ["backColor", "red", "f[o]o"],
-        ["fontName", "serif", "f[o]o"],
-        ["fontSize", "5", "f[o]o"],
-        ["removeFormat", "", "<b>f[o]o</b>"],
-        ["formatBlock", "h1", "foo|"],
-        ["insertUnorderedList", "", "foo|"],
-        ["insertOrderedList", "", "<ul><li>foo|</li></ul>"],
-        ["indent", "", "foo|"],
-        ["outdent", "", "<blockquote>foo|</blockquote>"],
-        ["justifyCenter", "", "foo|"],
-        ["createLink", "http://a.test/", "f[o]o"],
-        ["insertHTML", "<p>x</p>", "foo|bar"],
-        ["insertText", "x", "foo|"],
-        ["delete", "", "foo|"],
-      ]) {
-        editor.innerHTML = markup.replaceAll(/[|[\]]/g, "");
-        const text =
-          editor.firstChild?.nodeType === 3 ? editor.firstChild : null;
-        const target =
-          text ?? editor.querySelector("p, li, blockquote, b")?.firstChild;
-        const plain = markup.replaceAll(/<[^>]*>/g, "");
-        const start = plain.search(/[|[]/);
-        const end = plain.includes("]") ? plain.indexOf("]") - 1 : start;
-        if (target != null)
-          getSelection()?.setBaseAndExtent(target, start, target, end);
-        events.length = 0;
-        const isDone = legacy.execCommand(command, false, value);
-        commands.push([
-          command,
-          isDone,
-          editor.getHTML(),
-          events.splice(0),
-          legacy.queryCommandState("bold"),
-          legacy.queryCommandValue("formatBlock"),
-        ]);
-      }
       editor.blur();
       document.designMode = "on";
       const design = {
@@ -458,7 +407,215 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       };
       document.designMode = "off";
       host.remove();
-      return { states, fields, typed, commands, design };
+      return { states, fields, typed, design };
+    },
+    async editingCommands() {
+      const editor = document.createElement("div");
+      editor.setAttribute("contenteditable", "");
+      document.body.append(editor);
+      editor.focus();
+      const events: Array<unknown> = [];
+      const log = (event: Event): void => {
+        const input = event as InputEvent;
+        events.push([
+          event.type,
+          input.inputType,
+          input.data,
+          event.cancelable,
+        ]);
+      };
+      editor.addEventListener("beforeinput", log);
+      editor.addEventListener("input", log);
+      const legacy: {
+        execCommand: (name: string, isUi: boolean, value: string) => boolean;
+      } = document;
+      const out: Array<unknown> = [];
+      for (const [command = "", value = "", markup = ""] of [
+        ["insertText", "xy", "hel[]lo"],
+        ["insertText", "xy", "he[llo w]orld"],
+        ["insertText", " ", "foo[]"],
+        ["insertText", "x", "foo[bar<b>baz]qux</b>"],
+        ["delete", "", "foo[]bar"],
+        ["delete", "", "[]foo"],
+        ["delete", "", "<p>foo</p><p>[]bar</p>"],
+        ["delete", "", "foo<br>[]bar"],
+        ["delete", "", "fo[o<b>b]ar</b>"],
+        ["forwardDelete", "", "foo[]bar"],
+        ["forwardDelete", "", "foo[]"],
+        ["forwardDelete", "", "<p>foo[]</p><p>bar</p>"],
+        ["insertLineBreak", "", "foo[]"],
+        ["insertLineBreak", "", "[]foo"],
+        ["insertLineBreak", "", "<p>foo[]bar</p>"],
+        ["insertParagraph", "", "hel[]lo"],
+        ["insertParagraph", "", "foo[]"],
+        ["insertParagraph", "", "[]foo"],
+        ["insertParagraph", "", "<p>foo[]bar</p>"],
+        ["insertParagraph", "", "<p>foo[]</p>"],
+        ["insertParagraph", "", "<div>fo[o</div><div>b]ar</div>"],
+        ["insertHTML", "<i>x</i>", "foo[]bar"],
+        ["insertHTML", "x", "foo[bar]baz"],
+        ["bold", "", "foo[bar]baz"],
+        ["bold", "", "<b>foo[bar]baz</b>"],
+        ["bold", "", "<b>[foo]</b>"],
+        ["bold", "", "foo[]bar"],
+        ["bold", "", "fo[o<i>b]ar</i>"],
+        ["italic", "", "foo[bar]baz"],
+        ["underline", "", "foo[bar]baz"],
+        ["strikethrough", "", "foo[bar]baz"],
+        ["subscript", "", "foo[bar]baz"],
+        ["superscript", "", "foo[bar]baz"],
+        ["createLink", "http://a.test/", "foo[bar]baz"],
+        ["unlink", "", '<a href="x">foo[bar]baz</a>'],
+        ["insertImage", "http://a.test/i.png", "foo[]bar"],
+        ["insertHorizontalRule", "", "foo[]bar"],
+        ["transpose", "", "ab[]cd"],
+        ["unselect", "", "foo[]bar"],
+        ["formatBlock", "h1", "foo[]bar"],
+        ["formatBlock", "<p>", "foo[]bar"],
+        ["formatBlock", "h2", "<p>foo[]</p><p>bar</p>"],
+        ["formatBlock", "p", "<div>a[b</div><div>c]d</div>"],
+        ["formatBlock", "blockquote", "foo[]"],
+        ["formatBlock", "pre", "<h1>fo[]o</h1>"],
+        ["formatBlock", "x", "foo[]"],
+        ["formatBlock", "div", "<h1>fo[]o</h1>"],
+        ["formatBlock", "h1", "a<br>b[]c<br>d"],
+        ["insertOrderedList", "", "foo[]bar"],
+        ["insertUnorderedList", "", "<p>a[b</p><p>c]d</p>"],
+        ["insertUnorderedList", "", "<ul><li>fo[]o</li></ul>"],
+        ["insertOrderedList", "", "<ul><li>a[]</li></ul>"],
+        ["insertUnorderedList", "", "a<br>b[]<br>c"],
+        [
+          "insertUnorderedList",
+          "",
+          "<ul><li>a</li><li>b[]</li><li>c</li></ul>",
+        ],
+        ["indent", "", "foo[]"],
+        ["indent", "", "<p>foo[]</p>"],
+        ["indent", "", "<ul><li>a</li><li>b[]</li></ul>"],
+        ["outdent", "", "<blockquote>foo[]</blockquote>"],
+        [
+          "outdent",
+          "",
+          '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;">foo[]</blockquote>',
+        ],
+        ["outdent", "", "<ul><li>a</li><ul><li>b[]</li></ul></ul>"],
+        ["outdent", "", "<ul><li>a[]</li></ul>"],
+        ["outdent", "", "foo[]"],
+        ["justifyCenter", "", "foo[]"],
+        ["justifyRight", "", "<p>foo[]</p>"],
+        ["justifyLeft", "", '<div style="text-align: center;">foo[]</div>'],
+        ["justifyFull", "", "<p>a[b</p><p>c]d</p>"],
+        ["justifyCenter", "", '<p style="text-align: center;">foo[]</p>'],
+        ["foreColor", "red", "foo[bar]baz"],
+        ["foreColor", "#00ff00", "foo[bar]baz"],
+        ["foreColor", "red", "foo[]baz"],
+        ["backColor", "#00f", "foo[bar]baz"],
+        ["hiliteColor", "yellow", "foo[bar]baz"],
+        ["fontName", "serif", "foo[bar]baz"],
+        ["fontSize", "5", "foo[bar]baz"],
+        ["fontSize", "7", "foo[bar]baz"],
+        ["fontSize", "+1", "foo[bar]baz"],
+        ["fontSize", "x", "foo[bar]baz"],
+        ["removeFormat", "", "<b>fo[o</b><i>ba]r</i>"],
+        ["removeFormat", "", '<span style="color: red">f[o]o</span>'],
+        ["removeFormat", "", '<font color="red">f[oo</font>]x'],
+        ["removeFormat", "", "f[o]o"],
+        ["insertHTML", "<p>x</p>", "foo[]bar"],
+        ["insertHTML", "<div>a</div><div>b</div>", "<p>foo[]bar</p>"],
+        ["insertHTML", "<h1>x</h1>", "foo[]bar"],
+        ["insertHTML", "<p>x</p>", "foo[]"],
+        ["insertHTML", "a<p>b</p>c", "foo[]bar"],
+        ["bold+insertText", "x", "foo[]bar"],
+        ["bold+bold+insertText", "x", "foo[]bar"],
+        ["italic+bold+insertText", "x", "<b>foo[]</b>"],
+        ["foreColor+insertText", "red", "foo[]bar"],
+        ["fontSize+insertText", "5", "foo[]bar"],
+        ["bold+insertParagraph", "", "foo[]"],
+        ["bold+insertText+insertText", "x", "foo[]bar"],
+        ["underline+delete", "", "foo[]bar"],
+        ["removeFormat", "", "<b>f[]oo</b>"],
+        ["formatBlock", "h1", "<ul><li>a[]</li></ul>"],
+        ["insertUnorderedList", "", "<p>a[]</p>"],
+        ["justifyCenter", "", "<ul><li>a[]</li></ul>"],
+        [
+          "indent",
+          "",
+          '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;">foo[]</blockquote>',
+        ],
+        ["foreColor", "blue", '<font color="#ff0000">foo[bar]baz</font>'],
+        ["backColor", "red", "foo[]bar"],
+        ["bold+insertParagraph+insertText", "x", "foo[]"],
+        ["bold+delete+insertText", "x", "foo[]bar"],
+        ["bold+insertText", "x", "<p>foo[]</p>"],
+        ["foreColor+insertText", "rgba(255, 0, 0, 0.5)", "foo[]"],
+        ["foreColor", "rgba(255, 0, 0, 0.5)", "f[o]o"],
+        ["foreColor", "nope", "f[o]o"],
+        ["backColor", "nope", "f[o]o"],
+        ["fontSize", "0", "f[o]o"],
+        ["fontSize", "-5", "f[o]o"],
+        ["fontName", "", "f[o]o"],
+        ["insertOrderedList", "", "<p>a[b</p><p>c]d</p>"],
+        ["insertUnorderedList", "", "<div>a[]</div>"],
+        ["indent", "", "<p>a[b</p><p>c]d</p>"],
+        ["outdent", "", "<blockquote><p>a[]</p><p>b</p></blockquote>"],
+        ["insertHTML", "<div>a</div><div>b</div>", "foo[]bar"],
+        ["insertHTML", "<p>x</p>", "foo[]bar<br>baz"],
+        ["bold", "", "fo[o<i>b]ar</i>"],
+        ["foreColor", "red", "fo[o<i>b]ar</i>"],
+        ["outdent", "", "<blockquote><p>a[]</p></blockquote>"],
+        ["outdent", "", "<blockquote><p>a</p><p>b[]</p></blockquote>"],
+        ["outdent", "", "<blockquote><div>a[]</div><div>b</div></blockquote>"],
+        ["outdent", "", "<ul><li>a</li><li>b[]</li></ul>"],
+        ["outdent", "", "<ul><li>a</li><ul><li>b[]</li><li>c</li></ul></ul>"],
+        ["insertUnorderedList", "", "<ul><li>a</li><li>b[]</li></ul>"],
+        ["insertUnorderedList", "", "<ul><li>a[]</li><li>b</li></ul>"],
+        ["insertOrderedList", "", "<h1>a[]</h1>"],
+        ["insertOrderedList", "", "<blockquote>a[]</blockquote>"],
+        ["foreColor", "hsl(0 100% 50% / 0.5)", "f[o]o"],
+        ["foreColor", "transparent", "f[o]o"],
+        ["backColor", "nope", "f[]oo"],
+        ["fontName", "serif", "f[]oo"],
+        ["hiliteColor", "yellow", "f[]oo"],
+        ["createLink", "http://a.test/", "f[]oo"],
+        ["unlink", "", '<a href="x">f[]oo</a>'],
+        ["removeFormat", "", "f[]oo"],
+        ["delete", "", "<p>[]foo</p>"],
+        ["forwardDelete", "", "<p>foo[]</p>"],
+        ["delete", "", "<p>a</p><p>[]b</p>"],
+      ]) {
+        editor.innerHTML = markup;
+        const points: Array<[Node, number]> = [];
+        const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+        for (
+          let node = walker.nextNode();
+          node != null;
+          node = walker.nextNode()
+        )
+          for (const mark of ["[", "]"]) {
+            const text = node as Text;
+            const at = text.data.indexOf(mark);
+            if (at === -1) continue;
+            text.deleteData(at, 1);
+            points.push([text, at]);
+          }
+        const [start, end] = points;
+        if (start != null && end != null)
+          getSelection()?.setBaseAndExtent(start[0], start[1], end[0], end[1]);
+        events.length = 0;
+        let isDone = false;
+        for (const name of command.split("+"))
+          isDone = legacy.execCommand(name, false, value);
+        out.push([
+          command,
+          value,
+          markup,
+          isDone,
+          editor.getHTML(),
+          events.splice(0),
+        ]);
+      }
+      editor.remove();
+      return out;
     },
     async navigatorIdentity() {
       const read = async (): Promise<Record<string, unknown>> => {

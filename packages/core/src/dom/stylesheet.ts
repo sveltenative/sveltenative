@@ -7,7 +7,6 @@ import {
   interfaces,
   removeStyle,
   scheduleFlush,
-  sheetScope,
   slots,
   SNDocument,
   SNShadowRoot,
@@ -17,8 +16,12 @@ import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
 import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
 
+type ScopeKey = number | object | undefined;
+
 type Scope = {
   readonly id: number | undefined;
+  readonly isRendered: boolean;
+  readonly isDocument: boolean;
   readonly owners: Set<SNElement>;
   ordered: Array<CSSStyleSheet> | null;
   adopted: Array<CSSStyleSheet>;
@@ -78,7 +81,7 @@ const EXPOSED = new Set([
   "StyleSheet",
 ]);
 
-const scopes = new Map<number | undefined, Scope>();
+const scopes = new Map<ScopeKey, Scope>();
 const stale = new Set<Scope>();
 const states = new WeakMap<object, SheetState>();
 const owners = new Map<SNElement, Owner>();
@@ -86,21 +89,32 @@ const mediaOwners = new WeakMap<object, object>();
 const quiet = { depth: 0 };
 const installed = { isDone: false };
 
-function scopeOf(id: number | undefined): Scope {
-  const known = scopes.get(id);
+function scopeOf(key: ScopeKey): Scope {
+  const known = scopes.get(key);
   if (known != null) return known;
+  const isRendered = typeof key !== "object";
   const scope: Scope = {
-    id,
+    id: typeof key === "number" ? key : undefined,
+    isRendered,
+    isDocument: isRendered ? key === undefined : key instanceof SNDocument,
     owners: new Set(),
     ordered: null,
     adopted: [],
     applied: [],
   };
-  scopes.set(id, scope);
+  scopes.set(key, scope);
   return scope;
 }
 
+function keyOf(root: object): ScopeKey {
+  if (root === document) return undefined;
+  if (root instanceof SNShadowRoot && root.host.ownerDocument === document)
+    return slots(root).nodeId;
+  return root;
+}
+
 function markStale(scope: Scope): void {
+  if (!scope.isRendered) return;
   stale.add(scope);
   scheduleFlush();
 }
@@ -929,8 +943,9 @@ function linkURL(element: SNElement): string | null {
 }
 
 function sourceKey(element: SNElement): string | null {
-  if (!element.isConnected || element.ownerDocument !== document) return null;
-  if (slots(element).tag === "link") return linkURL(element);
+  if (!element.isConnected) return null;
+  if (slots(element).tag === "link")
+    return element.ownerDocument === document ? linkURL(element) : null;
   return isStyleType(element) ? (element.textContent ?? "") : null;
 }
 
@@ -1027,7 +1042,7 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
 function ownerChanged(element: SNElement): void {
   const key = sourceKey(element);
   const previous = owners.get(element);
-  const scope = key == null ? null : scopeOf(sheetScope(element));
+  const scope = key == null ? null : scopeOf(keyOf(element.getRootNode()));
   if (previous != null && (previous.scope !== scope || previous.key !== key))
     release(element, previous);
   if (key == null || scope == null) return;
@@ -1044,7 +1059,11 @@ function ownerChanged(element: SNElement): void {
   markStale(scope);
 }
 
-function adoptable(value: unknown, interfaceName: string): CSSStyleSheet {
+function adoptable(
+  value: unknown,
+  interfaceName: string,
+  scope: Scope,
+): CSSStyleSheet {
   if (!(value instanceof CSSStyleSheet))
     throw new TypeError(
       `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Failed to convert value to 'CSSStyleSheet'.`,
@@ -1052,6 +1071,11 @@ function adoptable(value: unknown, interfaceName: string): CSSStyleSheet {
   if (Reflect.get(value, "__constructed") !== true)
     throw new DOMException(
       `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Can't adopt non-constructed stylesheets.`,
+      "NotAllowedError",
+    );
+  if (!scope.isRendered)
+    throw new DOMException(
+      `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Sharing constructed stylesheets in multiple documents is not allowed`,
       "NotAllowedError",
     );
   return value;
@@ -1065,11 +1089,11 @@ type Adoption = {
 const adoptions = new WeakMap<Scope, Adoption>();
 const sheetLists = new WeakMap<Scope, StyleSheetList>();
 
-function adoption(scopeId: number | undefined): Adoption {
-  const scope = scopeOf(scopeId);
+function adoption(key: ScopeKey): Adoption {
+  const scope = scopeOf(key);
   const found = adoptions.get(scope);
   if (found != null) return found;
-  const interfaceName = scopeId == null ? "Document" : "ShadowRoot";
+  const interfaceName = scope.isDocument ? "Document" : "ShadowRoot";
   const list: Array<CSSStyleSheet> = [];
   const update = (): void => {
     for (const sheet of scope.adopted) stateOf(sheet).scopes.delete(scope);
@@ -1086,7 +1110,8 @@ function adoption(scopeId: number | undefined): Adoption {
     });
     list.length = 0;
     try {
-      for (const sheet of sheets) list.push(adoptable(sheet, interfaceName));
+      for (const sheet of sheets)
+        list.push(adoptable(sheet, interfaceName, scope));
     } finally {
       update();
     }
@@ -1095,7 +1120,7 @@ function adoption(scopeId: number | undefined): Adoption {
     set(array, key, value: unknown) {
       const next =
         typeof key === "string" && /^\d+$/.test(key)
-          ? adoptable(value, interfaceName)
+          ? adoptable(value, interfaceName, scope)
           : value;
       const isSet = Reflect.set(array, key, next);
       update();
@@ -1112,8 +1137,8 @@ function adoption(scopeId: number | undefined): Adoption {
   return created;
 }
 
-function sheetList(scopeId: number | undefined): StyleSheetList {
-  const scope = scopeOf(scopeId);
+function sheetList(key: ScopeKey): StyleSheetList {
+  const scope = scopeOf(key);
   const found = sheetLists.get(scope);
   if (found != null) return found;
   const list = new StyleSheetList(LIST, scope);
@@ -1121,27 +1146,23 @@ function sheetList(scopeId: number | undefined): StyleSheetList {
   return list;
 }
 
-function defineSheets(
-  target: object,
-  scopeOfOwner: ((owner: object) => number) | null,
-): void {
-  const scopeId = (owner: object): number | undefined => scopeOfOwner?.(owner);
+function defineSheets(target: object): void {
   Object.defineProperties(target, {
     adoptedStyleSheets: {
       configurable: true,
       enumerable: true,
       get(this: object) {
-        return adoption(scopeId(this)).observed;
+        return adoption(keyOf(this)).observed;
       },
       set(this: object, value: Iterable<unknown>) {
-        adoption(scopeId(this)).assign(value);
+        adoption(keyOf(this)).assign(value);
       },
     },
     styleSheets: {
       configurable: true,
       enumerable: true,
       get(this: object) {
-        return sheetList(scopeId(this));
+        return sheetList(keyOf(this));
       },
     },
   });
@@ -1149,15 +1170,12 @@ function defineSheets(
 
 watchSheetOwners(ownerChanged);
 beforeFlush(syncScopes);
-defineSheets(
-  SNShadowRoot.prototype,
-  (root) => slots(root as SNShadowRoot).nodeId,
-);
+defineSheets(SNShadowRoot.prototype);
 
 export function installStyleSheets(): Record<string, unknown> {
   if (!installed.isDone) {
     installed.isDone = true;
-    defineSheets(SNDocument.prototype, null);
+    defineSheets(SNDocument.prototype);
     interfaces.define({
       media: {
         configurable: true,

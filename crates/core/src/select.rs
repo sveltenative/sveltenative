@@ -549,13 +549,32 @@ impl<'a> El<'a> {
                         | "color"
                 )
             ),
-            _ => {
-                return data
-                    .attr("contenteditable")
-                    .is_some_and(|value| value != "false");
-            }
+            _ => return self.is_content_editable(),
         };
         is_editable && data.attr("readonly").is_none() && data.attr("disabled").is_none()
+    }
+
+    fn is_content_editable(&self) -> bool {
+        let mut current = Some(self.id);
+        while let Some(id) = current {
+            if let Some(value) = self
+                .tree
+                .element(id)
+                .and_then(|element| element.attr("contenteditable"))
+            {
+                if value.is_empty()
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("plaintext-only")
+                {
+                    return true;
+                }
+                if value.eq_ignore_ascii_case("false") {
+                    return false;
+                }
+            }
+            current = self.tree.composed_parent(id);
+        }
+        false
     }
 
     fn language(&self) -> Option<&'a str> {

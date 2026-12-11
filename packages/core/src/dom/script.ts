@@ -1,8 +1,10 @@
 import type { SNElement } from "#renderer";
 import type { ModuleRecord } from "#web/modules";
 import {
+  during,
   isMainDocumentNode,
   onFlush,
+  scriptContext,
   scriptHooks,
   SNDocument,
   SNText,
@@ -55,7 +57,10 @@ function evaluate(element: SNElement, source: string, url: string): void {
   const previous = state.current;
   state.current = element.getRootNode() instanceof SNDocument ? element : null;
   try {
-    runClassicScript(source, url);
+    const context = scriptContext();
+    during("", () => {
+      runClassicScript(source, url, context);
+    });
   } catch (error) {
     report(error);
   } finally {
@@ -80,11 +85,12 @@ async function fetchAndRun(element: SNElement, url: string): Promise<void> {
 async function moduleGraph(
   src: string | null,
   source: string,
+  context: string,
 ): Promise<ModuleRecord> {
   if (src != null) return fetchModule(src);
   const url = document.URL;
   await Promise.resolve();
-  return inlineModule(source, url);
+  return inlineModule(source, url, context);
 }
 
 async function reportRejection(evaluation: Promise<void>): Promise<void> {
@@ -99,10 +105,11 @@ async function runModule(
   element: SNElement,
   src: string | null,
   source: string,
+  context: string,
 ): Promise<void> {
   let record: ModuleRecord;
   try {
-    record = await moduleGraph(src, source);
+    record = await moduleGraph(src, source, context);
     await linkModule(record);
   } catch (error) {
     if (error instanceof FetchFailure) fire(element, "error");
@@ -169,7 +176,12 @@ function prepare(element: SNElement): void {
     return;
   }
   if (type === "module") {
-    void runModule(element, src == null ? null : element.src, source);
+    void runModule(
+      element,
+      src == null ? null : element.src,
+      source,
+      scriptContext(),
+    );
     return;
   }
   if (element.hasAttribute("nomodule")) return;

@@ -1318,6 +1318,230 @@ export const interfaceProbes = {
     });
     return out;
   },
+  async documentStyleSheets() {
+    const out: Array<unknown> = [];
+    const t = async (label: string, run: () => unknown): Promise<void> => {
+      try {
+        out.push([label, await run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const parsed = (): Document =>
+      new DOMParser().parseFromString(
+        "<head><style title=t>p { color: red }</style><link rel=stylesheet href='data:text/css,a{}'></head><body><style media=print>b {}</style></body>",
+        "text/html",
+      );
+    const H = (): Document => document.implementation.createHTMLDocument("x");
+    const styled = (d: Document, text: string): HTMLStyleElement => {
+      const style = d.createElement("style");
+      style.textContent = text;
+      d.head.append(style);
+      return style;
+    };
+    await t("parsed", () => {
+      const d = parsed();
+      const style = d.querySelector("style");
+      const sheet = style?.sheet;
+      return [
+        d.styleSheets.length,
+        d.styleSheets === document.styleSheets,
+        sheet?.cssRules.length,
+        sheet?.ownerNode === style,
+        d.styleSheets[0] === sheet,
+        sheet?.title,
+        d.styleSheets[1]?.media.mediaText,
+      ];
+    });
+    await t("linkInert", async () => {
+      const d = parsed();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return [d.querySelector("link")?.sheet, d.styleSheets.length];
+    });
+    await t("created", () => {
+      const d = H();
+      const style = styled(d, "body { color: rgb(1, 2, 3) }");
+      return [
+        d.styleSheets.length,
+        style.sheet?.cssRules[0]?.cssText,
+        getComputedStyle(document.body).color,
+        document.styleSheets.length,
+      ];
+    });
+    await t("move", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      const first = style.sheet;
+      document.head.append(style);
+      const second = style.sheet;
+      const isListed = [...document.styleSheets].includes(second!);
+      style.remove();
+      return [first != null, first === second, isListed, d.styleSheets.length];
+    });
+    await t("mutate", () => {
+      const d = H();
+      const style = styled(d, "i {}");
+      style.sheet?.insertRule("u {}", 0);
+      const count = style.sheet?.cssRules.length;
+      style.textContent = "q {} r {}";
+      return [count, style.sheet?.cssRules.length, d.styleSheets.length];
+    });
+    await t("xml", () => {
+      const d = new DOMParser().parseFromString(
+        "<r xmlns:h='http://www.w3.org/1999/xhtml'><h:style>p {}</h:style></r>",
+        "application/xml",
+      );
+      return d.styleSheets.length;
+    });
+    await t("shadow", () => {
+      const d = H();
+      const host = d.createElement("div");
+      d.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = "<style>i {}</style>";
+      return [
+        root.styleSheets.length,
+        d.styleSheets.length,
+        root.querySelector("style")?.sheet != null,
+      ];
+    });
+    await t("adopted", () => {
+      const d = H();
+      d.adoptedStyleSheets = [];
+      const root = d.body.attachShadow({ mode: "open" });
+      const results: Array<string> = [];
+      for (const target of [d, root])
+        try {
+          target.adoptedStyleSheets = [new CSSStyleSheet()];
+        } catch (error) {
+          results.push(`${(error as Error).name}: ${(error as Error).message}`);
+        }
+      return results;
+    });
+    await t("clone", () => {
+      const clone = parsed().cloneNode(true) as Document;
+      return [clone.styleSheets.length, clone.styleSheets[0]?.cssRules.length];
+    });
+    return out;
+  },
+  htmlParsing() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const serialize = (node: Node): string =>
+      new XMLSerializer().serializeToString(node);
+    const xhtml = (): Element =>
+      new DOMParser()
+        .parseFromString(
+          "<r xmlns='http://www.w3.org/1999/xhtml'><div id='d'/></r>",
+          "application/xml",
+        )
+        .querySelector("div") ?? document.createElement("missing");
+    const call = (
+      target: object,
+      name: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const parse = (name: string, ...args: Array<unknown>): Document =>
+      call(Document, name, ...args) as Document;
+    t("xhtmlElement", () => {
+      const element = xhtml();
+      element.setHTMLUnsafe("<p>a<b>b</p><br>x &amp; <i>");
+      return [serialize(element), element.firstElementChild?.namespaceURI];
+    });
+    t("plainElement", () => {
+      const element =
+        new DOMParser()
+          .parseFromString("<r><x/></r>", "application/xml")
+          .querySelector("x") ?? document.createElement("missing");
+      element.setHTMLUnsafe("<p>a</p><Q>b</Q>");
+      return [
+        serialize(element),
+        Array.from(element.children, (child) => child.namespaceURI),
+      ];
+    });
+    t("xmlShadow", () => {
+      const root = xhtml().attachShadow({ mode: "open" });
+      root.setHTMLUnsafe("<p>a<b>b</p>");
+      return [root.childNodes.length, root.getHTML()];
+    });
+    t("parseHTMLUnsafe", () => {
+      const d = parse(
+        "parseHTMLUnsafe",
+        "<p>a<template shadowrootmode=open><i>s</i></template></p><script>window.__parsedScript = 1</script>",
+      );
+      return [
+        d.contentType,
+        d.URL,
+        d.compatMode,
+        d.body.getHTML(),
+        d.querySelector("p")?.shadowRoot != null,
+        typeof Reflect.get(globalThis, "__parsedScript"),
+        d.defaultView,
+        d.readyState,
+      ];
+    });
+    t("parseHTML", () => {
+      const d = parse(
+        "parseHTML",
+        "<p onclick=x>a<script>1</script><template shadowrootmode=open><i>s</i></template></p>",
+      );
+      return [d.body.getHTML(), d.querySelector("p")?.shadowRoot != null];
+    });
+    t("parseSanitizer", () =>
+      parse("parseHTMLUnsafe", "<p onclick=x>a<b>b</b></p>", {
+        sanitizer: { removeElements: ["b"] },
+      }).body.getHTML(),
+    );
+    t("parseMembers", () => [
+      Object.keys(Document).join(","),
+      Reflect.get(Document, "parseHTMLUnsafe").length,
+      String(Reflect.get(Document, "parseHTML")),
+    ]);
+    t("parseArguments", () => parse("parseHTMLUnsafe"));
+    const presets: Array<unknown> = [];
+    const host = document.createElement("p");
+    const element = host.appendChild(document.createElement("div"));
+    for (const name of [
+      "setHTMLUnsafe",
+      "beforeHTML",
+      "appendHTMLUnsafe",
+      "streamHTMLUnsafe",
+      "streamAppendHTML",
+    ])
+      try {
+        if (name.startsWith("stream"))
+          call(element, name, { sanitizer: "nope" });
+        else call(element, name, "x", { sanitizer: "nope" });
+        presets.push("ok");
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    for (const name of ["parseHTML", "parseHTMLUnsafe"])
+      try {
+        parse(name, "x", { sanitizer: "nope" });
+      } catch (error) {
+        presets.push((error as Error).message);
+      }
+    out.push(["presets", presets]);
+    return out;
+  },
   documentClones() {
     const out: Array<unknown> = [];
     const t = (label: string, run: () => unknown): void => {
@@ -2027,12 +2251,7 @@ export const interfaceProbes = {
         make("let probeVar = 2;"),
       );
       globalThis.removeEventListener("error", listener);
-      return [
-        reset(),
-        ...messages.map((message) =>
-          message.replace(/Failed to execute '\w+' on '\w+': /, ""),
-        ),
-      ].join("|");
+      return [reset(), ...messages].join("|");
     });
     await t("moduleScripts", async () => {
       const messages: Array<string> = [];
@@ -2094,6 +2313,58 @@ export const interfaceProbes = {
           .map((message) => message.replace(/'data:[^']*'/, "URL"))
           .toSorted(),
       ].join("|");
+    });
+    await t("moduleCycle", async () => {
+      const data = (code: string): string =>
+        `data:text/javascript,${encodeURIComponent(code)}`;
+      const first = data(
+        "import { fromSecond } from 'probe-cycle-b'; export function hoisted() { return 'hoisted' } export const viaSecond = fromSecond; __probeLog.push('a', fromSecond);",
+      );
+      const second = data(
+        "import { hoisted } from 'probe-cycle-a'; __probeLog.push('b', hoisted()); export const fromSecond = 'b';",
+      );
+      add(
+        make(
+          JSON.stringify({
+            imports: { "probe-cycle-a": first, "probe-cycle-b": second },
+          }),
+          { type: "importmap" },
+        ),
+        make(
+          "import { viaSecond, hoisted } from 'probe-cycle-a'; __probeLog.push('main', viaSecond, hoisted())",
+          { type: "module" },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return reset();
+    });
+    await t("syntaxErrors", async () => {
+      const messages: Array<string> = [];
+      const listener = (event: ErrorEvent): void => {
+        messages.push(
+          `${event.message}@${event.lineno}:${event.colno}:${event.filename === document.URL || !event.message.includes("Failed to")}:${event.error instanceof SyntaxError}`,
+        );
+        event.preventDefault();
+      };
+      globalThis.addEventListener("error", listener);
+      const fresh = (): HTMLScriptElement => {
+        const script = make("");
+        add(script);
+        return script;
+      };
+      const box = document.createElement("div");
+      add(box);
+      box.appendChild(make("let probeOk = 1;\n\n  a b"));
+      fresh().text = "foo(1, 2";
+      fresh().textContent = "const probeMissing;";
+      fresh().insertAdjacentText("afterbegin", "x = {a: 1,, b}");
+      box.replaceChildren(make("'use strict'; with (a) {}"));
+      add(make("throw new SyntaxError('probe runtime')"));
+      add(make("let = ;", { type: "module" }));
+      add(make("class A {\n  #x;\n  #x;\n}", { type: "module" }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      globalThis.removeEventListener("error", listener);
+      return [reset(), ...messages].join("|");
     });
     await t("customElements", () => {
       customElements.define(

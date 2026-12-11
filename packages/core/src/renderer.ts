@@ -1,5 +1,5 @@
-import type { DefaultTreeAdapterMap } from "parse5";
-import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
+import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
+import { defaultTreeAdapter, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
@@ -209,6 +209,30 @@ export type DOMRectLike = {
 export type SNParent = SNElement | SNFragment;
 export type SNChild = SNElement | SNText | SNComment;
 export type SNDocumentChild = SNChild | SNDocumentType;
+export type Change =
+  | {
+      kind: "tree";
+      node: SNChild;
+      parent: SNParent;
+      next: SNChild | null;
+      isInsert: boolean;
+    }
+  | {
+      kind: "text";
+      node: SNCharacterData;
+      offset: number;
+      removed: string;
+      added: string;
+    }
+  | {
+      kind: "attribute";
+      element: SNElement;
+      name: string;
+      old: string | null;
+      value: string | null;
+    };
+
+export const journal: { log: Array<Change> | null } = { log: null };
 
 const connection: { host: Host | null } = { host: null };
 
@@ -319,7 +343,22 @@ export const scriptHooks = {
   cloned: (_from: SNElement, _to: SNElement): void => {},
 };
 
-const insertion = { depth: 0, isScriptable: false };
+const insertion = { depth: 0, isScriptable: false, context: "" };
+
+export function scriptContext(): string {
+  return insertion.context;
+}
+
+export function during<T>(context: string, run: () => T): T {
+  if (context !== "" && insertion.context !== "") return run();
+  const previous = insertion.context;
+  insertion.context = context;
+  try {
+    return run();
+  } finally {
+    insertion.context = previous;
+  }
+}
 
 function inserting<T>(run: () => T): T {
   return reacting(() => {
@@ -351,11 +390,6 @@ export function beforeFlush(listener: () => void): void {
 
 export function watchSheetOwners(changed: (owner: SNElement) => void): void {
   sheetOwners.changed = changed;
-}
-
-export function sheetScope(node: SNNode): number | undefined {
-  const root = rootOf(node);
-  return root instanceof SNShadowRoot ? slots(root).nodeId : undefined;
 }
 
 class Bridge {
@@ -743,7 +777,7 @@ export function insertChecked(
   context: string,
 ): void {
   assertInsertable(parent, items, context);
-  insertNodes(parent, items, anchor);
+  during(context, () => insertNodes(parent, items, anchor));
 }
 
 function setting(property: string, owner: string): string {
@@ -1161,10 +1195,10 @@ export abstract class SNNode extends EventTarget {
       this.data = text;
       return;
     }
-    replaceAll(
-      asParent(this, "textContent"),
-      text === "" ? [] : [createText(text)],
-    );
+    const parent = asParent(this, "textContent");
+    during(setting("textContent", "HTMLScriptElement"), () => {
+      replaceAll(parent, text === "" ? [] : [createText(text)]);
+    });
   }
 
   get nodeValue(): string | null {
@@ -1312,7 +1346,9 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
       );
-    replaceNode(parent, [node], old);
+    during(executing("replaceChild", "Node"), () => {
+      replaceNode(parent, [node], old);
+    });
     return old;
   }
 
@@ -1363,7 +1399,9 @@ export abstract class SNNode extends EventTarget {
       items,
       executing("replaceWith", interfaceOf(this)),
     );
-    replaceNode(parent, items, asChild(this));
+    during(executing("replaceWith", interfaceOf(this)), () => {
+      replaceNode(parent, items, asChild(this));
+    });
   }
 
   get children(): HTMLCollection {
@@ -1417,7 +1455,9 @@ export abstract class SNNode extends EventTarget {
     const items = convertNodes(nodes);
     const context = executing("replaceChildren", interfaceOf(this));
     assertInsertable(asParent(this, "replaceChildren"), items, context);
-    replaceAll(asParent(this, "replaceChildren"), items);
+    during(context, () => {
+      replaceAll(asParent(this, "replaceChildren"), items);
+    });
   }
 
   querySelector(selector: string): SNElement | null {
@@ -1882,7 +1922,9 @@ export class SNElement extends SNNode {
   }
 
   set innerText(value: string) {
-    replaceAll(this, textWithBreaks(value));
+    during(setting("innerText", "HTMLScriptElement"), () => {
+      replaceAll(this, textWithBreaks(value));
+    });
   }
 
   get content(): SNFragment | undefined {
@@ -1894,9 +1936,11 @@ export class SNElement extends SNNode {
   }
 
   set innerHTML(value: string) {
-    replaceAll(templateContent(this) ?? this, [
-      markupFragment(this, this, value, setting("innerHTML", "Element")),
-    ]);
+    const context = setting("innerHTML", "Element");
+    const fragment = markupFragment(this, this, value, context);
+    during(context, () => {
+      replaceAll(templateContent(this) ?? this, [fragment]);
+    });
   }
 
   getHTML(options?: HTMLOptions): string {
@@ -2013,7 +2057,9 @@ export class SNElement extends SNNode {
   insertAdjacentText(position: string, data: unknown): void {
     const place = adjacentPlace(this, position, "insertAdjacentText");
     if (place != null)
-      insertNode(place.parent, createText(String(data)), place.anchor);
+      during(executing("insertAdjacentText", "Element"), () => {
+        insertNode(place.parent, createText(String(data)), place.anchor);
+      });
   }
 
   getAttribute(name: string): string | null {
@@ -3589,6 +3635,13 @@ export function replaceData(
   const end = Math.min(offset + count, previous.length);
   const next = previous.slice(0, offset) + data + previous.slice(end);
   queueCharacterData(node, previous);
+  journal.log?.push({
+    kind: "text",
+    node,
+    offset,
+    removed: previous.slice(offset, end),
+    added: data,
+  });
   state.characters = next;
   rangesReplaced(node, offset, end - offset, data.length);
   if (next === previous || state.kind !== "text") return;
@@ -4662,12 +4715,12 @@ export function parseHTML(
   fallback = "body",
   isDeclarative = false,
 ): SNFragment {
-  const namespace =
-    context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
   const parsed = parseFragment(
     defaultTreeAdapter.createElement(
       slots(context)?.tag ?? fallback,
-      namespace,
+      (context == null
+        ? HTML_NAMESPACE
+        : (context.namespaceURI ?? "")) as parse5.NS,
       [],
     ),
     markup,
@@ -4736,11 +4789,12 @@ function fromParsed(
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const customName =
     node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
+  const namespace: string = node.namespaceURI;
   const element = createElement(
     node.tagName,
     false,
     customName,
-    node.namespaceURI,
+    namespace === "" ? null : namespace,
   );
   if (!insertion.isScriptable) {
     watched.get("script")?.delete(element);
@@ -5087,6 +5141,7 @@ function linkIntoDocument(
     adoptInto(node, owner);
     linkDocumentChild(owner, node, reference);
     rangesInserted(node, owner);
+    if (node instanceof SNElement) styleChanged(node);
   }
   queueChildList(
     owner,
@@ -5915,8 +5970,11 @@ function writeRawAttribute(
   text: string | null,
   isRecorded: boolean,
 ): void {
-  if (isRecorded && (text != null || slots(element).attributes.has(name)))
-    queueAttribute(element, name, slots(element).attributes.get(name) ?? null);
+  const old = slots(element).attributes.get(name) ?? null;
+  if (isRecorded && (text != null || old != null))
+    queueAttribute(element, name, old);
+  if (old !== text)
+    journal.log?.push({ kind: "attribute", element, name, old, value: text });
   if (text == null) {
     if (!slots(element).attributes.has(name)) return;
     slots(element).attributes.delete(name);
@@ -6314,6 +6372,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
+  journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
   if (prev == null) slots(parent).first = next;
@@ -6339,6 +6398,13 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   if (anchor == null) container.last = node;
   else slots(anchor).prev = node;
   slotTreeChanged(parent);
+  journal.log?.push({
+    kind: "tree",
+    node,
+    parent,
+    next: anchor,
+    isInsert: true,
+  });
 }
 
 export const moving = { isActive: false };

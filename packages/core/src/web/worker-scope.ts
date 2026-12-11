@@ -99,7 +99,7 @@ async function runModule(source: string, url: string): Promise<void> {
   }
 }
 
-function didRunScript(url: string): boolean {
+function didRunScript(url: string, context = ""): boolean {
   const isModule = settings.type === "module";
   const source =
     !isModule || url.startsWith("blob:") || url.startsWith("data:")
@@ -107,7 +107,7 @@ function didRunScript(url: string): boolean {
       : null;
   if (source == null) return native.load?.(url) === true;
   if (isModule) void runModule(source, url);
-  else runClassicScript(source, url);
+  else runClassicScript(source, url, context);
   return true;
 }
 
@@ -128,7 +128,7 @@ function importScripts(...urls: Array<unknown>): void {
     }
   });
   for (const url of resolved)
-    if (!didRunScript(url))
+    if (!didRunScript(url, prefix))
       throw new DOMException(
         `${prefix}The script at '${url}' failed to load.`,
         "NetworkError",
