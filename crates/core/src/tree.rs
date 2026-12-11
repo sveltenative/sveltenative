@@ -116,6 +116,7 @@ impl State {
     pub const SELECTED: u32 = 32768;
     pub const EXPANDED: u32 = 65536;
     pub const DOCUMENT_ROOT: u32 = 131072;
+    pub const GRANTED: u32 = 262144;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0

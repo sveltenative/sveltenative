@@ -24,7 +24,7 @@ Elements whose default `display` is `inline`:
 
 Elements whose default `display` is `inline-block`:
 
-`<button>`, `<input>`, `<meter>`, `<progress>`, `<select>`, `<textarea>`
+`<button>`, `<geolocation>`, `<input>`, `<meter>`, `<progress>`, `<select>`, `<textarea>`
 
 Elements whose default `display` is `list-item`:
 
@@ -72,7 +72,7 @@ Elements whose default `display` is `table-row-group`:
 
 These elements are not supported:
 
-`<camera>`, `<frame>`, `<frameset>`, `<geolocation>`, `<marquee>`, `<microphone>`, `<ruby>`, `<usermedia>`
+`<camera>`, `<frame>`, `<frameset>`, `<marquee>`, `<microphone>`, `<ruby>`, `<usermedia>`
 
 ## Attributes
 
