@@ -53,8 +53,8 @@ pub fn destroy(ctx: u32) {
 }
 
 #[napi]
-pub fn resize(ctx: u32, width: i32, height: i32) -> u32 {
-    sveltenative_gl::resize(ctx, width, height)
+pub fn resize(ctx: u32, width: i32, height: i32, format: u32) -> u32 {
+    sveltenative_gl::resize(ctx, width, height, format)
 }
 
 #[napi]
