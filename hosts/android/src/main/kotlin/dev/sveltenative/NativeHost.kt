@@ -137,8 +137,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun dateFormats(): String = DateFormats.json(view.context)
 
   fun intlData(kind: String, tag: String, request: String): String =
-    if (kind == "gap") IntlData.gap(view.appFiles, tag)
-    else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+    synchronized(IntlData) {
+      if (kind == "gap") IntlData.gap(view.appFiles, tag)
+      else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+    }
 
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 

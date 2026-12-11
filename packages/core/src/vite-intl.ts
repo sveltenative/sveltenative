@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -6,18 +7,10 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build, normalizePath } from "vite";
 import type { GapPlatform } from "./vite-intl-gaps.ts";
+import { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 import { GAP_PLATFORMS, gapPack, numberingSystems } from "./vite-intl-gaps.ts";
 
 export type IntlOptions = false | { locales?: Array<string> };
-
-type Spec = {
-  name: string;
-  scope: "constructor" | "function";
-  pkg: string;
-  after: Array<string>;
-  hasData: boolean;
-  triggers?: Array<string>;
-};
 
 export const INTL_MODULE = "virtual:sveltenative/intl";
 const RESOLVED = `\0${INTL_MODULE}`;
@@ -31,84 +24,6 @@ const HOSTED = new Set([
   "ListFormat",
   "DisplayNames",
 ]);
-const SPECS: Array<Spec> = [
-  {
-    name: "Locale",
-    scope: "constructor",
-    pkg: "intl-locale",
-    after: [],
-    hasData: false,
-  },
-  {
-    name: "PluralRules",
-    scope: "constructor",
-    pkg: "intl-pluralrules",
-    after: ["Locale"],
-    hasData: true,
-  },
-  {
-    name: "NumberFormat",
-    scope: "constructor",
-    pkg: "intl-numberformat",
-    after: ["Locale", "PluralRules"],
-    hasData: true,
-    triggers: ["Number.prototype.toLocaleString"],
-  },
-  {
-    name: "DateTimeFormat",
-    scope: "constructor",
-    pkg: "intl-datetimeformat",
-    after: ["Locale"],
-    hasData: true,
-    triggers: [
-      "Date.prototype.toLocaleString",
-      "Date.prototype.toLocaleDateString",
-      "Date.prototype.toLocaleTimeString",
-    ],
-  },
-  {
-    name: "RelativeTimeFormat",
-    scope: "constructor",
-    pkg: "intl-relativetimeformat",
-    after: ["Locale", "PluralRules", "NumberFormat"],
-    hasData: true,
-  },
-  {
-    name: "ListFormat",
-    scope: "constructor",
-    pkg: "intl-listformat",
-    after: ["Locale"],
-    hasData: true,
-  },
-  {
-    name: "DisplayNames",
-    scope: "constructor",
-    pkg: "intl-displaynames",
-    after: ["Locale"],
-    hasData: true,
-  },
-  {
-    name: "Segmenter",
-    scope: "constructor",
-    pkg: "intl-segmenter",
-    after: ["Locale"],
-    hasData: false,
-  },
-  {
-    name: "DurationFormat",
-    scope: "constructor",
-    pkg: "intl-durationformat",
-    after: ["Locale", "PluralRules", "NumberFormat", "ListFormat"],
-    hasData: false,
-  },
-  {
-    name: "supportedValuesOf",
-    scope: "function",
-    pkg: "intl-enumerator",
-    after: [],
-    hasData: false,
-  },
-];
 
 function appLocales(root: string): Array<string> {
   const settings = path.join(root, "project.inlang", "settings.json");
@@ -239,7 +154,7 @@ function gapLocales(): Array<string> {
   return [...locales];
 }
 
-type Sources = { specs: string; imports: Array<string>; payload: string };
+type Sources = { imports: Array<string>; payload: string };
 
 const cache = new Map<string, Promise<Sources>>();
 
@@ -317,11 +232,12 @@ async function collect(
 ): Promise<Sources> {
   const locales = requested.includes("en") ? requested : [...requested, "en"];
   const require = createRequire(import.meta.url);
-  const imports: Array<string> = [];
-  const specs: Array<string> = [];
+  const imports: Array<string> = [
+    `import { getCanonicalLocales as canonicalize } from ${JSON.stringify(normalizePath(createRequire(require.resolve("@formatjs/intl-locale/polyfill-force.js")).resolve("@formatjs/intl-getcanonicallocales")))};`,
+  ];
   const checks: Array<string> = [];
   const runs = await Promise.all(
-    SPECS.map(async (spec, index) => {
+    INTL_APIS.map(async (spec, index) => {
       const polyfill = require.resolve(
         `@formatjs/${spec.pkg}/polyfill-force.js`,
       );
@@ -342,17 +258,6 @@ async function collect(
         scripts.push(
           readFileSync(path.join(directory, "add-all-tz.js"), "utf8"),
         );
-      const triggers = (spec.triggers ?? []).map((trigger) => {
-        const dot = trigger.lastIndexOf(".");
-        return `[${trigger.slice(0, dot)}, ${JSON.stringify(trigger.slice(dot + 1))}]`;
-      });
-      const stubbed =
-        spec.scope === "function"
-          ? `typeof Intl.${spec.name} !== "function"`
-          : "true";
-      specs.push(
-        `{ name: ${JSON.stringify(spec.name)}, isStubbed: ${stubbed}, after: ${JSON.stringify(spec.after)}, triggers: [${triggers.join(", ")}] }`,
-      );
       if (spec.scope === "function")
         checks.push(`${JSON.stringify(spec.name)}: () => true`);
       else {
@@ -378,32 +283,31 @@ async function collect(
     );
   const needs = `const locales = ${JSON.stringify(locales)};\nconst needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; const device = globalThis.__sveltenative?.languages ?? []; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };`;
   return {
-    specs: `[\n${specs.join(",\n")}\n]`,
     imports,
-    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, zoneIds: ${JSON.stringify(zoneIds(directoryOf("intl-datetimeformat")))}, zoneList: ${JSON.stringify(Intl.supportedValuesOf("timeZone"))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
+    payload: `${needs}\nconst payload = { canonicalize, checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, zoneIds: ${JSON.stringify(zoneIds(directoryOf("intl-datetimeformat")))}, zoneList: ${JSON.stringify(Intl.supportedValuesOf("timeZone"))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
   };
 }
 
 const RUNTIME_IMPORT = `import { installIntl } from ${JSON.stringify(RUNTIME)};`;
 
 export async function intlSource(requested: Array<string>): Promise<string> {
-  const { specs, imports, payload } = await sources(requested, false);
+  const { imports, payload } = await sources(requested, false);
   return [
     RUNTIME_IMPORT,
     ...imports,
     payload,
-    `installIntl(${specs}, () => payload);`,
+    `installIntl(() => payload);`,
   ].join("\n");
 }
 
-const INTL_SCRIPT = "intl.js";
 const LAZY = "\0sveltenative:intl-lazy";
 
 async function lazyScript(
   requested: Array<string>,
   target: string,
+  isHosted: boolean,
 ): Promise<string> {
-  const { imports, payload } = await sources(requested, true);
+  const { imports, payload } = await sources(requested, isHosted);
   const source = [
     ...imports,
     payload,
@@ -437,13 +341,7 @@ async function lazyScript(
   throw new Error("the Intl polyfills did not build");
 }
 
-async function stubSource(requested: Array<string>): Promise<string> {
-  const { specs } = await sources(requested, true);
-  return [
-    RUNTIME_IMPORT,
-    `installIntl(${specs}, () => { globalThis.__sveltenative?.load?.(new URL(${JSON.stringify(`/${INTL_SCRIPT}`)}, location.href).href); return globalThis.__sveltenativeIntl; });`,
-  ].join("\n");
-}
+const STUB_SOURCE = `import { installIntl, scriptPayload } from ${JSON.stringify(RUNTIME)};\ninstallIntl(scriptPayload(location.href));`;
 
 export function intlPolyfills(
   options: IntlOptions = {},
@@ -465,6 +363,27 @@ export function intlPolyfills(
     buildStart() {
       isLoaded = false;
     },
+    configureServer(server) {
+      if (options === false) return;
+      let script: Promise<string> | null = null;
+      const send = async (
+        response: ServerResponse,
+        next: (error: unknown) => void,
+      ): Promise<void> => {
+        script ??= lazyScript(locales(), target, false);
+        try {
+          const code = await script;
+          response.setHeader("content-type", "text/javascript");
+          response.end(code);
+        } catch (error) {
+          script = null;
+          next(error);
+        }
+      };
+      server.middlewares.use(INTL_SCRIPT, (_, response, next) => {
+        void send(response, next);
+      });
+    },
     resolveId(id) {
       return id === INTL_MODULE ? RESOLVED : null;
     },
@@ -472,14 +391,14 @@ export function intlPolyfills(
       if (id !== RESOLVED) return null;
       if (options === false) return "";
       isLoaded = true;
-      return isBuild ? stubSource(locales()) : intlSource(locales());
+      return isBuild ? STUB_SOURCE : intlSource(locales());
     },
     async generateBundle() {
       if (!isBuild || !isLoaded) return;
       this.emitFile({
         type: "asset",
-        fileName: INTL_SCRIPT,
-        source: await lazyScript(locales(), target),
+        fileName: INTL_SCRIPT.slice(1),
+        source: await lazyScript(locales(), target, true),
       });
       for (const platform of GAP_PLATFORMS)
         this.emitFile({

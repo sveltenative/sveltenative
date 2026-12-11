@@ -11,7 +11,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
-import { cached, TARGET } from "./plugins.ts";
+import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
+import { lazyPartsModule } from "./vite-parts.ts";
 import { PARSER_PATH } from "./web/classic-script.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
@@ -53,6 +54,10 @@ async function buildRuntime(
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [
+      lowerAsyncGenerators(),
+      ...(isRelease ? [lazyPartsModule()] : []),
+    ],
     build: {
       write: false,
       target: TARGET,

@@ -12,6 +12,7 @@
 #include <sys/random.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
@@ -438,6 +439,7 @@ class BlockingFetch {
     jclass type = env->GetObjectClass(owner);
     method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
     request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
+    intlData_ = env->GetMethodID(type, "intlData", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     env->DeleteLocalRef(type);
   }
   BlockingFetch(const BlockingFetch&) = delete;
@@ -475,6 +477,25 @@ class BlockingFetch {
     std::vector<uint8_t> out(static_cast<size_t>(env->GetArrayLength(bytes)));
     env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
     env->DeleteLocalRef(bytes);
+    return out;
+  }
+
+  std::u16string intlData(const std::string& kind, const std::string& tag, const std::string& request) const {
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return {};
+    std::array<jstring, 3> args{};
+    const std::array<const std::string*, 3> values{&kind, &tag, &request};
+    for (size_t index = 0; index < args.size(); index++)
+      args[index] = javaString(env, reinterpret_cast<const uint8_t*>(values[index]->data()), values[index]->size());
+    auto text = static_cast<jstring>(env->CallObjectMethod(owner_, intlData_, args[0], args[1], args[2]));
+    for (jstring arg : args) env->DeleteLocalRef(arg);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return {};
+    }
+    if (text == nullptr) return {};
+    std::u16string out = nativeString(env, text);
+    env->DeleteLocalRef(text);
     return out;
   }
 
@@ -532,6 +553,7 @@ class BlockingFetch {
   jobject owner_ = nullptr;
   jmethodID method_ = nullptr;
   jmethodID request_ = nullptr;
+  jmethodID intlData_ = nullptr;
 };
 
 std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
@@ -555,6 +577,9 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::sh
       filled += static_cast<size_t>(got);
     }
     return true;
+  };
+  platform->intlData = [scripts](const std::string& kind, const std::string& tag, const std::string& request) {
+    return scripts->intlData(kind, tag, request);
   };
   platform->enterThread = [scripts] { scripts->attach(); };
   platform->leaveThread = [scripts] { scripts->detach(); };

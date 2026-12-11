@@ -1,6 +1,10 @@
-import type { ReadableStream, WritableStream } from "web-streams-polyfill";
-import { TransformStream } from "web-streams-polyfill";
+import type {
+  ReadableStream,
+  TransformStream,
+  WritableStream,
+} from "web-streams-polyfill";
 import { idl, slotted } from "./idl.ts";
+import { part } from "./parts.ts";
 
 const decoders = slotted<{
   decoder: TextDecoder;
@@ -12,7 +16,7 @@ export class TextDecoderStream {
     const decoder = new TextDecoder(label, options);
     decoders.slots.set(this, {
       decoder,
-      transform: new TransformStream({
+      transform: new (part("streams").TransformStream)({
         transform(chunk, controller) {
           const text = decoder.decode(chunk, { stream: true });
           if (text !== "") controller.enqueue(text);
@@ -56,7 +60,7 @@ export class TextEncoderStream {
     let pending = "";
     encoders.slots.set(
       this,
-      new TransformStream({
+      new (part("streams").TransformStream)({
         transform(chunk, controller) {
           let text = pending + chunk;
           pending = "";

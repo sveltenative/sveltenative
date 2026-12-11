@@ -37,6 +37,7 @@ export type Host = Backend & {
   languages?: Array<string>;
   dateFormats?: () => string;
   intlData?: (kind: string, locale: string, request: string) => string;
+  intl?: boolean;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
@@ -199,6 +200,7 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   scriptTools?: ScriptTools;

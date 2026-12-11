@@ -514,6 +514,7 @@ export class Worker extends EventTarget {
         port: theirs,
         runtime: runtimeURL(),
         languages: navigator?.languages ?? [],
+        intl: native.intl === true,
         identity: currentIdentity(),
         platform: native.platform ?? "",
       }),

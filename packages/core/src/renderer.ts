@@ -1,3 +1,4 @@
+import "./web/ui-events.ts";
 import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
 import { defaultTreeAdapter, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";

@@ -1,7 +1,8 @@
 #import "SNIntlData.h"
 
+#import "SNIntlICU.h"
+
 #import <compression.h>
-#import <UIKit/UIKit.h>
 
 static NSTimeZone *utc(void) { return [NSTimeZone timeZoneForSecondsFromGMT:0]; }
 
@@ -432,7 +433,9 @@ static NSDictionary *_Nullable zoneFacts(NSLocale *locale, NSDictionary *request
 static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
   NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
   NSDate *installed = [NSFileManager.defaultManager attributesOfItemAtPath:NSBundle.mainBundle.executablePath error:nil].fileModificationDate;
-  NSString *version = [NSString stringWithFormat:@"%@-%.0f", UIDevice.currentDevice.systemVersion, installed.timeIntervalSince1970];
+  NSOperatingSystemVersion system = NSProcessInfo.processInfo.operatingSystemVersion;
+  NSString *version = [NSString stringWithFormat:@"%ld.%ld.%ld-%.0f", (long)system.majorVersion, (long)system.minorVersion,
+                                                 (long)system.patchVersion, installed.timeIntervalSince1970];
   NSURL *directory = [[caches URLByAppendingPathComponent:@"sveltenative-intl"] URLByAppendingPathComponent:version];
   uint64_t hash = 5381;
   for (NSUInteger index = 0; index < request.length; index++) hash = hash * 33 + [request characterAtIndex:index];
@@ -476,10 +479,12 @@ static NSString *gapTable(NSString *tag) {
 }
 
 + (void)setGapPack:(NSString *)path {
-  if (path == gapPath || [path isEqualToString:gapPath]) return;
-  gapPath = [path copy];
-  gapData = nil;
-  gapIndex = nil;
+  @synchronized(self) {
+    if (path == gapPath || [path isEqualToString:gapPath]) return;
+    gapPath = [path copy];
+    gapData = nil;
+    gapIndex = nil;
+  }
 }
 
 + (SNIntlFacts)facts {
@@ -487,57 +492,63 @@ static NSString *gapTable(NSString *tag) {
 }
 
 + (void)setFacts:(SNIntlFacts)facts {
-  hostedFacts = [facts copy];
+  @synchronized(self) {
+    hostedFacts = [facts copy];
+  }
 }
 
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
-  if ([kind isEqualToString:@"gap"]) return gapTable(tag);
-  NSSet<NSString *> *hosted = [NSSet setWithArray:@[ @"ListFormat", @"RelativeTimeFormat", @"NumberFormat", @"currency", @"unit", @"DisplayNames" ]];
-  BOOL isCached = [@[ @"DateTimeFormat", @"ListFormat", @"RelativeTimeFormat", @"NumberFormat" ] containsObject:kind];
-  NSURL *file = cacheFile(kind, tag, request);
-  if (isCached) {
-    NSString *cached = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
-    if (cached != nil) return cached;
-  }
-  NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0
-                                                           error:nil];
-  if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
-  NSString *calendarName = [parsed[@"calendar"] isKindOfClass:NSString.class] ? parsed[@"calendar"] : @"gregorian";
-  if ([kind isEqualToString:@"zoneOffsets"]) return zoneOffsets(parsed[@"zone"]);
-  if ([kind isEqualToString:@"calendarDate"]) {
-    static NSMutableDictionary<NSString *, NSCalendar *> *calendars;
-    if (calendars == nil) calendars = [NSMutableDictionary dictionary];
-    NSCalendar *calendar = calendars[calendarName];
-    if (calendar == nil) {
-      calendar = [[NSCalendar alloc] initWithCalendarIdentifier:calendarName];
-      if (calendar == nil) return @"";
-      calendar.timeZone = utc();
-      calendars[calendarName] = calendar;
+  @synchronized(self) {
+    if ([kind isEqualToString:@"gap"]) return gapTable(tag);
+    NSString *icu = SNIntlICUData(kind, tag, request);
+    if (icu != nil) return icu;
+    NSSet<NSString *> *hosted = [NSSet setWithArray:@[ @"ListFormat", @"RelativeTimeFormat", @"NumberFormat", @"currency", @"unit", @"DisplayNames" ]];
+    BOOL isCached = [@[ @"DateTimeFormat", @"ListFormat", @"RelativeTimeFormat", @"NumberFormat" ] containsObject:kind];
+    NSURL *file = cacheFile(kind, tag, request);
+    if (isCached) {
+      NSString *cached = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
+      if (cached != nil) return cached;
     }
-    return [NSString stringWithFormat:@"[%@]", [dateOf(calendar, dateAt(parsed[@"time"])) componentsJoinedByString:@","]];
+    NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0
+                                                             error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
+    NSString *calendarName = [parsed[@"calendar"] isKindOfClass:NSString.class] ? parsed[@"calendar"] : @"gregorian";
+    if ([kind isEqualToString:@"zoneOffsets"]) return zoneOffsets(parsed[@"zone"]);
+    if ([kind isEqualToString:@"calendarDate"]) {
+      static NSMutableDictionary<NSString *, NSCalendar *> *calendars;
+      if (calendars == nil) calendars = [NSMutableDictionary dictionary];
+      NSCalendar *calendar = calendars[calendarName];
+      if (calendar == nil) {
+        calendar = [[NSCalendar alloc] initWithCalendarIdentifier:calendarName];
+        if (calendar == nil) return @"";
+        calendar.timeZone = utc();
+        calendars[calendarName] = calendar;
+      }
+      return [NSString stringWithFormat:@"[%@]", [dateOf(calendar, dateAt(parsed[@"time"])) componentsJoinedByString:@","]];
+    }
+    NSData *data = nil;
+    if ([hosted containsObject:kind]) {
+      NSLocale *locale = localeFor(tag, nil);
+      NSString *text = locale == nil || hostedFacts == nil ? nil : hostedFacts(kind, locale.localeIdentifier, parsed);
+      data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    } else {
+      NSLocale *locale = localeFor(tag, calendarName);
+      if (locale == nil || ![locale.calendarIdentifier isEqualToString:calendarName] || calendarFor(locale) == nil) return @"";
+      NSDictionary *facts = nil;
+      if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, tag, parsed);
+      else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
+      if (facts != nil) data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];
+    }
+    if (data == nil) return @"";
+    if (isCached) {
+      NSFileManager *files = NSFileManager.defaultManager;
+      NSURL *directory = file.URLByDeletingLastPathComponent;
+      if (![files fileExistsAtPath:directory.path]) [files removeItemAtURL:directory.URLByDeletingLastPathComponent error:nil];
+      [files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
+      [data writeToURL:file atomically:YES];
+    }
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
   }
-  NSData *data = nil;
-  if ([hosted containsObject:kind]) {
-    NSLocale *locale = localeFor(tag, nil);
-    NSString *text = locale == nil || hostedFacts == nil ? nil : hostedFacts(kind, locale.localeIdentifier, parsed);
-    data = [text dataUsingEncoding:NSUTF8StringEncoding];
-  } else {
-    NSLocale *locale = localeFor(tag, calendarName);
-    if (locale == nil || ![locale.calendarIdentifier isEqualToString:calendarName] || calendarFor(locale) == nil) return @"";
-    NSDictionary *facts = nil;
-    if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, tag, parsed);
-    else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
-    if (facts != nil) data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];
-  }
-  if (data == nil) return @"";
-  if (isCached) {
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *directory = file.URLByDeletingLastPathComponent;
-    if (![files fileExistsAtPath:directory.path]) [files removeItemAtURL:directory.URLByDeletingLastPathComponent error:nil];
-    [files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
-    [data writeToURL:file atomically:YES];
-  }
-  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
 }
 
 @end
