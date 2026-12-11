@@ -194,13 +194,10 @@ These properties are not supported:
 
 ## CSS Containment
 
-| Property  | Values                                                                         | Not supported |
-| --------- | ------------------------------------------------------------------------------ | ------------- |
-| `contain` | `content`, `inline-size`, `layout`, `none`, `paint`, `size`, `strict`, `style` |               |
-
-These properties are not supported:
-
-`content-visibility`
+| Property             | Values                                                                         | Not supported |
+| -------------------- | ------------------------------------------------------------------------------ | ------------- |
+| `contain`            | `content`, `inline-size`, `layout`, `none`, `paint`, `size`, `strict`, `style` |               |
+| `content-visibility` | `auto`, `hidden`, `visible`                                                    |               |
 
 ## CSS Display
 

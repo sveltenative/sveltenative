@@ -788,6 +788,12 @@ idl(UserActivation);
 
 export const userActivation = new UserActivation();
 
+export function grantActivation(): void {
+  const state = activation();
+  state.hasBeenActive = true;
+  state.last = performance.now();
+}
+
 export function consumeActivation(): void {
   activation().last = -Infinity;
 }
@@ -2009,6 +2015,52 @@ export class ToggleEvent extends Event {
   }
 }
 
+const visibility = family<{ skipped: boolean }>("skipped");
+
+export class ContentVisibilityAutoStateChangeEvent extends Event {
+  constructor(type: string, init: EventInit & { skipped?: boolean } = {}) {
+    if (arguments.length === 0)
+      throw missingArguments("ContentVisibilityAutoStateChangeEvent", 1, 0);
+    super(type, init);
+    visibility.init(this, { skipped: Boolean(init.skipped) });
+  }
+
+  get skipped(): boolean {
+    return visibility.of(this).skipped;
+  }
+}
+
+const commands = family<{ command: string; source: EventTarget | null }>(
+  "command",
+);
+
+export class CommandEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { command?: string; source?: EventTarget | null } = {},
+  ) {
+    if (arguments.length === 0) throw missingArguments("CommandEvent", 1, 0);
+    const { source } = init;
+    if (source != null && !(source instanceof Element))
+      throw new TypeError(
+        "Failed to construct 'CommandEvent': Failed to read the 'source' property from 'CommandEventInit': Failed to convert value to 'Element'.",
+      );
+    super(type, init);
+    commands.init(this, {
+      command: init.command ?? "",
+      source: source ?? null,
+    });
+  }
+
+  get source(): EventTarget | null {
+    return commands.of(this).source;
+  }
+
+  get command(): string {
+    return commands.of(this).command;
+  }
+}
+
 const popState = family<{ state: unknown }>("state");
 
 export class PopStateEvent extends Event {
@@ -2380,8 +2432,82 @@ for (const type of [
 ])
   idl(type);
 
-const signals = slotted<{ aborted: boolean; reason: unknown }>();
+type SignalSlot = {
+  aborted: boolean;
+  reason: unknown;
+  algorithms: Set<() => void>;
+  sources: Set<AbortSignal>;
+  dependents: Set<AbortSignal>;
+  isDependent: boolean;
+};
+
+const signals = slotted<SignalSlot>();
 const SIGNAL = Symbol("AbortSignal");
+
+function dependentSignal<T extends AbortSignal>(
+  sources: Iterable<AbortSignal>,
+  result: T,
+): T {
+  const slot = signals.slot(result);
+  const list = [...sources];
+  for (const signal of list) {
+    const source = signals.slot(signal);
+    if (!source.aborted) continue;
+    slot.aborted = true;
+    slot.reason = source.reason;
+    return result;
+  }
+  slot.isDependent = true;
+  for (const signal of list) {
+    const source = signals.slot(signal);
+    const parents = source.isDependent ? source.sources : [signal];
+    for (const parent of parents) {
+      slot.sources.add(parent);
+      signals.slot(parent).dependents.add(result);
+    }
+  }
+  return result;
+}
+
+function runAbortSteps(signal: AbortSignal): void {
+  const { algorithms } = signals.slot(signal);
+  const pending = [...algorithms];
+  algorithms.clear();
+  for (const algorithm of pending) algorithm();
+  const event = new Event("abort");
+  trust(event);
+  signal.dispatchEvent(event);
+}
+
+export function signalAbort(signal: AbortSignal, reason: unknown): void {
+  const slot = signals.slot(signal);
+  if (slot.aborted) return;
+  slot.aborted = true;
+  slot.reason =
+    reason ??
+    new DOMException("signal is aborted without reason", "AbortError");
+  const dependents: Array<AbortSignal> = [];
+  for (const dependent of slot.dependents) {
+    const other = signals.slot(dependent);
+    if (other.aborted) continue;
+    other.aborted = true;
+    other.reason = slot.reason;
+    dependents.push(dependent);
+  }
+  runAbortSteps(signal);
+  for (const dependent of dependents) runAbortSteps(dependent);
+}
+
+export function onAbort(
+  signal: AbortSignal,
+  algorithm: () => void,
+): () => void {
+  const { algorithms } = signals.slot(signal);
+  algorithms.add(algorithm);
+  return () => {
+    algorithms.delete(algorithm);
+  };
+}
 
 export class AbortSignal extends EventTarget {
   static abort(reason?: unknown): AbortSignal {
@@ -2399,21 +2525,7 @@ export class AbortSignal extends EventTarget {
   }
 
   static any(signals: Iterable<AbortSignal>): AbortSignal {
-    const controller = new AbortController();
-    for (const signal of signals) {
-      if (signal.aborted) {
-        controller.abort(signal.reason);
-        break;
-      }
-      signal.addEventListener(
-        "abort",
-        () => {
-          controller.abort(signal.reason);
-        },
-        { once: true, signal: controller.signal },
-      );
-    }
-    return controller.signal;
+    return dependentSignal(signals, new AbortSignal(SIGNAL));
   }
 
   declare onabort: ((event: Event) => void) | null;
@@ -2421,7 +2533,14 @@ export class AbortSignal extends EventTarget {
   constructor(token?: symbol) {
     super();
     if (token !== SIGNAL) throw new TypeError("Illegal constructor");
-    signals.slots.set(this, { aborted: false, reason: undefined });
+    signals.slots.set(this, {
+      aborted: false,
+      reason: undefined,
+      algorithms: new Set(),
+      sources: new Set(),
+      dependents: new Set(),
+      isDependent: false,
+    });
   }
 
   get aborted(): boolean {
@@ -2451,16 +2570,153 @@ export class AbortController {
   }
 
   abort(reason?: unknown): void {
-    const signal = controllers.slot(this);
-    const slot = signals.slot(signal);
-    if (slot.aborted) return;
-    slot.aborted = true;
-    slot.reason =
-      reason ??
-      new DOMException("signal is aborted without reason", "AbortError");
-    signal.dispatchEvent(new Event("abort"));
+    signalAbort(controllers.slot(this), reason);
   }
 }
 
 idl(AbortSignal);
 idl(AbortController);
+
+export type TaskPriority = "user-blocking" | "user-visible" | "background";
+
+const TASK_PRIORITIES = new Set<unknown>([
+  "user-blocking",
+  "user-visible",
+  "background",
+]);
+
+export function taskPriority(value: unknown, context: string): TaskPriority {
+  const text = String(value);
+  if (TASK_PRIORITIES.has(text)) return text as TaskPriority;
+  throw new TypeError(
+    `${context}The provided value '${text}' is not a valid enum value of type TaskPriority.`,
+  );
+}
+
+const priorities = family<{ previousPriority: TaskPriority }>(
+  "previousPriority",
+);
+
+export class TaskPriorityChangeEvent extends Event {
+  constructor(type: string, init: EventInit & { previousPriority: string }) {
+    if (arguments.length < 2)
+      throw missingArguments("TaskPriorityChangeEvent", 2, arguments.length);
+    const context =
+      "Failed to construct 'TaskPriorityChangeEvent': Failed to read the 'previousPriority' property from 'TaskPriorityChangeEventInit': ";
+    if ((init as Partial<typeof init> | null)?.previousPriority === undefined)
+      throw new TypeError(`${context}Required member is undefined.`);
+    const previousPriority = taskPriority(init.previousPriority, context);
+    super(type, init);
+    priorities.init(this, { previousPriority });
+  }
+
+  get previousPriority(): TaskPriority {
+    return priorities.of(this).previousPriority;
+  }
+}
+
+idl(TaskPriorityChangeEvent);
+
+const taskSignals = slotted<{
+  priority: TaskPriority;
+  isChanging: boolean;
+  source: TaskSignal | null;
+  dependents: Array<TaskSignal>;
+}>();
+
+export class TaskSignal extends AbortSignal {
+  static override any(
+    signals: Iterable<AbortSignal>,
+    init: { priority?: string | TaskSignal } = {},
+  ): TaskSignal {
+    if (arguments.length === 0)
+      throw missingArguments("TaskSignal", 1, 0, "any");
+    const { priority = "user-visible" } = init;
+    const isSignal = isTaskSignal(priority);
+    const fixed = isSignal
+      ? null
+      : taskPriority(
+          priority,
+          "Failed to execute 'any' on 'TaskSignal': Failed to read the 'priority' property from 'TaskSignalAnyInit': ",
+        );
+    const result = dependentSignal(signals, new TaskSignal(SIGNAL));
+    const slot = taskSignals.slot(result);
+    if (isSignal) {
+      const source = taskSignals.slot(priority).source ?? priority;
+      const sourceSlot = taskSignals.slot(source);
+      slot.priority = sourceSlot.priority;
+      slot.source = source;
+      sourceSlot.dependents.push(result);
+    } else if (fixed != null) slot.priority = fixed;
+    return result;
+  }
+
+  declare onprioritychange: ((event: Event) => void) | null;
+
+  constructor(token?: symbol, priority: TaskPriority = "user-visible") {
+    super(token);
+    taskSignals.slots.set(this, {
+      priority,
+      isChanging: false,
+      source: null,
+      dependents: [],
+    });
+  }
+
+  get priority(): TaskPriority {
+    return taskSignals.slot(this).priority;
+  }
+}
+
+function isTaskSignal(value: unknown): value is TaskSignal {
+  return value instanceof TaskSignal;
+}
+
+withEventHandlers(TaskSignal, ["prioritychange"]);
+idl(TaskSignal);
+
+function changePriority(signal: TaskSignal, priority: TaskPriority): void {
+  const slot = taskSignals.slot(signal);
+  if (slot.priority === priority) return;
+  slot.isChanging = true;
+  const previousPriority = slot.priority;
+  slot.priority = priority;
+  try {
+    const event = new TaskPriorityChangeEvent("prioritychange", {
+      previousPriority,
+    });
+    trust(event);
+    signal.dispatchEvent(event);
+    for (const dependent of slot.dependents)
+      changePriority(dependent, priority);
+  } finally {
+    slot.isChanging = false;
+  }
+}
+
+export class TaskController extends AbortController {
+  constructor(init: { priority?: string } = {}) {
+    const priority = taskPriority(
+      init.priority ?? "user-visible",
+      "Failed to construct 'TaskController': Failed to read the 'priority' property from 'TaskControllerInit': ",
+    );
+    super();
+    controllers.slots.set(this, new TaskSignal(SIGNAL, priority));
+  }
+
+  setPriority(priority: string): void {
+    if (arguments.length === 0)
+      throw missingArguments("TaskController", 1, 0, "setPriority");
+    const method = "Failed to execute 'setPriority' on 'TaskController': ";
+    const next = taskPriority(priority, method);
+    const signal = controllers.slot(this) as TaskSignal;
+    if (taskSignals.slot(signal).isChanging)
+      throw new DOMException(
+        `${method}Cannot change priority when a prioritychange event is in progress.`,
+        "NotAllowedError",
+      );
+    changePriority(signal, next);
+  }
+}
+
+idl(TaskController);

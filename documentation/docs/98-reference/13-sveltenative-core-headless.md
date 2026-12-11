@@ -69,6 +69,9 @@ export interface Headless {
   readonly permissions: HeadlessPermissions;
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
+  readonly geolocation: HeadlessGeolocation;
+  readonly contacts: HeadlessContacts;
+  readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -355,6 +358,105 @@ export type HeadlessCall = {
 
 <!-- end generated -->
 
+### HeadlessContact
+
+A contact that `app.contacts.choose()` hands to the app. Each field is optional, and an address takes only the `ContactAddress` fields you set, with the rest left empty.
+
+<!-- generated: headless-HeadlessContact -->
+
+```ts
+export type HeadlessContact = {
+  name?: string;
+  email?: Array<string>;
+  tel?: Array<string>;
+  address?: Array<{
+    city?: string;
+    country?: string;
+    dependentLocality?: string;
+    organization?: string;
+    phone?: string;
+    postalCode?: string;
+    recipient?: string;
+    region?: string;
+    sortingCode?: string;
+    addressLine?: Array<string>;
+  }>;
+  icon?: Array<Blob>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessContacts
+
+`app.contacts` stands in for the contact picker in a headless test. When the app calls `navigator.contacts.select()`, `isOpen` turns `true` and `request` holds what the app asked for. `choose(contacts)` hands contacts to the app, `cancel()` closes the picker the way a user does (so `select()` resolves with an empty list), and `fail()` makes `select()` reject the way it does when the picker can't open.
+
+<!-- generated: headless-HeadlessContacts -->
+
+```ts
+export interface HeadlessContacts {
+  request: {
+    isMultiple: boolean;
+    hasNames: boolean;
+    hasEmails: boolean;
+    hasNumbers: boolean;
+    hasAddresses: boolean;
+    hasIcons: boolean;
+  } | null;
+  readonly isOpen: boolean;
+  choose(contacts: Array<HeadlessContact>): void;
+  cancel(): void;
+  fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessGamepad
+
+The gamepad that `app.gamepads.connect()` plugs in. Each field is optional; by default, it is a standard gamepad with 17 buttons, four axes at rest, and a dual-rumble actuator.
+
+<!-- generated: headless-HeadlessGamepad -->
+
+```ts
+export type HeadlessGamepad = {
+  id?: string;
+  isStandard?: boolean;
+  axes?: Array<number>;
+  buttons?: number;
+  vibration?: "none" | "dual-rumble" | "trigger-rumble";
+};
+```
+
+<!-- end generated -->
+
+### HeadlessGamepads
+
+`app.gamepads` stands in for the controllers connected to the device during a headless test. `connect()` returns the new gamepad's index, and `press()`, `move()`, and `disconnect()` change it. As in Chromium, `navigator.getGamepads()` reports no gamepads until a button is pressed or an axis moves past half its range. `isActive` tells you whether the app is reading gamepads, and `vibrations` lists every vibration the app asked for.
+
+<!-- generated: headless-HeadlessGamepads -->
+
+```ts
+export interface HeadlessGamepads {
+  isActive;
+  readonly vibrations: Array<{
+    index: number;
+    strong: number;
+    weak: number;
+    leftTrigger: number;
+    rightTrigger: number;
+  }>;
+  connect(gamepad?: HeadlessGamepad): number;
+  disconnect(index: number): void;
+  press(index: number, button: number, value?: number): void;
+  move(index: number, axis: number, value: number): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessData
 
 Holds the IndexedDB databases and Cache Storage that the `data` option backs. To relaunch an app with the data of an earlier launch, pass the same instance to a second `render`. A `path` keeps the data in a SQLite file instead of in memory; `close()` closes that file.
@@ -410,6 +512,25 @@ export type HeadlessFrame = {
   reply: (data: unknown, origin?: string) => void;
   open: (url: string) => void;
 };
+```
+
+<!-- end generated -->
+
+### HeadlessGeolocation
+
+`app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
+
+<!-- generated: headless-HeadlessGeolocation -->
+
+```ts
+export interface HeadlessGeolocation {
+  position: HeadlessPosition | null;
+  isRunning;
+  isHighAccuracy;
+  move(position: HeadlessPosition): void;
+  fail(message: string, isDenied?: boolean): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
 ```
 
 <!-- end generated -->
@@ -534,6 +655,27 @@ export interface HeadlessPermissions {
   ): "granted" | "denied" | "prompt";
   openSettings(): void;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessPosition
+
+The position that `app.geolocation` reports, with values in degrees, meters, and meters per second. If you don't set them, `accuracy` is 20 and `timestamp` is the time of the report.
+
+<!-- generated: headless-HeadlessPosition -->
+
+```ts
+export type HeadlessPosition = {
+  latitude: number;
+  longitude: number;
+  altitude?: number | null;
+  accuracy?: number;
+  altitudeAccuracy?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+  timestamp?: number;
+};
 ```
 
 <!-- end generated -->

@@ -152,7 +152,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/url/**"],
+    files: [
+      "packages/core/src/web/url/**",
+      "packages/core/src/web/parts/urlpattern/**",
+    ],
     rules: {
       "sonarjs/cognitive-complexity": "off",
       "unicorn/prefer-code-point": "off",
@@ -232,6 +235,7 @@ export default antfu(
   },
   {
     files: [
+      "packages/core/test/*-chromium.test.ts",
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",

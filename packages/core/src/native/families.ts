@@ -7,7 +7,7 @@ export type Family = {
   contexts?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
-  units?: { ios?: string; android?: string };
+  units?: { ios?: string; android?: string; hasModules?: boolean };
 };
 
 export const FAMILIES: Array<Family> = [
@@ -22,12 +22,28 @@ export const FAMILIES: Array<Family> = [
     purposes: [
       { permission: "geolocation", key: "NSLocationWhenInUseUsageDescription" },
     ],
+    units: { ios: "SvelteNativeGeolocation", hasModules: true },
     native: {
       android: {
         manifest: {
           permissions: [
             "android.permission.ACCESS_COARSE_LOCATION",
             "android.permission.ACCESS_FINE_LOCATION",
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "contacts",
+    globals: ["navigator.contacts", "ContactsManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            { name: "android.permission.READ_CONTACTS", maxSdkVersion: 36 },
           ],
         },
       },

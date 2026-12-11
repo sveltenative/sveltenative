@@ -840,3 +840,27 @@ pub mod crypto {
         crypto::x25519_derive(handle(value), &peer).map(|shared| buffer(shared.as_ref()))
     }
 }
+
+#[napi(js_name = "Codec")]
+pub struct NodeCodec(sveltenative_core::codec::Codec);
+
+#[napi]
+impl NodeCodec {
+    #[napi(constructor)]
+    pub fn new(format: u32, decompress: bool) -> Self {
+        let format = match format {
+            0 => sveltenative_core::codec::Format::Gzip,
+            1 => sveltenative_core::codec::Format::Deflate,
+            _ => sveltenative_core::codec::Format::DeflateRaw,
+        };
+        Self(sveltenative_core::codec::Codec::new(format, decompress))
+    }
+
+    #[napi]
+    pub fn push(&mut self, input: &[u8], finish: bool) -> Result<Buffer> {
+        self.0
+            .push(input, finish)
+            .map(|()| Buffer::from(self.0.output.clone()))
+            .map_err(|error| napi::Error::from_reason(error.0))
+    }
+}

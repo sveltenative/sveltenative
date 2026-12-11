@@ -123,6 +123,7 @@ import {
   accelerator,
   CompositionEvent,
   consumeActivation,
+  ContentVisibilityAutoStateChangeEvent,
   createSnapEvent,
   dispatch,
   DOMException,
@@ -2369,7 +2370,11 @@ export class SNElement extends SNNode {
       }
       case "button": {
         const lower = type.toLowerCase();
-        return lower === "reset" || lower === "button" ? lower : "submit";
+        if (["reset", "button", "submit"].includes(lower)) return lower;
+        const { attributes } = slots(this);
+        return attributes.has("command") || attributes.has("commandfor")
+          ? "button"
+          : "submit";
       }
       case "select": {
         return slots(this).attributes.has("multiple")
@@ -5301,8 +5306,16 @@ const frames: {
   lag: number;
   isInside: boolean;
   isRequested: boolean;
+  isWatchingSkips: boolean;
   queue: Array<{ at: number; target: EventTarget; event: Event }>;
-} = { index: 0, lag: 0, isInside: false, isRequested: false, queue: [] };
+} = {
+  index: 0,
+  lag: 0,
+  isInside: false,
+  isRequested: false,
+  isWatchingSkips: false,
+  queue: [],
+};
 
 function requestFrame(): void {
   if (frames.isRequested || !("requestAnimationFrame" in globalThis)) return;
@@ -5357,6 +5370,10 @@ function layoutRead(): void {
 
 export function beginFrame(): void {
   if (fixup.isPending) fixFocus();
+  if (frames.isWatchingSkips) {
+    const skips = askCore({ op: "skips" }) as Skips | null;
+    if (skips != null) dispatchSkips(skips);
+  }
   if (!frames.isInside) {
     frames.isInside = true;
     frames.index += 1;
@@ -5404,6 +5421,15 @@ function queueScroll(
 ): void {
   const target = scrollTarget(scroller);
   queueEvent(target, new Event(type, { bubbles: target !== scroller }), at);
+}
+
+export function pseudoNodeOf(element: SNElement, tag: string): number | null {
+  const found = askCore({ op: "pseudo", id: slots(element).nodeId, tag });
+  return typeof found === "number" ? found : null;
+}
+
+export function isContentSkipped(element: SNElement): boolean {
+  return askCore({ op: "skipped", id: slots(element).nodeId }) === true;
 }
 
 function askCore(request: Record<string, unknown>): unknown {
@@ -5611,10 +5637,27 @@ function settle(isScheduled: boolean): void {
   const settled = askCore({ op: "settled" }) as {
     anchored: Array<{ id: number; x: number; y: number }>;
     shapes: Array<string>;
+    skips: Skips;
   } | null;
   if (settled == null) return;
   for (const url of settled.shapes) void shapeAccess(url);
   applyAnchoring(isScheduled, settled.anchored);
+  dispatchSkips(settled.skips);
+}
+
+type Skips = { watching: boolean; changes: Array<[number, boolean]> };
+
+function dispatchSkips({ watching, changes }: Skips): void {
+  frames.isWatchingSkips = watching;
+  for (const [id, isSkipped] of changes) {
+    const target = bridge.element(id);
+    if (target?.isConnected !== true) continue;
+    const event = new ContentVisibilityAutoStateChangeEvent(
+      "contentvisibilityautostatechange",
+      { bubbles: true, cancelable: true, skipped: isSkipped },
+    );
+    queueEvent(target, event, frames.index + 1);
+  }
 }
 
 function applyAnchoring(
@@ -5874,12 +5917,20 @@ function transformed(data: string, transform: string): string {
   return data;
 }
 
+const letterSplits = new Map<number, [number, string]>();
+
 function collectTextNode(
   raw: string,
   out: TextBuilder,
   parent: SNElement,
+  split?: [number, string] | null,
 ): void {
-  const data = transformed(raw, computedOf(parent, "text-transform"));
+  const transform = computedOf(parent, "text-transform");
+  const data =
+    split == null || split[1] === "none" || split[1] === transform
+      ? transformed(raw, transform)
+      : transformed(raw.slice(0, split[0]), split[1]) +
+        transformed(raw.slice(split[0]), transform);
   if (computedOf(parent, "visibility") !== "visible") {
     out.invisible(data);
     return;
@@ -5915,8 +5966,9 @@ function collectTextData(
   parent: SNElement,
   range?: Range,
 ): void {
+  const split = range == null ? letterSplits.get(slots(node).nodeId) : null;
   const data = range == null ? node.data : rangeSlice(node, range);
-  if (data != null) collectTextNode(data, out, parent);
+  if (data != null) collectTextNode(data, out, parent, split);
 }
 
 function collectText(
@@ -6020,7 +6072,18 @@ selectionHooks.type = nodeTree.type;
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
   const out = new TextBuilder();
+  const found = askCore({ op: "letters" });
+  letterSplits.clear();
+  if (Array.isArray(found))
+    for (const [text, units, pseudo] of found as Array<
+      [number, number, number]
+    >)
+      letterSplits.set(text, [
+        units,
+        nativeHost()?.computed?.(pseudo, "text-transform") ?? "none",
+      ]);
   for (const child of nodesOf(element)) collectText(child, out, element);
+  letterSplits.clear();
   return out.text;
 }
 

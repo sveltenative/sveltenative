@@ -4,7 +4,10 @@ import { Buffer } from "node:buffer";
 import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessGamepads } from "./headless-gamepad.ts";
+import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type {
   HeadlessNativeTools,
@@ -314,6 +317,9 @@ class Headless {
   readonly permissions: HeadlessPermissions = new HeadlessPermissions();
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
+  readonly geolocation: HeadlessGeolocation;
+  readonly contacts: HeadlessContacts;
+  readonly gamepads: HeadlessGamepads;
 
   constructor(
     component: Component,
@@ -433,6 +439,9 @@ class Headless {
     this.internal = { core: this.core, natives, web, workers };
     this.device = web.device;
     this.sensors = web.sensors;
+    this.geolocation = web.geolocation;
+    this.contacts = web.contacts;
+    this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -1097,6 +1106,7 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,
@@ -1104,6 +1114,11 @@ export type {
   HeadlessNetwork,
 } from "./headless-device.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
+export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";
+export type {
+  HeadlessGeolocation,
+  HeadlessPosition,
+} from "./headless-geolocation.ts";
 export type {
   HeadlessCall,
   HeadlessNativeTools,

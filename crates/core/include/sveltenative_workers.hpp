@@ -404,6 +404,7 @@ class Worker {
 
   struct Timer {
     std::shared_ptr<facebook::jsi::Function> callback;
+    std::shared_ptr<std::vector<facebook::jsi::Value>> args;
     double interval;
     bool repeats;
     Clock::time_point due;
@@ -556,7 +557,9 @@ class Worker {
         if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt)) return jsi::Value::undefined();
         double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
         uint32_t timerId = ++nextTimer_;
-        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), delay,
+        auto rest = std::make_shared<std::vector<jsi::Value>>();
+        for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), rest, delay,
                                        repeats, Clock::now() + std::chrono::microseconds(static_cast<int64_t>(delay * 1000))});
         return jsi::Value(static_cast<double>(timerId));
       };
@@ -565,8 +568,8 @@ class Worker {
       if (count >= 1) timers_.erase(detail::id(args[0]));
       return jsi::Value::undefined();
     };
-    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 2, timer(false)));
-    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 2, timer(true)));
+    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 1, timer(false)));
+    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 1, timer(true)));
     global.setProperty(rt, "clearTimeout", detail::function(rt, "clearTimeout", 1, clear));
     global.setProperty(rt, "clearInterval", detail::function(rt, "clearInterval", 1, clear));
 
@@ -673,12 +676,13 @@ class Worker {
       auto found = timers_.find(timerId);
       if (found == timers_.end()) continue;
       std::shared_ptr<facebook::jsi::Function> callback = found->second.callback;
+      std::shared_ptr<std::vector<facebook::jsi::Value>> args = found->second.args;
       if (found->second.repeats)
         found->second.due = Clock::now() + std::chrono::microseconds(
                                                static_cast<int64_t>(std::max(found->second.interval, 4.0) * 1000));
       else
         timers_.erase(found);
-      call(rt, [&] { callback->call(rt); });
+      call(rt, [&] { callback->call(rt, static_cast<const facebook::jsi::Value *>(args->data()), args->size()); });
     }
   }
 
@@ -735,8 +739,49 @@ class Worker {
   std::unique_ptr<WorkerNative> native_;
 };
 
+namespace detail {
+
+class Codec final : public facebook::jsi::HostObject {
+ public:
+  Codec(uint32_t format, bool decompress) : handle(sn_codec_new(format, decompress)) {}
+  ~Codec() override { sn_codec_free(handle); }
+  SnCodec *const handle;
+};
+
+inline void installCodec(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
+  namespace jsi = facebook::jsi;
+  host.setProperty(rt, "codec", hostFunction(rt, "codec", 2, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    uint32_t format = count >= 1 && args[0].isNumber() ? static_cast<uint32_t>(args[0].getNumber()) : 0;
+    bool decompress = count >= 2 && args[1].isBool() && args[1].getBool();
+    return jsi::Value(rt, jsi::Object::createFromHostObject(rt, std::make_shared<Codec>(format, decompress)));
+  }));
+  host.setProperty(rt, "codecPush", hostFunction(rt, "codecPush", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3) throw jsi::JSError(rt, "TypeError");
+    std::shared_ptr<Codec> codec = args[0].asObject(rt).getHostObject<Codec>(rt);
+    jsi::Object view = args[1].asObject(rt);
+    jsi::ArrayBuffer buffer = view.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+    size_t offset = static_cast<size_t>(view.getProperty(rt, "byteOffset").asNumber());
+    size_t length = static_cast<size_t>(view.getProperty(rt, "byteLength").asNumber());
+    size_t produced = sn_codec_push(codec->handle, buffer.data(rt) + offset, length, args[2].getBool());
+    if (produced == SIZE_MAX) {
+      SnStr error = sn_codec_error(codec->handle);
+      throw jsi::JSError(rt, std::string(reinterpret_cast<const char *>(error.ptr), error.len));
+    }
+    jsi::ArrayBuffer out = rt.global()
+                               .getPropertyAsFunction(rt, "ArrayBuffer")
+                               .callAsConstructor(rt, static_cast<double>(produced))
+                               .asObject(rt)
+                               .getArrayBuffer(rt);
+    if (produced > 0) std::copy(sn_codec_output(codec->handle), sn_codec_output(codec->handle) + produced, out.data(rt));
+    return jsi::Value(rt, out);
+  }));
+}
+
+}
+
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  detail::installCodec(rt, host);
   if (platform_->subtle) installSubtle(rt, host, platform_->subtle);
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);

@@ -21,6 +21,7 @@ import {
   nextNodeId,
   onFlush,
   onLayout,
+  pseudoNodeOf,
   scrollToFragment,
   selection,
   slots,
@@ -49,6 +50,7 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
+import { contactsInterfaces, installContacts } from "#web/contacts";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   deviceInterfaces,
@@ -61,6 +63,7 @@ import {
 } from "#web/device";
 import {
   CompositionEvent,
+  ContentVisibilityAutoStateChangeEvent,
   currentEvent,
   CustomEvent,
   dispatch,
@@ -95,6 +98,16 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { FileList } from "#web/form-data";
+import {
+  gamepadVisibility,
+  installGamepad,
+  navigatorGamepad,
+} from "#web/gamepad";
+import {
+  geolocationInterfaces,
+  geolocationVisibility,
+  installGeolocation,
+} from "#web/geolocation";
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
@@ -804,12 +817,26 @@ onLayout(() => {
 });
 
 const HIGHLIGHTED = ["color", "background-color"];
+const GENERATED_PSEUDOS = [
+  "::before",
+  "::after",
+  "::marker",
+  "::backdrop",
+  "::first-letter",
+];
+const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
 
 export function getComputedStyle(
   element: SNElement,
   pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
-  const isSelection = pseudo?.toLowerCase() === "::selection";
+  const lowered = pseudo?.toLowerCase() ?? "";
+  const isSelection = lowered === "::selection";
+  const tag = GENERATED_PSEUDOS.find(
+    (candidate) =>
+      lowered === candidate ||
+      (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
+  );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -821,7 +848,10 @@ export function getComputedStyle(
         result == null ? null : (JSON.parse(result) as Array<string> | null);
       return colors?.[slot] ?? null;
     }
-    return nativeHost()?.computed?.(slots(element).nodeId, name) ?? null;
+    const node = tag == null ? null : pseudoNodeOf(element, tag);
+    return (
+      nativeHost()?.computed?.(node ?? slots(element).nodeId, name) ?? null
+    );
   });
 }
 
@@ -1142,11 +1172,13 @@ export function installWindow(): void {
       })),
     ...installStorageManager(),
     ...installPermissions(),
+    ...navigatorGamepad(),
   });
-  Object.defineProperties(
-    fields,
-    Object.getOwnPropertyDescriptors(installDevice()),
-  );
+  Object.defineProperties(fields, {
+    ...Object.getOwnPropertyDescriptors(installDevice()),
+    ...Object.getOwnPropertyDescriptors(installGeolocation()),
+    ...Object.getOwnPropertyDescriptors(installContacts()),
+  });
   define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
@@ -1271,6 +1303,7 @@ export function installWindow(): void {
     ErrorEvent,
     EventTarget,
     ToggleEvent,
+    ContentVisibilityAutoStateChangeEvent,
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
@@ -1290,6 +1323,9 @@ export function installWindow(): void {
     ...installSvg(),
     ...deviceInterfaces(),
     ...installSensors(windowTarget, watchWindowListeners),
+    ...geolocationInterfaces(),
+    ...contactsInterfaces(),
+    ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1305,6 +1341,8 @@ export function installWindow(): void {
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
     sensorsVisibility(isHidden);
+    gamepadVisibility(isHidden);
+    geolocationVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
