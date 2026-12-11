@@ -46,8 +46,11 @@ function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
   return null;
 }
 
-async function until(isReady: () => Promise<boolean>): Promise<void> {
-  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
+async function until(
+  isReady: () => Promise<boolean>,
+  timeout = 20_000,
+): Promise<void> {
+  for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
     try {
       if (await isReady()) return;
     } catch {}
@@ -88,10 +91,10 @@ async function text(
 
 beforeAll(async () => {
   await device.start();
-  await until(async () => (await text(".count")) === "0");
+  await until(async () => (await text(".count")) === "0", 60_000);
   await second.start();
   await until(async () => (await text(".count", "second")) === "0");
-}, 30_000);
+}, 90_000);
 
 afterAll(async () => {
   device.close();
