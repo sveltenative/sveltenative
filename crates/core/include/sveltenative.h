@@ -425,13 +425,6 @@ typedef struct {
   float ratio;
 } SnImageSize;
 
-typedef ptrdiff_t CFIndex;
-
-typedef struct {
-  CFIndex location;
-  CFIndex length;
-} CFRange;
-
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -646,23 +639,6 @@ void sn_path_quad(SnPathSink *sink, float cx, float cy, float x, float y);
 void sn_path_cubic(SnPathSink *sink, float c1x, float c1y, float c2x, float c2y, float x, float y);
 
 void sn_path_close(SnPathSink *sink);
-
-extern const void *CFStringCreateWithCharacters(const void *allocator,
-                                                const uint16_t *characters,
-                                                CFIndex length);
-
-extern const void *CFLocaleCreate(const void *allocator, const void *identifier);
-
-extern uint8_t CFStringIsHyphenationAvailableForLocale(const void *locale);
-
-extern CFIndex CFStringGetHyphenationLocationBeforeIndex(const void *string,
-                                                         CFIndex location,
-                                                         CFRange limit,
-                                                         size_t options,
-                                                         const void *locale,
-                                                         uint32_t *character);
-
-extern void CFRelease(const void *object);
 
 #ifdef __cplusplus
 }  // extern "C"
