@@ -19,11 +19,11 @@ struct DeviceTickDetail: Sendable, Equatable {
 
 extension DeviceTickDetail: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    count = try r.int()
+    self.count = try r.int()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.int(count)
+    try w.int(self.count)
   }
 }
 

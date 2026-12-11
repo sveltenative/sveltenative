@@ -20,8 +20,8 @@ internal data class PickedFiles(
   val files: List<BlobRef>? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(node)
-    w.optional(files) { x1 -> this.array(x1) { x2 -> this.file(x2) } }
+    w.f64(this.node)
+    w.optional(this.files) { x1 -> this.array(x1) { x2 -> this.file(x2) } }
   }
 
   companion object {

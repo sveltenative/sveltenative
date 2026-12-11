@@ -14,11 +14,11 @@ struct FrameMessage: Sendable, Equatable {
 
 extension FrameMessage: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    data = try r.string()
+    self.data = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(data)
+    w.string(self.data)
   }
 }
 
@@ -32,11 +32,11 @@ struct FrameLink: Sendable, Equatable {
 
 extension FrameLink: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    url = try r.string()
+    self.url = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(url)
+    w.string(self.url)
   }
 }
 
@@ -50,11 +50,11 @@ struct SnFrameProps: Sendable, Equatable {
 
 extension SnFrameProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    page = try r.array { (r: inout NativeReader) throws in try r.string() }
+    self.page = try r.array { (r: inout NativeReader) throws in try r.string() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.array(page) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.array(self.page) { (w: inout NativeWriter, x) throws in w.string(x) }
   }
 }
 
@@ -70,13 +70,13 @@ struct SnFrameSize: Sendable, Equatable {
 
 extension SnFrameSize: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 

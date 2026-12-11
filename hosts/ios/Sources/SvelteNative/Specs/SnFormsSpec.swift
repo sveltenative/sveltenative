@@ -18,17 +18,17 @@ struct FieldBox: Sendable, Equatable {
 
 extension FieldBox: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    x = try r.f64()
-    y = try r.f64()
-    width = try r.f64()
-    height = try r.f64()
+    self.x = try r.f64()
+    self.y = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(x)
-    w.f64(y)
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.x)
+    w.f64(self.y)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 
@@ -44,13 +44,13 @@ struct Suggestion: Sendable, Equatable {
 
 extension Suggestion: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    value = try r.string()
-    label = try r.string()
+    self.value = try r.string()
+    self.label = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(value)
-    w.string(label)
+    w.string(self.value)
+    w.string(self.label)
   }
 }
 
@@ -74,21 +74,21 @@ struct PickerRequest: Sendable, Equatable {
 
 extension PickerRequest: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    type = try r.string()
-    value = try r.string()
-    min = try r.string()
-    max = try r.string()
-    step = try r.string()
-    box = try FieldBox(reading: &r)
+    self.type = try r.string()
+    self.value = try r.string()
+    self.min = try r.string()
+    self.max = try r.string()
+    self.step = try r.string()
+    self.box = try FieldBox(reading: &r)
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(type)
-    w.string(value)
-    w.string(min)
-    w.string(max)
-    w.string(step)
-    try box.write(to: &w)
+    w.string(self.type)
+    w.string(self.value)
+    w.string(self.min)
+    w.string(self.max)
+    w.string(self.step)
+    try self.box.write(to: &w)
   }
 }
 
@@ -106,15 +106,15 @@ struct FieldSelection: Sendable, Equatable {
 
 extension FieldSelection: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    node = try r.f64()
-    anchor = try r.f64()
-    focus = try r.f64()
+    self.node = try r.f64()
+    self.anchor = try r.f64()
+    self.focus = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(node)
-    w.f64(anchor)
-    w.f64(focus)
+    w.f64(self.node)
+    w.f64(self.anchor)
+    w.f64(self.focus)
   }
 }
 
@@ -130,13 +130,13 @@ struct FieldValue: Sendable, Equatable {
 
 extension FieldValue: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    node = try r.f64()
-    value = try r.string()
+    self.node = try r.f64()
+    self.value = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(node)
-    w.string(value)
+    w.f64(self.node)
+    w.string(self.value)
   }
 }
 
@@ -152,13 +152,13 @@ struct FieldChoice: Sendable, Equatable {
 
 extension FieldChoice: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    node = try r.f64()
-    value = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.node = try r.f64()
+    self.value = try r.optional { (r: inout NativeReader) throws in try r.string() }
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(node)
-    try w.optional(value) { (w: inout NativeWriter, x) throws in w.string(x) }
+    w.f64(self.node)
+    try w.optional(self.value) { (w: inout NativeWriter, x) throws in w.string(x) }
   }
 }
 

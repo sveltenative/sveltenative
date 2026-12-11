@@ -20,8 +20,8 @@ internal data class OrientationReading(
   val angle: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.f64(angle)
+    w.string(this.type)
+    w.f64(this.angle)
   }
 
   companion object {
@@ -36,10 +36,10 @@ internal data class BatteryReading(
   val level: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.bool(charging)
-    w.f64(chargingTime)
-    w.f64(dischargingTime)
-    w.f64(level)
+    w.bool(this.charging)
+    w.f64(this.chargingTime)
+    w.f64(this.dischargingTime)
+    w.f64(this.level)
   }
 
   companion object {
@@ -55,11 +55,11 @@ internal data class NetworkReading(
   val saveData: Boolean,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.f64(rtt)
-    w.f64(downlink)
-    w.f64(downlinkMax)
-    w.bool(saveData)
+    w.string(this.type)
+    w.f64(this.rtt)
+    w.f64(this.downlink)
+    w.f64(this.downlinkMax)
+    w.bool(this.saveData)
   }
 
   companion object {
@@ -72,7 +72,7 @@ internal enum class SnDeviceObservable {
   NetworkChanged,
 }
 
-internal abstract class SnDeviceSpec : NativeModule("sn.device", "79634d10f7fc32ea") {
+internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2a6") {
   abstract fun vibrate(pattern: List<Double>)
 
   abstract fun keepAwake(isAwake: Boolean)
@@ -87,6 +87,8 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "79634d10f7fc32
 
   abstract fun network(): NetworkReading
 
+  abstract fun setBadge(count: Double?)
+
   open fun observe(member: SnDeviceObservable, active: Boolean) {}
 
   fun emitBatteryChanged(detail: BatteryReading) {
@@ -97,7 +99,7 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "79634d10f7fc32
       nativeFailed(error)
       return
     }
-    nativeEmit(7, w)
+    nativeEmit(8, w)
   }
 
   fun emitNetworkChanged(detail: NetworkReading) {
@@ -108,15 +110,15 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "79634d10f7fc32
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativeEmit(9, w)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()V", "(Z)V", "()[B", "(DLjava/lang/String;)V", "()V", "()[B", "()[B", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("()V", "(Z)V", "()[B", "(DLjava/lang/String;)V", "()V", "()[B", "()[B", "()V", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      7 -> observe(SnDeviceObservable.BatteryChanged, active)
-      8 -> observe(SnDeviceObservable.NetworkChanged, active)
+      8 -> observe(SnDeviceObservable.BatteryChanged, active)
+      9 -> observe(SnDeviceObservable.NetworkChanged, active)
     }
   }
 
@@ -167,5 +169,12 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "79634d10f7fc32
     val w = nativeWriter()
     value.write(w)
     return w.bytes()
+  }
+
+  @Keep
+  protected fun __sn7() {
+    val r = nativeReader()
+    val a0 = r.optional { this.f64() }
+    setBadge(a0)
   }
 }

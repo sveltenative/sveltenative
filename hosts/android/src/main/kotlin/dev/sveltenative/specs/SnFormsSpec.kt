@@ -22,10 +22,10 @@ internal data class FieldBox(
   val height: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(x)
-    w.f64(y)
-    w.f64(width)
-    w.f64(height)
+    w.f64(this.x)
+    w.f64(this.y)
+    w.f64(this.width)
+    w.f64(this.height)
   }
 
   companion object {
@@ -38,8 +38,8 @@ internal data class Suggestion(
   val label: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(value)
-    w.string(label)
+    w.string(this.value)
+    w.string(this.label)
   }
 
   companion object {
@@ -56,12 +56,12 @@ internal data class PickerRequest(
   val box: FieldBox,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.string(type)
-    w.string(value)
-    w.string(min)
-    w.string(max)
-    w.string(step)
-    box.write(w)
+    w.string(this.type)
+    w.string(this.value)
+    w.string(this.min)
+    w.string(this.max)
+    w.string(this.step)
+    this.box.write(w)
   }
 
   companion object {
@@ -75,9 +75,9 @@ internal data class FieldSelection(
   val focus: Double,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(node)
-    w.f64(anchor)
-    w.f64(focus)
+    w.f64(this.node)
+    w.f64(this.anchor)
+    w.f64(this.focus)
   }
 
   companion object {
@@ -90,8 +90,8 @@ internal data class FieldValue(
   val value: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(node)
-    w.string(value)
+    w.f64(this.node)
+    w.string(this.value)
   }
 
   companion object {
@@ -104,8 +104,8 @@ internal data class FieldChoice(
   val value: String? = null,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.f64(node)
-    w.optional(value) { x1 -> this.string(x1) }
+    w.f64(this.node)
+    w.optional(this.value) { x1 -> this.string(x1) }
   }
 
   companion object {

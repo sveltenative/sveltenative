@@ -19,7 +19,7 @@ data class Shelf(
   val sessions: List<SessionSpec>,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
-    w.array(sessions) { x1 -> this.obj(x1) }
+    w.array(this.sessions) { x1 -> this.obj(x1) }
   }
 
   companion object {

@@ -16,15 +16,15 @@ struct SystemVersion: Sendable, Equatable {
 
 extension SystemVersion: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    os = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    browser = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    model = try r.string()
+    self.os = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.browser = try r.optional { (r: inout NativeReader) throws in try r.string() }
+    self.model = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.optional(os) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(browser) { (w: inout NativeWriter, x) throws in w.string(x) }
-    w.string(model)
+    try w.optional(self.os) { (w: inout NativeWriter, x) throws in w.string(x) }
+    try w.optional(self.browser) { (w: inout NativeWriter, x) throws in w.string(x) }
+    w.string(self.model)
   }
 }
 

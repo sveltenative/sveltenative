@@ -22,6 +22,7 @@ export class HeadlessDevice {
   readonly vibrations: Array<Array<number>> = [];
   isAwake = false;
   locked: string | null = null;
+  badge: number | "flag" = 0;
   battery: HeadlessBattery = {
     charging: true,
     chargingTime: 0,
@@ -74,6 +75,9 @@ export class HeadlessDevice {
       },
       battery: () => this.battery,
       network: () => this.network,
+      setBadge: (count: number | null) => {
+        this.badge = count ?? "flag";
+      },
     };
   }
 }

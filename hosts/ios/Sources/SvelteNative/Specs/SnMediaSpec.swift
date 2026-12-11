@@ -20,17 +20,17 @@ struct MediaMetadata: Sendable, Equatable {
 
 extension MediaMetadata: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    duration = try r.f64()
-    live = try r.bool()
-    width = try r.f64()
-    height = try r.f64()
+    self.duration = try r.f64()
+    self.live = try r.bool()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(duration)
-    w.bool(live)
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.duration)
+    w.bool(self.live)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 
@@ -44,11 +44,11 @@ struct MediaLevel: Sendable, Equatable {
 
 extension MediaLevel: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    level = try r.int()
+    self.level = try r.int()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.int(level)
+    try w.int(self.level)
   }
 }
 
@@ -66,15 +66,15 @@ struct MediaBuffered: Sendable, Equatable {
 
 extension MediaBuffered: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    buffered = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
-    seekable = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
-    done = try r.bool()
+    self.buffered = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
+    self.seekable = try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } }
+    self.done = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.array(buffered) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
-    try w.array(seekable) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
-    w.bool(done)
+    try w.array(self.buffered) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
+    try w.array(self.seekable) { (w: inout NativeWriter, x) throws in try w.array(x) { (w: inout NativeWriter, x) throws in w.f64(x) } }
+    w.bool(self.done)
   }
 }
 
@@ -88,11 +88,11 @@ struct MediaTime: Sendable, Equatable {
 
 extension MediaTime: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    time = try r.f64()
+    self.time = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(time)
+    w.f64(self.time)
   }
 }
 
@@ -108,13 +108,13 @@ struct MediaFailure: Sendable, Equatable {
 
 extension MediaFailure: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    code = try r.int()
-    message = try r.string()
+    self.code = try r.int()
+    self.message = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.int(code)
-    w.string(message)
+    try w.int(self.code)
+    w.string(self.message)
   }
 }
 
@@ -128,11 +128,11 @@ struct MediaAction: Sendable, Equatable {
 
 extension MediaAction: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    action = try r.string()
+    self.action = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(action)
+    w.string(self.action)
   }
 }
 
@@ -148,13 +148,13 @@ struct MediaVolume: Sendable, Equatable {
 
 extension MediaVolume: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    volume = try r.f64()
-    muted = try r.bool()
+    self.volume = try r.f64()
+    self.muted = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(volume)
-    w.bool(muted)
+    w.f64(self.volume)
+    w.bool(self.muted)
   }
 }
 
@@ -168,11 +168,11 @@ struct MediaFullscreen: Sendable, Equatable {
 
 extension MediaFullscreen: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    active = try r.bool()
+    self.active = try r.bool()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.bool(active)
+    w.bool(self.active)
   }
 }
 
@@ -188,13 +188,13 @@ struct MediaPoster: Sendable, Equatable {
 
 extension MediaPoster: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 
@@ -212,15 +212,15 @@ struct MediaFrame: Sendable, Equatable {
 
 extension MediaFrame: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    id = try r.int()
-    width = try r.int()
-    height = try r.int()
+    self.id = try r.int()
+    self.width = try r.int()
+    self.height = try r.int()
   }
 
   func write(to w: inout NativeWriter) throws {
-    try w.int(id)
-    try w.int(width)
-    try w.int(height)
+    try w.int(self.id)
+    try w.int(self.width)
+    try w.int(self.height)
   }
 }
 
@@ -258,35 +258,35 @@ struct SnMediaProps: Sendable, Equatable {
 
 extension SnMediaProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    kind = try r.string()
-    src = try r.string()
-    controls = try r.bool()
-    poster = try r.string()
-    showPoster = try r.bool()
-    playing = try r.bool()
-    muted = try r.bool()
-    volume = try r.f64()
-    rate = try r.f64()
-    preload = try r.string()
-    fit = try r.string()
-    position = try r.array { (r: inout NativeReader) throws in try r.f64() }
-    rendering = try r.string()
+    self.kind = try r.string()
+    self.src = try r.string()
+    self.controls = try r.bool()
+    self.poster = try r.string()
+    self.showPoster = try r.bool()
+    self.playing = try r.bool()
+    self.muted = try r.bool()
+    self.volume = try r.f64()
+    self.rate = try r.f64()
+    self.preload = try r.string()
+    self.fit = try r.string()
+    self.position = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.rendering = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.string(kind)
-    w.string(src)
-    w.bool(controls)
-    w.string(poster)
-    w.bool(showPoster)
-    w.bool(playing)
-    w.bool(muted)
-    w.f64(volume)
-    w.f64(rate)
-    w.string(preload)
-    w.string(fit)
-    try w.array(position) { (w: inout NativeWriter, x) throws in w.f64(x) }
-    w.string(rendering)
+    w.string(self.kind)
+    w.string(self.src)
+    w.bool(self.controls)
+    w.string(self.poster)
+    w.bool(self.showPoster)
+    w.bool(self.playing)
+    w.bool(self.muted)
+    w.f64(self.volume)
+    w.f64(self.rate)
+    w.string(self.preload)
+    w.string(self.fit)
+    try w.array(self.position) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.string(self.rendering)
   }
 }
 
@@ -302,13 +302,13 @@ struct SnMediaSize: Sendable, Equatable {
 
 extension SnMediaSize: NativeRecord {
   init(reading r: inout NativeReader) throws {
-    width = try r.f64()
-    height = try r.f64()
+    self.width = try r.f64()
+    self.height = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
-    w.f64(width)
-    w.f64(height)
+    w.f64(self.width)
+    w.f64(self.height)
   }
 }
 
