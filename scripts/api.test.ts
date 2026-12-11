@@ -93,6 +93,13 @@ describe("the public API", () => {
       expect(blocks.get(key), key).toBe(section.trim());
   });
 
+  it("prints a type alias from another file with that file's text", () => {
+    const options = exportsOf("packages/core/src/headless.ts").find(
+      ({ name }) => name === "HeadlessOptions",
+    );
+    expect(options?.signature).toContain('profile?: "android" | "ios";');
+  });
+
   it("gives Swift and Kotlin modules the same DSL", () => {
     const swift = swiftNames();
     const kotlin = kotlinNames();
