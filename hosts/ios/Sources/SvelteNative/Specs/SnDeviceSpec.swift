@@ -102,13 +102,14 @@ protocol SnDeviceSpec: NativeModule {
   func unlockOrientation() throws
   func battery() throws -> BatteryReading
   func network() throws -> NetworkReading
+  func setBadge(count: Double?) throws
   func observe(_ member: SnDeviceObservable, active: Bool)
 }
 
 extension SnDeviceSpec {
   static var nativeName: String { "sn.device" }
 
-  static var nativeHash: String { "79634d10f7fc32ea" }
+  static var nativeHash: String { "150f47a701dea2a6" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -152,6 +153,12 @@ extension SnDeviceSpec {
       try value.write(to: &w)
       return .bytes(w.bytes)
     },
+    .sync { a in
+      var r = a.reader
+      let p0 = try r.optional { (r: inout NativeReader) throws in try r.f64() }
+      try self.setBadge(count: p0)
+      return .void
+    },
     .event { active, _ in self.observe(.batteryChanged, active: active) },
     .event { active, _ in self.observe(.networkChanged, active: active) },
     ]
@@ -167,7 +174,7 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(7, w)
+    nativeEmit(8, w)
   }
 
   func emitNetworkChanged(_ detail: NetworkReading) {
@@ -178,6 +185,6 @@ extension SnDeviceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativeEmit(9, w)
   }
 }

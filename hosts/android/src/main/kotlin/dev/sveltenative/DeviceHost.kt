@@ -50,6 +50,8 @@ internal class DeviceHost : SnDeviceSpec() {
       if (Build.VERSION.SDK_INT >= 31) context.getSystemService(VibratorManager::class.java)?.defaultVibrator
       else @Suppress("DEPRECATION") context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
 
+  override fun setBadge(count: Double?) = Unit
+
   override fun vibrate(pattern: List<Double>) {
     val vibrator = vibrator ?: return
     vibrator.cancel()
