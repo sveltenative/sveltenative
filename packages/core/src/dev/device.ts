@@ -1,4 +1,5 @@
 import { host } from "#host";
+import { FAMILY_REPORTER } from "#native/linked";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
 import { setDevState } from "./state.ts";
@@ -36,6 +37,10 @@ export function record(level: string, values: Array<unknown>): void {
   if (logs.length > 500) logs.shift();
   send({ channel: "log", log });
 }
+
+Reflect.set(globalThis, FAMILY_REPORTER, (name: string) =>
+  send({ channel: "family", name }),
+);
 
 for (const level of ["log", "info", "warn", "error", "debug"]) {
   const original = Reflect.get(console, level) as

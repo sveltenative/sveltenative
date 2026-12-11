@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import type { HeadlessAXNode } from "@sveltenative/core/headless";
+import type {
+  HeadlessAXNode,
+  HeadlessViewContext,
+} from "@sveltenative/core/headless";
 import type { ReaderTree } from "@sveltenative/core/internal/a11y";
 import { internals } from "#headless-internals";
 import { render, walk } from "@sveltenative/core/headless";
@@ -221,6 +224,26 @@ it("calls the view's methods through the component and binds its value", async (
   app.natives.emit(app.natives.view("Dial"), "change", { value: 9 });
   expect(app.text(byClass(app, "result"))).toBe("7 to 2|9");
   expect(app.natives.view("Dial").props.value).toBe(9);
+  await app.destroy();
+});
+
+it("writes a prop that the view's method changes back through its binding", async () => {
+  const app = render(Sized, {
+    views: {
+      Dial: {
+        peek: () => 0,
+        async reset(this: HeadlessViewContext, to: number) {
+          this.emit("change", { value: to });
+          return "done";
+        },
+      },
+    },
+  });
+  app.tap(byClass(app, "reset"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  app.settle();
+  expect(app.text(byClass(app, "result"))).toBe("0 done|2");
+  expect(app.natives.view("Dial").props.value).toBe(2);
   await app.destroy();
 });
 

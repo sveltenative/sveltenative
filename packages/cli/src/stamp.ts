@@ -5,6 +5,7 @@ import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import { host } from "./hosts.ts";
+import { hasNativeCode } from "./link.ts";
 
 export function sourceStamp(platform: NativePlatform): string {
   const { checkout, version } = host(platform);
@@ -44,9 +45,10 @@ export function sourceStamp(platform: NativePlatform): string {
 
 export function devStamp(platform: NativePlatform, linked: Linked): string {
   const base = sourceStamp(platform);
-  if (linked[platform].modules.length === 0) return base;
+  if (!hasNativeCode(linked, platform)) return base;
   const hash = createHash("sha256");
   hash.update(base);
+  hash.update(JSON.stringify([linked[platform], linked.localized]));
   for (const file of linked.files) {
     hash.update(file);
     hash.update("\0");

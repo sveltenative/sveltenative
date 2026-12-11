@@ -1,6 +1,6 @@
-import type { ConfigPluginContext, Plugin } from "vite";
+import type { ConfigPluginContext, Plugin, UserConfig } from "vite";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import type { WorkerFiles } from "#vite-workers";
 import { templateOf } from "#kit/vite";
@@ -123,6 +123,56 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
     process.chdir(cwd);
   }
 });
+
+it("stubs Node built-ins in a Kit app's native build, as the web client build does", async () => {
+  const cwd = process.cwd();
+  const root = fileURLToPath(new URL("../../../apps/kit", import.meta.url));
+  process.chdir(root);
+  try {
+    const plugins = await sveltenative({ kit: {} });
+    const native = plugins.find(
+      (plugin) => plugin.name === "sveltenative:native",
+    );
+    const hook = native?.config;
+    if (typeof hook !== "function") throw new TypeError("no config hook");
+    const config = (await Reflect.apply(hook, {}, [
+      { root },
+      { command: "build", mode: "production" },
+    ])) as UserConfig | null;
+    const environment = config?.environments?.native;
+    const entry = "\0builtin-entry";
+    const builder = await createBuilder({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        {
+          name: "builtin-entry",
+          resolveId: (id) => (id === "builtin-entry" ? entry : null),
+          load: (id) =>
+            id === entry
+              ? 'import { lookup } from "node:dns/promises";\nexport const kind = typeof lookup;'
+              : null,
+        },
+      ],
+      environments: {
+        native: {
+          ...(environment?.consumer != null && {
+            consumer: environment.consumer,
+          }),
+          ...(environment?.resolve != null && { resolve: environment.resolve }),
+          build: { write: false, rolldownOptions: { input: "builtin-entry" } },
+        },
+      },
+    });
+    const target = builder.environments.native;
+    if (target == null) throw new Error("no native environment");
+    const output = JSON.stringify(await builder.build(target));
+    expect(output).toContain('"__vite-browser-external:node:dns/promises"');
+  } finally {
+    process.chdir(cwd);
+  }
+}, 60_000);
 
 it("reads the document attributes and the mount target from the app template", () => {
   expect(

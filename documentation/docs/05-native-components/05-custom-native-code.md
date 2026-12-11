@@ -526,30 +526,21 @@ Write one implementation of each view per platform. Props, events, and methods a
 
 The CLI finds every `.native.ts` file in your app's `src` folder and generates its native code. It compiles the Swift files in `ios/` and the Kotlin files in `android/` into the app, finds the code that implements each spec, and registers it at startup. If a spec has no implementation on a platform it targets, the build fails for that platform. A Compose view also turns on the Compose compiler.
 
-Other settings go in a `sveltenative` field of your `package.json`:
+Other settings go in a `sveltenative` field of your `package.json`, with the keys that `native` takes in `sveltenative()` (see [Native settings](building-for-release#native-settings)). `ios.sources` and `android.sources` use a folder other than `ios` or `android`:
 
 ```json
 /// file: package.json
 {
   "sveltenative": {
     "android": {
-      "permissions": ["android.permission.VIBRATE"],
+      "manifest": { "permissions": ["android.permission.VIBRATE"] },
       "dependencies": ["androidx.compose.material3:material3:1.5.0"]
     }
   }
 }
 ```
 
-These keys are available:
-
-- `ios.sources` and `android.sources`, to use a folder other than `ios` or `android`
-- `ios.packages`, Swift packages to add (`url`, `version` or `exact`, and `products`)
-- `ios.info`, keys to merge into `Info.plist` (such as a usage description)
-- `android.dependencies`, Gradle coordinates to add
-- `android.permissions`, permissions to add to the manifest
-- `android.compose`, to turn on the Compose compiler for Compose code outside a view
-
-Because the CLI also reads the specs and this field from your app's direct dependencies, an npm package can ship native code with its TypeScript and work without setup.
+Because the CLI also reads the specs and this field from your app's direct dependencies, an npm package can ship its native code with its TypeScript and work without setup. Because a release build links a package's native code and settings only when the app imports one of its specs, a package costs nothing when the app installs it and never imports it.
 
 If you'd rather write your own app delegate or activity, register the specs before the first view appears. Each view registers through its generated `ViewModule` class: call `registerNativeModules(DeviceModule.self, SliderViewModule.self)` on iOS, or `registerNativeModules("Device" to { DeviceModule() }, "Slider" to { SliderViewModule() })` on Android.
 
@@ -650,7 +641,7 @@ it("binds the slider and reads the battery", async () => {
 });
 ```
 
-`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. The log also records each `update` of a view, with a bit mask of the props that changed and all of the props. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
+`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. As in Swift and Kotlin, a view's method can change its props. The stub runs with `this` set to a `HeadlessViewContext`, which holds the view's current `props` and an `emit` function that fires the view's events, so that `reset() { this.emit("change", { value: this.props.min }) }` moves a bound value back to the minimum. The log also records each `update` of a view, with a bit mask of the props that changed and all of the props. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
 

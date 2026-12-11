@@ -21,6 +21,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)
+  private val shareSheet = ShareSheet(view.context) { id, done -> if (handle != 0L) nativeShared(handle, id, done) }
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
 
@@ -340,10 +341,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     val body = listOf(text, url).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { title }
     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
     if (title.isNotEmpty()) intent.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title)
-    val chooser = Intent.createChooser(intent, title.ifEmpty { null }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val isStarted = runCatching { view.context.startActivity(chooser) }.isSuccess
-    handler.post { if (handle != 0L) nativeShared(handle, id, isStarted) }
+    shareSheet.share(id, intent, title.ifEmpty { null })
   }
+
+  fun dismissShare() = shareSheet.dismiss()
 
   fun wordBreaks(text: String): IntArray {
     if (text.isEmpty()) return IntArray(0)

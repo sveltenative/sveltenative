@@ -37,5 +37,5 @@ function serial(): string {
   throw new Error(`the ${emulator} emulator is not running`);
 }
 
-const apk = buildAndroidDevApp(devShell(root, "android"), ["arm64-v8a"]);
+const apk = buildAndroidDevApp(await devShell(root, "android"), ["arm64-v8a"]);
 execFileSync(adb, ["-s", serial(), "install", "-r", apk], { stdio: "inherit" });

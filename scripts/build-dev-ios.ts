@@ -14,5 +14,5 @@ const root =
   target == null
     ? path.resolve(import.meta.dirname, "..")
     : path.resolve(target);
-const app = await buildIosDevApp(devShell(root, "ios"));
+const app = await buildIosDevApp(await devShell(root, "ios"));
 execFileSync("xcrun", ["simctl", "install", device, app], { stdio: "inherit" });

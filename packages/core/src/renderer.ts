@@ -17,6 +17,7 @@ import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import type { ResourceRecord } from "./web/performance.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import {
@@ -154,6 +155,7 @@ import {
   FormData,
 } from "./web/form-data.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
+import { finishImage, startImage } from "./web/performance.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -6054,10 +6056,19 @@ function writeRawAttribute(
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
   if (name === "src" && slots(element).tag === "img")
-    slots(element).isImageComplete = text === "";
+    imageSourceChanged(element, text);
   if (name === "style") bridge.syncBase();
   bridgeAttribute(element, name, text);
   hiddenSet(element, name);
+}
+
+const imageLoads = new WeakMap<SNElement, ResourceRecord>();
+
+function imageSourceChanged(element: SNElement, text: string): void {
+  slots(element).isImageComplete = text === "";
+  const record = text === "" ? null : startImage(resolveURL(text, element));
+  if (record == null) imageLoads.delete(element);
+  else imageLoads.set(element, record);
 }
 
 function hiddenSet(element: SNElement, name: string): void {
@@ -10207,6 +10218,9 @@ export function hostLoaded(
   slots(element).imageHeight = height;
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
+  const record = imageLoads.get(element);
+  imageLoads.delete(element);
+  if (record != null) finishImage(record);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);
