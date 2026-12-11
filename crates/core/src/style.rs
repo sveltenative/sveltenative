@@ -5599,28 +5599,58 @@ const QUIRKY_LENGTHS: [&str; 32] = [
     "background-position",
 ];
 
-fn quirky_value(name: &str, value: String) -> String {
-    let token = value.trim();
-    if QUIRKY_COLORS.contains(&name)
-        && matches!(token.len(), 3 | 6)
-        && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return format!("#{token}");
-    }
-    if !QUIRKY_LENGTHS.contains(&name) || token.contains('(') {
+pub(crate) fn quirky_value(name: &str, value: String) -> String {
+    let name = match name {
+        "margin" => "margin-top",
+        "padding" => "padding-top",
+        "border-width" => "border-top-width",
+        "border-color" => "border-top-color",
+        other => other,
+    };
+    let is_color = QUIRKY_COLORS.contains(&name);
+    if !is_color && !QUIRKY_LENGTHS.contains(&name) || value.contains('(') {
         return value;
     }
-    let tokens: Vec<String> = token
+    let parts: Vec<String> = value
         .split_whitespace()
         .map(|part| {
-            if part != "0" && part.parse::<f32>().is_ok() {
+            if is_color {
+                quirky_color(part)
+            } else if part != "0" && part.parse::<f32>().is_ok() {
                 format!("{part}px")
             } else {
                 part.to_owned()
             }
         })
         .collect();
-    tokens.join(" ")
+    parts.join(" ")
+}
+
+fn quirky_color(part: &str) -> String {
+    let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+    let hex = if digits == 0 {
+        part.to_owned()
+    } else {
+        let (number, unit) = part.split_at(digits);
+        let mut rest = unit.bytes();
+        let is_exponent = matches!(rest.next(), Some(b'e' | b'E'))
+            && match rest.next() {
+                Some(b'+' | b'-') => rest.next().is_some_and(|byte| byte.is_ascii_digit()),
+                Some(byte) => byte.is_ascii_digit(),
+                None => false,
+            };
+        match number.parse::<u32>() {
+            Ok(value) if value < 1_000_000 && !unit.starts_with('.') && !is_exponent => {
+                format!("{:0>6}", format!("{value}{unit}"))
+            }
+            _ => return part.to_owned(),
+        }
+    };
+    if matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        format!("#{hex}")
+    } else {
+        part.to_owned()
+    }
 }
 
 fn matching_context(
