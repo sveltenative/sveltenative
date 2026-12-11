@@ -72,6 +72,7 @@ async function buildPart(
           format: "iife",
           strict: true,
           codeSplitting: false,
+          keepNames: true,
           globals: (id) => `${SHARED_GLOBAL}.${sharedName(id)}`,
         },
       },

@@ -15,6 +15,7 @@ import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
+import { exposeInterfaces } from "./idl.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { isPartLoaded, part, whenPartLoads } from "./parts.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
@@ -51,6 +52,7 @@ function defineFrom<Name extends keyof Parts>(
       if (names.includes(key)) Reflect.deleteProperty(globalThis, key);
       define(String(key), exports[key]);
     }
+    exposeInterfaces();
   };
   if (isPartLoaded(name)) {
     install();

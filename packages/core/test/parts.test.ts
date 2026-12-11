@@ -90,10 +90,17 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
   ]);
   expect(
     await (runInContext(
-      `crypto.subtle.digest("SHA-0", new Uint8Array(1)).catch((error) => [error instanceof DOMException, error.name, Object.getPrototypeOf(crypto.subtle) === SubtleCrypto.prototype, typeof CryptoKey])`,
+      `crypto.subtle.digest("SHA-0", new Uint8Array(1)).catch((error) => [error instanceof DOMException, error.name, Object.getPrototypeOf(crypto.subtle) === SubtleCrypto.prototype, String(crypto.subtle), CryptoKey.name, (() => { try { new CryptoKey(); } catch (error) { return error.message; } })()])`,
       context,
     ) as Promise<Array<unknown>>),
-  ).toEqual([true, "NotSupportedError", true, "function"]);
+  ).toEqual([
+    true,
+    "NotSupportedError",
+    true,
+    "[object SubtleCrypto]",
+    "CryptoKey",
+    "Failed to construct 'CryptoKey': Illegal constructor",
+  ]);
   expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
   expect(files.get("__sveltenative/subtle.js")).toContain(
     "__sveltenativeShared",
