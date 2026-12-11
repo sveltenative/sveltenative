@@ -2,7 +2,7 @@ use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array}
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
 use sveltenative_core::ports;
-use sveltenative_core::style::{Env, supports_declaration};
+use sveltenative_core::style::{Env, Profile, supports_declaration};
 use sveltenative_core::text::Ahem;
 
 #[napi(object)]
@@ -44,6 +44,7 @@ pub struct Viewport {
     pub safe_area: Option<Vec<f64>>,
     pub reduced_motion: Option<bool>,
     pub scale: Option<f64>,
+    pub profile: Option<String>,
 }
 
 #[napi(object)]
@@ -230,6 +231,11 @@ impl Core {
             dark: viewport.dark.unwrap_or(false),
             reduced_motion: viewport.reduced_motion.unwrap_or(false),
             scale: viewport.scale.unwrap_or(3.0) as f32,
+            profile: if viewport.profile.as_deref() == Some("ios") {
+                Profile::Ios
+            } else {
+                Profile::Android
+            },
             safe_area: viewport.safe_area.map_or([0.0; 4], |sides| {
                 std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
             }),
@@ -323,8 +329,8 @@ impl Core {
     }
 
     #[napi]
-    pub fn matches(&self, id: u32, selector: String) -> Option<bool> {
-        self.inner.matches(id, &selector)
+    pub fn matches(&self, id: u32, selector: String, scope: u32) -> Option<bool> {
+        self.inner.matches(id, &selector, scope)
     }
 
     #[napi]

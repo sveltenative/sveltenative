@@ -4,6 +4,7 @@ import {
   isTemporal,
   parseTemporal,
   sanitizeTemporal,
+  serializeTemporal,
   temporalRange,
 } from "./temporal.ts";
 import { parseColor } from "./web/canvas.ts";
@@ -32,6 +33,7 @@ export type Constraints = {
   isMissing: boolean;
   isUserEdited: boolean;
   customMessage: string;
+  profile: "android" | "ios";
 };
 
 export type Validity = { flags: ReadonlySet<ValidityFlag>; message: string };
@@ -54,6 +56,31 @@ export function parseNumber(text: string | undefined): number | null {
   if (text == null || !FLOAT.test(text)) return null;
   const value = Number(text);
   return Number.isFinite(value) ? value : null;
+}
+
+function decimalText(text: string): string {
+  const match = /^(-?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(text);
+  if (match == null) return text;
+  let digits = `${match[2] ?? ""}${match[3] ?? ""}`.replace(/^0+/, "");
+  if (digits === "") return "0";
+  const [, sign = "", , fraction = "", power = "0"] = match;
+  let exponent = Number(power) - fraction.length;
+  while (exponent < 0 && digits.endsWith("0")) {
+    digits = digits.slice(0, -1);
+    exponent += 1;
+  }
+  if (exponent === 0) return `${sign}${digits}`;
+  const adjusted = exponent + digits.length - 1;
+  if (exponent < 0 && adjusted >= 0)
+    return `${sign}${digits.slice(0, adjusted + 1)}.${digits.slice(adjusted + 1)}`;
+  if (exponent < 0 && adjusted >= -6)
+    return `${sign}0.${"0".repeat(-adjusted - 1)}${digits}`;
+  const significant = digits.replace(/(?<=.)0+$/, "");
+  const mantissa =
+    significant.length > 1
+      ? `${significant[0]}.${significant.slice(1)}`
+      : significant;
+  return `${sign}${mantissa}e${adjusted < 0 ? "" : "+"}${adjusted}`;
 }
 
 function stripNewlines(text: string): string {
@@ -156,7 +183,7 @@ function hasValidDots(domain: string): boolean {
 }
 
 function emailMessage(address: string, isMultiple: boolean): string {
-  if (address === "") return "Please enter an email address.";
+  if (address === "") return "Please enter a non-empty email address.";
   const at = address.indexOf("@");
   if (at === -1)
     return `Please include an '@' in the email address. '${address}' is missing an '@'.`;
@@ -383,21 +410,19 @@ function numberChecks(
   const value = parseNumber(constraints.value);
   if (value == null || constraints.type !== "number") return;
   const range = numberRange(constraints.attributes, constraints.defaultValue);
+  const min = decimalText(constraints.attributes.get("min") ?? "");
+  const max = decimalText(constraints.attributes.get("max") ?? "");
+  const reversed = `Minimum value (${min}) must be less than the maximum value (${max}).`;
   const isReversed = range.min > range.max;
-  const reversed = `Minimum value (${range.min}) must be less than the maximum value (${range.max}).`;
   if (value < range.min)
     add(
       "rangeUnderflow",
-      isReversed
-        ? reversed
-        : `Value must be greater than or equal to ${range.min}.`,
+      isReversed ? reversed : `Value must be greater than or equal to ${min}.`,
     );
   if (value > range.max)
     add(
       "rangeOverflow",
-      isReversed
-        ? reversed
-        : `Value must be less than or equal to ${range.max}.`,
+      isReversed ? reversed : `Value must be less than or equal to ${max}.`,
     );
   if (isStepMismatch(value, range))
     add("stepMismatch", stepMessage(value, range));
@@ -499,6 +524,76 @@ function formatChecks(
     add("patternMismatch", "Please match the requested format.");
 }
 
+const SAFARI_MISSING = new Map([
+  ["checkbox", "Select this checkbox"],
+  ["radio", "Select one of these options"],
+  ["file", "Select a file"],
+]);
+
+function safariLimit(constraints: Constraints, name: "min" | "max"): string {
+  const { attributes, defaultValue, type } = constraints;
+  if (!isTemporal(type)) return decimalText(attributes.get(name) ?? "");
+  const limit = temporalRange(type, attributes, defaultValue)[name];
+  return limit == null ? "" : serializeTemporal(type, limit);
+}
+
+function safariCharacters(attributes: Attributes, name: string): string {
+  const count = parseNumber(attributes.get(name));
+  return count === 1 ? "one character" : `${count} characters`;
+}
+
+function safariMessage(
+  constraints: Constraints,
+  flags: ReadonlySet<ValidityFlag>,
+): string {
+  const { attributes, tag, type } = constraints;
+  const title = attributes.get("title") ?? "";
+  const messages: Array<[ValidityFlag, () => string]> = [
+    ["customError", () => constraints.customMessage],
+    ["badInput", () => "Enter a number"],
+    [
+      "valueMissing",
+      () =>
+        tag === "select"
+          ? "Select an item in the list"
+          : ((tag === "input" ? SAFARI_MISSING.get(type) : null) ??
+            "Fill out this field"),
+    ],
+    [
+      "typeMismatch",
+      () => (type === "url" ? "Enter a URL" : "Enter an email address"),
+    ],
+    [
+      "patternMismatch",
+      () =>
+        title === ""
+          ? "Match the requested format"
+          : `Match the requested format: ${title}`,
+    ],
+    [
+      "tooShort",
+      () => `Use at least ${safariCharacters(attributes, "minlength")}`,
+    ],
+    [
+      "tooLong",
+      () => `Use no more than ${safariCharacters(attributes, "maxlength")}`,
+    ],
+    [
+      "rangeUnderflow",
+      () =>
+        `Value must be greater than or equal to ${safariLimit(constraints, "min")}`,
+    ],
+    [
+      "rangeOverflow",
+      () =>
+        `Value must be less than or equal to ${safariLimit(constraints, "max")}`,
+    ],
+    ["stepMismatch", () => "Enter a valid value"],
+  ];
+  for (const [flag, message] of messages) if (flags.has(flag)) return message();
+  return "";
+}
+
 export function validate(constraints: Constraints): Validity {
   const flags = new Set<ValidityFlag>();
   const messages: Array<string> = [];
@@ -524,7 +619,13 @@ export function validate(constraints: Constraints): Validity {
     flags.add("customError");
     messages.unshift(constraints.customMessage);
   }
-  return { flags, message: messages[0] ?? "" };
+  return {
+    flags,
+    message:
+      constraints.profile === "ios"
+        ? safariMessage(constraints, flags)
+        : (messages[0] ?? ""),
+  };
 }
 
 function temporalState(

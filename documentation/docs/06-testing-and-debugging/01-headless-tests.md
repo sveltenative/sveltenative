@@ -113,12 +113,13 @@ const app = render(App, {
 ```
 
 - `viewport` sets the size in `px` (390 by 844 by default), and optionally the text size (`fontScale`), dark mode, reduced motion, and the safe-area insets
+- `profile` picks the phone browser that platform-shaped behavior follows (editing, selection, form controls such as date inputs, and the keyboard): `"android"`, the default, for Chrome on Android, or `"ios"` for Safari on iOS
 - `localStorage` is the storage behind `localStorage`, which lets you start a test with saved data and read what the app wrote
 - `data` is the storage behind IndexedDB and Cache Storage. When you pass the same [`HeadlessData`](sveltenative-core-headless#headlessdata) to a second `render`, the app relaunches with its data.
 - `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded
 - `modules` and `views` hold stubs for [custom native code](custom-native-code#testing)
 
-You can change the viewport or the user's preferences in the middle of a test by calling `prefer` with the fields to change, such as `app.prefer({ dark: true })`. The app gets the same events a device would send.
+You can change the viewport or the user's preferences in the middle of a test by calling `prefer` with the fields to change, such as `app.prefer({ dark: true })`. The app gets the same events a device would send. To switch browsers, set `app.profile = "ios"`.
 
 Because `fetch` is Node's own, stub it in tests that load data (`vi.stubGlobal("fetch", ...)`, for example). Animations and transitions run on the harness's clock, which `advance(ms)` moves forward a frame at a time, rather than on wall time.
 

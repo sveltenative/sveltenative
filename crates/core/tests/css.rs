@@ -195,6 +195,9 @@ extern "C" fn measure(
         avg_char_width: size,
         max_char_width: size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -531,6 +534,9 @@ extern "C" fn generational(
         avg_char_width: size,
         max_char_width: size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -619,6 +625,9 @@ extern "C" fn reporting(
         avg_char_width: size,
         max_char_width: size,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -1910,6 +1919,9 @@ impl sveltenative_core::text::TextMeasurer for Proportional {
             avg_char_width: (size * 0.5).round().max(size * 0.5),
             max_char_width: size * 0.9,
             vertical: 0.0,
+            float_ascent: 0.0,
+            underline_position: 0.0,
+            underline_thickness: 0.0,
         }
     }
 }
@@ -2021,4 +2033,33 @@ fn all_resets_every_property_but_direction() {
     assert_eq!(value(&mut core, unset, "display"), "inline");
     assert_eq!(value(&mut core, late, "color"), "rgb(0, 128, 0)");
     assert_eq!(value(&mut core, late, "font-weight"), "400");
+}
+
+#[test]
+fn internal_media_features_match_only_in_the_user_agent_sheet() {
+    use sveltenative_core::style::media_matches;
+    let mut b = Builder::new();
+    b.sheet(
+        ".a { color: red; }
+         @media (-internal-profile: android) { .a { color: blue; } }
+         @media not (-internal-profile: ios) { .a { width: 7px; } }",
+    );
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let date = b.element(BODY, "input", &[("type", "date")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, a, "color"), "rgb(255, 0, 0)");
+    assert_eq!(value(&mut core, a, "width"), "384px");
+    assert_eq!(
+        value(&mut core, date, "background-color"),
+        "rgb(239, 239, 239)"
+    );
+    let env = Env::default();
+    for query in [
+        "(-internal-profile: android)",
+        "not (-internal-profile: ios)",
+        "(-internal-profile)",
+        "(-INTERNAL-PROFILE: android)",
+    ] {
+        assert!(!media_matches(query, &env), "{query}");
+    }
 }

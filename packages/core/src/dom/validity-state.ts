@@ -1,4 +1,5 @@
 import type { Validity, ValidityFlag } from "#validity";
+import { idl } from "#web/idl";
 
 const readers = new WeakMap<ValidityState, () => Validity>();
 
@@ -61,3 +62,5 @@ export class ValidityState {
     return readerOf(this)().flags.size === 0;
   }
 }
+
+idl(ValidityState);

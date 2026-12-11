@@ -24,6 +24,7 @@ use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
+use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +38,22 @@ pub struct Env {
     pub reduced_motion: bool,
     pub safe_area: [f32; 4],
     pub scale: f32,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Android,
+    Ios,
+}
+
+impl Profile {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Android => "android",
+            Self::Ios => "ios",
+        }
+    }
 }
 
 impl Default for Env {
@@ -51,6 +68,11 @@ impl Default for Env {
             reduced_motion: false,
             safe_area: [0.0; 4],
             scale: 1.0,
+            profile: if cfg!(target_os = "ios") {
+                Profile::Ios
+            } else {
+                Profile::Android
+            },
         }
     }
 }
@@ -401,6 +423,9 @@ pub struct ComputedStyle {
     pub text_decoration_line: u8,
     pub text_decoration_style: u8,
     pub text_decoration_color: ColorValue,
+    pub text_decoration_thickness: Thickness,
+    pub text_decoration_inset: Option<[Len; 2]>,
+    pub decoration_font: FontBox,
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
@@ -410,6 +435,7 @@ pub struct ComputedStyle {
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
     pub svg: Rc<Svg>,
+    pub text: Rc<Typography>,
     pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: u8,
@@ -441,10 +467,59 @@ impl ObjectFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Thickness {
+    Auto,
+    FromFont,
+    Len(Len),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontBox {
+    pub size: f32,
+    pub ascent: f32,
+    pub layout_ascent: f32,
+    pub descent: f32,
+    pub underline: Option<[f32; 2]>,
+}
+
+impl FontBox {
+    pub const NONE: Self = Self {
+        size: 0.0,
+        ascent: 0.0,
+        layout_ascent: 0.0,
+        descent: 0.0,
+        underline: None,
+    };
+
+    pub fn of(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> Self {
+        let measured = measurer.measure("", style);
+        let total = measured.float_ascent + measured.descent;
+        Self {
+            size: style.font_size,
+            ascent: measured.float_ascent,
+            layout_ascent: measured.ascent,
+            descent: if total > 0.0 {
+                style.font_size * measured.descent / total
+            } else {
+                0.0
+            },
+            underline: (measured.underline_thickness > 0.0)
+                .then_some([measured.underline_position, measured.underline_thickness]),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Applied {
     pub lines: u8,
     pub style: u8,
     pub color: Rgba,
+    pub thickness: f32,
+    pub rounded: bool,
+    pub offset: Option<f32>,
+    pub position: u8,
+    pub inset: Option<[f32; 2]>,
+    pub font: FontBox,
 }
 
 impl Applied {
@@ -452,6 +527,12 @@ impl Applied {
         lines: 0,
         style: 0,
         color: Rgba::TRANSPARENT,
+        thickness: 0.0,
+        rounded: false,
+        offset: None,
+        position: 0,
+        inset: Some([0.0; 2]),
+        font: FontBox::NONE,
     };
 }
 
@@ -470,6 +551,17 @@ impl Decoration {
     pub const UNDERLINE: u8 = 1;
     pub const OVERLINE: u8 = 2;
     pub const LINE_THROUGH: u8 = 4;
+    pub const BLINK: u8 = 8;
+    pub const SPELLING_ERROR: u8 = 16;
+    pub const GRAMMAR_ERROR: u8 = 32;
+    const LINES: [(u8, &'static str); 6] = [
+        (Self::UNDERLINE, "underline"),
+        (Self::OVERLINE, "overline"),
+        (Self::LINE_THROUGH, "line-through"),
+        (Self::BLINK, "blink"),
+        (Self::SPELLING_ERROR, "spelling-error"),
+        (Self::GRAMMAR_ERROR, "grammar-error"),
+    ];
     const STYLES: [&'static str; 5] = ["solid", "double", "dotted", "dashed", "wavy"];
 }
 
@@ -568,6 +660,9 @@ impl ComputedStyle {
             text_decoration_line: 0,
             text_decoration_style: 0,
             text_decoration_color: ColorValue::Current,
+            text_decoration_thickness: Thickness::Auto,
+            text_decoration_inset: Some([Len::ZERO; 2]),
+            decoration_font: FontBox::NONE,
             decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
@@ -577,6 +672,7 @@ impl ComputedStyle {
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
             svg: Rc::new(Svg::default()),
+            text: Rc::new(Typography::default()),
             generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: 0,
@@ -636,6 +732,7 @@ impl ComputedStyle {
             vars: parent.vars.clone(),
             inert: parent.inert.clone(),
             svg: Svg::inherited(&parent.svg),
+            text: parent.text.clone(),
             generated: Generated::inherit(&parent.generated),
             ..env.clone()
         };
@@ -656,10 +753,24 @@ impl ComputedStyle {
         }
         let mut applied = self.decoration.applied;
         let used = applied.iter().filter(|item| item.lines != 0).count();
+        let font = self.decoration_font;
+        let thickness = match self.text_decoration_thickness {
+            Thickness::Len(len) => len.resolve(font.size),
+            Thickness::FromFont => font.underline.map_or(font.size / 10.0, |[_, thick]| thick),
+            Thickness::Auto => font.size / 10.0,
+        };
         let own = Applied {
             lines: self.text_decoration_line,
             style: self.text_decoration_style,
             color: self.text_decoration_color.resolve(self.color),
+            thickness,
+            rounded: matches!(self.text_decoration_thickness, Thickness::Len(_)),
+            offset: self.text.underline_offset.map(|len| len.resolve(font.size)),
+            position: self.text.underline_position,
+            inset: self
+                .text_decoration_inset
+                .map(|inset| inset.map(|len| len.resolve(font.size))),
+            font,
         };
         if used < Decoration::DEPTH {
             applied[used] = own;
@@ -686,6 +797,13 @@ impl ComputedStyle {
             LineHeight::Number(number) => number * self.font_size,
             LineHeight::Px(px) => px,
         }
+    }
+}
+
+pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> f32 {
+    match style.line_height {
+        LineHeight::Normal => measurer.measure("", style).line_height,
+        _ => style.used_line_height(0.0),
     }
 }
 
@@ -969,7 +1087,137 @@ fn alignment_groups(parts: &[&str]) -> Vec<String> {
     groups
 }
 
+const ALIASES: &[(&str, &str)] = &[
+    ("-webkit-align-content", "align-content"),
+    ("-webkit-align-items", "align-items"),
+    ("-webkit-align-self", "align-self"),
+    ("-webkit-animation", "animation"),
+    ("-webkit-animation-delay", "animation-delay"),
+    ("-webkit-animation-direction", "animation-direction"),
+    ("-webkit-animation-duration", "animation-duration"),
+    ("-webkit-animation-fill-mode", "animation-fill-mode"),
+    (
+        "-webkit-animation-iteration-count",
+        "animation-iteration-count",
+    ),
+    ("-webkit-animation-name", "animation-name"),
+    ("-webkit-animation-play-state", "animation-play-state"),
+    (
+        "-webkit-animation-timing-function",
+        "animation-timing-function",
+    ),
+    ("-webkit-appearance", "appearance"),
+    ("-webkit-backface-visibility", "backface-visibility"),
+    ("-webkit-background-clip", "background-clip"),
+    ("-webkit-background-origin", "background-origin"),
+    ("-webkit-background-size", "background-size"),
+    ("-webkit-border-after", "border-block-end"),
+    ("-webkit-border-after-color", "border-block-end-color"),
+    ("-webkit-border-after-style", "border-block-end-style"),
+    ("-webkit-border-after-width", "border-block-end-width"),
+    ("-webkit-border-before", "border-block-start"),
+    ("-webkit-border-before-color", "border-block-start-color"),
+    ("-webkit-border-before-style", "border-block-start-style"),
+    ("-webkit-border-before-width", "border-block-start-width"),
+    (
+        "-webkit-border-bottom-left-radius",
+        "border-bottom-left-radius",
+    ),
+    (
+        "-webkit-border-bottom-right-radius",
+        "border-bottom-right-radius",
+    ),
+    ("-webkit-border-end", "border-inline-end"),
+    ("-webkit-border-end-color", "border-inline-end-color"),
+    ("-webkit-border-end-style", "border-inline-end-style"),
+    ("-webkit-border-end-width", "border-inline-end-width"),
+    ("-webkit-border-radius", "border-radius"),
+    ("-webkit-border-start", "border-inline-start"),
+    ("-webkit-border-start-color", "border-inline-start-color"),
+    ("-webkit-border-start-style", "border-inline-start-style"),
+    ("-webkit-border-start-width", "border-inline-start-width"),
+    ("-webkit-border-top-left-radius", "border-top-left-radius"),
+    ("-webkit-border-top-right-radius", "border-top-right-radius"),
+    ("-webkit-box-shadow", "box-shadow"),
+    ("-webkit-box-sizing", "box-sizing"),
+    ("-webkit-clip-path", "clip-path"),
+    ("-webkit-column-count", "column-count"),
+    ("-webkit-column-gap", "column-gap"),
+    ("-webkit-column-rule", "column-rule"),
+    ("-webkit-column-rule-color", "column-rule-color"),
+    ("-webkit-column-rule-style", "column-rule-style"),
+    ("-webkit-column-rule-width", "column-rule-width"),
+    ("-webkit-column-span", "column-span"),
+    ("-webkit-column-width", "column-width"),
+    ("-webkit-columns", "columns"),
+    ("-webkit-filter", "filter"),
+    ("-webkit-flex", "flex"),
+    ("-webkit-flex-basis", "flex-basis"),
+    ("-webkit-flex-direction", "flex-direction"),
+    ("-webkit-flex-flow", "flex-flow"),
+    ("-webkit-flex-grow", "flex-grow"),
+    ("-webkit-flex-shrink", "flex-shrink"),
+    ("-webkit-flex-wrap", "flex-wrap"),
+    ("-webkit-font-feature-settings", "font-feature-settings"),
+    ("-webkit-hyphenate-character", "hyphenate-character"),
+    ("-webkit-justify-content", "justify-content"),
+    ("-webkit-logical-height", "block-size"),
+    ("-webkit-logical-width", "inline-size"),
+    ("-webkit-margin-after", "margin-block-end"),
+    ("-webkit-margin-before", "margin-block-start"),
+    ("-webkit-margin-end", "margin-inline-end"),
+    ("-webkit-margin-start", "margin-inline-start"),
+    ("-webkit-mask", "mask"),
+    ("-webkit-mask-clip", "mask-clip"),
+    ("-webkit-mask-image", "mask-image"),
+    ("-webkit-mask-origin", "mask-origin"),
+    ("-webkit-mask-position", "mask-position"),
+    ("-webkit-mask-repeat", "mask-repeat"),
+    ("-webkit-mask-size", "mask-size"),
+    ("-webkit-max-logical-height", "max-block-size"),
+    ("-webkit-max-logical-width", "max-inline-size"),
+    ("-webkit-min-logical-height", "min-block-size"),
+    ("-webkit-min-logical-width", "min-inline-size"),
+    ("-webkit-opacity", "opacity"),
+    ("-webkit-order", "order"),
+    ("-webkit-padding-after", "padding-block-end"),
+    ("-webkit-padding-before", "padding-block-start"),
+    ("-webkit-padding-end", "padding-inline-end"),
+    ("-webkit-padding-start", "padding-inline-start"),
+    ("-webkit-perspective", "perspective"),
+    ("-webkit-perspective-origin", "perspective-origin"),
+    ("-webkit-shape-image-threshold", "shape-image-threshold"),
+    ("-webkit-shape-margin", "shape-margin"),
+    ("-webkit-shape-outside", "shape-outside"),
+    ("-webkit-text-emphasis", "text-emphasis"),
+    ("-webkit-text-emphasis-color", "text-emphasis-color"),
+    ("-webkit-text-emphasis-position", "text-emphasis-position"),
+    ("-webkit-text-emphasis-style", "text-emphasis-style"),
+    ("-webkit-transform", "transform"),
+    ("-webkit-transform-origin", "transform-origin"),
+    ("-webkit-transform-style", "transform-style"),
+    ("-webkit-transition", "transition"),
+    ("-webkit-transition-delay", "transition-delay"),
+    ("-webkit-transition-duration", "transition-duration"),
+    ("-webkit-transition-property", "transition-property"),
+    (
+        "-webkit-transition-timing-function",
+        "transition-timing-function",
+    ),
+    ("-webkit-user-select", "user-select"),
+];
+
+pub fn alias(name: &str) -> Option<&'static str> {
+    ALIASES
+        .binary_search_by(|(known, _)| (*known).cmp(name))
+        .ok()
+        .map(|index| ALIASES[index].1)
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+    if let Some(target) = alias(name) {
+        return expand(target, value);
+    }
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
         value,
@@ -1049,8 +1297,6 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
-        "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
-        "-webkit-user-select" => vec![("user-select".to_owned(), value.to_owned())],
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -1058,7 +1304,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "list-style" => generated::expand(value).unwrap_or_default(),
         "text-decoration" => {
             if keyword {
-                return ["line", "style", "color"]
+                return ["line", "style", "color", "thickness"]
                     .iter()
                     .map(|part| (format!("text-decoration-{part}"), value.to_owned()))
                     .collect();
@@ -1066,11 +1312,16 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             let mut lines = Vec::new();
             let mut style = "solid";
             let mut color = "currentcolor".to_owned();
+            let mut thickness = "auto";
             for part in &parts {
                 match *part {
                     "none" => {}
-                    "underline" | "overline" | "line-through" => lines.push(*part),
+                    _ if Decoration::LINES.iter().any(|(_, name)| name == part) => {
+                        lines.push(*part);
+                    }
                     _ if Decoration::STYLES.contains(part) => style = part,
+                    "auto" | "from-font" => thickness = part,
+                    _ if values::length(part, &NO_UNITS).is_some() => thickness = part,
                     _ => color = (*part).to_owned(),
                 }
             }
@@ -1083,6 +1334,35 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-line".to_owned(), line),
                 ("text-decoration-style".to_owned(), style.to_owned()),
                 ("text-decoration-color".to_owned(), color),
+                ("text-decoration-thickness".to_owned(), thickness.to_owned()),
+            ]
+        }
+        "text-emphasis" => {
+            if keyword {
+                return ["style", "color"]
+                    .iter()
+                    .map(|part| (format!("text-emphasis-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let mut style = Vec::new();
+            let mut color = "currentcolor".to_owned();
+            for part in &parts {
+                if part.starts_with(['"', '\'']) || typography::is_emphasis_word(part) {
+                    style.push(*part);
+                } else {
+                    color = (*part).to_owned();
+                }
+            }
+            vec![
+                (
+                    "text-emphasis-style".to_owned(),
+                    if style.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        style.join(" ")
+                    },
+                ),
+                ("text-emphasis-color".to_owned(), color),
             ]
         }
         "size" => pair("width", "height"),
@@ -1322,6 +1602,8 @@ pub(crate) const NO_UNITS: Units = Units {
     vh: 0.0,
     cqw: 0.0,
     cqh: 0.0,
+    lh: 16.0,
+    rlh: 16.0,
 };
 
 fn border_style(value: &str) -> Option<BorderStyle> {
@@ -1852,6 +2134,10 @@ impl ComputedStyle {
             "text-decoration-line" => self.text_decoration_line = from.text_decoration_line,
             "text-decoration-style" => self.text_decoration_style = from.text_decoration_style,
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
+            "text-decoration-thickness" => {
+                self.text_decoration_thickness = from.text_decoration_thickness;
+            }
+            "text-decoration-inset" => self.text_decoration_inset = from.text_decoration_inset,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
             "contain" => self.contain = from.contain,
@@ -1871,6 +2157,9 @@ impl ComputedStyle {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
+            _ if typography::is_longhand(name) => {
+                typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+            }
             _ if generated::is_longhand(name) => {
                 generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
             }
@@ -1907,6 +2196,9 @@ impl ComputedStyle {
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
+        }
+        if typography::is_longhand(name) {
+            return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -2620,17 +2912,51 @@ impl ComputedStyle {
                 true
             }
             "text-decoration-line" => {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                if words == ["none"] {
+                    self.text_decoration_line = 0;
+                    return true;
+                }
                 let mut lines = 0;
-                for part in value.split_whitespace() {
-                    lines |= match part {
-                        "none" => 0,
-                        "underline" => Decoration::UNDERLINE,
-                        "overline" => Decoration::OVERLINE,
-                        "line-through" => Decoration::LINE_THROUGH,
-                        _ => return false,
+                for word in &words {
+                    let Some(&(bit, _)) = Decoration::LINES.iter().find(|(_, name)| name == word)
+                    else {
+                        return false;
                     };
+                    let error = bit >= Decoration::SPELLING_ERROR;
+                    if lines & bit != 0 || (error && words.len() > 1) {
+                        return false;
+                    }
+                    lines |= bit;
                 }
                 self.text_decoration_line = lines;
+                true
+            }
+            "text-decoration-thickness" => {
+                self.text_decoration_thickness = match value {
+                    "auto" => Thickness::Auto,
+                    "from-font" => Thickness::FromFont,
+                    _ => match values::length(value, units) {
+                        Some(len) => Thickness::Len(len),
+                        None => return false,
+                    },
+                };
+                true
+            }
+            "text-decoration-inset" => {
+                if value == "auto" {
+                    self.text_decoration_inset = None;
+                    return true;
+                }
+                let parts: Option<Vec<Len>> = value
+                    .split_whitespace()
+                    .map(|part| values::length(part, units).filter(|len| len.pct == 0.0))
+                    .collect();
+                match parts.as_deref() {
+                    Some([both]) => self.text_decoration_inset = Some([*both; 2]),
+                    Some([start, end]) => self.text_decoration_inset = Some([*start, *end]),
+                    _ => return false,
+                }
                 true
             }
             "text-decoration-style" => Decoration::STYLES
@@ -2828,13 +3154,18 @@ impl ComputedStyle {
                 .unwrap_or(ColorValue::Current)
                 .resolve(self.color)
                 .to_css(),
+            "text-decoration-thickness" => match self.text_decoration_thickness {
+                Thickness::Auto => "auto".to_owned(),
+                Thickness::FromFont => "from-font".to_owned(),
+                Thickness::Len(len) => len.css(),
+            },
+            "text-decoration-inset" => match self.text_decoration_inset {
+                None => "auto".to_owned(),
+                Some([start, end]) if start == end => start.css(),
+                Some([start, end]) => format!("{} {}", start.css(), end.css()),
+            },
             "text-decoration-line" => {
-                let names = [
-                    (Decoration::UNDERLINE, "underline"),
-                    (Decoration::OVERLINE, "overline"),
-                    (Decoration::LINE_THROUGH, "line-through"),
-                ];
-                let set: Vec<&str> = names
+                let set: Vec<&str> = Decoration::LINES
                     .iter()
                     .filter(|(bit, _)| self.text_decoration_line & bit != 0)
                     .map(|(_, name)| *name)
@@ -2894,6 +3225,9 @@ impl ComputedStyle {
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
+            _ if typography::is_longhand(name) => {
+                typography::css_value(&self.text, name, self.color)?
+            }
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -3044,7 +3378,11 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     };
     !longhands.is_empty()
         && longhands.iter().all(|(longhand, v)| {
-            is_keyword(v) || (in_range(longhand, v) && scratch.set(longhand, v, &initial, &units))
+            if is_keyword(v) {
+                longhand == "all" || initial.css_value(longhand).is_some()
+            } else {
+                in_range(longhand, v) && scratch.set(longhand, v, &initial, &units)
+            }
         })
 }
 
@@ -3215,13 +3553,17 @@ fn media_length(token: &Token, env: &Env) -> Option<f32> {
     }
 }
 
-fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_feature(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     let state = input.state();
     if let Ok(name) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
+        if !agent && name.starts_with("-internal-") {
+            return Err(input.new_error_for_next_token());
+        }
         if input.is_exhausted() {
             return Ok(match name.as_str() {
                 "hover" | "any-hover" => env.hover,
-                "color" | "pointer" | "any-pointer" => true,
+                "color" | "pointer" | "any-pointer" | "scripting" => true,
+                "forced-colors" => false,
                 _ => false,
             });
         }
@@ -3255,6 +3597,9 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 "orientation" => (ident == "portrait") == (env.height >= env.width),
                 "prefers-color-scheme" => (ident == "dark") == env.dark,
                 "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
+                "scripting" => ident == "enabled",
+                "forced-colors" => ident == "none",
+                "-internal-profile" => ident == env.profile.name(),
                 "hover" | "any-hover" => (ident == "hover") == env.hover,
                 "pointer" | "any-pointer" => match ident.as_str() {
                     "coarse" => env.coarse_pointer,
@@ -3324,13 +3669,13 @@ fn compare_feature(
     }
 }
 
-fn media_condition(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_condition(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     if input.try_parse(|i| i.expect_ident_matching("not")).is_ok() {
-        return media_in_parens(input, env).map(|v| !v);
+        return media_in_parens(input, env, agent).map(|v| !v);
     }
-    let mut result = media_in_parens(input, env)?;
+    let mut result = media_in_parens(input, env, agent)?;
     while let Ok(op) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
-        let next = media_in_parens(input, env)?;
+        let next = media_in_parens(input, env, agent)?;
         result = if op == "and" {
             result && next
         } else {
@@ -3340,20 +3685,21 @@ fn media_condition(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>
     Ok(result)
 }
 
-fn media_in_parens(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
+fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|inner| {
         if let Ok(result) = inner.try_parse(|i| {
-            media_feature(i, env).and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
+            media_feature(i, env, agent)
+                .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
         }) {
             return Ok(result);
         }
-        media_condition(inner, env)
+        media_condition(inner, env, agent)
     })
 }
 
-fn media_query(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
-    if let Ok(result) = input.try_parse(|i| media_condition(i, env)) {
+fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+    if let Ok(result) = input.try_parse(|i| media_condition(i, env, agent)) {
         return Ok(result);
     }
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
@@ -3361,7 +3707,7 @@ fn media_query(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
     let media_type = input.expect_ident()?.to_ascii_lowercase();
     let mut result = matches!(media_type.as_str(), "all" | "screen");
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
-        result = media_in_parens(input, env)? && result;
+        result = media_in_parens(input, env, agent)? && result;
     }
     Ok(result != negate)
 }
@@ -3390,9 +3736,63 @@ pub fn uses_viewport(value: &str) -> bool {
     false
 }
 
+const BARE_CHOOSER: [(Profile, &str, &str, &str); 8] = [
+    (Profile::Android, "overflow-x", "visible", "clip"),
+    (Profile::Android, "overflow-y", "visible", "clip"),
+    (Profile::Ios, "padding-top", "0", "0.2em"),
+    (Profile::Ios, "padding-bottom", "0", "0.2em"),
+    (
+        Profile::Ios,
+        "padding-left",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+    (
+        Profile::Ios,
+        "padding-right",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+    (
+        Profile::Ios,
+        "min-height",
+        "max(15px, round(to-zero, calc(20em / 11), 1px))",
+        "auto",
+    ),
+    (
+        Profile::Ios,
+        "color",
+        "light-dark(black, white)",
+        "light-dark(rgb(0, 136, 255), rgb(0, 145, 255))",
+    ),
+];
+
+fn bare_chooser(declared: &mut [(String, String)], profile: Profile) {
+    if !declared
+        .iter()
+        .any(|(name, value)| name == "appearance" && value == "none")
+    {
+        return;
+    }
+    for (name, value) in declared.iter_mut() {
+        if let Some((.., bare)) = BARE_CHOOSER
+            .iter()
+            .find(|(p, n, native, _)| *p == profile && n == name && native == value)
+        {
+            *value = (*bare).to_owned();
+        }
+    }
+}
+
 pub fn media_matches(query: &str, env: &Env) -> bool {
+    media_list_matches(query, env, false)
+}
+
+fn media_list_matches(query: &str, env: &Env, agent: bool) -> bool {
     Parser::new(query)
-        .parse_comma_separated(|q| Ok::<bool, ParseError<()>>(media_query(q, env).unwrap_or(false)))
+        .parse_comma_separated(|q| {
+            Ok::<bool, ParseError<()>>(media_query(q, env, agent).unwrap_or(false))
+        })
         .map(|results| results.into_iter().any(|r| r))
         .unwrap_or(false)
 }
@@ -3525,6 +3925,7 @@ struct Shared {
     is_root: bool,
     env: Env,
     rem: f32,
+    rlh: f32,
 }
 
 impl Shared {
@@ -4080,8 +4481,16 @@ impl Styler {
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
-                let matches = rule.media.iter().all(|query| media_matches(query, new));
-                if matches != rule.media.iter().all(|query| media_matches(query, old))
+                let agent = entry.origin == Origin::Agent;
+                let matches = rule
+                    .media
+                    .iter()
+                    .all(|query| media_list_matches(query, new, agent));
+                if matches
+                    != rule
+                        .media
+                        .iter()
+                        .all(|query| media_list_matches(query, old, agent))
                     || matches
                         && rule
                             .declarations
@@ -4117,7 +4526,12 @@ impl Styler {
         self.highlights = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
-                if !rule.media.iter().all(|query| media_matches(query, env)) {
+                let agent = entry.origin == Origin::Agent;
+                if !rule
+                    .media
+                    .iter()
+                    .all(|query| media_list_matches(query, env, agent))
+                {
                     continue;
                 }
                 self.starting |= rule.starting;
@@ -4367,9 +4781,6 @@ impl Styler {
             || !inline.is_empty()
             || self.dependencies().containers
             || parent.display == Display::Contents
-            || tree
-                .element(id)
-                .is_some_and(|element| element.picker_rtl().is_some())
         {
             return Some(self.resolve(
                 lookup,
@@ -4391,6 +4802,7 @@ impl Styler {
             is_root: id == crate::tree::HTML,
             env: *env,
             rem: lookup.rem,
+            rlh: lookup.rlh,
         };
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
@@ -4800,8 +5212,9 @@ impl Styler {
                 all = Some(value.trim().to_owned());
                 continue;
             }
-            let flips = rtl && is_inline_relative(&m.declaration.name);
-            for (longhand, v) in expand(&m.declaration.name, value.trim()) {
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
+            let flips = rtl && is_inline_relative(name);
+            for (longhand, v) in expand(name, value.trim()) {
                 let longhand = if flips {
                     computed::flip(&longhand)
                 } else {
@@ -4818,6 +5231,14 @@ impl Styler {
             }
         }
 
+        if !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(|e| e.labeled_input() == Some(crate::tree::LabeledInput::Temporal))
+        {
+            bare_chooser(&mut declared, env.profile);
+        }
         let mut style = match all.as_deref() {
             Some("initial") => ComputedStyle::inheriting(initial, initial),
             Some("inherit") => ComputedStyle::inheriting(parent, parent),
@@ -4828,10 +5249,11 @@ impl Styler {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())
                 && !svg::INHERITED.contains(&name.as_str())
+                && !typography::INHERITED.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
-            let name = m.declaration.name.as_str();
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             m.origin == Origin::Author
                 && (name.starts_with("background")
                     && !matches!(name, "background-repeat" | "background-blend-mode")
@@ -4848,6 +5270,9 @@ impl Styler {
         } else {
             [env.width, env.height]
         };
+        let uses_lines = declared
+            .iter()
+            .any(|(_, value)| value.contains("lh") || value.contains("LH"));
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -4856,6 +5281,12 @@ impl Styler {
             vh: env.height,
             cqw,
             cqh,
+            lh: if uses_lines {
+                line_unit(parent, lookup.measurer)
+            } else {
+                parent.font_size
+            },
+            rlh: lookup.rlh,
         };
         let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
         {
@@ -4864,6 +5295,7 @@ impl Styler {
             "unset" | "revert" | "revert-layer" => {
                 if INHERITED.contains(&name)
                     || svg::INHERITED.contains(&name)
+                    || typography::INHERITED.contains(&name)
                     || generated::INHERITED.contains(&name)
                 {
                     style.copy(name, parent);
@@ -4886,23 +5318,27 @@ impl Styler {
         if is_root {
             units.rem = style.font_size;
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "line-height") {
+            apply(&mut style, "line-height", value, &units);
+        }
+        if uses_lines {
+            units.lh = line_unit(&style, lookup.measurer);
+            if is_root {
+                units.rlh = units.lh;
+            }
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color") {
             apply(&mut style, "color", value, &units);
         }
         for (name, value) in &declared {
-            if !matches!(name.as_str(), "font-size" | "color" | "color-scheme") {
+            if !matches!(
+                name.as_str(),
+                "font-size" | "line-height" | "color" | "color-scheme"
+            ) {
                 apply(&mut style, name, value, &units);
             }
         }
-        style.rtl = (!is_pseudo)
-            .then(|| {
-                lookup
-                    .tree
-                    .element(id)
-                    .and_then(crate::tree::Element::picker_rtl)
-            })
-            .flatten()
-            .unwrap_or(rtl);
+        style.rtl = rtl;
         if !self.registered.is_empty() {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {
@@ -4979,6 +5415,9 @@ impl Styler {
             )
         {
             style.decoration = initial.decoration;
+        }
+        if style.text_decoration_line != 0 {
+            style.decoration_font = FontBox::of(&style, lookup.measurer);
         }
         (style, important)
     }

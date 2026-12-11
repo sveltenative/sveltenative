@@ -1,5 +1,7 @@
 import type { Host } from "#host";
+import type { Profile } from "#profile";
 import type { SNElement } from "#renderer";
+import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { profile } from "#profile";
 import {
   beginFrame,
@@ -7,6 +9,7 @@ import {
   document,
   elementWithId,
   flush,
+  handlerDescriptors,
   html,
   HTMLDocument,
   interfaces,
@@ -82,10 +85,17 @@ import {
 } from "#web/events";
 import { FileList } from "#web/form-data";
 import { DOMRectReadOnly } from "#web/geometry";
-import { idl, slotted } from "#web/idl";
+import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { StorageEvent } from "#web/storage";
+import {
+  browserIdentity,
+  DEVICE_SYSTEMS,
+  NavigatorUAData,
+  navigatorUAData,
+  setIdentitySource,
+} from "#web/user-agent";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -100,6 +110,7 @@ import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
@@ -108,6 +119,7 @@ import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
+import { xmlGlobals } from "./xml.ts";
 
 type Entry = {
   url: URL;
@@ -581,6 +593,46 @@ function matchMedia(media: string): MediaQueryList {
 }
 
 const screenScale: { value: number | null } = { value: null };
+const lastOrientation = { angle: 0 };
+const WINDOW_EVENTS =
+  "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
+
+function orientation(): number {
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  return width > height ? 90 : 0;
+}
+
+const navigators = slotted<Record<string, unknown>>();
+
+function updateNavigator(changes: Record<string, unknown>, type: string): void {
+  const fields = navigators.slot(Reflect.get(globalThis, "navigator"));
+  if (
+    Object.entries(changes).every(
+      ([key, value]) => JSON.stringify(fields[key]) === JSON.stringify(value),
+    )
+  )
+    return;
+  Object.assign(fields, changes);
+  fireOnWindow(new Event(type));
+}
+
+onHostEvent("network", (_, { isOnline }) => {
+  updateNavigator(
+    { onLine: isOnline === true },
+    isOnline === true ? "online" : "offline",
+  );
+});
+
+onHostEvent("languages", (_, { languages }) => {
+  const list = Array.isArray(languages)
+    ? languages.filter((language) => typeof language === "string")
+    : [];
+  if (list.length === 0) return;
+  updateNavigator(
+    { language: list[0], languages: Object.freeze(list) },
+    "languagechange",
+  );
+});
 
 onHostEvent("scale", (_, { scale }) => {
   screenScale.value = Number(scale) || 1;
@@ -767,7 +819,9 @@ function interfaceGlobals(): Record<string, unknown> {
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
     CaretPosition,
+    DOMStringMap,
     DOMTokenList,
+    ...xmlGlobals,
     FileList,
     PermissionsPolicy,
   };
@@ -837,6 +891,11 @@ export function keyboardChanged(inset: number): void {
 }
 
 export function viewportResized(): void {
+  const angle = orientation();
+  if (angle !== lastOrientation.angle) {
+    lastOrientation.angle = angle;
+    fireOnWindow(new Event("orientationchange"));
+  }
   fireOnWindow(new Event("resize"));
   const event = new Event("resize");
   trust(event);
@@ -849,8 +908,6 @@ function windowScroll(
 ): void {
   html.scrollTo(x, y);
 }
-
-const navigators = slotted<Record<string, unknown>>();
 
 function navigatorMember(key: string, value: unknown): PropertyDescriptor {
   if (typeof value !== "function") {
@@ -877,15 +934,62 @@ function navigatorMember(key: string, value: unknown): PropertyDescriptor {
   };
 }
 
+function navigatorFields(kind: Profile): Record<string, unknown> {
+  let identity: BrowserIdentity | null = null;
+  let data: NavigatorUAData | null = null;
+  const current = (): BrowserIdentity => {
+    identity ??= browserIdentity(kind, {
+      ...DEVICE_SYSTEMS[kind],
+      ...(callHost("system", 0, {
+        profile: kind,
+      }) as Partial<DeviceSystem> | null),
+    });
+    return identity;
+  };
+  setIdentitySource(current);
+  const fields: Record<string, unknown> = {
+    appCodeName: "Mozilla",
+    appName: "Netscape",
+    product: "Gecko",
+    productSub: "20030107",
+    vendorSub: "",
+    ...(kind === "ios" && { standalone: false }),
+  };
+  const lazy = (key: string, read: () => unknown): void => {
+    Object.defineProperty(fields, key, {
+      get: read,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  lazy("userAgent", () => current().userAgent);
+  lazy("appVersion", () => current().appVersion);
+  lazy("platform", () => current().platform);
+  lazy("vendor", () => current().vendor);
+  if (kind === "android")
+    lazy("userAgentData", () => {
+      const { hints } = current();
+      if (hints != null) data ??= navigatorUAData(hints);
+      return data;
+    });
+  return fields;
+}
+
 class Navigator {
   constructor(token?: symbol, fields: Record<string, unknown> = {}) {
     if (token !== INTERNAL) throw illegalConstructor("Navigator");
     navigators.slots.set(this, fields);
-    for (const [key, value] of Object.entries(fields))
+    for (const key of Object.getOwnPropertyNames(Navigator.prototype))
+      if (key !== "constructor" && !Object.hasOwn(fields, key))
+        Reflect.deleteProperty(Navigator.prototype, key);
+    const descriptors = Object.entries(
+      Object.getOwnPropertyDescriptors(fields),
+    );
+    for (const [key, descriptor] of descriptors)
       Object.defineProperty(
         Navigator.prototype,
         key,
-        navigatorMember(key, value),
+        navigatorMember(key, descriptor.value),
       );
   }
 }
@@ -941,6 +1045,17 @@ export function installWindow(): void {
   for (const name of ["window", "self", "parent", "top"])
     define(name, globalThis);
   define("frameElement", null);
+  Object.defineProperties(globalThis, {
+    ...handlerDescriptors(WINDOW_EVENTS),
+    onunload: {
+      get: () => null,
+      set: () => {},
+      enumerable: true,
+      configurable: true,
+    },
+  });
+  lastOrientation.angle = orientation();
+  getter("orientation", orientation);
   define("document", document);
   define("location", location);
   define("history", history);
@@ -949,30 +1064,33 @@ export function installWindow(): void {
       ? [...host.languages]
       : ["en-US"],
   );
+  const kind = profile();
+  if (kind === "android") define("NavigatorUAData", NavigatorUAData);
+  else Reflect.deleteProperty(globalThis, "NavigatorUAData");
   define(
     "navigator",
-    new Navigator(INTERNAL, {
-      userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
-      language: languages[0],
-      languages,
-      onLine: true,
-      cookieEnabled: true,
-      maxTouchPoints: 5,
-      hardwareConcurrency: host?.hardwareConcurrency ?? 1,
-      platform: host?.platform ?? "",
-      vendor: "",
-      webdriver: false,
-      userActivation,
-      ...installSharing(host, () => location.href),
-      ...(hasHostChannel() &&
-        installClipboard({
-          profile,
-          hasFocus: () => document.hasFocus(),
-          baseURL: () => document.baseURI,
-          stage: stagedHtml,
-        })),
-      ...installStorageManager(),
-    }),
+    new Navigator(
+      INTERNAL,
+      Object.assign(navigatorFields(kind), {
+        language: languages[0],
+        languages,
+        onLine: callHost("network") !== false,
+        cookieEnabled: true,
+        maxTouchPoints: 5,
+        hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+        webdriver: false,
+        userActivation,
+        ...installSharing(host, () => location.href),
+        ...(hasHostChannel() &&
+          installClipboard({
+            profile,
+            hasFocus: () => document.hasFocus(),
+            baseURL: () => document.baseURI,
+            stage: stagedHtml,
+          })),
+        ...installStorageManager(),
+      }),
+    ),
   );
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
@@ -1105,6 +1223,7 @@ export function installWindow(): void {
     ...installSvg(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
+  exposeInterfaces();
   if (host == null) return;
   host.back = () => {
     if (didRequestClose()) return true;

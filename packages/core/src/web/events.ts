@@ -1,4 +1,4 @@
-import { idl, illegal, slotted } from "./idl.ts";
+import { idl, illegal, newOperatorError, slotted } from "./idl.ts";
 
 export const EVENT_PARENT = Symbol("eventParent");
 export const EVENT_OWNER = Symbol("eventOwner");
@@ -94,10 +94,7 @@ export function ConstructedDOMException(
   message: unknown = "",
   name: unknown = "Error",
 ): void {
-  if (this === undefined)
-    throw new TypeError(
-      "Failed to construct 'DOMException': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-    );
+  if (this === undefined) throw newOperatorError("DOMException");
   exceptions.slots.set(this, { message: String(message), name: String(name) });
 }
 
@@ -698,6 +695,8 @@ export class UserActivation {
     return performance.now() - activation().last <= ACTIVATION_LIFESPAN;
   }
 }
+
+idl(UserActivation);
 
 export const userActivation = new UserActivation();
 

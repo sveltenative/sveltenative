@@ -10,6 +10,7 @@ import type {
   HeadlessSurface,
 } from "./headless-natives.ts";
 import type { Host, HostStorage } from "./host.ts";
+import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -65,6 +66,7 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
+import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
   IntersectionObserver,
@@ -140,7 +142,7 @@ type LoadedImage =
 
 export type HeadlessOptions = {
   viewport?: HeadlessViewport;
-  profile?: "android" | "ios";
+  profile?: Profile;
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => ImageSize;
@@ -236,7 +238,7 @@ class Headless {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
-    this.core.setViewport(this.viewport);
+    this.core.setViewport({ ...this.viewport, profile });
     const natives = new HeadlessNatives(this.core, () => this.viewport, {
       modules,
       views,
@@ -273,7 +275,7 @@ class Headless {
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
-      matches: (id, selector) => this.core.matches(id, selector),
+      matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
@@ -367,6 +369,7 @@ class Headless {
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
+    exposeInterfaces();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
@@ -461,12 +464,13 @@ class Headless {
     return null;
   }
 
-  get profile(): "android" | "ios" {
+  get profile(): Profile {
     return this.host.profile ?? "android";
   }
 
-  set profile(value: "android" | "ios") {
+  set profile(value: Profile) {
     this.host.profile = value;
+    this.core.setViewport({ ...this.viewport, profile: value });
   }
 
   get natives(): HeadlessNativeTools {
@@ -736,6 +740,19 @@ class Headless {
     }
   }
 
+  setOnline(isOnline: boolean): void {
+    this.settle();
+    this.internal.web.isOnline = isOnline;
+    this.internal.web.emit("network", 0, { isOnline });
+    this.settle();
+  }
+
+  setLanguages(languages: Array<string>): void {
+    this.settle();
+    this.internal.web.emit("languages", 0, { languages });
+    this.settle();
+  }
+
   textMenu(action: string): void {
     this.settle();
     this.internal.web.emit("text.action", 0, { action });
@@ -870,7 +887,7 @@ class Headless {
   prefer(changes: Partial<HeadlessViewport>): void {
     const { width, height, scale } = this.viewport;
     this.viewport = { ...this.viewport, ...changes };
-    this.core.setViewport(this.viewport);
+    this.core.setViewport({ ...this.viewport, profile: this.profile });
     if (this.viewport.scale !== scale)
       this.internal.web.setScale(this.viewport.scale ?? 3);
     this.settle();

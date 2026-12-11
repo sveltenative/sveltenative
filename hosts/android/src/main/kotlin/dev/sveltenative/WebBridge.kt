@@ -3,7 +3,11 @@ package dev.sveltenative
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
+import android.os.LocaleList
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -11,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
+import android.webkit.WebView
 import android.widget.ListPopupWindow
 import android.widget.PopupWindow
 import android.widget.SimpleAdapter
@@ -61,10 +66,57 @@ internal class WebBridge(
   private var valuePicker: ValuePicker? = null
   private var suggestions: ListPopupWindow? = null
   private var generation = 0
+  private var isOnline = true
+  private var languages = LocaleList.getDefault().toLanguageTags()
+  private val connectivity = view.context.getSystemService(ConnectivityManager::class.java)
+  private val networkCallback =
+    object : ConnectivityManager.NetworkCallback() {
+      override fun onCapabilitiesChanged(network: android.net.Network, capabilities: NetworkCapabilities) {
+        val next = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        main.post { networkChanged(next) }
+      }
+
+      override fun onLost(network: android.net.Network) {
+        main.post { networkChanged(false) }
+      }
+    }
+
+  fun attach() {
+    runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
+  }
+
+  fun detach() {
+    runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+  }
+
+  fun languagesChanged() {
+    val next = LocaleList.getDefault().toLanguageTags()
+    if (next == languages) return
+    languages = next
+    emit("languages", 0.0, JSONObject().put("languages", JSONArray(next.split(","))))
+  }
+
+  private fun networkChanged(next: Boolean) {
+    if (next == isOnline) return
+    isOnline = next
+    emit("network", 0.0, JSONObject().put("isOnline", next))
+  }
 
   fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
     val detail = if (json.isEmpty()) JSONObject() else JSONObject(json)
     when (op) {
+      "network" -> {
+        isOnline =
+          connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        return isOnline.toString()
+      }
+      "system" ->
+        return JSONObject()
+          .put("os", Build.VERSION.RELEASE)
+          .put("model", if (Build.VERSION.CODENAME == "REL") Build.MODEL else "")
+          .apply { WebView.getCurrentWebViewPackage()?.versionName?.let { put("browser", it) } }
+          .toString()
       "scale" -> return (if (scale == 0f) view.resources.displayMetrics.density else scale).toDouble().toString()
       "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
       "session.set" -> storeSession(detail)

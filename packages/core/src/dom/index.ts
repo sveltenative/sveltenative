@@ -16,6 +16,7 @@ import {
   shouldInsertKey,
 } from "#renderer";
 import { settleAfterHostEvents } from "#web/channel";
+import { exposeInterfaces } from "#web/idl";
 import {
   IntersectionObserver,
   IntersectionObserverEntry,
@@ -108,3 +109,4 @@ hermes?.enablePromiseRejectionTracker?.({
   onHandled: () => {},
 });
 Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });
+exposeInterfaces();

@@ -153,6 +153,16 @@ export default antfu(
     },
   },
   {
+    files: [
+      "packages/core/src/dom/xml.ts",
+      "packages/core/src/dom/xml-markup.ts",
+    ],
+    rules: {
+      "no-misleading-character-class": "off",
+      "sonarjs/cognitive-complexity": "off",
+    },
+  },
+  {
     files: ["packages/core/src/web/common.ts"],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
@@ -192,6 +202,7 @@ export default antfu(
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",
+      "packages/core/test/fixtures/interface-probes.ts",
       "packages/core/test/fixtures/style-map-probes.ts",
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
@@ -229,6 +240,7 @@ export default antfu(
     files: [
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",
+      "packages/core/test/fixtures/interface-probes.ts",
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
@@ -241,6 +253,7 @@ export default antfu(
       "unicorn/no-invalid-response-options": "off",
       "unicorn/prefer-modern-dom-apis": "off",
       "unicorn/prefer-module": "off",
+      "unicorn/prefer-query-selector": "off",
     },
   },
   {

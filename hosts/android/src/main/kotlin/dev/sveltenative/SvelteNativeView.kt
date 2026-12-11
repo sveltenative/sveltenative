@@ -387,6 +387,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
+  internal fun textPaint(id: Int): FloatArray = host.textPaint(id)
+
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
   internal fun clip(id: Int): FloatArray = host.clip(id)
@@ -510,7 +512,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       val parentView = views[parentId]
       val container =
         when {
-          frame[at + 93] > 0 -> views[frame[at + 91]]?.container
+          frame[at + 38] > 0 -> views[frame[at + 91]]?.container
           parentView != null -> parentView.container
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content
@@ -946,6 +948,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.addOnPreDrawListener(advance)
     holdFocus()
     accessibility.attach()
+    web.attach()
     addOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
@@ -981,6 +984,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
     viewTreeObserver.removeOnPreDrawListener(advance)
     accessibility.detach()
+    web.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
@@ -1004,6 +1008,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    web.languagesChanged()
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }

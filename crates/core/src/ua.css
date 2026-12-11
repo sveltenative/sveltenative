@@ -541,18 +541,6 @@ input[type="search" i] {
   box-sizing: border-box;
 }
 
-input:is(
-  [type="date" i],
-  [type="datetime-local" i],
-  [type="month" i],
-  [type="time" i],
-  [type="week" i]
-) {
-  padding: 0;
-  padding-inline-start: 1px;
-  font-family: monospace;
-}
-
 input[type="hidden" i],
 input[type="image" i],
 input[type="file" i] {
@@ -653,6 +641,71 @@ textarea:disabled {
   background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3));
   border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
   cursor: default;
+}
+
+@media (-internal-profile: android) {
+  input:is(
+    [type="date" i],
+    [type="datetime-local" i],
+    [type="month" i],
+    [type="time" i],
+    [type="week" i]
+  ) {
+    align-items: center;
+    background-color: buttonface;
+    border: 1px solid #a9a9a9;
+    display: inline-flex;
+    overflow: visible;
+    width: 10em;
+  }
+
+  input[type="datetime-local" i] {
+    width: 15em;
+  }
+
+  input:is(
+      [type="date" i],
+      [type="datetime-local" i],
+      [type="month" i],
+      [type="time" i],
+      [type="week" i]
+    ):is(:disabled, :read-only) {
+    background-color: buttonface;
+    color: graytext;
+  }
+}
+
+@media (-internal-profile: ios) {
+  input:is(
+    [type="date" i],
+    [type="datetime-local" i],
+    [type="month" i],
+    [type="time" i],
+    [type="week" i]
+  ) {
+    align-items: center;
+    display: inline-flex;
+    overflow: hidden;
+    box-sizing: content-box;
+    border: 1px solid light-dark(white, black);
+    font: 11px system-ui;
+    padding-block: 0;
+    padding-inline: round(to-zero, 0.5em, 1px);
+    min-height: max(15px, round(to-zero, calc(20em / 11), 1px));
+    background-color: light-dark(rgb(233, 233, 234), rgb(38, 38, 41));
+    color: light-dark(black, white);
+  }
+
+  input:is(
+      [type="date" i],
+      [type="datetime-local" i],
+      [type="month" i],
+      [type="time" i],
+      [type="week" i]
+    ):disabled {
+    background-color: light-dark(rgb(238, 238, 239), rgb(38, 38, 41));
+    color: light-dark(rgba(60, 60, 67, 0.298), rgba(235, 235, 245, 0.298));
+  }
 }
 
 textarea {

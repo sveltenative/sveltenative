@@ -238,7 +238,12 @@ function notify(): void {
 }
 
 export class MutationObserver {
-  constructor(callback: Callback) {
+  constructor(...args: [Callback] | []) {
+    const [callback] = args;
+    if (args.length === 0)
+      throw new TypeError(
+        "Failed to construct 'MutationObserver': 1 argument required, but only 0 present.",
+      );
     if (typeof callback !== "function")
       throw new TypeError(
         "Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.",

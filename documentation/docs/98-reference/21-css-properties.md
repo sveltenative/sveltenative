@@ -173,11 +173,12 @@ These properties are not supported:
 
 ## CSS Color
 
-| Property       | Values                            | Not supported    |
-| -------------- | --------------------------------- | ---------------- |
-| `color`        | `<color>`                         |                  |
-| `color-scheme` | `dark`, `light`, `normal`, `only` | `<custom-ident>` |
-| `opacity`      | `<number>`, `<percentage>`        |                  |
+| Property              | Values                                  | Not supported    |
+| --------------------- | --------------------------------------- | ---------------- |
+| `color`               | `<color>`                               |                  |
+| `color-scheme`        | `dark`, `light`, `normal`, `only`       | `<custom-ident>` |
+| `forced-color-adjust` | `auto`, `none`, `preserve-parent-color` |                  |
+| `opacity`             | `<number>`, `<percentage>`              |                  |
 
 These properties are not supported:
 
@@ -539,6 +540,7 @@ These properties are not supported:
 | ---------------- | ----------------------------------------------- | ---------------------- |
 | `letter-spacing` | `<length-percentage>`, `normal`                 |                        |
 | `overflow-wrap`  | `anywhere`, `break-word`, `normal`              |                        |
+| `tab-size`       | `<length>`, `<number>`                          |                        |
 | `text-align`     | `start`                                         |                        |
 | `text-indent`    | `<length-percentage>`                           | `each-line`, `hanging` |
 | `word-break`     | `break-all`, `break-word`, `keep-all`, `normal` | `auto-phrase`          |
@@ -547,20 +549,26 @@ These properties are not supported:
 
 These properties are not supported:
 
-`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `tab-size`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
+`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
 
 ## CSS Text Decoration
 
-| Property                | Values                                                                                 | Not supported                              |
-| ----------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `text-decoration`       | Shorthand for `text-decoration-line`, `text-decoration-style`, `text-decoration-color` |                                            |
-| `text-decoration-color` | `<color>`                                                                              |                                            |
-| `text-decoration-line`  | `line-through`, `none`, `overline`, `underline`                                        | `blink`, `grammar-error`, `spelling-error` |
-| `text-decoration-style` | `dashed`, `dotted`, `double`, `solid`, `wavy`                                          |                                            |
-
-These properties are not supported:
-
-`text-decoration-inset`, `text-decoration-skip-ink`, `text-decoration-thickness`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-shadow`, `text-underline-offset`, `text-underline-position`
+| Property                    | Values                                                                                                              | Not supported |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `text-decoration`           | Shorthand for `text-decoration-line`, `text-decoration-thickness`, `text-decoration-style`, `text-decoration-color` |               |
+| `text-decoration-color`     | `<color>`                                                                                                           |               |
+| `text-decoration-inset`     | `<length-percentage>`, `auto`                                                                                       |               |
+| `text-decoration-line`      | `blink`, `grammar-error`, `line-through`, `none`, `overline`, `spelling-error`, `underline`                         |               |
+| `text-decoration-skip-ink`  | `all`, `auto`, `none`                                                                                               |               |
+| `text-decoration-style`     | `dashed`, `dotted`, `double`, `solid`, `wavy`                                                                       |               |
+| `text-decoration-thickness` | `<length-percentage>`, `<line-width>`, `auto`, `from-font`                                                          |               |
+| `text-emphasis`             | Shorthand for `text-emphasis-style`, `text-emphasis-color`                                                          |               |
+| `text-emphasis-color`       | `<color>`                                                                                                           |               |
+| `text-emphasis-position`    | `left`, `over`, `right`, `under`                                                                                    |               |
+| `text-emphasis-style`       | `<string>`, `circle`, `dot`, `double-circle`, `filled`, `none`, `open`, `sesame`, `triangle`                        |               |
+| `text-shadow`               | `<color>`, `<length>`, `none`                                                                                       |               |
+| `text-underline-offset`     | `<length-percentage>`, `auto`                                                                                       |               |
+| `text-underline-position`   | `auto`, `from-font`, `left`, `right`, `under`                                                                       |               |
 
 ## CSS Transforms
 
@@ -726,13 +734,63 @@ These properties are not supported:
 
 ## WebKit Extensions
 
-| Property                      | Values                        | Not supported |
-| ----------------------------- | ----------------------------- | ------------- |
-| `-webkit-appearance`          | `none`                        |               |
-| `-webkit-box-orient`          | `horizontal`                  |               |
-| `-webkit-tap-highlight-color` | Accepted, with no effect      |               |
-| `-webkit-text-size-adjust`    | Accepted, with no effect      |               |
-| `-webkit-user-select`         | `all`, `auto`, `none`, `text` |               |
+| Property                             | Values                                                                                                                                                                                                                        | Not supported |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `-webkit-align-content`              | `center`                                                                                                                                                                                                                      |               |
+| `-webkit-align-items`                | `center`                                                                                                                                                                                                                      |               |
+| `-webkit-align-self`                 | `normal`                                                                                                                                                                                                                      |               |
+| `-webkit-animation`                  | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state`, `animation-timeline` |               |
+| `-webkit-animation-delay`            | `1s`                                                                                                                                                                                                                          |               |
+| `-webkit-animation-direction`        | `normal`                                                                                                                                                                                                                      |               |
+| `-webkit-animation-duration`         | `1s`                                                                                                                                                                                                                          |               |
+| `-webkit-animation-fill-mode`        | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-animation-iteration-count`  | `infinite`                                                                                                                                                                                                                    |               |
+| `-webkit-animation-name`             | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-animation-play-state`       | `running`                                                                                                                                                                                                                     |               |
+| `-webkit-animation-timing-function`  | `linear`                                                                                                                                                                                                                      |               |
+| `-webkit-appearance`                 | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-backface-visibility`        | `visible`                                                                                                                                                                                                                     |               |
+| `-webkit-background-clip`            | `content-box`                                                                                                                                                                                                                 |               |
+| `-webkit-background-origin`          | `content-box`                                                                                                                                                                                                                 |               |
+| `-webkit-background-size`            | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-border-bottom-left-radius`  | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-border-bottom-right-radius` | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-border-radius`              | Shorthand for `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`                                                                                                  |               |
+| `-webkit-border-top-left-radius`     | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-border-top-right-radius`    | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-box-orient`                 | `horizontal`                                                                                                                                                                                                                  |               |
+| `-webkit-box-shadow`                 | `1px 1px`                                                                                                                                                                                                                     |               |
+| `-webkit-box-sizing`                 | `content-box`                                                                                                                                                                                                                 |               |
+| `-webkit-filter`                     | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-flex`                       | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                                                                                                                                        |               |
+| `-webkit-flex-basis`                 | `content`                                                                                                                                                                                                                     |               |
+| `-webkit-flex-direction`             | `row`                                                                                                                                                                                                                         |               |
+| `-webkit-flex-flow`                  | Shorthand for `flex-direction`, `flex-wrap`                                                                                                                                                                                   |               |
+| `-webkit-flex-grow`                  | `1`                                                                                                                                                                                                                           |               |
+| `-webkit-flex-shrink`                | `1`                                                                                                                                                                                                                           |               |
+| `-webkit-flex-wrap`                  | `wrap`                                                                                                                                                                                                                        |               |
+| `-webkit-justify-content`            | `center`                                                                                                                                                                                                                      |               |
+| `-webkit-mask`                       | Shorthand for `mask-image`, `mask-position`, `mask-size`, `mask-repeat`, `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode`                                                                                            |               |
+| `-webkit-mask-clip`                  | `content-box`                                                                                                                                                                                                                 |               |
+| `-webkit-mask-composite`             | `initial`                                                                                                                                                                                                                     |               |
+| `-webkit-mask-image`                 | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-mask-origin`                | `content-box`                                                                                                                                                                                                                 |               |
+| `-webkit-mask-position`              | `left`                                                                                                                                                                                                                        |               |
+| `-webkit-mask-repeat`                | `repeat`                                                                                                                                                                                                                      |               |
+| `-webkit-mask-size`                  | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-perspective`                | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-perspective-origin`         | `left`                                                                                                                                                                                                                        |               |
+| `-webkit-tap-highlight-color`        | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-text-size-adjust`           | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-transform`                  | `none`                                                                                                                                                                                                                        |               |
+| `-webkit-transform-origin`           | `left`                                                                                                                                                                                                                        |               |
+| `-webkit-transform-style`            | `flat`                                                                                                                                                                                                                        |               |
+| `-webkit-transition`                 | Shorthand for `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior`                                                                                           |               |
+| `-webkit-transition-delay`           | `1s`                                                                                                                                                                                                                          |               |
+| `-webkit-transition-duration`        | `1s`                                                                                                                                                                                                                          |               |
+| `-webkit-transition-property`        | `all`                                                                                                                                                                                                                         |               |
+| `-webkit-transition-timing-function` | `linear`                                                                                                                                                                                                                      |               |
+| `-webkit-user-select`                | `all`, `auto`, `none`, `text`                                                                                                                                                                                                 |               |
 
 ## Left out on purpose
 
@@ -742,7 +800,6 @@ These are left out on purpose, because iOS and Android have no equivalent:
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `page`                                                                             | Applies only to print. It names a page type for paged media, which iOS and Android apps don't have. |                                                                              |
 | `page-break-after`, `page-break-before`, `page-break-inside`, `print-color-adjust` | Applies only to print. iOS and Android apps have no print or paged media.                           |                                                                              |
-| `forced-color-adjust`                                                              | iOS and Android have no forced-colors mode.                                                         | The core parses it and behaves as in `forced-colors: none`.                  |
 | `window-drag`, `app-region`                                                        | Only installed desktop web apps can drag their window.                                              | The core parses it with no effect, as a Chromium tab does.                   |
 | `scrollbar-color`                                                                  | iOS scroll indicators take only a light or dark style.                                              | The color maps to the indicator style on iOS and tints the thumb on Android. |
 

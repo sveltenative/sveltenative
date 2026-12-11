@@ -217,6 +217,8 @@ class CSSStyleSheet extends cssom.CSSStyleSheet {
   }
 }
 
+idl(CSSStyleSheet);
+
 const sheetScopes = new WeakMap<object, Scope>();
 const LIST = Symbol("StyleSheetList");
 
@@ -288,6 +290,8 @@ class StyleSheetList {
     yield* orderedSheets(listScope(this));
   }
 }
+
+idl(StyleSheetList);
 
 const hiddenFields = new WeakMap<object, Record<string, unknown>>();
 
@@ -925,7 +929,7 @@ function linkURL(element: SNElement): string | null {
 }
 
 function sourceKey(element: SNElement): string | null {
-  if (!element.isConnected) return null;
+  if (!element.isConnected || element.ownerDocument !== document) return null;
   if (slots(element).tag === "link") return linkURL(element);
   return isStyleType(element) ? (element.textContent ?? "") : null;
 }

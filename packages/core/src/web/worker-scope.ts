@@ -7,6 +7,7 @@ import {
   EventTarget,
   uncaughtEvent,
 } from "./events.ts";
+import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
   deliver,
   ERROR,
@@ -21,6 +22,11 @@ import {
   STORAGE,
 } from "./messaging.ts";
 import { URL } from "./url/url.ts";
+import {
+  NavigatorUAData,
+  navigatorUAData,
+  setIdentitySource,
+} from "./user-agent.ts";
 import { native, settings } from "./worker-host.ts";
 import {
   receiveStorage,
@@ -147,17 +153,49 @@ define(
     toString: () => href.href,
   }),
 );
-define(
-  "navigator",
-  Object.freeze({
-    userAgent: settings.userAgent,
-    language: languages[0],
-    languages,
-    onLine: true,
-    platform: settings.platform,
-    hardwareConcurrency: native.hardwareConcurrency ?? 1,
+const { identity } = settings;
+const WORKER_NAVIGATOR = Symbol("WorkerNavigator");
+const navigators = new WeakSet<object>();
+
+class WorkerNavigator {
+  constructor(token?: symbol) {
+    if (token !== WORKER_NAVIGATOR) throw new TypeError("Illegal constructor");
+    navigators.add(this);
+  }
+}
+
+const workerNavigatorFields = Object.entries({
+  userAgent: identity?.userAgent ?? "",
+  appVersion: identity?.appVersion ?? "",
+  appCodeName: "Mozilla",
+  appName: "Netscape",
+  product: "Gecko",
+  platform: identity?.platform ?? "",
+  language: languages[0],
+  languages,
+  onLine: true,
+  hardwareConcurrency: native.hardwareConcurrency ?? 1,
+  ...(identity?.hints != null && {
+    userAgentData: navigatorUAData(identity.hints),
   }),
-);
+});
+for (const [key, value] of workerNavigatorFields) {
+  const get = function (this: object): unknown {
+    if (!navigators.has(this)) throw illegal();
+    return value;
+  };
+  Object.defineProperty(get, "name", { value: `get ${key}` });
+  Object.defineProperty(WorkerNavigator.prototype, key, {
+    get,
+    enumerable: true,
+    configurable: true,
+  });
+}
+idl(WorkerNavigator);
+if (identity != null) setIdentitySource(() => identity);
+if (identity?.hints != null) define("NavigatorUAData", NavigatorUAData);
+define("WorkerNavigator", WorkerNavigator);
+define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
 
 function network(event: Array<unknown>): void {
   const [op, id, ...rest] = event;
@@ -217,6 +255,7 @@ listen(settings.port, (kind, data, ports) => {
   }
 });
 
+exposeInterfaces();
 let isLoaded = true;
 try {
   isLoaded = native.load?.(settings.url) === true;

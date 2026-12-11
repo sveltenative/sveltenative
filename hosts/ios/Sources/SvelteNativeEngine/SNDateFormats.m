@@ -5,10 +5,6 @@ static NSString *languageOf(NSString *identifier) {
   return [normalized componentsSeparatedByString:@"_"].firstObject ?: @"";
 }
 
-static NSString *normalized(NSString *pattern) {
-  return [pattern stringByReplacingOccurrencesOfString:@" " withString:@" "];
-}
-
 @implementation SNDateFormats
 
 + (NSLocale *)locale {
@@ -46,10 +42,12 @@ static NSString *normalized(NSString *pattern) {
   NSString *canonical = [NSLocale canonicalLanguageIdentifierFromString:locale.localeIdentifier];
   NSDictionary *formats = @{
     @"date" : shortDate.dateFormat,
-    @"time" : normalized(shortTime.dateFormat),
-    @"timeWithSeconds" : normalized(formatter(NSDateFormatterNoStyle, NSDateFormatterMediumStyle).dateFormat),
-    @"dateTime" : normalized(formatter(NSDateFormatterShortStyle, NSDateFormatterShortStyle).dateFormat),
-    @"dateTimeWithSeconds" : normalized(formatter(NSDateFormatterShortStyle, NSDateFormatterMediumStyle).dateFormat),
+    @"time" : shortTime.dateFormat,
+    @"timeWithSeconds" : formatter(NSDateFormatterNoStyle, NSDateFormatterMediumStyle).dateFormat,
+    @"dateTime" : formatter(NSDateFormatterShortStyle, NSDateFormatterShortStyle).dateFormat,
+    @"dateTimeWithSeconds" : formatter(NSDateFormatterShortStyle, NSDateFormatterMediumStyle).dateFormat,
+    @"mediumDate" : formatter(NSDateFormatterMediumStyle, NSDateFormatterNoStyle).dateFormat,
+    @"mediumDateTime" : formatter(NSDateFormatterMediumStyle, NSDateFormatterShortStyle).dateFormat,
     @"month" : [NSDateFormatter dateFormatFromTemplate:@"yyyyMMMM" options:0 locale:locale] ?: @"yyyy-MM",
     @"months" : shortDate.monthSymbols,
     @"shortMonths" : shortDate.shortMonthSymbols,

@@ -294,15 +294,12 @@ pub fn angle(value: &str) -> Option<f32> {
     if value == "0" {
         return Some(0.0);
     }
+    if value.contains('(') {
+        return values::angle_math(value);
+    }
     let split = value.find(|c: char| c.is_ascii_alphabetic())?;
     let number: f32 = value[..split].parse().ok()?;
-    Some(match &*value[split..].to_ascii_lowercase() {
-        "deg" => number,
-        "rad" => number.to_degrees(),
-        "grad" => number * 0.9,
-        "turn" => number * 360.0,
-        _ => return None,
-    })
+    values::degrees(number, &value[split..])
 }
 
 fn fraction(value: &str, units: &Units) -> Option<f32> {
@@ -317,7 +314,7 @@ fn color(value: &str, dark: bool) -> Option<ColorValue> {
     values::color(value, Rgba::BLACK, dark)
 }
 
-fn shadow(value: &str, units: &Units, dark: bool, filter: bool) -> Option<Shadow> {
+pub(crate) fn shadow(value: &str, units: &Units, dark: bool, filter: bool) -> Option<Shadow> {
     let mut lengths = Vec::new();
     let mut color_value = None;
     let mut inset = false;

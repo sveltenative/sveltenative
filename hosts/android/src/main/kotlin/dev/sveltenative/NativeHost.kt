@@ -17,7 +17,7 @@ import java.nio.ByteBuffer
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(7)
+  private val measured = FloatArray(10)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
@@ -67,6 +67,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     if (handle == 0L) FloatArray(1) else nativeSvgImage(handle, id, width, height)
 
   fun paint(id: Int): FloatArray = if (handle == 0L) FloatArray(4) else nativePaint(handle, id)
+
+  fun textPaint(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativeTextPaint(handle, id)
 
   fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     nativeLayerTile(raw, width, height, ratio)
@@ -362,6 +364,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   ): Boolean
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray
+
+  private external fun nativeTextPaint(handle: Long, id: Int): FloatArray
 
   private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray

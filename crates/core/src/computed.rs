@@ -480,6 +480,7 @@ pub fn is_shorthand(name: &str) -> bool {
         || matches!(
             name,
             "text-decoration"
+                | "text-emphasis"
                 | "font"
                 | "container"
                 | "transition"
@@ -496,8 +497,6 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "grid-column"
                 | "list-style"
                 | "word-wrap"
-                | "-webkit-appearance"
-                | "-webkit-user-select"
         )
 }
 
@@ -645,8 +644,6 @@ pub fn shorthand(
     }
     match name {
         "word-wrap" => get("overflow-wrap"),
-        "-webkit-appearance" => get("appearance"),
-        "-webkit-user-select" => get("user-select"),
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))
@@ -675,15 +672,20 @@ pub fn shorthand(
         "list-style" => {
             Some(read(&["list-style-position", "list-style-image", "list-style-type"])?.join(" "))
         }
+        "text-emphasis" => Some(read(&["text-emphasis-style", "text-emphasis-color"])?.join(" ")),
         "text-decoration" => {
             let values = read(&[
                 "text-decoration-line",
                 "text-decoration-style",
                 "text-decoration-color",
+                "text-decoration-thickness",
             ])?;
             let mut parts = Vec::new();
             if values[0] != "none" {
                 parts.push(values[0].clone());
+            }
+            if values[3] != "auto" {
+                parts.push(values[3].clone());
             }
             if values[1] != "solid" {
                 parts.push(values[1].clone());

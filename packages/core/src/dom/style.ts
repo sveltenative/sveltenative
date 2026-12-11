@@ -1,5 +1,6 @@
 import { nativeHost } from "#renderer";
 import { DOMException } from "#web/events";
+import { idl } from "#web/idl";
 import {
   dashed,
   isPropertyName,
@@ -582,6 +583,8 @@ export class CSSStyleDeclaration {
     return "[object CSSStyleDeclaration]";
   }
 }
+
+idl(CSSStyleDeclaration);
 
 export function inlineStyle(owner: Owner): CSSStyleDeclaration {
   return withProperties(new CSSStyleDeclaration(owner));

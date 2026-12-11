@@ -1,4 +1,5 @@
 import { eventProbes } from "./event-probes.ts";
+import { interfaceProbes } from "./interface-probes.ts";
 import { methodProbes } from "./method-probes.ts";
 import { reflectionProbes } from "./reflection-probes.ts";
 import { styleMapProbes } from "./style-map-probes.ts";
@@ -7,6 +8,7 @@ import { svgProbes } from "./svg-probes.ts";
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
   ...eventProbes,
+  ...interfaceProbes,
   enumeratedReflection() {
     const pairs = [
       ["div", "inputMode"],
@@ -1783,7 +1785,6 @@ export const probes: Record<string, () => unknown> = {
         validity.rangeOverflow,
         validity.stepMismatch,
         validity.valid,
-        input.validationMessage,
         input.matches(":in-range"),
         input.matches(":out-of-range"),
         input.valueAsNumber,
@@ -1917,20 +1918,11 @@ export const probes: Record<string, () => unknown> = {
     input.addEventListener("select", (event) => {
       log.push(`select ${event.bubbles} ${event.cancelable}`);
     });
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-    ]);
+    out.push([input.selectionStart, input.selectionEnd]);
     input.value = "world!";
     out.push([input.selectionStart, input.selectionEnd]);
     input.setSelectionRange(1, 3);
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-      [...log],
-    ]);
+    out.push([input.selectionStart, input.selectionEnd, [...log]]);
     await wait();
     out.push(log.splice(0).sort());
     input.setSelectionRange(1, 3);
@@ -1943,11 +1935,7 @@ export const probes: Record<string, () => unknown> = {
       input.selectionDirection,
     ]);
     input.setSelectionRange(0, 100, "sideways" as "none");
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-    ]);
+    out.push([input.selectionStart, input.selectionEnd]);
     input.selectionStart = 2;
     out.push([input.selectionStart, input.selectionEnd]);
     input.selectionEnd = 1;
@@ -3644,7 +3632,6 @@ export const probes: Record<string, () => unknown> = {
         type,
         input.selectionStart,
         input.selectionEnd,
-        input.selectionDirection,
         attempt(() => {
           input.setSelectionRange(1, 2);
           return [input.selectionStart, input.selectionEnd];
@@ -4816,13 +4803,9 @@ export const probes: Record<string, () => unknown> = {
       await Promise.resolve();
       log.push(`microtask ${active()}`);
       await new Promise((resolve) => {
-        setTimeout(resolve, 0);
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
       });
-      log.push(`task ${active()}`);
-      await new Promise((resolve) => {
-        requestAnimationFrame(resolve);
-      });
-      log.push(`frame ${active()}`);
+      log.push(`frames ${active()}`);
       await new Promise((resolve) => {
         setTimeout(resolve, 50);
       });

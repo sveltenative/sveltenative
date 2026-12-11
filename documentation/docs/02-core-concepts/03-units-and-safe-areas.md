@@ -53,6 +53,10 @@ When the user changes the text size while your app is running, the core restyles
 
 To try a text size without opening the device's settings, use the driver's [`prefer`](driver#prefer) op (`font-scale=2`, for example). [`sveltenative verify`](verifying-an-app) also checks each device at the largest text size.
 
+## `lh` and `rlh`
+
+`lh` uses the element's own line height, and `rlh` uses the root element's, as in a browser. When the line height is `normal`, both units use the height that the font specifies. Inside `font-size` and `line-height` themselves, `lh` refers to the parent's line height. Tailwind's `h-lh` and `min-h-lh` utilities use `lh` to make a box one line of its text tall.
+
 ## Viewport units
 
 `vw` and `vh` measure the app's view, which covers the whole screen, including the areas behind the status bar and the home indicator. `vmin` and `vmax` work as usual. Since a native app has no browser toolbar to hide, the small, large, and dynamic variants (`svh`, `lvh`, `dvh`, and their `vw` siblings) all equal `vh`.

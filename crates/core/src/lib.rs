@@ -7,6 +7,7 @@ pub mod computed;
 pub mod container;
 pub mod css;
 pub mod cssom;
+pub mod decoration;
 pub mod device;
 pub mod ffi;
 pub mod font;
@@ -40,6 +41,7 @@ pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod tree;
+pub mod typography;
 pub mod values;
 pub mod vector;
 
@@ -414,6 +416,7 @@ pub struct Core {
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
     measurer: Box<dyn TextMeasurer>,
+    rlh: f32,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
     snap_containers: rustc_hash::FxHashSet<NodeId>,
@@ -483,6 +486,7 @@ impl Core {
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
             measurer,
+            rlh: 16.0,
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
             snap_containers: rustc_hash::FxHashSet::default(),
@@ -1596,6 +1600,10 @@ impl Core {
         }
     }
 
+    fn initial_line(&self) -> f32 {
+        style::line_unit(&ComputedStyle::initial(&self.env), self.measurer.as_ref())
+    }
+
     fn restyle(&mut self) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
@@ -1608,6 +1616,7 @@ impl Core {
         let mut rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
+        let initial_line = self.initial_line();
         let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
         let mut stack = vec![(HTML, full, false, false, op::NONE)];
@@ -1650,7 +1659,13 @@ impl Core {
                             } else {
                                 self.env.medium()
                             },
+                            rlh: if parent.is_some() {
+                                self.rlh
+                            } else {
+                                initial_line
+                            },
                             viewport,
+                            measurer: self.measurer.as_ref(),
                         };
                         let env = if surface == op::NONE {
                             self.env
@@ -1668,6 +1683,12 @@ impl Core {
                             vh: viewport[1],
                             cqw: viewport[0],
                             cqh: viewport[1],
+                            lh: style::line_unit(&base, self.measurer.as_ref()),
+                            rlh: if id == HTML {
+                                style::line_unit(&base, self.measurer.as_ref())
+                            } else {
+                                self.rlh
+                            },
                         };
                         let styler = &self.styler;
                         let previous = self.styles[id]
@@ -1743,6 +1764,13 @@ impl Core {
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
+                }
+                if id == HTML {
+                    let line = style::line_unit(&style, self.measurer.as_ref());
+                    if line != self.rlh {
+                        self.rlh = line;
+                        force_children = true;
+                    }
                 }
                 if self.styles[id].as_ref() != Some(&style)
                     && self.tree.element(id).is_some_and(|element| element.svg)
@@ -1874,6 +1902,7 @@ impl Core {
                     &self.styles,
                     &mut self.layout,
                     self.measurer.as_ref(),
+                    self.env.profile,
                 )
                 .run(
                     self.env.width,
@@ -2939,25 +2968,8 @@ impl Core {
         }
         let style = self.style(id)?;
         let element = self.tree.element(id)?;
-        let owner = self
-            .tree
-            .node(id)
-            .parent
-            .and_then(|parent| self.tree.element(parent))?;
-        match (element.tag.as_str(), owner.labeled_input()) {
-            (
-                "::after",
-                Some(input @ (tree::LabeledInput::Calendar | tree::LabeledInput::Clock)),
-            ) => {
-                let glyph = if input == tree::LabeledInput::Clock {
-                    glyph::Glyph::Clock
-                } else {
-                    glyph::Glyph::Calendar
-                };
-                let shade = if style.dark { 255 } else { 0 };
-                Some((glyph, values::Rgba::rgb8(shade, shade, shade)))
-            }
-            ("::marker", _) => {
+        match element.tag.as_str() {
+            "::marker" => {
                 let symbol = style
                     .generated
                     .symbol()
@@ -3220,6 +3232,9 @@ impl Core {
     }
 
     fn computed_value(&mut self, id: NodeId, name: &str) -> Option<String> {
+        if let Some(target) = style::alias(name) {
+            return self.computed_value(id, target);
+        }
         if let Some(physical) = style::logical(name) {
             let physical = if self.style(id)?.rtl {
                 computed::flip(&physical)
@@ -4333,9 +4348,10 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
-    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+    pub fn matches(&self, id: NodeId, selector: &str, scope: NodeId) -> Option<bool> {
         self.tree.get(id)?;
-        select::matches(&self.tree, id, selector)
+        self.tree.get(scope)?;
+        select::matches(&self.tree, id, selector, scope)
     }
 
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<std::borrow::Cow<'_, str>> {
@@ -5439,6 +5455,14 @@ impl Core {
             matrix = paint::project(&self.step(index, scrolled), &matrix);
         }
         Some(matrix)
+    }
+
+    pub(crate) fn absolute_at(&self, index: usize) -> Option<Frame> {
+        self.absolute(index, false)
+    }
+
+    pub(crate) fn font_metrics(&self, style: &ComputedStyle) -> text::Measured {
+        self.measurer.measure("", style)
     }
 
     fn absolute(&self, index: usize, scrolled: bool) -> Option<Frame> {

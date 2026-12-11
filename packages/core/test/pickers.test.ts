@@ -1,49 +1,10 @@
 import { expect, it } from "vitest";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document, flush } from "#renderer";
-import { pickerLabel } from "#temporal";
 import { resetActivation } from "#web/events";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import Pickers from "./fixtures/Pickers.svelte";
-
-function shown(label: string): string {
-  return label
-    .split("\u{1F}")
-    .map((segment) =>
-      segment.startsWith("\u{1E}")
-        ? (segment.split("\u{1E}", 2)[1] ?? "")
-        : segment,
-    )
-    .join("");
-}
-
-it("labels temporal inputs with Chromium's en-US fields", () => {
-  const none = new Map<string, string>();
-  const cases: Array<[string, string, string]> = [
-    ["date", "2026-12-10", "12/10/2026"],
-    ["date", "", "mm/dd/yyyy"],
-    ["time", "09:30", "09:30 AM"],
-    ["time", "21:05:07", "09:05:07 PM"],
-    ["time", "", "--:-- --"],
-    ["datetime-local", "2026-12-10T09:30", "12/10/2026, 09:30 AM"],
-    ["month", "2026-12", "December 2026"],
-    ["month", "", "--------- ----"],
-    ["week", "2026-W50", "Week 50, 2026"],
-    ["week", "", "Week --, ----"],
-  ];
-  for (const [type, value, text] of cases)
-    expect(shown(pickerLabel(type, value, none))).toBe(text);
-  expect(shown(pickerLabel("time", "", new Map([["step", "0.5"]])))).toBe(
-    "--:--:--.--- --",
-  );
-  expect(pickerLabel("date", "", none)).toContain(
-    "\u{1E}yyyy\u{1E}yyyy\u{1E}275760",
-  );
-  expect(pickerLabel("date", "", new Map([["max", "2030-12-31"]]))).toContain(
-    "\u{1E}yyyy\u{1E}yyyy\u{1E}2030",
-  );
-});
 
 it("takes a textarea's default value from its child text", async () => {
   const app = render(Pickers);

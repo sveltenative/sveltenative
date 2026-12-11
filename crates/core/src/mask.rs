@@ -8,7 +8,24 @@ use crate::values::{self, Len, Rgba, Units};
 use crate::vector::MaskImage;
 
 pub const MODES: [&str; 3] = ["match-source", "alpha", "luminance"];
-pub const COMPOSITES: [&str; 4] = ["add", "subtract", "intersect", "exclude"];
+pub const COMPOSITES: [&str; 16] = [
+    "add",
+    "subtract",
+    "intersect",
+    "exclude",
+    "clear",
+    "copy",
+    "source-over",
+    "source-in",
+    "source-out",
+    "source-atop",
+    "destination-over",
+    "destination-in",
+    "destination-out",
+    "destination-atop",
+    "xor",
+    "plus-lighter",
+];
 pub const BOXES: [&str; 7] = [
     "border-box",
     "padding-box",
@@ -18,7 +35,7 @@ pub const BOXES: [&str; 7] = [
     "view-box",
     "no-clip",
 ];
-pub const LONGHANDS: [&str; 8] = [
+pub const LONGHANDS: [&str; 9] = [
     "mask-image",
     "mask-mode",
     "mask-position",
@@ -27,6 +44,7 @@ pub const LONGHANDS: [&str; 8] = [
     "mask-origin",
     "mask-clip",
     "mask-composite",
+    "-webkit-mask-composite",
 ];
 const NO_CLIP: u8 = 6;
 const MAX_SIDE: f32 = 4096.0;
@@ -96,9 +114,14 @@ pub fn set(mask: &mut Mask, name: &str, value: &str, units: &Units, dark: bool) 
         "mask-clip" => paint::list(value, boxes)
             .map(|clips| mask.clips = clips)
             .is_some(),
-        "mask-composite" => paint::list(value, |item| paint::keyword(&COMPOSITES, item))
+        "mask-composite" | "-webkit-mask-composite" => {
+            let legacy = name != "mask-composite";
+            paint::list(value, |item| {
+                paint::keyword(&COMPOSITES, item).filter(|&at| (at >= 4) == legacy)
+            })
             .map(|composites| mask.composites = composites)
-            .is_some(),
+            .is_some()
+        }
         _ => false,
     }
 }
@@ -112,7 +135,9 @@ pub fn copy(mask: &mut Mask, name: &str, from: &Mask) {
         "mask-repeat" => mask.repeats.clone_from(&from.repeats),
         "mask-origin" => mask.origins.clone_from(&from.origins),
         "mask-clip" => mask.clips.clone_from(&from.clips),
-        "mask-composite" => mask.composites.clone_from(&from.composites),
+        "mask-composite" | "-webkit-mask-composite" => {
+            mask.composites.clone_from(&from.composites);
+        }
         _ => {}
     }
 }
@@ -137,7 +162,7 @@ pub fn css_value(mask: &Mask, name: &str, current: Rgba) -> Option<String> {
         "mask-repeat" => cycled(&mask.repeats, count, |repeat| paint::repeat_css(*repeat)),
         "mask-origin" => names(&mask.origins, &BOXES),
         "mask-clip" => names(&mask.clips, &BOXES),
-        "mask-composite" => names(&mask.composites, &COMPOSITES),
+        "mask-composite" | "-webkit-mask-composite" => names(&mask.composites, &COMPOSITES),
         _ => return None,
     })
 }
@@ -186,7 +211,7 @@ pub fn expand(value: &str, keyword: bool) -> Vec<(String, String)> {
                 boxes.push(part);
             } else if MODES.contains(&part) {
                 mode = part;
-            } else if COMPOSITES.contains(&part) {
+            } else if COMPOSITES[..4].contains(&part) {
                 composite = part;
             } else if paint::is_position_word(part, units) {
                 position.push(part);
@@ -381,9 +406,14 @@ pub fn render(
                 for (d, &s) in below.iter_mut().zip(&source) {
                     let (s, dv) = (u32::from(s), u32::from(*d));
                     let value = match composite {
-                        1 => s * (255 - dv),
-                        2 => s * dv,
-                        3 => s * (255 - dv) + dv * (255 - s),
+                        4 => 0,
+                        5 | 13 => s * 255,
+                        1 | 8 => s * (255 - dv),
+                        2 | 7 | 11 => s * dv,
+                        9 => dv * 255,
+                        12 => dv * (255 - s),
+                        3 | 14 => s * (255 - dv) + dv * (255 - s),
+                        15 => (s + dv) * 255,
                         _ => s * 255 + dv * (255 - s),
                     };
                     *d = ((value + 127) / 255).min(255) as u8;

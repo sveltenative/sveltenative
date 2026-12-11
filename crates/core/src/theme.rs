@@ -157,7 +157,15 @@ impl Core {
         } else {
             Phase::Normal
         };
+        let is_chooser = self.env.profile == crate::style::Profile::Ios
+            && self.tree.element(host)?.labeled_input() == Some(LabeledInput::Temporal);
         let look = match part {
+            Part::Field if is_chooser => Look {
+                part,
+                fill: style.background_color.resolve(style.color),
+                border: Some(style.border_color[0].resolve(style.color)),
+                radius: size[0].min(size[1]) / 2.0,
+            },
             Part::Button if size[0] < SMALL || size[1] < SMALL => Look {
                 part,
                 fill: button(phase, style.dark).0,

@@ -1,16 +1,27 @@
 import "./setup.ts";
 import { expect, it } from "vitest";
 
-it.each([
-  ["index", import("../src/native/index.ts"), import("../src/web/index.ts")],
-  ["bits", import("../src/native/bits.ts"), import("../src/web/bits.ts")],
-  ["vaul", import("../src/native/vaul.ts"), import("../src/web/vaul.ts")],
-])(
+const ENTRIES = [
+  [
+    "index",
+    await import("../src/native/index.ts"),
+    await import("../src/web/index.ts"),
+  ],
+  [
+    "bits",
+    await import("../src/native/bits.ts"),
+    await import("../src/web/bits.ts"),
+  ],
+  [
+    "vaul",
+    await import("../src/native/vaul.ts"),
+    await import("../src/web/vaul.ts"),
+  ],
+] as const;
+
+it.each(ENTRIES)(
   "exports the same names from the native and web %s entries",
-  async (_, native, web) => {
-    expect(new Set(Object.keys(await native))).toEqual(
-      new Set(Object.keys(await web)),
-    );
+  (_, native, web) => {
+    expect(new Set(Object.keys(native))).toEqual(new Set(Object.keys(web)));
   },
-  30_000,
 );

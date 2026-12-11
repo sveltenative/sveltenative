@@ -1,0 +1,338 @@
+use std::rc::Rc;
+
+use crate::paint::{self, Shadow};
+use crate::values::{self, ColorValue, Len, Rgba, Units, serialize_number};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TabSize {
+    Spaces(f32),
+    Px(f32),
+}
+
+const KEYWORDS: [(&str, &[&str]); 2] = [
+    (
+        "forced-color-adjust",
+        &["auto", "none", "preserve-parent-color"],
+    ),
+    ("text-decoration-skip-ink", &["auto", "none", "all"]),
+];
+
+pub const FROM_FONT: u8 = 1;
+pub const UNDER: u8 = 2;
+pub const LEFT: u8 = 4;
+pub const RIGHT: u8 = 8;
+const SHAPES: [&str; 5] = ["dot", "circle", "double-circle", "triangle", "sesame"];
+const MARKS: [[char; 2]; 5] = [
+    ['\u{2022}', '\u{25E6}'],
+    ['\u{25CF}', '\u{25CB}'],
+    ['\u{25C9}', '\u{25CE}'],
+    ['\u{25B2}', '\u{25B3}'],
+    ['\u{FE45}', '\u{FE46}'],
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Emphasis {
+    None,
+    Mark {
+        open: Option<bool>,
+        shape: Option<u8>,
+    },
+    Text(Rc<str>),
+}
+
+impl Emphasis {
+    pub fn mark(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Mark { open, shape } => Some(
+                MARKS[usize::from(shape.unwrap_or(0))][usize::from(open.unwrap_or(false))]
+                    .to_string(),
+            ),
+            Self::Text(text) => Some(text.to_string()),
+        }
+    }
+}
+
+fn keyword_slot(name: &str) -> Option<usize> {
+    KEYWORDS.iter().position(|(known, _)| *known == name)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typography {
+    pub tab_size: TabSize,
+    keywords: [u8; KEYWORDS.len()],
+    pub underline_offset: Option<Len>,
+    pub underline_position: u8,
+    pub shadows: Vec<Shadow>,
+    pub emphasis: Emphasis,
+    pub emphasis_color: ColorValue,
+    pub emphasis_under: bool,
+    pub emphasis_left: bool,
+}
+
+impl Default for Typography {
+    fn default() -> Self {
+        Self {
+            tab_size: TabSize::Spaces(8.0),
+            keywords: [0; KEYWORDS.len()],
+            underline_offset: None,
+            underline_position: 0,
+            shadows: Vec::new(),
+            emphasis: Emphasis::None,
+            emphasis_color: ColorValue::Current,
+            emphasis_under: false,
+            emphasis_left: false,
+        }
+    }
+}
+
+pub const INHERITED: [&str; 9] = [
+    "tab-size",
+    "forced-color-adjust",
+    "text-decoration-skip-ink",
+    "text-underline-offset",
+    "text-underline-position",
+    "text-shadow",
+    "text-emphasis-style",
+    "text-emphasis-color",
+    "text-emphasis-position",
+];
+
+pub fn is_longhand(name: &str) -> bool {
+    INHERITED.contains(&name)
+}
+
+impl Typography {
+    pub fn keyword(&self, name: &str) -> &'static str {
+        keyword_slot(name).map_or("", |slot| {
+            KEYWORDS[slot].1[usize::from(self.keywords[slot])]
+        })
+    }
+}
+
+pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: bool) -> bool {
+    if let Some(slot) = keyword_slot(name) {
+        let Some(index) = KEYWORDS[slot]
+            .1
+            .iter()
+            .position(|keyword| keyword.eq_ignore_ascii_case(value))
+        else {
+            return false;
+        };
+        text.keywords[slot] = index as u8;
+        return true;
+    }
+    match name {
+        "tab-size" => {
+            let size = match values::number_or_length(value, units) {
+                Some(Ok(spaces)) if spaces >= 0.0 => TabSize::Spaces(spaces),
+                Some(Err(len)) if len.pct == 0.0 && len.expr == 0 && len.px >= 0.0 => {
+                    TabSize::Px(len.px)
+                }
+                _ => return false,
+            };
+            text.tab_size = size;
+            true
+        }
+        "text-underline-offset" => {
+            if value.eq_ignore_ascii_case("auto") {
+                text.underline_offset = None;
+                return true;
+            }
+            values::length(value, units)
+                .map(|len| text.underline_offset = Some(len))
+                .is_some()
+        }
+        "text-underline-position" => underline_position(value)
+            .map(|bits| text.underline_position = bits)
+            .is_some(),
+        "text-shadow" => {
+            if value.eq_ignore_ascii_case("none") {
+                text.shadows.clear();
+                return true;
+            }
+            paint::list(value, |item| paint::shadow(item, units, dark, true))
+                .map(|shadows| text.shadows = shadows)
+                .is_some()
+        }
+        "text-emphasis-style" => emphasis(value).map(|style| text.emphasis = style).is_some(),
+        "text-emphasis-color" => values::color(value, Rgba::TRANSPARENT, dark)
+            .map(|color| text.emphasis_color = color)
+            .is_some(),
+        "text-emphasis-position" => {
+            let (mut side, mut edge) = (None, None);
+            for word in value.split_whitespace() {
+                match word.to_ascii_lowercase().as_str() {
+                    "over" if side.is_none() => side = Some(false),
+                    "under" if side.is_none() => side = Some(true),
+                    "left" if edge.is_none() => edge = Some(true),
+                    "right" if edge.is_none() => edge = Some(false),
+                    _ => return false,
+                }
+            }
+            let Some(under) = side else {
+                return false;
+            };
+            text.emphasis_under = under;
+            text.emphasis_left = edge.unwrap_or(false);
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn is_emphasis_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    matches!(word.as_str(), "none" | "filled" | "open") || SHAPES.contains(&word.as_str())
+}
+
+fn underline_position(value: &str) -> Option<u8> {
+    let mut bits = 0;
+    for word in value.split_whitespace() {
+        let bit = match word.to_ascii_lowercase().as_str() {
+            "auto" if value.split_whitespace().count() == 1 => return Some(0),
+            "from-font" if value.split_whitespace().count() == 1 => return Some(FROM_FONT),
+            "under" => UNDER,
+            "left" if bits & RIGHT == 0 => LEFT,
+            "right" if bits & LEFT == 0 => RIGHT,
+            _ => return None,
+        };
+        if bits & bit != 0 {
+            return None;
+        }
+        bits |= bit;
+    }
+    (bits != 0).then_some(bits)
+}
+
+fn emphasis(value: &str) -> Option<Emphasis> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(Emphasis::None);
+    }
+    if value.starts_with(['"', '\'']) {
+        let text = cssparser::Parser::new(value)
+            .parse_entirely(|input| {
+                input
+                    .expect_string()
+                    .map(|text| text.as_ref().to_owned())
+                    .map_err(cssparser::ParseError::<()>::from)
+            })
+            .ok()?;
+        return Some(Emphasis::Text(text.into()));
+    }
+    let (mut open, mut shape) = (None, None);
+    for word in value.split_whitespace() {
+        let word = word.to_ascii_lowercase();
+        match word.as_str() {
+            "filled" if open.is_none() => open = Some(false),
+            "open" if open.is_none() => open = Some(true),
+            _ if shape.is_none() && SHAPES.contains(&word.as_str()) => {
+                shape = SHAPES
+                    .iter()
+                    .position(|known| *known == word)
+                    .map(|at| at as u8);
+            }
+            _ => return None,
+        }
+    }
+    (open.is_some() || shape.is_some()).then_some(Emphasis::Mark { open, shape })
+}
+
+pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
+    if let Some(slot) = keyword_slot(name) {
+        text.keywords[slot] = from.keywords[slot];
+    } else {
+        match name {
+            "tab-size" => text.tab_size = from.tab_size,
+            "text-underline-offset" => text.underline_offset = from.underline_offset,
+            "text-underline-position" => text.underline_position = from.underline_position,
+            "text-shadow" => text.shadows.clone_from(&from.shadows),
+            "text-emphasis-style" => text.emphasis = from.emphasis.clone(),
+            "text-emphasis-color" => text.emphasis_color = from.emphasis_color,
+            "text-emphasis-position" => {
+                text.emphasis_under = from.emphasis_under;
+                text.emphasis_left = from.emphasis_left;
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String> {
+    if keyword_slot(name).is_some() {
+        return Some(text.keyword(name).to_owned());
+    }
+    Some(match name {
+        "tab-size" => match text.tab_size {
+            TabSize::Spaces(spaces) => serialize_number(spaces),
+            TabSize::Px(px) => format!("{}px", serialize_number(px)),
+        },
+        "text-underline-offset" => text.underline_offset.map_or("auto".to_owned(), Len::css),
+        "text-underline-position" => {
+            let bits = text.underline_position;
+            if bits == 0 {
+                "auto".to_owned()
+            } else if bits == FROM_FONT {
+                "from-font".to_owned()
+            } else {
+                [(UNDER, "under"), (LEFT, "left"), (RIGHT, "right")]
+                    .iter()
+                    .filter(|(bit, _)| bits & bit != 0)
+                    .map(|(_, word)| *word)
+                    .collect::<Vec<&str>>()
+                    .join(" ")
+            }
+        }
+        "text-shadow" if text.shadows.is_empty() => "none".to_owned(),
+        "text-shadow" => text
+            .shadows
+            .iter()
+            .map(|shadow| paint::shadow_css(shadow, current, true))
+            .collect::<Vec<String>>()
+            .join(", "),
+        "text-emphasis-style" => match &text.emphasis {
+            Emphasis::None => "none".to_owned(),
+            Emphasis::Text(mark) => crate::generated::quoted(mark),
+            Emphasis::Mark { open, shape } => {
+                let shape = SHAPES[usize::from(shape.unwrap_or(0))];
+                if *open == Some(true) {
+                    format!("open {shape}")
+                } else {
+                    shape.to_owned()
+                }
+            }
+        },
+        "text-emphasis-color" => text.emphasis_color.resolve(current).to_css(),
+        "text-emphasis-position" => {
+            let side = if text.emphasis_under { "under" } else { "over" };
+            if text.emphasis_left {
+                format!("{side} left")
+            } else {
+                side.to_owned()
+            }
+        }
+        _ => return None,
+    })
+}
+
+pub fn tab_width(
+    size: TabSize,
+    advance: f32,
+    glyph: f32,
+    letter_spacing: f32,
+    position: f32,
+) -> f32 {
+    let interval = match size {
+        TabSize::Spaces(spaces) => spaces * advance,
+        TabSize::Px(px) => px,
+    };
+    if interval <= 0.0 {
+        return letter_spacing;
+    }
+    let distance = interval - position.rem_euclid(interval);
+    if distance < glyph / 2.0 {
+        distance + interval
+    } else {
+        distance
+    }
+}

@@ -2,6 +2,7 @@ import { parse } from "parse5";
 import {
   buildInto,
   cachedList,
+  createdIn,
   createInstruction,
   descendants,
   document,
@@ -12,6 +13,7 @@ import {
   linked,
   nodeTree,
   pointArguments,
+  reacting,
   removeNode,
   replaceAll,
   retarget,
@@ -25,11 +27,12 @@ import {
 } from "#renderer";
 import { DOMException } from "#web/events";
 import type { HTMLCollection } from "./lists.ts";
-import { createCData, isSecondary } from "./documents.ts";
+import { createCData, isSecondary, setQuirky } from "./documents.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
 import { getter, invalidCharacter, method, required } from "./node-members.ts";
 import { installViewTransitions } from "./view-transitions.ts";
+import { declarationOf } from "./xml-markup.ts";
 
 const TOKEN = Symbol("DocumentMembers");
 const ENCODING = ["UTF", "8"].join("-");
@@ -401,10 +404,10 @@ function write(owner: SNDocument, method: string, text: string): void {
   const state = stateOf(owner);
   if (state.buffer == null) openDocument(owner);
   state.buffer = `${state.buffer ?? ""}${text}`;
-  render(owner, state.buffer);
+  renderDocument(owner, state.buffer);
 }
 
-function render(owner: SNDocument, markup: string): void {
+export function renderDocument(owner: SNDocument, markup: string): void {
   const parsed = parse(markup);
   if (owner === document) {
     const html = document.documentElement;
@@ -419,8 +422,11 @@ function render(owner: SNDocument, markup: string): void {
     return;
   }
   for (const child of documentNodes(owner)) child.remove();
-  const holder = document.createDocumentFragment();
-  buildInto(holder, parsed.childNodes, false);
+  setQuirky(owner, parsed.mode === "quirks");
+  const holder = owner.createDocumentFragment();
+  createdIn(owner, () =>
+    reacting(() => buildInto(holder, parsed.childNodes, false)),
+  );
   const doctype = parsed.childNodes.find(
     (node) => node.nodeName === "#documentType",
   );
@@ -470,7 +476,9 @@ function documentDescriptors(): PropertyDescriptorMap {
     lastModified: getter((self: SNDocument) =>
       formatModified(stateOf(self).modified),
     ),
-    xmlEncoding: getter(() => null),
+    xmlEncoding: getter(
+      (self: SNDocument) => declarationOf(self)?.encoding ?? null,
+    ),
     xmlVersion: {
       configurable: true,
       enumerable: true,
@@ -478,7 +486,13 @@ function documentDescriptors(): PropertyDescriptorMap {
         return stateOf(this).xmlVersion;
       },
       set(this: SNDocument, value: unknown): void {
-        stateOf(this).xmlVersion = value == null ? null : String(value);
+        const version = value == null ? "" : String(value);
+        if (version !== "1.0")
+          throw new DOMException(
+            `Failed to set the 'xmlVersion' property on 'Document': This document does not support the XML version '${version}'.`,
+            "NotSupportedError",
+          );
+        stateOf(this).xmlVersion = version;
       },
     },
     rootElement: getter((self: SNDocument) => {

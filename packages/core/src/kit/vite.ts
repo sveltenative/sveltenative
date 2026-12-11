@@ -247,6 +247,7 @@ export async function kitPlugins(
         __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: String(version.pollInterval),
         __SVELTEKIT_HAS_SERVER_LOAD__: "true",
         __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
+        __SVELTEKIT_HAS_REROUTE__: "true",
       },
     },
   });

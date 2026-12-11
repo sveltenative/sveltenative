@@ -20,6 +20,9 @@ extern "C" fn measure(_: *mut c_void, text: SnStr, font: *const SnFont) -> SnMea
         avg_char_width: font.size,
         max_char_width: font.size * 0.8,
         vertical: 0.0,
+        float_ascent: 0.0,
+        underline_position: 0.0,
+        underline_thickness: 0.0,
     }
 }
 
@@ -215,7 +218,7 @@ fn text_fields_paint_chromium_native_theme() {
         rendered.node(date),
         [255, 255, 255, 255],
         [118, 118, 118, 255],
-        2.0,
+        1.0,
     );
     themed(
         rendered.node(area),

@@ -1,7 +1,9 @@
+import Network
 import PhotosUI
 import SvelteNativeEngine
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 private struct PickedFile: Sendable {
   var name: String
@@ -98,6 +100,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private var valuePicker: ValuePicker?
   private var scale: Float = 0
   private var generation = 0
+  private let paths = NWPathMonitor()
+  private var isOnline = true
 
   init(
     host: UIView, transport: Transport, store: DataStore, engine: @escaping () -> SNEngine?,
@@ -109,11 +113,37 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     self.engine = engine
     self.control = control
     self.bottomInset = bottomInset
+    super.init()
+    paths.pathUpdateHandler = { [weak self] path in
+      let isOnline = path.status == .satisfied
+      Task { @MainActor [weak self] in self?.networkChanged(isOnline) }
+    }
+    paths.start(queue: DispatchQueue(label: "dev.sveltenative.network"))
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(localeChanged), name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+  }
+
+  deinit {
+    paths.cancel()
+  }
+
+  @objc private func localeChanged() {
+    emit("languages", 0, ["languages": Locale.preferredLanguages])
+  }
+
+  private func networkChanged(_ next: Bool) {
+    guard next != isOnline else { return }
+    isOnline = next
+    emit("network", 0, ["isOnline": next])
   }
 
   func handle(_ op: String, id: Double, json: String, data: Data?) -> String {
     let detail = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
     switch op {
+    case "network":
+      isOnline = paths.currentPath.status == .satisfied
+      return isOnline ? "true" : "false"
+    case "system": return encode(Self.system)
     case "scale": return "\(Double(scale == 0 ? Float(host.traitCollection.displayScale) : scale))"
     case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
     case "session.set": storeSession(detail)
@@ -222,6 +252,20 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
       }
     }
   }
+
+  private static let system: [String: String] = {
+    let version = UIDevice.current.systemVersion.split(separator: ".")
+    let browser = "\(version.first ?? "0").\(version.count > 1 ? version[1] : "0")"
+    let key = "sveltenativeUserAgentOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    var os = UserDefaults.standard.string(forKey: key)
+    if os == nil, let agent = WKWebView(frame: .zero).value(forKey: "userAgent") as? String,
+      let range = agent.range(of: #"OS [\d_]+ like"#, options: .regularExpression)
+    {
+      os = String(agent[range].dropFirst(3).dropLast(5))
+      UserDefaults.standard.set(os, forKey: key)
+    }
+    return ["os": os ?? version.joined(separator: "_"), "browser": browser, "model": ""]
+  }()
 
   private func encode(_ value: Any) -> String {
     guard let data = try? JSONSerialization.data(withJSONObject: value) else { return "{}" }
