@@ -237,11 +237,13 @@ function simulator(): { udid: string; runtime: string } | null {
   ) as { devices: Record<string, Array<{ udid: string; name: string }>> };
   const booted = Object.entries(devices).flatMap(([runtime, list]) =>
     list
-      .filter(({ udid }) => (process.env.SIMULATOR_UDID ?? udid) === udid)
+      .filter(({ udid }) => (process.env.SN_SIMULATOR_UDID ?? udid) === udid)
       .map(({ udid }) => ({ udid, runtime })),
   );
   if (booted.length > 1)
-    throw new Error("more than one simulator is booted, so set SIMULATOR_UDID");
+    throw new Error(
+      "more than one simulator is booted, so set SN_SIMULATOR_UDID",
+    );
   return booted[0] ?? null;
 }
 
@@ -267,14 +269,18 @@ async function captureIos({
   });
 }
 
+const isLeased =
+  process.env.ANDROID_SERIAL != null || process.env.SN_SIMULATOR_UDID != null;
 try {
-  const serial = androidSerial();
+  const serial =
+    isLeased && process.env.ANDROID_SERIAL == null ? null : androidSerial();
   if (serial == null)
     process.stdout.write(
       "no Android device is running, so Chrome was skipped\n",
     );
   else await captureAndroid(serial);
-  const sim = simulator();
+  const sim =
+    isLeased && process.env.SN_SIMULATOR_UDID == null ? null : simulator();
   if (sim == null)
     process.stdout.write("no simulator is booted, so Safari was skipped\n");
   else await captureIos(sim);
