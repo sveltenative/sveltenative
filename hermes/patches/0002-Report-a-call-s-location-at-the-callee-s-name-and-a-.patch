@@ -1,0 +1,1733 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:37:09 -0500
+Subject: [PATCH 2/3] Report a call's location at the callee's name, and a new
+ expression's at new
+
+---
+ lib/Parser/JSParserImpl.cpp                   | 19 +++-
+ test/BCGen/HBC/__proto__.js                   |  4 +-
+ test/BCGen/HBC/basic_block_profiler.js        |  8 +-
+ test/BCGen/HBC/binary.js                      |  4 +-
+ test/BCGen/HBC/call_function.js               |  2 +-
+ test/BCGen/HBC/callbuiltin.js                 | 14 +--
+ test/BCGen/HBC/calln.js                       | 10 +-
+ test/BCGen/HBC/construct.js                   |  4 +-
+ test/BCGen/HBC/debuggercheckbreak.js          | 10 +-
+ test/BCGen/HBC/es6/spread-arguments.js        |  8 +-
+ test/BCGen/HBC/exceptions.js                  | 14 +--
+ test/BCGen/HBC/fibonacci.js                   |  4 +-
+ test/BCGen/HBC/for_in.js                      |  2 +-
+ test/BCGen/HBC/globals.js                     |  4 +-
+ test/BCGen/HBC/int-strict-equality.js         |  4 +-
+ test/BCGen/HBC/interp-dispatch.js             |  4 +-
+ test/BCGen/HBC/pretty.js                      |  2 +-
+ test/BCGen/HBC/private-property-cache-ids.js  |  8 +-
+ test/BCGen/HBC/store_to_env.js                |  8 +-
+ test/BCGen/HBC/switch-2.js                    |  6 +-
+ test/BCGen/HBC/switch-pretty.js               |  6 +-
+ test/BCGen/HBC/xmod-requires-opt.js           |  6 +-
+ test/IRGen/source_loc.js                      |  4 +-
+ .../switch-of-strings-back-branch.js          |  4 +-
+ test/Optimizer/switch-of-strings.js           |  2 +-
+ test/debugger/backtrace.js                    | 16 ++--
+ test/debugger/break-uncaught.js               |  6 +-
+ .../debugger-opcode-on-call-afterwards.js     |  8 +-
+ .../debugger-opcode-on-call-stepping.js       | 22 ++---
+ test/debugger/debugger-opcode-on-call.js      |  4 +-
+ test/debugger/debugger-opcode-on-ret.js       |  2 +-
+ test/debugger/exec-captured-state.js          |  8 +-
+ test/debugger/exec-exception.js               | 18 ++--
+ test/debugger/forEach-step-out.js             |  2 +-
+ test/debugger/fuzzy-break.js                  |  4 +-
+ test/debugger/lazy-step.js                    |  2 +-
+ test/debugger/ret-breakpoint.js               |  2 +-
+ test/debugger/step-in-async.js                |  2 +-
+ test/debugger/step-in-promise.js              |  4 +-
+ test/debugger/step-in.js                      |  4 +-
+ test/debugger/step-out-rec.js                 |  2 +-
+ test/debugger/step-out.js                     |  4 +-
+ test/hermes/call-location.js                  | 57 +++++++++++
+ test/hermes/call-stack.js                     |  8 +-
+ test/hermes/error-capture-stack-trace.js      | 24 ++---
+ .../error-prepare-stack-trace-uncaught-2.js   |  2 +-
+ test/hermes/error-prepare-stack-trace.js      |  6 +-
+ test/hermes/eval-errors.js                    |  4 +-
+ ...-capture-stack-trace-native-constructor.js | 18 ++--
+ ...gress-error-stack-native-stack-overflow.js | 30 +++---
+ .../hermes/regress-register-stack-overflow.js | 12 +--
+ test/hermes/source-url-error.js               |  2 +-
+ test/hermes/stacktrace-bound.js               | 14 +--
+ test/hermes/stacktrace.js                     | 28 +++---
+ unittests/API/APITest.cpp                     |  4 +-
+ unittests/VMRuntime/HeapSnapshotTest.cpp      | 18 ++--
+ .../VMRuntime/SamplingHeapProfilerTest.cpp    |  4 +-
+ unittests/VMRuntime/StackTracesTreeTest.cpp   | 94 +++++++++----------
+ 58 files changed, 333 insertions(+), 263 deletions(-)
+ create mode 100644 test/hermes/call-location.js
+
+diff --git a/lib/Parser/JSParserImpl.cpp b/lib/Parser/JSParserImpl.cpp
+index 8b1af66..490eb81 100644
+--- a/lib/Parser/JSParserImpl.cpp
++++ b/lib/Parser/JSParserImpl.cpp
+@@ -3778,6 +3778,19 @@ Optional<ESTree::Node *> JSParserImpl::parseMemberSelect(
+   llvm_unreachable("Invalid token in parseMemberSelect");
+ }
+ 
++/// \return the location that stack traces report for a call whose arguments
++/// start at \p paren: the callee's name when the callee is an identifier or a
++/// non-computed member expression, as other engines report it, and \p paren
++/// otherwise.
++static SMLoc callDebugLoc(ESTree::Node *callee, SMLoc paren) {
++  if (llvh::isa<ESTree::IdentifierNode>(callee))
++    return callee->getStartLoc();
++  if (auto *member = llvh::dyn_cast<ESTree::MemberExpressionLikeNode>(callee))
++    if (!ESTree::getComputed(member))
++      return ESTree::getProperty(member)->getStartLoc();
++  return paren;
++}
++
+ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
+     SMLoc startLoc,
+     ESTree::NodePtr expr,
+@@ -3813,7 +3826,9 @@ Optional<ESTree::Node *> JSParserImpl::parseCallExpression(
+     }
+ #endif
+     if (check(TokenKind::l_paren)) {
+-      auto debugLoc = tok_->getStartLoc();
++      auto debugLoc = seenOptionalChain && optional
++          ? tok_->getStartLoc()
++          : callDebugLoc(expr, tok_->getStartLoc());
+       ESTree::NodeList argList;
+       SMLoc endLoc;
+ 
+@@ -3970,7 +3985,6 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
+             ESTree::NewExpressionNode(expr, typeArgs, ESTree::NodeList{}));
+   }
+ 
+-  auto debugLoc = tok_->getStartLoc();
+   ESTree::NodeList argList;
+   SMLoc endLoc;
+   if (!parseArguments(argList, endLoc))
+@@ -3979,7 +3993,6 @@ Optional<ESTree::Node *> JSParserImpl::parseNewExpressionOrOptionalExpression(
+   expr = setLocation(
+       newRange,
+       endLoc,
+-      debugLoc,
+       new (context_)
+           ESTree::NewExpressionNode(expr, typeArgs, std::move(argList)));
+ 
+diff --git a/test/BCGen/HBC/__proto__.js b/test/BCGen/HBC/__proto__.js
+index 262628f..e3bdd84 100644
+--- a/test/BCGen/HBC/__proto__.js
++++ b/test/BCGen/HBC/__proto__.js
+@@ -107,7 +107,7 @@ function dynamicProto(func, getProto) {
+ // CHECK-NEXT:    bc 19: line 11 col 1
+ // CHECK-NEXT:    bc 30: line 11 col 1
+ // CHECK-NEXT:  0x0011  function idx 2, starts at line 15 col 1
+-// CHECK-NEXT:    bc 11: line 16 col 18
+-// CHECK-NEXT:    bc 22: line 16 col 48
++// CHECK-NEXT:    bc 11: line 16 col 14
++// CHECK-NEXT:    bc 22: line 16 col 40
+ // CHECK-NEXT:    bc 29: line 16 col 29
+ // CHECK-NEXT:  0x001f  end of debug source table
+diff --git a/test/BCGen/HBC/basic_block_profiler.js b/test/BCGen/HBC/basic_block_profiler.js
+index 2cf5611..5306d24 100644
+--- a/test/BCGen/HBC/basic_block_profiler.js
++++ b/test/BCGen/HBC/basic_block_profiler.js
+@@ -112,17 +112,17 @@ try {
+ // CHECK-NEXT:    bc 25: line 12 col 3
+ // CHECK-NEXT:    bc 28: line 13 col 5
+ // CHECK-NEXT:    bc 34: line 13 col 11
+-// CHECK-NEXT:    bc 56: line 13 col 10
++// CHECK-NEXT:    bc 56: line 13 col 5
+ // CHECK-NEXT:    bc 61: line 14 col 3
+ // CHECK-NEXT:    bc 64: line 15 col 5
+-// CHECK-NEXT:    bc 74: line 15 col 10
++// CHECK-NEXT:    bc 74: line 15 col 5
+ // CHECK-NEXT:    bc 79: line 17 col 1
+ // CHECK-NEXT:    bc 81: line 14 col 13
+ // CHECK-NEXT:    bc 86: line 15 col 5
+-// CHECK-NEXT:    bc 96: line 15 col 10
++// CHECK-NEXT:    bc 96: line 15 col 5
+ // CHECK-NEXT:    bc 101: line 16 col 3
+ // CHECK-NEXT:    bc 103: line 17 col 3
+ // CHECK-NEXT:    bc 108: line 18 col 3
+ // CHECK-NEXT:    bc 114: line 18 col 10
+-// CHECK-NEXT:    bc 119: line 18 col 8
++// CHECK-NEXT:    bc 119: line 18 col 3
+ // CHECK-NEXT:  0x003e  end of debug source table
+diff --git a/test/BCGen/HBC/binary.js b/test/BCGen/HBC/binary.js
+index d367391..3646fd3 100644
+--- a/test/BCGen/HBC/binary.js
++++ b/test/BCGen/HBC/binary.js
+@@ -121,9 +121,9 @@ function foo() { return; }
+ // CHECK-NEXT:    bc 30: line 10 col 1
+ // CHECK-NEXT:  0x0011  function idx 1, starts at line 10 col 1
+ // CHECK-NEXT:    bc 2: line 11 col 11
+-// CHECK-NEXT:    bc 9: line 11 col 14
++// CHECK-NEXT:    bc 9: line 11 col 11
+ // CHECK-NEXT:    bc 13: line 11 col 22
+-// CHECK-NEXT:    bc 18: line 11 col 25
++// CHECK-NEXT:    bc 18: line 11 col 22
+ // CHECK-NEXT:    bc 22: line 12 col 7
+ // CHECK-NEXT:    bc 26: line 13 col 7
+ // CHECK-NEXT:    bc 30: line 15 col 7
+diff --git a/test/BCGen/HBC/call_function.js b/test/BCGen/HBC/call_function.js
+index 7aaa533..23e8a62 100644
+--- a/test/BCGen/HBC/call_function.js
++++ b/test/BCGen/HBC/call_function.js
+@@ -65,5 +65,5 @@ foo(0,0,1);
+ // CHECK-NEXT:    bc 0: line 9 col 1
+ // CHECK-NEXT:    bc 14: line 9 col 1
+ // CHECK-NEXT:    bc 20: line 12 col 1
+-// CHECK-NEXT:    bc 30: line 12 col 4
++// CHECK-NEXT:    bc 30: line 12 col 1
+ // CHECK-NEXT:  0x0011  end of debug source table
+diff --git a/test/BCGen/HBC/callbuiltin.js b/test/BCGen/HBC/callbuiltin.js
+index 7f86a1a..086d2fd 100644
+--- a/test/BCGen/HBC/callbuiltin.js
++++ b/test/BCGen/HBC/callbuiltin.js
+@@ -206,16 +206,16 @@ print(foo({a: 10, b: 20, lastKey:30, 5:6}))
+ // CHKBC-NEXT:    bc 46: line 12 col 1
+ // CHKBC-NEXT:    bc 52: line 26 col 1
+ // CHKBC-NEXT:    bc 58: line 26 col 7
+-// CHKBC-NEXT:    bc 69: line 26 col 10
+-// CHKBC-NEXT:    bc 74: line 26 col 6
++// CHKBC-NEXT:    bc 69: line 26 col 7
++// CHKBC-NEXT:    bc 74: line 26 col 1
+ // CHKBC-NEXT:  0x0024  function idx 1, starts at line 12 col 1
+-// CHKBC-NEXT:    bc 3: line 13 col 23
++// CHKBC-NEXT:    bc 3: line 13 col 19
+ // CHKBC-NEXT:  0x002c  function idx 2, starts at line 17 col 1
+ // CHKBC-NEXT:    bc 8: line 18 col 25
+-// CHKBC-NEXT:    bc 18: line 19 col 16
+-// CHKBC-NEXT:    bc 27: line 19 col 16
++// CHKBC-NEXT:    bc 18: line 19 col 12
++// CHKBC-NEXT:    bc 27: line 19 col 12
+ // CHKBC-NEXT:  0x003a  function idx 3, starts at line 22 col 1
+ // CHKBC-NEXT:    bc 2: line 23 col 3
+-// CHKBC-NEXT:    bc 8: line 23 col 24
+-// CHKBC-NEXT:    bc 17: line 23 col 24
++// CHKBC-NEXT:    bc 8: line 23 col 18
++// CHKBC-NEXT:    bc 17: line 23 col 18
+ // CHKBC-NEXT:  0x0048  end of debug source table
+diff --git a/test/BCGen/HBC/calln.js b/test/BCGen/HBC/calln.js
+index 1f071ad..d6aa09c 100644
+--- a/test/BCGen/HBC/calln.js
++++ b/test/BCGen/HBC/calln.js
+@@ -221,13 +221,13 @@ function foo5(f) { f(1, 2, 3, 4); }
+ // BCGEN-NEXT:    bc 67: line 13 col 1
+ // BCGEN-NEXT:    bc 78: line 13 col 1
+ // BCGEN-NEXT:  0x0023  function idx 1, starts at line 13 col 1
+-// BCGEN-NEXT:    bc 5: line 13 col 21
++// BCGEN-NEXT:    bc 5: line 13 col 20
+ // BCGEN-NEXT:  0x002b  function idx 2, starts at line 15 col 1
+-// BCGEN-NEXT:    bc 8: line 15 col 21
++// BCGEN-NEXT:    bc 8: line 15 col 20
+ // BCGEN-NEXT:  0x0033  function idx 3, starts at line 17 col 1
+-// BCGEN-NEXT:    bc 11: line 17 col 21
++// BCGEN-NEXT:    bc 11: line 17 col 20
+ // BCGEN-NEXT:  0x003b  function idx 4, starts at line 19 col 1
+-// BCGEN-NEXT:    bc 14: line 19 col 21
++// BCGEN-NEXT:    bc 14: line 19 col 20
+ // BCGEN-NEXT:  0x0043  function idx 5, starts at line 23 col 1
+-// BCGEN-NEXT:    bc 19: line 23 col 21
++// BCGEN-NEXT:    bc 19: line 23 col 20
+ // BCGEN-NEXT:  0x004b  end of debug source table
+diff --git a/test/BCGen/HBC/construct.js b/test/BCGen/HBC/construct.js
+index 784f1aa..2142d2f 100644
+--- a/test/BCGen/HBC/construct.js
++++ b/test/BCGen/HBC/construct.js
+@@ -90,6 +90,6 @@ function bar() {
+ // CHECK-NEXT:    bc 5: line 11 col 10
+ // CHECK-NEXT:  0x0019  function idx 2, starts at line 14 col 1
+ // CHECK-NEXT:    bc 2: line 15 col 14
+-// CHECK-NEXT:    bc 7: line 15 col 17
+-// CHECK-NEXT:    bc 17: line 15 col 17
++// CHECK-NEXT:    bc 7: line 15 col 10
++// CHECK-NEXT:    bc 17: line 15 col 10
+ // CHECK-NEXT:  0x0027  end of debug source table
+diff --git a/test/BCGen/HBC/debuggercheckbreak.js b/test/BCGen/HBC/debuggercheckbreak.js
+index 418c052..881eaf7 100644
+--- a/test/BCGen/HBC/debuggercheckbreak.js
++++ b/test/BCGen/HBC/debuggercheckbreak.js
+@@ -142,13 +142,13 @@ function test1() {
+ // CHECK-NEXT:    bc 18: line 11 col 13
+ // CHECK-NEXT:    bc 24: line 12 col 16
+ // CHECK-NEXT:    bc 31: line 13 col 9
+-// CHECK-NEXT:    bc 37: line 13 col 20
+-// CHECK-NEXT:    bc 42: line 13 col 20
++// CHECK-NEXT:    bc 37: line 13 col 14
++// CHECK-NEXT:    bc 42: line 13 col 14
+ // CHECK-NEXT:    bc 49: line 13 col 9
+ // CHECK-NEXT:    bc 54: line 13 col 5
+ // CHECK-NEXT:    bc 59: line 15 col 9
+-// CHECK-NEXT:    bc 65: line 15 col 20
+-// CHECK-NEXT:    bc 70: line 15 col 20
++// CHECK-NEXT:    bc 65: line 15 col 14
++// CHECK-NEXT:    bc 70: line 15 col 14
+ // CHECK-NEXT:    bc 77: line 15 col 9
+ // CHECK-NEXT:    bc 81: line 15 col 5
+ // CHECK-NEXT:    bc 84: line 12 col 22
+@@ -170,6 +170,6 @@ function test1() {
+ // CHECK-NEXT:    bc 143: line 18 col 3
+ // CHECK-NEXT:    bc 148: line 20 col 3
+ // CHECK-NEXT:    bc 154: line 20 col 9
+-// CHECK-NEXT:    bc 160: line 20 col 8
++// CHECK-NEXT:    bc 160: line 20 col 3
+ // CHECK-NEXT:    bc 167: line 21 col 1
+ // CHECK-NEXT:  0x00a5  end of debug source table
+diff --git a/test/BCGen/HBC/es6/spread-arguments.js b/test/BCGen/HBC/es6/spread-arguments.js
+index ddfdee2..45292ba 100644
+--- a/test/BCGen/HBC/es6/spread-arguments.js
++++ b/test/BCGen/HBC/es6/spread-arguments.js
+@@ -101,8 +101,8 @@ function foo(fn, x) {
+ // CHECK-NEXT:    bc 6: line 10 col 1
+ // CHECK-NEXT:    bc 18: line 10 col 1
+ // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
+-// CHECK-NEXT:    bc 53: line 11 col 5
+-// CHECK-NEXT:    bc 71: line 11 col 5
+-// CHECK-NEXT:    bc 104: line 12 col 9
+-// CHECK-NEXT:    bc 117: line 12 col 9
++// CHECK-NEXT:    bc 53: line 11 col 3
++// CHECK-NEXT:    bc 71: line 11 col 3
++// CHECK-NEXT:    bc 104: line 12 col 3
++// CHECK-NEXT:    bc 117: line 12 col 3
+ // CHECK-NEXT:  0x001c  end of debug source table
+diff --git a/test/BCGen/HBC/exceptions.js b/test/BCGen/HBC/exceptions.js
+index 5dca4e1..f02362f 100644
+--- a/test/BCGen/HBC/exceptions.js
++++ b/test/BCGen/HBC/exceptions.js
+@@ -114,22 +114,22 @@ function foo(a) {
+ // CHECK-NEXT:    bc 14: line 10 col 1
+ // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
+ // CHECK-NEXT:    bc 3: line 11 col 3
+-// CHECK-NEXT:    bc 5: line 12 col 6
++// CHECK-NEXT:    bc 5: line 12 col 5
+ // CHECK-NEXT:    bc 9: line 13 col 3
+ // CHECK-NEXT:    bc 11: line 13 col 5
+ // CHECK-NEXT:    bc 13: line 14 col 5
+-// CHECK-NEXT:    bc 15: line 15 col 8
++// CHECK-NEXT:    bc 15: line 15 col 7
+ // CHECK-NEXT:    bc 19: line 16 col 5
+ // CHECK-NEXT:    bc 21: line 16 col 7
+-// CHECK-NEXT:    bc 25: line 17 col 8
++// CHECK-NEXT:    bc 25: line 17 col 7
+ // CHECK-NEXT:    bc 29: line 18 col 5
+-// CHECK-NEXT:    bc 31: line 20 col 8
++// CHECK-NEXT:    bc 31: line 20 col 7
+ // CHECK-NEXT:    bc 35: line 22 col 3
+-// CHECK-NEXT:    bc 37: line 24 col 6
++// CHECK-NEXT:    bc 37: line 24 col 5
+ // CHECK-NEXT:    bc 43: line 19 col 13
+-// CHECK-NEXT:    bc 47: line 20 col 8
++// CHECK-NEXT:    bc 47: line 20 col 7
+ // CHECK-NEXT:    bc 51: line 21 col 5
+ // CHECK-NEXT:    bc 53: line 23 col 11
+-// CHECK-NEXT:    bc 57: line 24 col 6
++// CHECK-NEXT:    bc 57: line 24 col 5
+ // CHECK-NEXT:    bc 61: line 25 col 3
+ // CHECK-NEXT:  0x0049  end of debug source table
+diff --git a/test/BCGen/HBC/fibonacci.js b/test/BCGen/HBC/fibonacci.js
+index 2dd9968..fcc947d 100644
+--- a/test/BCGen/HBC/fibonacci.js
++++ b/test/BCGen/HBC/fibonacci.js
+@@ -80,9 +80,9 @@ function fibonacci(num) {
+ // CHECK-NEXT:    bc 6: line 11 col 3
+ // CHECK-NEXT:    bc 12: line 13 col 10
+ // CHECK-NEXT:    bc 17: line 13 col 20
+-// CHECK-NEXT:    bc 23: line 13 col 19
++// CHECK-NEXT:    bc 23: line 13 col 10
+ // CHECK-NEXT:    bc 28: line 13 col 31
+ // CHECK-NEXT:    bc 36: line 13 col 41
+-// CHECK-NEXT:    bc 40: line 13 col 40
++// CHECK-NEXT:    bc 40: line 13 col 31
+ // CHECK-NEXT:    bc 45: line 13 col 10
+ // CHECK-NEXT:  0x0028  end of debug source table
+diff --git a/test/BCGen/HBC/for_in.js b/test/BCGen/HBC/for_in.js
+index 573ef5a..f7f956a 100644
+--- a/test/BCGen/HBC/for_in.js
++++ b/test/BCGen/HBC/for_in.js
+@@ -84,7 +84,7 @@ test_one(1,2,3)
+ // CHECK-NEXT:    bc 0: line 14 col 1
+ // CHECK-NEXT:    bc 14: line 14 col 1
+ // CHECK-NEXT:    bc 20: line 20 col 1
+-// CHECK-NEXT:    bc 34: line 20 col 9
++// CHECK-NEXT:    bc 34: line 20 col 1
+ // CHECK-NEXT:  0x0011  function idx 1, starts at line 14 col 1
+ // CHECK-NEXT:    bc 6: line 15 col 3
+ // CHECK-NEXT:    bc 14: line 15 col 3
+diff --git a/test/BCGen/HBC/globals.js b/test/BCGen/HBC/globals.js
+index 48a6aec..cfae413 100644
+--- a/test/BCGen/HBC/globals.js
++++ b/test/BCGen/HBC/globals.js
+@@ -66,7 +66,7 @@ y = x;
+ // STRICT-NEXT:    bc 10: line 11 col 7
+ // STRICT-NEXT:    bc 16: line 12 col 1
+ // STRICT-NEXT:    bc 22: line 12 col 5
+-// STRICT-NEXT:    bc 29: line 12 col 4
++// STRICT-NEXT:    bc 29: line 12 col 1
+ // STRICT-NEXT:    bc 34: line 13 col 5
+ // STRICT-NEXT:    bc 39: line 13 col 3
+ // STRICT-NEXT:  0x001a  end of debug source table
+@@ -123,7 +123,7 @@ y = x;
+ // NONSTRICT-NEXT:    bc 10: line 11 col 7
+ // NONSTRICT-NEXT:    bc 16: line 12 col 1
+ // NONSTRICT-NEXT:    bc 22: line 12 col 5
+-// NONSTRICT-NEXT:    bc 29: line 12 col 4
++// NONSTRICT-NEXT:    bc 29: line 12 col 1
+ // NONSTRICT-NEXT:    bc 34: line 13 col 5
+ // NONSTRICT-NEXT:    bc 39: line 13 col 3
+ // NONSTRICT-NEXT:  0x001a  end of debug source table
+diff --git a/test/BCGen/HBC/int-strict-equality.js b/test/BCGen/HBC/int-strict-equality.js
+index e006e8e..a6bf99a 100644
+--- a/test/BCGen/HBC/int-strict-equality.js
++++ b/test/BCGen/HBC/int-strict-equality.js
+@@ -248,7 +248,7 @@ function test_could_be_int(func) {
+ // CHKBC-NEXT:    bc 51: line 12 col 1
+ // CHKBC-NEXT:    bc 62: line 12 col 1
+ // CHKBC-NEXT:  0x001d  function idx 4, starts at line 45 col 1
+-// CHKBC-NEXT:    bc 5: line 46 col 15
++// CHKBC-NEXT:    bc 5: line 46 col 11
+ // CHKBC-NEXT:    bc 12: line 46 col 11
+-// CHKBC-NEXT:    bc 16: line 47 col 15
++// CHKBC-NEXT:    bc 16: line 47 col 11
+ // CHKBC-NEXT:  0x002d  end of debug source table
+diff --git a/test/BCGen/HBC/interp-dispatch.js b/test/BCGen/HBC/interp-dispatch.js
+index 188678b..f1cc399 100644
+--- a/test/BCGen/HBC/interp-dispatch.js
++++ b/test/BCGen/HBC/interp-dispatch.js
+@@ -114,8 +114,8 @@ print(bench(4e6, 100))
+ // CHECK-NEXT:    bc 14: line 10 col 1
+ // CHECK-NEXT:    bc 20: line 28 col 1
+ // CHECK-NEXT:    bc 26: line 28 col 7
+-// CHECK-NEXT:    bc 40: line 28 col 12
+-// CHECK-NEXT:    bc 46: line 28 col 6
++// CHECK-NEXT:    bc 40: line 28 col 7
++// CHECK-NEXT:    bc 46: line 28 col 1
+ // CHECK-NEXT:  0x0018  function idx 1, starts at line 12 col 1
+ // CHECK-NEXT:    bc 3: line 14 col 10
+ // CHECK-NEXT:    bc 9: line 15 col 10
+diff --git a/test/BCGen/HBC/pretty.js b/test/BCGen/HBC/pretty.js
+index e9cdfff..e6b9328 100644
+--- a/test/BCGen/HBC/pretty.js
++++ b/test/BCGen/HBC/pretty.js
+@@ -85,5 +85,5 @@ function foo (a) {
+ // CHECK-NEXT:    bc 3: line 12 col 12
+ // CHECK-NEXT:    bc 13: line 13 col 13
+ // CHECK-NEXT:    bc 28: line 14 col 5
+-// CHECK-NEXT:    bc 40: line 14 col 10
++// CHECK-NEXT:    bc 40: line 14 col 5
+ // CHECK-NEXT:  0x001c  end of debug source table
+diff --git a/test/BCGen/HBC/private-property-cache-ids.js b/test/BCGen/HBC/private-property-cache-ids.js
+index 6f0623c..13b7599 100644
+--- a/test/BCGen/HBC/private-property-cache-ids.js
++++ b/test/BCGen/HBC/private-property-cache-ids.js
+@@ -2274,11 +2274,11 @@
+ // CHECK:Debug source table:
+ // CHECK-NEXT:  0x0000  function idx 0, starts at line 10 col 1
+ // CHECK-NEXT:    bc 2606: line 11 col 3
+-// CHECK-NEXT:    bc 2615: line 132 col 38
++// CHECK-NEXT:    bc 2615: line 132 col 13
+ // CHECK-NEXT:    bc 2621: line 133 col 3
+-// CHECK-NEXT:    bc 2627: line 133 col 16
+-// CHECK-NEXT:    bc 2632: line 133 col 16
+-// CHECK-NEXT:    bc 2636: line 133 col 8
++// CHECK-NEXT:    bc 2627: line 133 col 13
++// CHECK-NEXT:    bc 2632: line 133 col 13
++// CHECK-NEXT:    bc 2636: line 133 col 3
+ // CHECK-NEXT:  0x0019  function idx 1, starts at line 11 col 3
+ // CHECK-NEXT:    bc 5: line 11 col 3
+ // CHECK-NEXT:  0x0021  function idx 2, starts at line 70 col 5
+diff --git a/test/BCGen/HBC/store_to_env.js b/test/BCGen/HBC/store_to_env.js
+index 67077a3..300a195 100644
+--- a/test/BCGen/HBC/store_to_env.js
++++ b/test/BCGen/HBC/store_to_env.js
+@@ -117,11 +117,11 @@ function foo() {
+ // CHECK-NEXT:    bc 14: line 10 col 1
+ // CHECK-NEXT:  0x000b  function idx 1, starts at line 10 col 1
+ // CHECK-NEXT:    bc 15: line 14 col 21
+-// CHECK-NEXT:    bc 21: line 14 col 27
+-// CHECK-NEXT:    bc 28: line 14 col 27
++// CHECK-NEXT:    bc 21: line 14 col 17
++// CHECK-NEXT:    bc 28: line 14 col 17
+ // CHECK-NEXT:  0x0019  function idx 2, starts at line 17 col 18
+ // CHECK-NEXT:    bc 20: line 21 col 9
+-// CHECK-NEXT:    bc 32: line 21 col 14
++// CHECK-NEXT:    bc 32: line 21 col 9
+ // CHECK-NEXT:    bc 37: line 22 col 9
+-// CHECK-NEXT:    bc 47: line 22 col 14
++// CHECK-NEXT:    bc 47: line 22 col 9
+ // CHECK-NEXT:  0x002a  end of debug source table
+diff --git a/test/BCGen/HBC/switch-2.js b/test/BCGen/HBC/switch-2.js
+index 92cd0c6..bb6e374 100644
+--- a/test/BCGen/HBC/switch-2.js
++++ b/test/BCGen/HBC/switch-2.js
+@@ -244,9 +244,9 @@ function f(x) {
+ // CHECK-NEXT:    bc 30: line 10 col 1
+ // CHECK-NEXT:  0x0011  function idx 2, starts at line 12 col 1
+ // CHECK-NEXT:    bc 119: line 23 col 13
+-// CHECK-NEXT:    bc 126: line 23 col 14
++// CHECK-NEXT:    bc 126: line 23 col 13
+ // CHECK-NEXT:    bc 240: line 58 col 13
+-// CHECK-NEXT:    bc 247: line 58 col 14
++// CHECK-NEXT:    bc 247: line 58 col 13
+ // CHECK-NEXT:    bc 282: line 75 col 13
+-// CHECK-NEXT:    bc 289: line 75 col 14
++// CHECK-NEXT:    bc 289: line 75 col 13
+ // CHECK-NEXT:  0x002d  end of debug source table
+diff --git a/test/BCGen/HBC/switch-pretty.js b/test/BCGen/HBC/switch-pretty.js
+index d9cbc31..3e0b9e6 100644
+--- a/test/BCGen/HBC/switch-pretty.js
++++ b/test/BCGen/HBC/switch-pretty.js
+@@ -274,9 +274,9 @@ function f(x) {
+ // CHECK-NEXT:    bc 30: line 10 col 1
+ // CHECK-NEXT:  0x0011  function idx 2, starts at line 12 col 1
+ // CHECK-NEXT:    bc 119: line 23 col 13
+-// CHECK-NEXT:    bc 126: line 23 col 14
++// CHECK-NEXT:    bc 126: line 23 col 13
+ // CHECK-NEXT:    bc 240: line 58 col 13
+-// CHECK-NEXT:    bc 247: line 58 col 14
++// CHECK-NEXT:    bc 247: line 58 col 13
+ // CHECK-NEXT:    bc 282: line 75 col 13
+-// CHECK-NEXT:    bc 289: line 75 col 14
++// CHECK-NEXT:    bc 289: line 75 col 13
+ // CHECK-NEXT:  0x002d  end of debug source table
+diff --git a/test/BCGen/HBC/xmod-requires-opt.js b/test/BCGen/HBC/xmod-requires-opt.js
+index b902724..17d9511 100644
+--- a/test/BCGen/HBC/xmod-requires-opt.js
++++ b/test/BCGen/HBC/xmod-requires-opt.js
+@@ -159,8 +159,8 @@ function require(modIdx) {
+ // CHECK-NEXT:  0x0029  function idx 2, starts at line 22 col 7
+ // CHECK-NEXT:    bc 10: line 26 col 21
+ // CHECK-NEXT:  0x0031  function idx 3, starts at line 33 col 7
+-// CHECK-NEXT:    bc 8: line 34 col 28
+-// CHECK-NEXT:    bc 15: line 34 col 35
+-// CHECK-NEXT:    bc 20: line 34 col 35
++// CHECK-NEXT:    bc 8: line 34 col 21
++// CHECK-NEXT:    bc 15: line 34 col 32
++// CHECK-NEXT:    bc 20: line 34 col 32
+ // CHECK-NEXT:    bc 24: line 34 col 19
+ // CHECK-NEXT:  0x0042  end of debug source table
+diff --git a/test/IRGen/source_loc.js b/test/IRGen/source_loc.js
+index 729d1d6..9556479 100644
+--- a/test/IRGen/source_loc.js
++++ b/test/IRGen/source_loc.js
+@@ -80,7 +80,7 @@ function foo(a,b) {
+ // CHECK-NEXT:  %14 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+ // CHECK-NEXT:; <stdin>:13:15
+ // CHECK-NEXT:  %15 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
+-// CHECK-NEXT:; <stdin>:13:14
++// CHECK-NEXT:; <stdin>:13:9
+ // CHECK-NEXT:  %16 = CallInst (:any) %14: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %15: any
+ // CHECK-NEXT:; <stdin>:11:5
+ // CHECK-NEXT:        BranchInst %BB3
+@@ -97,7 +97,7 @@ function foo(a,b) {
+ // CHECK-NEXT:  %22 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+ // CHECK-NEXT:; <stdin>:16:15
+ // CHECK-NEXT:  %23 = LoadFrameInst (:any) %1: environment, [%VS1.b]: any
+-// CHECK-NEXT:; <stdin>:16:14
++// CHECK-NEXT:; <stdin>:16:9
+ // CHECK-NEXT:  %24 = CallInst (:any) %22: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %23: any
+ // CHECK-NEXT:; <stdin>:11:5
+ // CHECK-NEXT:        BranchInst %BB3
+diff --git a/test/Optimizer/switch-of-strings-back-branch.js b/test/Optimizer/switch-of-strings-back-branch.js
+index ef34edf..a82e9f1 100644
+--- a/test/Optimizer/switch-of-strings-back-branch.js
++++ b/test/Optimizer/switch-of-strings-back-branch.js
+@@ -199,7 +199,7 @@ function stringSwitch(x) {
+ // HBC-NEXT:    bc 14: line 14 col 1
+ // HBC-NEXT:  0x000b  function idx 1, starts at line 14 col 1
+ // HBC-NEXT:    bc 11: line 17 col 5
+-// HBC-NEXT:    bc 17: line 17 col 10
++// HBC-NEXT:    bc 17: line 17 col 5
+ // HBC-NEXT:  0x0016  end of debug source table
+ 
+ // HBCRAW:Bytecode File Information:
+@@ -328,5 +328,5 @@ function stringSwitch(x) {
+ // HBCRAW-NEXT:    bc 14: line 14 col 1
+ // HBCRAW-NEXT:  0x000b  function idx 1, starts at line 14 col 1
+ // HBCRAW-NEXT:    bc 11: line 17 col 5
+-// HBCRAW-NEXT:    bc 17: line 17 col 10
++// HBCRAW-NEXT:    bc 17: line 17 col 5
+ // HBCRAW-NEXT:  0x0016  end of debug source table
+diff --git a/test/Optimizer/switch-of-strings.js b/test/Optimizer/switch-of-strings.js
+index b6cfe21..bd3981e 100644
+--- a/test/Optimizer/switch-of-strings.js
++++ b/test/Optimizer/switch-of-strings.js
+@@ -192,5 +192,5 @@
+ 
+ // HBC:Debug source table:
+ // HBC-NEXT:  0x0000  function idx 0, starts at line 14 col 1
+-// HBC-NEXT:    bc 11: line 42 col 22
++// HBC-NEXT:    bc 11: line 42 col 10
+ // HBC-NEXT:  0x0009  end of debug source table
+diff --git a/test/debugger/backtrace.js b/test/debugger/backtrace.js
+index f0f8c67..3d5cd91 100644
+--- a/test/debugger/backtrace.js
++++ b/test/debugger/backtrace.js
+@@ -27,16 +27,16 @@ foo();
+ // CHECK: Break on 'debugger' statement in baz: {{.*}}:12:3
+ // CHECK-NEXT: > 0: baz: {{.*}}:12:3
+ // CHECK-NEXT:   1: (native)
+-// CHECK-NEXT:   2: bar: {{.*}}:17:11
+-// CHECK-NEXT:   3: foo: {{.*}}:22:6
+-// CHECK-NEXT:   4: global: {{.*}}:25:4
++// CHECK-NEXT:   2: bar: {{.*}}:17:7
++// CHECK-NEXT:   3: foo: {{.*}}:22:3
++// CHECK-NEXT:   4: global: {{.*}}:25:1
+ // CHECK-NEXT: Continuing execution
+ 
+ // CHECK: Break on 'debugger' statement in baz: {{.*}}:12:3
+ // CHECK-NEXT: > 0: baz: {{.*}}:12:3
+ // CHECK-NEXT:   1: bar: {{.*}}:18:17
+-// CHECK-NEXT:   2: foo: {{.*}}:22:6
+-// CHECK-NEXT:   3: global: {{.*}}:25:4
++// CHECK-NEXT:   2: foo: {{.*}}:22:3
++// CHECK-NEXT:   3: global: {{.*}}:25:1
+ // CHECK-NEXT: Continuing execution
+ 
+ function first() {
+@@ -60,6 +60,6 @@ third();
+ 
+ // CHECK: Break on 'debugger' statement in 1st: {{.*}}:43:3
+ // CHECK-NEXT: > 0: 1st: {{.*}}:43:3
+-// CHECK-NEXT:   1: 2nd: {{.*}}:48:8
+-// CHECK-NEXT:   2: 3rd: {{.*}}:52:9
+-// CHECK-NEXT:   3: global: {{.*}}:59:6
++// CHECK-NEXT:   1: 2nd: {{.*}}:48:3
++// CHECK-NEXT:   2: 3rd: {{.*}}:52:3
++// CHECK-NEXT:   3: global: {{.*}}:59:1
+diff --git a/test/debugger/break-uncaught.js b/test/debugger/break-uncaught.js
+index da77299..8fd34dd 100644
+--- a/test/debugger/break-uncaught.js
++++ b/test/debugger/break-uncaught.js
+@@ -19,10 +19,10 @@ function foo() {
+ foo();
+ // CHECK-NEXT: Break on exception in foo: {{.*}}:17:3
+ // CHECK-NEXT: > 0: foo: {{.*}}:17:3
+-// CHECK-NEXT:   1: global: {{.*}}:19:4
++// CHECK-NEXT:   1: global: {{.*}}:19:1
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: JavaScript terminated via uncaught exception: asdf
+ 
+ // CHECK:      Error: asdf
+-// CHECK-NEXT:     at foo ({{.*}}:17:18)
+-// CHECK-NEXT:     at global ({{.*}}:19:4)
++// CHECK-NEXT:     at foo ({{.*}}:17:9)
++// CHECK-NEXT:     at global ({{.*}}:19:1)
+diff --git a/test/debugger/debugger-opcode-on-call-afterwards.js b/test/debugger/debugger-opcode-on-call-afterwards.js
+index 38d3584..f6e5ec7 100644
+--- a/test/debugger/debugger-opcode-on-call-afterwards.js
++++ b/test/debugger/debugger-opcode-on-call-afterwards.js
+@@ -34,16 +34,16 @@ debuggerStmtAfter(1);
+ // Auto-generated content below. Please do not modify manually.
+ 
+ // CHECK:Break on 'debugger' statement in global: {{.*}}debugger-opcode-on-call-afterwards.js[3]:26:1
+-// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call-afterwards.js[3]:16:5
++// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call-afterwards.js[3]:16:3
+ // CHECK-NEXT:Set breakpoint 2 at {{.*}}debugger-opcode-on-call-afterwards.js[3]:17:10
+-// CHECK-NEXT:Set breakpoint 3 at {{.*}}debugger-opcode-on-call-afterwards.js[3]:21:5
++// CHECK-NEXT:Set breakpoint 3 at {{.*}}debugger-opcode-on-call-afterwards.js[3]:21:3
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in userBreakpointAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in userBreakpointAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:16:3
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:fn
+ // CHECK-NEXT:Break on breakpoint 2 in userBreakpointAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:17:10
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 3 in debuggerStmtAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:21:5
++// CHECK-NEXT:Break on breakpoint 3 in debuggerStmtAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:21:3
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:fn
+ // CHECK-NEXT:Break on 'debugger' statement in debuggerStmtAfter: {{.*}}debugger-opcode-on-call-afterwards.js[3]:22:3
+diff --git a/test/debugger/debugger-opcode-on-call-stepping.js b/test/debugger/debugger-opcode-on-call-stepping.js
+index 8122021..661b0bd 100644
+--- a/test/debugger/debugger-opcode-on-call-stepping.js
++++ b/test/debugger/debugger-opcode-on-call-stepping.js
+@@ -33,29 +33,29 @@ test();
+ // Auto-generated content below. Please do not modify manually.
+ 
+ // CHECK:Break on 'debugger' statement in global: {{.*}}debugger-opcode-on-call-stepping.js[3]:19:1
+-// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:Stepped to fn: {{.*}}debugger-opcode-on-call-stepping.js[3]:12:3
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:Stepped to fn: {{.*}}debugger-opcode-on-call-stepping.js[3]:12:3
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:26:5
++// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:26:1
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:27:5
++// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:27:1
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:30:5
++// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:30:1
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call-stepping.js[3]:16:3
+ // CHECK-NEXT:fn
+-// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:31:5
++// CHECK-NEXT:Stepped to global: {{.*}}debugger-opcode-on-call-stepping.js[3]:31:1
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/debugger/debugger-opcode-on-call.js b/test/debugger/debugger-opcode-on-call.js
+index e942910..017d66a 100644
+--- a/test/debugger/debugger-opcode-on-call.js
++++ b/test/debugger/debugger-opcode-on-call.js
+@@ -22,8 +22,8 @@ test();
+ // Auto-generated content below. Please do not modify manually.
+ 
+ // CHECK:Break on 'debugger' statement in global: {{.*}}debugger-opcode-on-call.js[3]:19:1
+-// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call.js[3]:16:5
++// CHECK-NEXT:Set breakpoint 1 at {{.*}}debugger-opcode-on-call.js[3]:16:3
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call.js[3]:16:5
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}debugger-opcode-on-call.js[3]:16:3
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:fn
+diff --git a/test/debugger/debugger-opcode-on-ret.js b/test/debugger/debugger-opcode-on-ret.js
+index e5a324a..31794aa 100644
+--- a/test/debugger/debugger-opcode-on-ret.js
++++ b/test/debugger/debugger-opcode-on-ret.js
+@@ -47,7 +47,7 @@ print(obj.number);
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:4
+ // CHECK-NEXT:Break on breakpoint 2 in anonymous: {{.*}}debugger-opcode-on-ret.js[3]:22:5
+-// CHECK-NEXT:Stepped to test: {{.*}}debugger-opcode-on-ret.js[3]:20:14
++// CHECK-NEXT:Stepped to test: {{.*}}debugger-opcode-on-ret.js[3]:20:7
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:Break on breakpoint 1 in get number: {{.*}}debugger-opcode-on-ret.js[3]:14:5
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/debugger/exec-captured-state.js b/test/debugger/exec-captured-state.js
+index d1e6228..d913d85 100644
+--- a/test/debugger/exec-captured-state.js
++++ b/test/debugger/exec-captured-state.js
+@@ -55,10 +55,10 @@ o.m1();
+ // CHECK: Break on 'debugger' statement in baz: {{.*}}:14:7
+ // CHECK-NEXT: 3
+ // CHECK-NEXT: 10
+-// CHECK-NEXT: Stepped to bar: {{.*}}:16:13
++// CHECK-NEXT: Stepped to bar: {{.*}}:16:9
+ // CHECK-NEXT: asdf
+ // CHECK-NEXT: asdfasdf
+-// CHECK-NEXT: Stepped to foo: {{.*}}:18:11
++// CHECK-NEXT: Stepped to foo: {{.*}}:18:7
+ // CHECK-NEXT: 10
+ // CHECK-NEXT: 13
+ // CHECK-NEXT: Continuing execution
+@@ -68,11 +68,11 @@ o.m1();
+ // CHECK-NEXT: Break on 'debugger' statement in arr: {{.*}}:35:7
+ // CHECK-NEXT: 10
+ // CHECK-NEXT: 11
+-// CHECK-NEXT: Stepped to foo: {{.*}}:38:8
++// CHECK-NEXT: Stepped to foo: {{.*}}:38:5
+ // CHECK-NEXT: 10
+ // CHECK-NEXT: 11
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: Break on 'debugger' statement in arr: {{.*}}:48:7
+ // CHECK-NEXT: 42
+-// CHECK-NEXT: Stepped to m1: {{.*}}:50:8
++// CHECK-NEXT: Stepped to m1: {{.*}}:50:5
+ // CHECK-NEXT: 42
+diff --git a/test/debugger/exec-exception.js b/test/debugger/exec-exception.js
+index 8618985..f0e67e2 100644
+--- a/test/debugger/exec-exception.js
++++ b/test/debugger/exec-exception.js
+@@ -26,19 +26,19 @@ callme();
+ // CHECK-NEXT: Break on 'debugger' statement in callme: {{.*}}:19:3
+ // CHECK-NEXT: Exception: SyntaxError: 1:6:';' expected
+ // CHECK-NEXT:   0: callme: {{.*}}:19:3
+-// CHECK-NEXT:   1: global: {{.*}}:23:7
++// CHECK-NEXT:   1: global: {{.*}}:23:1
+ // CHECK-NEXT: Thrown value is: { message: 1:6:';' expected }
+ // CHECK-NEXT: Next
+ // CHECK-NEXT: Exception: Error: I frew up.
+-// CHECK-NEXT:   0: eventuallyThrows: {{.*}}:13:20
+-// CHECK-NEXT:   1: eventuallyThrows: {{.*}}:14:19
+-// CHECK-NEXT:   2: eventuallyThrows: {{.*}}:14:19
+-// CHECK-NEXT:   3: eventuallyThrows: {{.*}}:14:19
+-// CHECK-NEXT:   4: eventuallyThrows: {{.*}}:14:19
+-// CHECK-NEXT:   5: eventuallyThrows: {{.*}}:14:19
+-// CHECK-NEXT:   6: anonymous: eval:1:17
++// CHECK-NEXT:   0: eventuallyThrows: {{.*}}:13:11
++// CHECK-NEXT:   1: eventuallyThrows: {{.*}}:14:3
++// CHECK-NEXT:   2: eventuallyThrows: {{.*}}:14:3
++// CHECK-NEXT:   3: eventuallyThrows: {{.*}}:14:3
++// CHECK-NEXT:   4: eventuallyThrows: {{.*}}:14:3
++// CHECK-NEXT:   5: eventuallyThrows: {{.*}}:14:3
++// CHECK-NEXT:   6: anonymous: eval:1:1
+ // CHECK-NEXT:   7: callme: {{.*}}:19:3
+-// CHECK-NEXT:   8: global: {{.*}}:23:7
++// CHECK-NEXT:   8: global: {{.*}}:23:1
+ // CHECK-NEXT: Thrown value is: { message: I frew up. }
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: Goodbye
+diff --git a/test/debugger/forEach-step-out.js b/test/debugger/forEach-step-out.js
+index ca8b333..53d9cf3 100644
+--- a/test/debugger/forEach-step-out.js
++++ b/test/debugger/forEach-step-out.js
+@@ -37,7 +37,7 @@ print("finish");
+ //CHECK-NEXT: Stepped to anonymous: {{.*}}:21:3
+ //CHECK-NEXT: Stepped to anonymous: {{.*}}:18:7
+ //CHECK-NEXT: Stepped to anonymous: {{.*}}:18:3
+-//CHECK-NEXT: Stepped to global: {{.*}}:17:10
++//CHECK-NEXT: Stepped to global: {{.*}}:17:3
+ //CHECK-NEXT: Stepped to global: {{.*}}:23:1
+ //CHECK-NEXT: Continuing execution
+ //CHECK-NEXT: finish
+diff --git a/test/debugger/fuzzy-break.js b/test/debugger/fuzzy-break.js
+index d78fff5..3500710 100644
+--- a/test/debugger/fuzzy-break.js
++++ b/test/debugger/fuzzy-break.js
+@@ -28,7 +28,7 @@ bar();
+ // CHECK-NEXT: Set breakpoint 2 at {{.+}}:13:20
+ 
+ // column=200 is after all statements. Match the last.
+-// CHECK-NEXT: Set breakpoint 3 at {{.+}}:14:24
++// CHECK-NEXT: Set breakpoint 3 at {{.+}}:14:19
+ 
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: Break on breakpoint 1 in foo: {{.+}}:12:3
+@@ -40,6 +40,6 @@ bar();
+ // CHECK-NEXT: third
+ // CHECK-NEXT: fourth
+ // CHECK-NEXT: fifth
+-// CHECK-NEXT: Break on breakpoint 3 in foo: {{.+}}:14:24
++// CHECK-NEXT: Break on breakpoint 3 in foo: {{.+}}:14:19
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: sixth
+diff --git a/test/debugger/lazy-step.js b/test/debugger/lazy-step.js
+index 5c68dcd..278fc75 100644
+--- a/test/debugger/lazy-step.js
++++ b/test/debugger/lazy-step.js
+@@ -19,4 +19,4 @@ foo();
+ // CHECK-NEXT: Stepped to global: {{.*}}:16:1
+ // CHECK-NEXT: Stepped to foo: {{.*}}:12:3
+ // CHECK-NEXT: hello
+-// CHECK-NEXT: Stepped to global: {{.*}}:16:4
++// CHECK-NEXT: Stepped to global: {{.*}}:16:1
+diff --git a/test/debugger/ret-breakpoint.js b/test/debugger/ret-breakpoint.js
+index f5c95e6..adef49a 100644
+--- a/test/debugger/ret-breakpoint.js
++++ b/test/debugger/ret-breakpoint.js
+@@ -24,6 +24,6 @@ print(main(foo));
+ // Auto-generated content below. Please do not modify manually.
+ 
+ // CHECK:Break on 'debugger' statement in foo: {{.*}}ret-breakpoint.js[3]:12:3
+-// CHECK-NEXT:Set breakpoint 1 at {{.*}}ret-breakpoint.js[3]:19:11
++// CHECK-NEXT:Set breakpoint 1 at {{.*}}ret-breakpoint.js[3]:19:10
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:1
+diff --git a/test/debugger/step-in-async.js b/test/debugger/step-in-async.js
+index 994d1d0..9c0ce66 100644
+--- a/test/debugger/step-in-async.js
++++ b/test/debugger/step-in-async.js
+@@ -25,5 +25,5 @@ test().then(() => {
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:Break on breakpoint 1 in ?anon_3_test: {{.*}}step-in-async.js[3]:12:3
+ // CHECK-NEXT:inside async function
+-// CHECK-NEXT:Stepped to global: {{.*}}step-in-async.js[3]:17:12
++// CHECK-NEXT:Stepped to global: {{.*}}step-in-async.js[3]:17:8
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/debugger/step-in-promise.js b/test/debugger/step-in-promise.js
+index f39ed3e..7f049bb 100644
+--- a/test/debugger/step-in-promise.js
++++ b/test/debugger/step-in-promise.js
+@@ -27,6 +27,6 @@ test().then(() => {
+ // CHECK-NEXT:Continuing execution
+ // CHECK-NEXT:Break on breakpoint 1 in anonymous: {{.*}}step-in-promise.js[3]:13:5
+ // CHECK-NEXT:inside Promise
+-// CHECK-NEXT:Stepped to test: {{.*}}step-in-promise.js[3]:12:21
+-// CHECK-NEXT:Stepped to global: {{.*}}step-in-promise.js[3]:19:12
++// CHECK-NEXT:Stepped to test: {{.*}}step-in-promise.js[3]:12:10
++// CHECK-NEXT:Stepped to global: {{.*}}step-in-promise.js[3]:19:8
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/debugger/step-in.js b/test/debugger/step-in.js
+index e23cb86..ee89636 100644
+--- a/test/debugger/step-in.js
++++ b/test/debugger/step-in.js
+@@ -34,7 +34,7 @@ print('returned');
+ // CHECK-NEXT: Stepped to foo: {{.*}}:16:9
+ // CHECK-NEXT: Stepped to foo: {{.*}}:17:3
+ // CHECK-NEXT: second
+-// CHECK-NEXT: Stepped to global: {{.*}}:25:4
++// CHECK-NEXT: Stepped to global: {{.*}}:25:1
+ // CHECK-NEXT: Stepped to global: {{.*}}:26:1
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: returned
+@@ -51,5 +51,5 @@ x.forEach(function(i) {
+ // CHECK-NEXT: Stepped to anonymous: {{.*}}:45:3
+ // CHECK-NEXT: Stepped to anonymous: {{.*}}:45:3
+ // CHECK-NEXT: Stepped to anonymous: {{.*}}:45:3
+-// CHECK-NEXT: Stepped to global: {{.*}}:44:10
++// CHECK-NEXT: Stepped to global: {{.*}}:44:3
+ // CHECK-NEXT: Continuing execution
+diff --git a/test/debugger/step-out-rec.js b/test/debugger/step-out-rec.js
+index 476a26b..5c9b618 100644
+--- a/test/debugger/step-out-rec.js
++++ b/test/debugger/step-out-rec.js
+@@ -21,5 +21,5 @@ fact(4);
+ // CHECK: Break on 'debugger' statement in global: {{.*}}:18:1
+ // CHECK-NEXT: Stepped to global: {{.*}}:19:1
+ // CHECK-NEXT: Stepped to fact: {{.*}}:12:7
+-// CHECK-NEXT: Stepped to global: {{.*}}:19:5
++// CHECK-NEXT: Stepped to global: {{.*}}:19:1
+ // CHECK-NEXT: Continuing execution
+diff --git a/test/debugger/step-out.js b/test/debugger/step-out.js
+index 3cb48a7..8d2b9b1 100644
+--- a/test/debugger/step-out.js
++++ b/test/debugger/step-out.js
+@@ -31,7 +31,7 @@ print('finished');
+ // CHECK-NEXT: bar1
+ // CHECK-NEXT: Break on 'debugger' statement in bar: {{.*}}:17:3
+ // CHECK-NEXT: bar2
+-// CHECK-NEXT: Stepped to foo: {{.*}}:23:6
++// CHECK-NEXT: Stepped to foo: {{.*}}:23:3
+ // CHECK-NEXT: foo2
+-// CHECK-NEXT: Stepped to global: {{.*}}:27:4
++// CHECK-NEXT: Stepped to global: {{.*}}:27:1
+ // CHECK-NEXT: finished
+diff --git a/test/hermes/call-location.js b/test/hermes/call-location.js
+new file mode 100644
+index 0000000..7dae896
+--- /dev/null
++++ b/test/hermes/call-location.js
+@@ -0,0 +1,57 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// A call reports the location of the callee's name when the callee is an
++// identifier or a non-computed member, and of the opening parenthesis
++// otherwise. A new expression reports the location of `new`.
++
++function t() {
++  throw new Error('x');
++}
++function C() {
++  throw new Error('x');
++}
++var o = {m: t, p: {m: t}, C: C};
++var k = 'm';
++
++function at(f) {
++  try {
++    f();
++  } catch (e) {
++    var frames = e.stack.split('\n').slice(2);
++    var frame = frames.filter(function (line) {
++      return line.indexOf('call-location.js') >= 0;
++    })[0];
++    print(frame.match(/:(\d+:\d+)\)?$/)[1]);
++  }
++}
++
++at(() => t());
++// CHECK: 36:10
++at(() => o.m());
++// CHECK-NEXT: 38:12
++at(() => o.p.m());
++// CHECK-NEXT: 40:14
++at(() => o['m']());
++// CHECK-NEXT: 42:16
++at(() => o[k]());
++// CHECK-NEXT: 44:14
++at(() => (0, o.m)());
++// CHECK-NEXT: 46:18
++at(() => o?.m());
++// CHECK-NEXT: 48:13
++at(() => o.m?.());
++// CHECK-NEXT: 50:15
++at(() => new C());
++// CHECK-NEXT: 52:10
++at(() => new o.C());
++// CHECK-NEXT: 54:10
++at(() => [1].map(t));
++// CHECK-NEXT: 56:14
+diff --git a/test/hermes/call-stack.js b/test/hermes/call-stack.js
+index cd61780..14ec6f3 100644
+--- a/test/hermes/call-stack.js
++++ b/test/hermes/call-stack.js
+@@ -25,7 +25,7 @@ function a() {
+ }
+ 
+ print(a());
+-//CHECK: c: {{.*/call-stack.js}}:13:37
+-//CHECK-NEXT: b: {{.*/call-stack.js}}:18:13
+-//CHECK-NEXT: a: {{.*/call-stack.js}}:24:11
+-//CHECK-NEXT: global: {{.*/call-stack.js}}:27:8
++//CHECK: c: {{.*/call-stack.js}}:13:25
++//CHECK-NEXT: b: {{.*/call-stack.js}}:18:12
++//CHECK-NEXT: a: {{.*/call-stack.js}}:24:10
++//CHECK-NEXT: global: {{.*/call-stack.js}}:27:7
+diff --git a/test/hermes/error-capture-stack-trace.js b/test/hermes/error-capture-stack-trace.js
+index 2e44bc8..a4e1cbf 100644
+--- a/test/hermes/error-capture-stack-trace.js
++++ b/test/hermes/error-capture-stack-trace.js
+@@ -28,30 +28,30 @@ function a(arg) {
+ // Does not skip frames by default
+ print(a());
+ //CHECK: Error
+-//CHECK-NEXT:  at c ({{.*/error-capture-stack-trace.js}}:13:26)
+-//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:13)
+-//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:11)
+-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:29:8)
++//CHECK-NEXT:  at c ({{.*/error-capture-stack-trace.js}}:13:9)
++//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
++//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
++//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
++//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:29:7)
+ 
+ // Skips the top frame (`c`)
+ print(a(c));
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:13)
+-//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:11)
+-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:38:8)
++//CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
++//CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
++//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
++//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:38:7)
+ 
+ // Skips everything down to `b`
+ print(a(b));
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:11)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:46:8)
++//CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
++//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:46:7)
+ 
+ // Skips everything down to `a`
+ print(a(a));
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:52:8)
++//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:52:7)
+ 
+ // Drills through a bound sentinel function to reach the underlying JSFunction
+ var bound_a = a.bind(null);
+diff --git a/test/hermes/error-prepare-stack-trace-uncaught-2.js b/test/hermes/error-prepare-stack-trace-uncaught-2.js
+index b3443f5..88a8b37 100644
+--- a/test/hermes/error-prepare-stack-trace-uncaught-2.js
++++ b/test/hermes/error-prepare-stack-trace-uncaught-2.js
+@@ -13,5 +13,5 @@
+ Error.prepareStackTrace = (e, callSites) => {throw new Error("inner")};
+ throw new Error("outer");
+ // CHECK: Uncaught Error: outer
+-// CHECK-NEXT: at global ([[SRC]]:14:16)
++// CHECK-NEXT: at global ([[SRC]]:14:7)
+ // CHECK-EMPTY
+diff --git a/test/hermes/error-prepare-stack-trace.js b/test/hermes/error-prepare-stack-trace.js
+index f48da76..aac827d 100644
+--- a/test/hermes/error-prepare-stack-trace.js
++++ b/test/hermes/error-prepare-stack-trace.js
+@@ -17,7 +17,7 @@ print((new Error).stack);
+ Error.prepareStackTrace = (e, callSites) => callSites;
+ 
+ printCallSites(new Error().stack);
+-//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:19:25
++//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:19:16
+ //CHECK-NEXT:   getEvalOrigin(): null
+ //CHECK-NEXT:   getFunction(): undefined
+ //CHECK-NEXT:   getMethodName(): null
+@@ -33,7 +33,7 @@ printCallSites(new Error().stack);
+ //CHECK-NEXT:   getBytecodeAddress(): {{[0-9]+}}
+ 
+ printCallSites([1].map(_ => Error().stack)[0]);
+-//CHECK-NEXT: null @ {{.*/error-prepare-stack-trace\.js}}:35:34
++//CHECK-NEXT: null @ {{.*/error-prepare-stack-trace\.js}}:35:29
+ //CHECK-NEXT:   getEvalOrigin(): null
+ //CHECK-NEXT:   getFunction(): undefined
+ //CHECK-NEXT:   getMethodName(): null
+@@ -61,7 +61,7 @@ printCallSites([1].map(_ => Error().stack)[0]);
+ //CHECK-NEXT:   isPromiseAll(): false
+ //CHECK-NEXT:   isToplevel(): null
+ //CHECK-NEXT:   getBytecodeAddress(): null
+-//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:35:23
++//CHECK-NEXT: global @ {{.*/error-prepare-stack-trace\.js}}:35:20
+ //CHECK-NEXT:   getEvalOrigin(): null
+ //CHECK-NEXT:   getFunction(): undefined
+ //CHECK-NEXT:   getMethodName(): null
+diff --git a/test/hermes/eval-errors.js b/test/hermes/eval-errors.js
+index e7e11e0..3d7475a 100644
+--- a/test/hermes/eval-errors.js
++++ b/test/hermes/eval-errors.js
+@@ -24,7 +24,7 @@ try{ global.eval("throw new Error()\n//# sourceURL=foo"); } catch (e) {
+     print(e.stack);
+ }
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:   at eval (foo:1:16)
++//CHECK-NEXT:   at eval (foo:1:7)
+ 
+ try {
+     var f = new Function(" 'use strict'; var o = {}; with (o) {}; ");
+@@ -33,4 +33,4 @@ try {
+ }
+ //CHECK: SyntaxError: 1:41:with statement is not supported
+ //CHECK-NEXT:     at Function (native)
+-//CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:25)
++//CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:13)
+diff --git a/test/hermes/regress-error-capture-stack-trace-native-constructor.js b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+index bebef0e..a35a3bf 100644
+--- a/test/hermes/regress-error-capture-stack-trace-native-constructor.js
++++ b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+@@ -22,8 +22,8 @@ print("BaseError()");
+ print((new BaseError()).stack);
+ // CHECK-LABEL: BaseError()
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:28)
+-// CHECK-NEXT:     at global ({{.*}}.js:22:21)
++// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
++// CHECK-NEXT:     at global ({{.*}}.js:22:8)
+ 
+ print("BaseError(Error)");
+ print((new BaseError(Error)).stack);
+@@ -39,7 +39,7 @@ print("BaseError(BaseError)");
+ print((new BaseError(BaseError)).stack);
+ // CHECK-LABEL: BaseError(BaseError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at global ({{.*}}.js:39:21)
++// CHECK-NEXT:     at global ({{.*}}.js:39:8)
+ 
+ print("BaseError(BaseError.constructor)");
+ print((new BaseError(BaseError.constructor)).stack);
+@@ -50,10 +50,10 @@ print("DerivedError()");
+ print((new DerivedError()).stack);
+ // CHECK-LABEL: DerivedError()
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:28)
++// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
+ // CHECK-NEXT:     at apply (native)
+-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:50:24)
++// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
++// CHECK-NEXT:     at global ({{.*}}.js:50:8)
+ 
+ print("DerivedError(Error)");
+ print((new DerivedError(Error)).stack);
+@@ -70,8 +70,8 @@ print((new DerivedError(BaseError)).stack);
+ // CHECK-LABEL: DerivedError(BaseError)
+ // CHECK-NEXT: Error
+ // CHECK-NEXT:     at apply (native)
+-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:69:24)
++// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
++// CHECK-NEXT:     at global ({{.*}}.js:69:8)
+ 
+ print("DerivedError(BaseError.constructor)");
+ print((new DerivedError(BaseError.constructor)).stack);
+@@ -82,7 +82,7 @@ print("DerivedError(DerivedError)");
+ print((new DerivedError(DerivedError)).stack);
+ // CHECK-LABEL: DerivedError(DerivedError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at global ({{.*}}.js:82:24)
++// CHECK-NEXT:     at global ({{.*}}.js:82:8)
+ 
+ print("DerivedError(DerivedError.constructor)");
+ print((new DerivedError(DerivedError.constructor)).stack);
+diff --git a/test/hermes/regress-error-stack-native-stack-overflow.js b/test/hermes/regress-error-stack-native-stack-overflow.js
+index aa8ea1c..09139ff 100644
+--- a/test/hermes/regress-error-stack-native-stack-overflow.js
++++ b/test/hermes/regress-error-stack-native-stack-overflow.js
+@@ -22,9 +22,9 @@ test("overriding toString", () => {
+ });
+ // CHECK-LABEL: overriding toString
+ // CHECK-NEXT: Error: overriding toString
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:19:24)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:18:5)
++// CHECK-NEXT:     at anonymous ({{.*}}.js:19:15)
++// CHECK-NEXT:     at test ({{.*}}.js:15:11)
++// CHECK-NEXT:     at global ({{.*}}.js:18:1)
+ 
+ test("overriding name getter", () => {
+     var err = new Error("overriding name getter");
+@@ -33,12 +33,12 @@ test("overriding name getter", () => {
+ });
+ // CHECK-LABEL: overriding name getter
+ // CHECK-NEXT: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:30:24)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:29:5): overriding name getter
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:30:24)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:29:5): overriding name getter
++// CHECK-NEXT:     at anonymous ({{.*}}.js:30:15)
++// CHECK-NEXT:     at test ({{.*}}.js:15:11)
++// CHECK-NEXT:     at global ({{.*}}.js:29:1): overriding name getter
++// CHECK-NEXT:     at anonymous ({{.*}}.js:30:15)
++// CHECK-NEXT:     at test ({{.*}}.js:15:11)
++// CHECK-NEXT:     at global ({{.*}}.js:29:1): overriding name getter
+ 
+ test("overriding message getter", () => {
+     var err = new Error("overriding message getter");
+@@ -47,12 +47,12 @@ test("overriding message getter", () => {
+ });
+ // CHECK-LABEL: overriding message getter
+ // CHECK-NEXT: Error: Error: {{.*}}: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:44:24)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:43:5)
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:44:24)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:20)
+-// CHECK-NEXT:     at global ({{.*}}.js:43:5)
++// CHECK-NEXT:     at anonymous ({{.*}}.js:44:15)
++// CHECK-NEXT:     at test ({{.*}}.js:15:11)
++// CHECK-NEXT:     at global ({{.*}}.js:43:1)
++// CHECK-NEXT:     at anonymous ({{.*}}.js:44:15)
++// CHECK-NEXT:     at test ({{.*}}.js:15:11)
++// CHECK-NEXT:     at global ({{.*}}.js:43:1)
+ 
+ test("Object.toString => this.stack", () => {
+     var o = { toString: function() { return this.stack; } };
+diff --git a/test/hermes/regress-register-stack-overflow.js b/test/hermes/regress-register-stack-overflow.js
+index eb6e6be..ca81ca5 100644
+--- a/test/hermes/regress-register-stack-overflow.js
++++ b/test/hermes/regress-register-stack-overflow.js
+@@ -34,9 +34,9 @@ test();
+ 
+ // CHECK: fooCallee: foo
+ // CHECK-NEXT: RangeError: Maximum call stack size exceeded
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+ 
+ // Test a call to foo.bind(), which forces a recursive interpreter invocation.
+ print("fooCallee: foo.bind()")
+@@ -44,9 +44,9 @@ fooCallee = foo.bind();
+ test();
+ // CHECK: fooCallee: foo.bind()
+ // CHECK-NEXT: RangeError: Maximum call stack size exceeded
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
+-// CHECK-NEXT:   at foo ({{.*}}.js:18:14)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
++// CHECK-NEXT:   at foo ({{.*}}.js:18:5)
+ 
+ // Test mutual recursion with different mixes of tail and recursive calls.
+ print("Mutual recursion");
+diff --git a/test/hermes/source-url-error.js b/test/hermes/source-url-error.js
+index e255d69..229ecab 100644
+--- a/test/hermes/source-url-error.js
++++ b/test/hermes/source-url-error.js
+@@ -19,4 +19,4 @@ try{ throw new Error(); } catch (e) {
+     print(e.stack);
+ }
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:   at global (foo:18:21)
++//CHECK-NEXT:   at global (foo:18:12)
+diff --git a/test/hermes/stacktrace-bound.js b/test/hermes/stacktrace-bound.js
+index 5e1ff23..09ffaa3 100644
+--- a/test/hermes/stacktrace-bound.js
++++ b/test/hermes/stacktrace-bound.js
+@@ -13,17 +13,17 @@ function foo() {
+ 
+ try { foo() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+-// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:18)
+-// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:14:10)
++// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
++// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:14:7)
+ 
+ try { foo.bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+-// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:18)
++// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
+ // CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:19:21)
+ 
+ try { foo.bind(null).bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+-// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:18)
++// CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
+ // CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:24:32)
+ 
+ function chain1() {
+@@ -38,8 +38,8 @@ var chain2bound = chain2.bind(null);
+ 
+ try { chain1.bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: asdf
+-// CHECK-NEXT:     at chain2 ({{.*}}/stacktrace-bound.js:34:18)
+-// CHECK-NEXT:     at chain1 ({{.*}}/stacktrace-bound.js:30:14)
++// CHECK-NEXT:     at chain2 ({{.*}}/stacktrace-bound.js:34:9)
++// CHECK-NEXT:     at chain1 ({{.*}}/stacktrace-bound.js:30:3)
+ // CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:39:24)
+ 
+ function bar() {
+@@ -49,4 +49,4 @@ bar.displayName = "MyComponent";
+ 
+ try { bar.bind(null)(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace-bound.js:46:18)
++//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace-bound.js:46:9)
+diff --git a/test/hermes/stacktrace.js b/test/hermes/stacktrace.js
+index 01e580f..e8e2aae 100644
+--- a/test/hermes/stacktrace.js
++++ b/test/hermes/stacktrace.js
+@@ -27,10 +27,10 @@ try {
+   print(e.stack);
+ }
+ //CHECK-LABEL: Error: helloworld
+-//CHECK-NEXT:     at anonVar ({{.*}}stacktrace.js:13:22)
+-//CHECK-NEXT:     at bar ({{.*}}stacktrace.js:15:12)
+-//CHECK-NEXT:     at foo ({{.*}}stacktrace.js:17:6)
+-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:22:8)
++//CHECK-NEXT:     at anonVar ({{.*}}stacktrace.js:13:13)
++//CHECK-NEXT:     at bar ({{.*}}stacktrace.js:15:5)
++//CHECK-NEXT:     at foo ({{.*}}stacktrace.js:17:3)
++//CHECK-NEXT:     at global ({{.*}}stacktrace.js:22:5)
+ 
+ try {
+   Object.a();
+@@ -38,7 +38,7 @@ try {
+   print(e.stack);
+ }
+ //CHECK-LABEL: TypeError: undefined is not a function
+-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:36:11)
++//CHECK-NEXT:     at global ({{.*}}stacktrace.js:36:10)
+ 
+ function throwit() { throw new Error("EvalTest"); }
+ try {
+@@ -48,9 +48,9 @@ try {
+ }
+ 
+ //CHECK-LABEL: Error: EvalTest
+-//CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:37)
+-//CHECK-NEXT:    at eval (:1:8)
+-//CHECK-NEXT:    at global ({{.*}}stacktrace.js:45:7)
++//CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:28)
++//CHECK-NEXT:    at eval (:1:1)
++//CHECK-NEXT:    at global ({{.*}}stacktrace.js:45:3)
+ 
+ function runAndPrint(f) {
+   try {
+@@ -179,7 +179,7 @@ baz.displayName = "MyComponent";
+ 
+ try { baz(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace.js:176:18)
++//CHECK-NEXT:     at MyComponent ({{.*}}stacktrace.js:176:9)
+ 
+ // Empty strings should be ignored.
+ function qux() {
+@@ -189,7 +189,7 @@ qux.displayName = "";
+ 
+ try { qux(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at qux ({{.*}}stacktrace.js:186:18)
++//CHECK-NEXT:     at qux ({{.*}}stacktrace.js:186:9)
+ 
+ // Non-strings should be ignored.
+ function bop() {
+@@ -199,7 +199,7 @@ bop.displayName = 123;
+ 
+ try { bop(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at bop ({{.*}}stacktrace.js:196:18)
++//CHECK-NEXT:     at bop ({{.*}}stacktrace.js:196:9)
+ 
+ try {
+   Array.prototype.map = function() {
+@@ -211,7 +211,7 @@ try {
+   print(e.stack);
+ }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at map2 ({{.*}}stacktrace.js:206:20)
++//CHECK-NEXT:     at map2 ({{.*}}stacktrace.js:206:11)
+ 
+ let object = {
+   someMethod: function() {
+@@ -223,11 +223,11 @@ object.someMethod.displayName = 'anotherMethod';
+ 
+ try { object.someMethod(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at anotherMethod ({{.*}}stacktrace.js:218:20)
++//CHECK-NEXT:     at anotherMethod ({{.*}}stacktrace.js:218:11)
+ 
+ function *gen() {
+   print(new Error().stack);
+ }
+ gen().next();
+ //CHECK-LABEL: Error
+-//CHECK-NEXT:     at gen ({{.*}}stacktrace.js:229:18)
++//CHECK-NEXT:     at gen ({{.*}}stacktrace.js:229:9)
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index bbbf880..a27cc75 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -336,7 +336,7 @@ c.doSomething(a, 15);
+     FAIL() << "Expected JSIException";
+   } catch (const facebook::jsi::JSIException &err) {
+     EXPECT_STREQ(
+-        "Property 'invalidRef' doesn't exist\n\nReferenceError: Property 'invalidRef' doesn't exist\n    at anonymous (script.ts:8:9)\n    at global (script.ts:12:14)",
++        "Property 'invalidRef' doesn't exist\n\nReferenceError: Property 'invalidRef' doesn't exist\n    at anonymous (script.ts:8:9)\n    at global (script.ts:12:3)",
+         err.what());
+   }
+ }
+@@ -597,7 +597,7 @@ JSON.stringify(JSON.parse(out).callstack.map(x => x.SourceLocation));
+   std::string callstack =
+       rt->evaluateJavaScript(buf, "crashCode.js").asString(*rt).utf8(*rt);
+   const char *expected =
+-      "[\"crashCode.js:2:41\",\"crashCode.js:3:27\",\"crashCode.js:4:27\",\"crashCode.js:5:14\",null]";
++      "[\"crashCode.js:2:24\",\"crashCode.js:3:24\",\"crashCode.js:4:24\",\"crashCode.js:5:11\",null]";
+   EXPECT_EQ(callstack, expected);
+ }
+ 
+diff --git a/unittests/VMRuntime/HeapSnapshotTest.cpp b/unittests/VMRuntime/HeapSnapshotTest.cpp
+index b3cfa21..e940557 100644
+--- a/unittests/VMRuntime/HeapSnapshotTest.cpp
++++ b/unittests/VMRuntime/HeapSnapshotTest.cpp
+@@ -1486,9 +1486,9 @@ baz();
+       R"#(
+ (root)(0) @ (0):0:0
+ global(1) @ test.js(2):2:1
+-global(2) @ test.js(2):11:4
+-baz(7) @ test.js(2):9:19
+-foo(8) @ test.js(2):3:20)#");
++global(2) @ test.js(2):11:1
++baz(7) @ test.js(2):9:16
++foo(8) @ test.js(2):3:10)#");
+ 
+   auto barAllocNode = FIND_NODE_FOR_ID(barObjID, nodes, strings);
+   auto barStackTreeNode = idNodeMap.find(barAllocNode.traceNodeID);
+@@ -1500,9 +1500,9 @@ foo(8) @ test.js(2):3:20)#");
+       R"#(
+ (root)(0) @ (0):0:0
+ global(1) @ test.js(2):2:1
+-global(2) @ test.js(2):11:4
+-baz(3) @ test.js(2):9:31
+-bar(4) @ test.js(2):6:20)#");
++global(2) @ test.js(2):11:1
++baz(3) @ test.js(2):9:28
++bar(4) @ test.js(2):6:10)#");
+ 
+   const JSONArray &samples = *llvh::cast<JSONArray>(root->at("samples"));
+   // Must have at least one sample
+@@ -1578,9 +1578,9 @@ objects[0];
+       R"#(
+ (root)(0) @ (0):0:0
+ global(1) @ test.js(2):2:1
+-global(11) @ test.js(2):15:2
+-A(12) @ test.js(2):4:4
+-B(4) @ test.js(2):7:15)#");
++global(11) @ test.js(2):15:1
++A(12) @ test.js(2):4:3
++B(4) @ test.js(2):7:11)#");
+ }
+ 
+ #endif // HERMES_ENABLE_DEBUGGER
+diff --git a/unittests/VMRuntime/SamplingHeapProfilerTest.cpp b/unittests/VMRuntime/SamplingHeapProfilerTest.cpp
+index 6ca5a2f..117e4fc 100644
+--- a/unittests/VMRuntime/SamplingHeapProfilerTest.cpp
++++ b/unittests/VMRuntime/SamplingHeapProfilerTest.cpp
+@@ -149,7 +149,7 @@ TEST_F(SamplingHeapProfilerTest, Basic) {
+   std::string source = R"(
+ // Use a separate function to make the test easier to write.
+ function allocator() {
+-  return new Object(); // the allocation happens here, line 4 col 20.
++  return new Object(); // the allocation happens here, line 4 col 10.
+ }
+ function foo() {
+   var arr = [];
+@@ -196,7 +196,7 @@ foo();
+     EXPECT_EQ(node.callFrame.url, "file:///fake.js");
+     // Lines and columns are zero-based, so add 1 before comparing.
+     EXPECT_EQ(node.callFrame.lineNumber + 1, 4);
+-    EXPECT_EQ(node.callFrame.columnNumber + 1, 20);
++    EXPECT_EQ(node.callFrame.columnNumber + 1, 10);
+     EXPECT_NE(node.selfSize, 0);
+   }
+ }
+diff --git a/unittests/VMRuntime/StackTracesTreeTest.cpp b/unittests/VMRuntime/StackTracesTreeTest.cpp
+index b037483..43b7b3f 100644
+--- a/unittests/VMRuntime/StackTracesTreeTest.cpp
++++ b/unittests/VMRuntime/StackTracesTreeTest.cpp
+@@ -275,9 +275,9 @@ TEST_F(StackTracesTreeTest, BasicOperation) {
+   ASSERT_RUN_TRACE(
+       "function bar() {return new Object();}; function foo() {return bar();}; foo();",
+       R"#(
+-bar test.js:1:34
+-foo test.js:1:66
+-global test.js:1:75
++bar test.js:1:24
++foo test.js:1:63
++global test.js:1:72
+ global test.js:1:1
+ (root) :0:0
+     )#");
+@@ -299,19 +299,19 @@ global test.js:1:1
+           "name": "global",
+           "scriptName": "test.js",
+           "line": 1,
+-          "col": 75,
++          "col": 72,
+           "children": [
+             {
+               "name": "foo",
+               "scriptName": "test.js",
+               "line": 1,
+-              "col": 66,
++              "col": 63,
+               "children": [
+                 {
+                   "name": "bar",
+                   "scriptName": "test.js",
+                   "line": 1,
+-                  "col": 34,
++                  "col": 24,
+                   "children": []
+                 },
+                 {
+@@ -361,7 +361,7 @@ enableAllocationLocationTracker();
+ new Object();
+ )#",
+       R"#(
+-global test.js:3:11
++global test.js:3:1
+ global test.js:2:1
+ (root) :0:0
+       )#");
+@@ -383,10 +383,10 @@ function foo() {
+ foo();
+ )#",
+       R"#(
+-anonVar test.js:6:24
+-bar test.js:8:19
+-foo test.js:10:13
+-global test.js:12:4
++anonVar test.js:6:14
++bar test.js:8:12
++foo test.js:10:10
++global test.js:12:1
+ global test.js:2:1
+ (root) :0:0
+ )#");
+@@ -404,9 +404,9 @@ function foo() {
+ foo();
+ )#",
+       R"#(
+-(anonymous) test.js:5:22
++(anonymous) test.js:5:12
+ foo test.js:6:5
+-global test.js:8:4
++global test.js:8:1
+ global test.js:2:1
+ (root) :0:0
+ )#");
+@@ -423,8 +423,8 @@ var bar = foo;
+ bar();
+ )#",
+       R"#(
+-foo test.js:4:20
+-global test.js:7:4
++foo test.js:4:10
++global test.js:7:1
+ global test.js:2:1
+ (root) :0:0
+ )#");
+@@ -442,7 +442,7 @@ const obj = {
+ obj.foo;
+ )#",
+       R"#(
+-get foo test.js:5:22
++get foo test.js:5:12
+ global test.js:8:4
+ global test.js:2:1
+ (root) :0:0
+@@ -462,7 +462,7 @@ const p = new Proxy({}, handler);
+ p.something;
+ )#",
+       R"#(
+-get test.js:5:22
++get test.js:5:12
+ global test.js:9:2
+ global test.js:2:1
+ (root) :0:0
+@@ -479,9 +479,9 @@ function returnit() {
+ eval("returnit()");
+ )#",
+       R"#(
+-returnit test.js:4:20
+-eval :1:9
+-global test.js:6:5
++returnit test.js:4:10
++eval :1:1
++global test.js:6:1
+ global test.js:2:1
+ (root) :0:0
+ )#");
+@@ -496,7 +496,7 @@ function foo() {
+ })#"));
+ 
+   ASSERT_RUN_TRACE("foo.bind(null)()", R"#(
+-foo eval.js:4:20
++foo eval.js:4:10
+ global test.js:1:15
+ global test.js:1:1
+ (root) :0:0
+@@ -504,7 +504,7 @@ global test.js:1:1
+   resetTree();
+ 
+   ASSERT_RUN_TRACE("foo.bind(null).bind(null)()", R"#(
+-foo eval.js:4:20
++foo eval.js:4:10
+ global test.js:1:26
+ global test.js:1:1
+ (root) :0:0
+@@ -527,8 +527,8 @@ var chain2bound = chain2.bind(null);
+ chain1.bind(null)();
+   )#",
+       R"#(
+-chain2 test.js:8:20
+-chain1 test.js:3:21
++chain2 test.js:8:10
++chain1 test.js:3:10
+ global test.js:13:18
+ global test.js:2:1
+ (root) :0:0
+@@ -546,8 +546,8 @@ function foo(x) {
+ ([0].map(foo))[0];
+ )#",
+       R"#(
+-foo test.js:4:20
+-global test.js:6:9
++foo test.js:4:10
++global test.js:6:6
+ global test.js:2:1
+ (root) :0:0
+       )#");
+@@ -572,9 +572,9 @@ function foo() {
+ foo();
+ )#",
+       R"#(
+-throws test.js:6:22
+-foo test.js:8:13
+-global test.js:14:4
++throws test.js:6:13
++foo test.js:8:10
++global test.js:14:1
+ global test.js:2:1
+ (root) :0:0
+       )#");
+@@ -599,11 +599,11 @@ function tryAlloc() {
+ tryAlloc();
+ )#",
+       R"#(
+-thrower test.js:4:18
+-layerOne test.js:6:37
+-layerTwo test.js:7:38
+-tryAlloc test.js:10:13
+-global test.js:15:9
++thrower test.js:4:9
++layerOne test.js:6:30
++layerTwo test.js:7:30
++tryAlloc test.js:10:5
++global test.js:15:1
+ global test.js:2:1
+ (root) :0:0
+       )#");
+@@ -620,8 +620,8 @@ function foo() {
+ ([0].map(foo.bind(null)))[0];
+ )#",
+       R"#(
+-foo test.js:4:20
+-global test.js:6:9
++foo test.js:4:10
++global test.js:6:6
+ global test.js:2:1
+ (root) :0:0
+         )#");
+@@ -640,11 +640,11 @@ function fooApply() { return layered.apply(null, []); }
+ fooApply();
+ )#",
+       R"#(
+-foo test.js:4:20
+-secondLayerApply test.js:6:47
+-layered test.js:7:45
+-fooApply test.js:8:43
+-global test.js:9:9
++foo test.js:4:10
++secondLayerApply test.js:6:42
++layered test.js:7:29
++fooApply test.js:8:38
++global test.js:9:1
+ global test.js:2:1
+ (root) :0:0
+       )#");
+@@ -691,7 +691,7 @@ function baz() {
+           "name": "global",
+           "scriptName": "eval.js",
+           "line": 14,
+-          "col": 36,
++          "col": 33,
+           "children": [
+             {
+               "name": "bar",
+@@ -703,7 +703,7 @@ function baz() {
+                   "name": "baz",
+                   "scriptName": "eval.js",
+                   "line": 12,
+-                  "col": 20,
++                  "col": 10,
+                   "children": []
+                 },
+                 {
+@@ -717,7 +717,7 @@ function baz() {
+                   "name": "foo",
+                   "scriptName": "eval.js",
+                   "line": 4,
+-                  "col": 20,
++                  "col": 10,
+                   "children": []
+                 },
+                 {
+@@ -822,19 +822,19 @@ TEST_F(StackTracesTreeTest, WithSourceMap) {
+               "name": "(anonymous)",
+               "scriptName": "JavaScript",
+               "line": 9,
+-              "col": 13,
++              "col": 10,
+               "children": [
+                 {
+                   "name": "foo",
+                   "scriptName": "JavaScript",
+                   "line": 7,
+-                  "col": 15,
++                  "col": 12,
+                   "children": [
+                     {
+                       "name": "bar",
+                       "scriptName": "JavaScript",
+                       "line": 4,
+-                      "col": 22,
++                      "col": 12,
+                       "children": []
+                     },
+                     {
