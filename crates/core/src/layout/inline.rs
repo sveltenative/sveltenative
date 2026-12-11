@@ -1632,6 +1632,67 @@ impl Layout<'_> {
         crate::typography::tab_width(size, space + word, space - letter, letter, position)
     }
 
+    fn ceiled_end(
+        &mut self,
+        inline: &mut Inline,
+        cut: Cut,
+        before: Run,
+        last: usize,
+        available: f32,
+    ) -> Option<(f64, f64, f64, f64)> {
+        let piece = inline.pieces[last];
+        if inline.items[piece.item as usize].kind != ItemKind::Text {
+            return None;
+        }
+        let from = if last == cut.piece as usize {
+            cut.byte
+        } else {
+            piece.start
+        };
+        let tail_start = from
+            + inline.text[from as usize..piece.end as usize]
+                .char_indices()
+                .last()?
+                .0 as u32;
+        let units = f64::from(crate::device::units());
+        let continues = before.key == key(piece);
+        let (committed, acc) = if continues {
+            (f64::from(before.committed), before.acc)
+        } else {
+            (f64::from(before.total()), 0.0)
+        };
+        let start = inline.pieces[cut.piece as usize];
+        let mut origin = 0.0;
+        if continues && start.item == piece.item {
+            for k in 0..cut.piece as usize {
+                if inline.pieces[k].item == piece.item {
+                    origin += f64::from(self.slice_width(
+                        inline,
+                        k,
+                        inline.pieces[k].start,
+                        inline.pieces[k].end,
+                        &[],
+                        0.0,
+                    ));
+                }
+            }
+            if cut.byte > start.start {
+                origin += f64::from(self.text_width(inline, piece.item, start.start, cut.byte));
+            }
+        }
+        let prefix = f64::from(self.text_width(inline, piece.item, from, tail_start));
+        let tail = f64::from(self.text_width(inline, piece.item, tail_start, piece.end)) * units;
+        let ceil = |value: f64| (value - 1e-4).ceil();
+        let raw = (origin + acc + prefix) * units;
+        let base = committed * units - ceil(origin * units);
+        Some((
+            f64::from(available) * units + 1.0,
+            base + ceil(raw),
+            tail,
+            base + ceil(raw + tail),
+        ))
+    }
+
     fn slice_width(
         &mut self,
         inline: &mut Inline,
@@ -2051,7 +2112,11 @@ impl Layout<'_> {
             let mut hanging: Option<Run> = None;
             let mut segment_content = false;
             let mut lead = leading;
+            let mut before_last = next;
             for k in segment_start..=last {
+                if k == last {
+                    before_last = next;
+                }
                 let piece = inline.pieces[k];
                 let item = inline.items[piece.item as usize];
                 if item.kind == ItemKind::Float && pending.get(item.aux as usize) == Some(&true) {
@@ -2124,11 +2189,27 @@ impl Layout<'_> {
             let segment_width = hanging.unwrap_or(next).total();
             let trailing = if intrinsic { 0.0 } else { inline.spacing[last] };
             let squeeze = if intrinsic { 0.0 } else { inline.squeeze(last) };
-            let squeezes = segment_content
-                && squeeze > 0.0
-                && segment_width - trailing > available + slack()
-                && segment_width - trailing - squeeze <= available + slack();
-            if segment_content && segment_width - trailing > available + slack() && !squeezes {
+            let mut overflows = segment_width - trailing > available + slack();
+            let ceiled = if !intrinsic && segment_content && (squeeze > 0.0 || trailing < 0.0) {
+                self.ceiled_end(inline, cut, before_last, last, available)
+            } else {
+                None
+            };
+            let squeezes = overflows
+                && ceiled.is_some_and(|(room, position, tail, end)| {
+                    squeeze > 0.0
+                        && end > room
+                        && position + tail - f64::from(squeeze * crate::device::units())
+                            <= room + 1e-4
+                })
+                && segment_content;
+            if !overflows
+                && trailing < 0.0
+                && ceiled.is_some_and(|(room, position, tail, _)| position + tail > room + 1e-4)
+            {
+                overflows = true;
+            }
+            if segment_content && overflows && !squeezes {
                 if let Some((split, split_width)) = self.hyphenate(
                     inline,
                     atomics,
