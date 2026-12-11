@@ -1,3 +1,5 @@
+import { newOperatorError } from "#web/idl";
+
 type Construct = (target: unknown, name: string) => object;
 
 const late: { construct: Construct | null } = { construct: null };
@@ -7,10 +9,7 @@ export function bindConstruct(construct: Construct): void {
 }
 
 export function constructElement(target: unknown, name: string): object {
-  if (target == null)
-    throw new TypeError(
-      `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
-    );
+  if (target == null) throw newOperatorError(name);
   if (late.construct == null)
     throw new TypeError(`Failed to construct '${name}': Illegal constructor`);
   return late.construct(target, name);

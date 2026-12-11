@@ -65,6 +65,7 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
+import { exposeInterfaces } from "./web/idl.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
   IntersectionObserver,
@@ -367,6 +368,7 @@ class Headless {
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
+    exposeInterfaces();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });

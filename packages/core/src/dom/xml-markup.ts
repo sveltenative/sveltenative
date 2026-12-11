@@ -28,6 +28,10 @@ export function setDeclaration(
   declarations.set(owner, declaration);
 }
 
+export function declarationOf(owner: SNDocument): XMLDeclaration | undefined {
+  return declarations.get(owner);
+}
+
 const LEGACY_VOID = new Set([
   "basefont",
   "bgsound",

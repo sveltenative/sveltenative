@@ -23,6 +23,7 @@ overrides:
 
   katex: ^0.18.2
 patchedDependencies:
+  "@acemir/cssom@0.10.1": patches/@acemir__cssom@0.10.1.patch
   "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
   "@formatjs/intl-pluralrules@7.2.1": patches/@formatjs__intl-pluralrules@7.2.1.patch
 allowBuilds:

@@ -32,6 +32,7 @@ import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
 import { getter, invalidCharacter, method, required } from "./node-members.ts";
 import { installViewTransitions } from "./view-transitions.ts";
+import { declarationOf } from "./xml-markup.ts";
 
 const TOKEN = Symbol("DocumentMembers");
 const ENCODING = ["UTF", "8"].join("-");
@@ -475,7 +476,9 @@ function documentDescriptors(): PropertyDescriptorMap {
     lastModified: getter((self: SNDocument) =>
       formatModified(stateOf(self).modified),
     ),
-    xmlEncoding: getter(() => null),
+    xmlEncoding: getter(
+      (self: SNDocument) => declarationOf(self)?.encoding ?? null,
+    ),
     xmlVersion: {
       configurable: true,
       enumerable: true,
@@ -483,7 +486,13 @@ function documentDescriptors(): PropertyDescriptorMap {
         return stateOf(this).xmlVersion;
       },
       set(this: SNDocument, value: unknown): void {
-        stateOf(this).xmlVersion = value == null ? null : String(value);
+        const version = value == null ? "" : String(value);
+        if (version !== "1.0")
+          throw new DOMException(
+            `Failed to set the 'xmlVersion' property on 'Document': This document does not support the XML version '${version}'.`,
+            "NotSupportedError",
+          );
+        stateOf(this).xmlVersion = version;
       },
     },
     rootElement: getter((self: SNDocument) => {

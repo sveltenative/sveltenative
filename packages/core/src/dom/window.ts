@@ -83,7 +83,7 @@ import {
 } from "#web/events";
 import { FileList } from "#web/form-data";
 import { DOMRectReadOnly } from "#web/geometry";
-import { idl, slotted } from "#web/idl";
+import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { StorageEvent } from "#web/storage";
@@ -1164,6 +1164,7 @@ export function installWindow(): void {
     ...installSvg(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
+  exposeInterfaces();
   if (host == null) return;
   host.back = () => {
     if (didRequestClose()) return true;
