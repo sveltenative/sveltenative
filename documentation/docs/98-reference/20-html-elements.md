@@ -20,7 +20,7 @@ Elements whose default `display` is `contents`:
 
 Elements whose default `display` is `inline`:
 
-`<a>`, `<abbr>`, `<acronym>`, `<applet>`, `<b>`, `<bdi>`, `<bdo>`, `<bgsound>`, `<big>`, `<blink>`, `<br>`, `<canvas>`, `<cite>`, `<code>`, `<data>`, `<del>`, `<dfn>`, `<em>`, `<embed>`, `<font>`, `<i>`, `<iframe>`, `<img>`, `<ins>`, `<isindex>`, `<kbd>`, `<keygen>`, `<label>`, `<map>`, `<mark>`, `<multicol>`, `<nextid>`, `<nobr>`, `<noscript>`, `<object>`, `<output>`, `<picture>`, `<q>`, `<rb>`, `<rt>`, `<rtc>`, `<s>`, `<samp>`, `<selectedcontent>`, `<small>`, `<source>`, `<spacer>`, `<span>`, `<strike>`, `<strong>`, `<sub>`, `<sup>`, `<time>`, `<track>`, `<tt>`, `<u>`, `<var>`, `<video>`, `<wbr>`
+`<a>`, `<abbr>`, `<acronym>`, `<b>`, `<bdi>`, `<bdo>`, `<big>`, `<br>`, `<canvas>`, `<cite>`, `<code>`, `<data>`, `<del>`, `<dfn>`, `<em>`, `<embed>`, `<font>`, `<i>`, `<iframe>`, `<img>`, `<ins>`, `<kbd>`, `<label>`, `<map>`, `<mark>`, `<nobr>`, `<noscript>`, `<object>`, `<output>`, `<picture>`, `<q>`, `<rb>`, `<rt>`, `<rtc>`, `<s>`, `<samp>`, `<selectedcontent>`, `<small>`, `<source>`, `<span>`, `<strike>`, `<strong>`, `<sub>`, `<sup>`, `<time>`, `<track>`, `<tt>`, `<u>`, `<var>`, `<video>`, `<wbr>`
 
 Elements whose default `display` is `inline-block`:
 

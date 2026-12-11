@@ -99,7 +99,7 @@ These properties are not supported:
 | `caret-color`    | `<color>`, `auto`                                                                                                               |                                                   |
 | `cursor`         | Accepted, with no effect                                                                                                        |                                                   |
 | `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                                 |                                                   |
-| `outline-color`  | `<'border-top-color'>`, `auto`                                                                                                  |                                                   |
+| `outline-color`  | `<'border-top-color'>`                                                                                                          |                                                   |
 | `outline-offset` | `<length>`                                                                                                                      |                                                   |
 | `outline-style`  | `auto`, `dashed`, `dotted`, `double`, `groove`, `inset`, `none`, `outset`, `ridge`, `solid`                                     |                                                   |
 | `outline-width`  | `<line-width>`                                                                                                                  |                                                   |
@@ -117,7 +117,7 @@ These properties are not supported:
 | --------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                     |                 |
 | `justify-items` | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `center`, `left`, `legacy`, `normal`, `right`, `stretch` |                 |
-| `justify-self`  | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `auto`, `left`, `normal`, `right`, `stretch`             | `anchor-center` |
+| `justify-self`  | `<baseline-position>`, `<self-position>`, `auto`, `left`, `normal`, `right`, `stretch`                                    | `anchor-center` |
 | `place-content` | Shorthand for `align-content`, `justify-content`                                                                          |                 |
 | `place-items`   | Shorthand for `align-items`, `justify-items`                                                                              |                 |
 | `place-self`    | Shorthand for `align-self`, `justify-self`                                                                                |                 |
@@ -217,7 +217,7 @@ These properties are not supported:
 | ----------------- | ------------------------------------------------------------------------------------------------ | --------------------- |
 | `align-content`   | `<content-distribution>`, `<content-position>`, `<overflow-position>`, `normal`                  | `<baseline-position>` |
 | `align-items`     | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `normal`, `stretch`             |                       |
-| `align-self`      | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `auto`, `normal`, `stretch`     | `anchor-center`       |
+| `align-self`      | `<baseline-position>`, `<self-position>`, `auto`, `normal`, `stretch`                            | `anchor-center`       |
 | `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                           |                       |
 | `flex-basis`      | `<'width'>`, `content`                                                                           |                       |
 | `flex-direction`  | `column`, `column-reverse`, `row`, `row-reverse`                                                 |                       |
@@ -233,18 +233,18 @@ These properties are not supported:
 
 ## CSS Fonts
 
-| Property                  | Values                                                                                                                                                                                                                          | Not supported                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `font`                    | Shorthand for `font-style`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family`                                                                                                                            |                                                      |
-| `font-family`             | `<custom-ident>`, `<string>`, `cursive`, `fangsong`, `fantasy`, `generic()`, `kai`, `khmer-mul`, `math`, `monospace`, `nastaliq`, `sans-serif`, `serif`, `system-ui`, `ui-monospace`, `ui-rounded`, `ui-sans-serif`, `ui-serif` |                                                      |
-| `font-feature-settings`   | `<integer>`, `normal`, `off`, `on`                                                                                                                                                                                              |                                                      |
-| `font-optical-sizing`     | `auto`, `none`                                                                                                                                                                                                                  |                                                      |
-| `font-size`               | `<length-percentage>`, `large`, `larger`, `medium`, `small`, `smaller`, `x-large`, `x-small`, `xx-large`, `xx-small`, `xxx-large`                                                                                               | `math`                                               |
-| `font-stretch`            | `normal`                                                                                                                                                                                                                        |                                                      |
-| `font-style`              | `<angle>`, `italic`, `normal`, `oblique`                                                                                                                                                                                        |                                                      |
-| `font-variant-numeric`    | `lining-nums`, `normal`, `oldstyle-nums`, `proportional-nums`, `slashed-zero`, `tabular-nums`                                                                                                                                   | `diagonal-fractions`, `ordinal`, `stacked-fractions` |
-| `font-variation-settings` | `<number>`, `normal`                                                                                                                                                                                                            |                                                      |
-| `font-weight`             | `<number>`, `bold`, `bolder`, `lighter`, `normal`                                                                                                                                                                               |                                                      |
+| Property                  | Values                                                                                                                                                                 | Not supported                                        |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `font`                    | Shorthand for `font-style`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family`                                                                   |                                                      |
+| `font-family`             | `<custom-ident>`, `<string>`, `cursive`, `fantasy`, `math`, `monospace`, `sans-serif`, `serif`, `system-ui`, `ui-monospace`, `ui-rounded`, `ui-sans-serif`, `ui-serif` |                                                      |
+| `font-feature-settings`   | `<integer>`, `normal`, `off`, `on`                                                                                                                                     |                                                      |
+| `font-optical-sizing`     | `auto`, `none`                                                                                                                                                         |                                                      |
+| `font-size`               | `<length-percentage>`, `large`, `larger`, `medium`, `small`, `smaller`, `x-large`, `x-small`, `xx-large`, `xx-small`, `xxx-large`                                      | `math`                                               |
+| `font-stretch`            | `normal`                                                                                                                                                               |                                                      |
+| `font-style`              | `<angle>`, `italic`, `normal`, `oblique`                                                                                                                               |                                                      |
+| `font-variant-numeric`    | `lining-nums`, `normal`, `oldstyle-nums`, `proportional-nums`, `slashed-zero`, `tabular-nums`                                                                          | `diagonal-fractions`, `ordinal`, `stacked-fractions` |
+| `font-variation-settings` | `<number>`, `normal`                                                                                                                                                   |                                                      |
+| `font-weight`             | `<number>`, `bold`, `bolder`, `lighter`, `normal`                                                                                                                      |                                                      |
 
 These properties are not supported:
 
@@ -317,7 +317,7 @@ These properties are not supported:
 | Property              | Values                                                                     | Not supported                              |
 | --------------------- | -------------------------------------------------------------------------- | ------------------------------------------ |
 | `counter-increment`   | `<counter-name>`, `<integer>`, `none`                                      |                                            |
-| `counter-reset`       | `<counter-name>`, `<integer>`, `none`, `reversed()`                        |                                            |
+| `counter-reset`       | `<counter-name>`, `<integer>`, `none`                                      |                                            |
 | `counter-set`         | `<counter-name>`, `<integer>`, `none`                                      |                                            |
 | `list-style`          | Shorthand for `list-style-type`, `list-style-position`, `list-style-image` |                                            |
 | `list-style-image`    | `none`                                                                     | `<image>`                                  |

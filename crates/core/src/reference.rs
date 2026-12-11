@@ -100,6 +100,8 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
     let mut painter = Painter {
         core,
         size,
+        scale,
+        root: [0.0, 0.0],
         drawings,
         clips,
         masks,
@@ -139,6 +141,8 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 struct Painter<'a> {
     core: &'a Core,
     size: IntSize,
+    scale: f32,
+    root: [f32; 2],
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
@@ -155,6 +159,10 @@ impl Painter<'_> {
             return;
         }
         let matrix = placed.pre_concat(affine(node.transform));
+        let root = self.root;
+        if (matrix.sx - placed.sx).abs() > 1e-4 || (matrix.sy - placed.sy).abs() > 1e-4 {
+            self.root = [placed.tx, placed.ty];
+        }
         self.push(node.opacity, None);
         let levels = self.clips.remove(&node.id).unwrap_or_default();
         for level in &levels {
@@ -192,12 +200,25 @@ impl Painter<'_> {
         if node.visible {
             self.decoration(node, matrix);
         }
+        let content = content_box(node);
+        let target = snapped(content, matrix, self.scale, self.root);
+        let matrix = if node.id & crate::layout::SYNTHETIC == 0
+            && unsafe { slice(node.tag.ptr, node.tag.len) } == b"svg"
+            && content[2] > 0.0
+            && content[3] > 0.0
+            && ((target[0] - content[0]).abs() > 1e-3 || (target[1] - content[1]).abs() > 1e-3)
+        {
+            matrix.pre_translate(target[0] - content[0], target[1] - content[1])
+        } else {
+            matrix
+        };
         if node.visible
             && let Some((list, commands, origin, key)) = self.drawings.remove(&node.id)
         {
-            let clip = node
-                .clips
-                .then(|| self.mask(&rect(content_box(node), matrix)));
+            let clip = node.clips.then(|| {
+                let area = snapped(content_box(node), matrix, self.scale, self.root);
+                self.mask(&rect(area, matrix))
+            });
             self.push(1.0, clip.flatten());
             self.svg(&list, &commands, origin, key, matrix);
             self.pop();
@@ -224,7 +245,7 @@ impl Painter<'_> {
             } else {
                 padding_box(node)
             };
-            self.mask(&rect(area, matrix))
+            self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix))
         });
         self.push(1.0, clip.flatten());
         for child in self.children.get(&node.id).cloned().unwrap_or_default() {
@@ -235,10 +256,16 @@ impl Painter<'_> {
             self.pop();
         }
         self.pop();
+        self.root = root;
     }
 
     fn decoration(&mut self, node: &SnNode, matrix: Transform) {
-        let outer = [0.0, 0.0, node.width, node.height];
+        let outer = snapped(
+            [0.0, 0.0, node.width, node.height],
+            matrix,
+            self.scale,
+            self.root,
+        );
         let radii = node.border_radius;
         if node.background.a > 0.0
             && let Some(path) = rounded(outer, radii)
@@ -456,7 +483,7 @@ impl Painter<'_> {
             ..Paint::default()
         };
         if command.kind == SN_SVG_FILL {
-            self.fill(&path, &paint, rule(command.path.rule), transform);
+            self.rect_fill(&path, &paint, rule(command.path.rule), transform);
             return;
         }
         if command.width <= 0.0 {
@@ -473,6 +500,35 @@ impl Painter<'_> {
             dash: StrokeDash::new(dashes.to_vec(), command.dash_offset),
         };
         self.stroke(&path, &paint, &stroke, transform);
+    }
+
+    fn rect_fill(&mut self, path: &Path, paint: &Paint, rule: FillRule, transform: Transform) {
+        let corners = [
+            path.bounds().left(),
+            path.bounds().top(),
+            path.bounds().right(),
+            path.bounds().bottom(),
+        ];
+        let rectangular = transform.kx == 0.0
+            && transform.ky == 0.0
+            && path.len() <= 6
+            && path.points().iter().all(|point| {
+                (point.x == corners[0] || point.x == corners[2])
+                    && (point.y == corners[1] || point.y == corners[3])
+            });
+        let device = Rect::from_ltrb(corners[0], corners[1], corners[2], corners[3])
+            .and_then(|rect| rect.transform(transform));
+        match device {
+            Some(device) if rectangular && path.points().len() >= 4 => {
+                let mut paint = paint.clone();
+                paint.shader.transform(transform);
+                let clip = clip(&self.groups);
+                if let Some(target) = self.canvas.last_mut() {
+                    target.fill_rect(device, &paint, Transform::identity(), clip);
+                }
+            }
+            _ => self.fill(path, paint, rule, transform),
+        }
     }
 
     fn image(&mut self, command: &SnSvgCommand, matrix: Transform) {
@@ -754,6 +810,35 @@ fn rule(rule: u8) -> FillRule {
     } else {
         FillRule::Winding
     }
+}
+
+fn snapped(
+    [x, y, width, height]: [f32; 4],
+    matrix: Transform,
+    scale: f32,
+    root: [f32; 2],
+) -> [f32; 4] {
+    let k = matrix.sx / scale;
+    if matrix.kx != 0.0 || matrix.ky != 0.0 || k <= 0.0 || (matrix.sy / scale - k).abs() > 1e-4 {
+        return [x, y, width, height];
+    }
+    let [bx, by] = if (k - 1.0).abs() > 1e-4 {
+        root
+    } else {
+        [0.0, 0.0]
+    };
+    let edge = |value: f32, scale: f32, offset: f32, base: f32| {
+        let device = ((value * scale + offset) * 64.0).round() / 64.0;
+        (k * ((device - base) / k + 0.5).floor() + base - offset) / scale
+    };
+    let left = edge(x, matrix.sx, matrix.tx, bx);
+    let top = edge(y, matrix.sy, matrix.ty, by);
+    [
+        left,
+        top,
+        edge(x + width, matrix.sx, matrix.tx, bx) - left,
+        edge(y + height, matrix.sy, matrix.ty, by) - top,
+    ]
 }
 
 fn content_box(node: &SnNode) -> [f32; 4] {

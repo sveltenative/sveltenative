@@ -562,6 +562,7 @@ function coreResult(
   if (check.kind === "value")
     return typeof observed === "boolean" ? observed : null;
   const [expected = "", display = ""] = (item?.example ?? "").split("|", 2);
+  if (expected === "HTMLUnknownElement") return false;
   const [name = "", ours = ""] = String(observed ?? "").split("|", 2);
   return (
     name === expected && ours === display && item?.group !== "svg-animations"

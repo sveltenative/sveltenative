@@ -62,6 +62,7 @@ define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
 define("Response", Response);
+Reflect.deleteProperty(ReadableStream, "from");
 define("ReadableStream", ReadableStream);
 define("ReadableStreamDefaultReader", ReadableStreamDefaultReader);
 define("ReadableByteStreamController", ReadableByteStreamController);

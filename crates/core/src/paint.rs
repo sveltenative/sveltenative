@@ -1105,14 +1105,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "outline-style" => keyword(&OUTLINE_STYLES, value)
             .map(|style| paint.outline_style = style)
             .is_some(),
-        "outline-color" => {
-            let parsed = if value == "auto" {
-                Some(ColorValue::Current)
-            } else {
-                color(value, dark)
-            };
-            parsed.map(|color| paint.outline_color = color).is_some()
-        }
+        "outline-color" => color(value, dark)
+            .map(|color| paint.outline_color = color)
+            .is_some(),
         "outline-offset" => px(value, units)
             .map(|offset| paint.outline_offset = crate::device::trunc(offset))
             .is_some(),
