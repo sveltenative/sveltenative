@@ -32,7 +32,7 @@ These container features warn:
 
 Declarations inside these at-rules never warn:
 
-`@font-face`, `@property`, `@counter-style`, `@page`
+`@font-face`, `@font-feature-values`, `@property`, `@counter-style`, `@page`
 
 <!-- end generated -->
 
