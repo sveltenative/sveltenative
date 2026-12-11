@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import androidx.annotation.Keep
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -335,11 +336,40 @@ public abstract class NativeObject {
 
   public open fun onRelease() {}
 
-  protected fun nativeEmit(slot: Int, writer: NativeWriter?) {
+  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? =
     nativeOwner?.emit(nativeBase + slot, writer?.bytes(), nativeHandle)
-  }
 
   protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner)
+
+  protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = nativeOwner?.answer(data, read)
+
+  protected fun nativeContext(): Context =
+    nativeOwner?.view?.context ?: throw DOMException.invalidState("${javaClass.simpleName} is not attached to an app")
+
+  protected fun nativeEmbed(view: View?, node: Int, attached: () -> Unit) {
+    val root = nativeOwner?.view ?: return
+    root.embedNative(node, view)
+    if (view == null || view.isAttachedToWindow) return
+    view.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(target: View) {
+          target.removeOnAttachStateChangeListener(this)
+          target.post(attached)
+        }
+
+        override fun onViewDetachedFromWindow(target: View) = Unit
+      },
+    )
+  }
+
+  protected fun nativeMeasure(view: View): Pair<Double, Double> {
+    if (!view.isAttachedToWindow) return 0.0 to 0.0
+    val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    view.measure(unspecified, unspecified)
+    view.requestLayout()
+    val density = view.resources.displayMetrics.density.toDouble()
+    return view.measuredWidth / density to view.measuredHeight / density
+  }
 
   protected fun nativeFailed(error: Throwable) {
     Log.e(TAG, "${javaClass.simpleName} failed to encode an event", error)
@@ -384,9 +414,9 @@ public abstract class NativeModule(public val nativeName: String, public val nat
 
   protected fun nativeWriter(): NativeWriter = NativeWriter(modules)
 
-  protected fun nativeEmit(slot: Int, writer: NativeWriter?) {
-    modules?.emit(base + slot, writer?.bytes(), 0.0)
-  }
+  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? = modules?.emit(base + slot, writer?.bytes(), 0.0)
+
+  protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = modules?.answer(data, read)
 
   protected fun nativeLaunch(call: Double, body: suspend () -> NativeResult) {
     modules?.launch(call, body)
@@ -436,6 +466,16 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   fun moduleOf(name: String): NativeModule? = modules[name]
 
   fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
+
+  fun <T> answer(data: ByteArray?, read: (NativeReader) -> T): T? {
+    if (data == null) return null
+    return try {
+      read(NativeReader(ByteBuffer.wrap(data), this))
+    } catch (failure: Exception) {
+      Log.e(TAG, "an event's answer didn't decode", failure)
+      null
+    }
+  }
 
   fun send(value: NativeObject): Double = synchronized(objects) {
     if (value.nativeHandle == 0.0) {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Clock from "./clock.native.ts";
-  import { dial } from "./native.ts";
+  import { dial } from "./dial.native.ts";
 
   let value = $state(3);
   let shown = $state(true);

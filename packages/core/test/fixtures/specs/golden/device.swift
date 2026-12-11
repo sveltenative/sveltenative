@@ -46,7 +46,7 @@ protocol DeviceSpec: NativeModule {
 extension DeviceSpec {
   static var nativeName: String { "Device" }
 
-  static var nativeHash: String { "ffa7e10bbd27ae87" }
+  static var nativeHash: String { "402cc1d24cd78180" }
 
   func nativeSlots() -> [NativeSlot] {
     [

@@ -91,6 +91,20 @@ export type ClassSpec = {
   constructor: Array<Param>;
   members: Array<Member>;
   doc: string;
+  isView?: boolean;
+};
+
+export type ViewProp = {
+  name: string;
+  type: SpecType;
+  bindable: string | null;
+};
+
+export type ViewInfo = {
+  instance: string;
+  props: Array<ViewProp>;
+  events: Array<EventMember>;
+  methods: Array<FunctionMember>;
 };
 
 export type ExternalClass = {
@@ -106,7 +120,7 @@ export type Spec = {
   interface: string;
   doc: string;
   members: Array<Member>;
-  props: Array<PropertyMember & { bindable: string | null }>;
+  view: ViewInfo | null;
   enums: Array<EnumSpec>;
   records: Array<RecordSpec>;
   unions: Array<UnionSpec>;
@@ -791,6 +805,110 @@ class Parser {
   }
 }
 
+const MAX_PROPS = 31;
+
+function recordType(type: string): SpecType {
+  return { kind: "record", name: type };
+}
+const RESERVED = new Set([
+  "update",
+  "close",
+  "resize",
+  "invalidateSize",
+  "mounted",
+  "measured",
+]);
+
+function viewOf(
+  parser: Parser,
+  declaration: Node,
+  name: string,
+  props: Array<ViewProp>,
+  members: Array<Member>,
+): { info: ViewInfo; owner: ClassSpec; records: Array<RecordSpec> } {
+  if (props.length > MAX_PROPS)
+    parser.fail(declaration, `${name} has more than ${MAX_PROPS} props`);
+  const events = members.filter((member) => member.kind === "event");
+  const methods = members.filter((member) => member.kind === "function");
+  for (const prop of props)
+    if (
+      prop.bindable != null &&
+      events.every((event) => event.name !== prop.bindable)
+    )
+      parser.fail(
+        declaration,
+        `${name}'s ${prop.name} binds through the ${prop.bindable} event, which ${name} doesn't declare`,
+      );
+  for (const member of [...events, ...methods])
+    if (RESERVED.has(member.name))
+      parser.fail(declaration, `${name} can't name a member ${member.name}`);
+  const records: Array<RecordSpec> = [
+    {
+      name: `${name}Props`,
+      fields: props.map((prop) => ({
+        name: prop.name,
+        type: prop.type,
+        doc: "",
+      })),
+      doc: "",
+    },
+    {
+      name: `${name}Size`,
+      fields: [
+        { name: "width", type: { kind: "number" }, doc: "" },
+        { name: "height", type: { kind: "number" }, doc: "" },
+      ],
+      doc: "",
+    },
+  ];
+  const owner: ClassSpec = {
+    name: `${name}Instance`,
+    constructor: [
+      { name: "node", type: { kind: "int" }, optional: false },
+      { name: "props", type: recordType(`${name}Props`), optional: false },
+    ],
+    members: [
+      {
+        kind: "function",
+        name: "update",
+        params: [
+          { name: "changed", type: { kind: "int" }, optional: false },
+          { name: "props", type: recordType(`${name}Props`), optional: false },
+        ],
+        returns: recordType(`${name}Size`),
+        isAsync: false,
+        requires: [],
+        doc: "",
+      },
+      {
+        kind: "function",
+        name: "close",
+        params: [],
+        returns: { kind: "void" },
+        isAsync: false,
+        requires: [],
+        doc: "",
+      },
+      ...methods,
+      ...events,
+      {
+        kind: "event",
+        name: "resize",
+        detail: recordType(`${name}Size`),
+        result: { kind: "void" },
+        doc: "",
+      },
+    ],
+    doc: "",
+    isView: true,
+  };
+  return {
+    info: { instance: owner.name, props, events, methods },
+    owner,
+    records,
+  };
+}
+
 type Definition = {
   web: Node | null;
   call: Node;
@@ -901,6 +1019,7 @@ export function allSlots(spec: Spec): Array<OwnedSlot> {
 type Range = { start: number; end: number };
 
 export type ParsedSpec = Spec & {
+  file: string;
   call: Range & { name: Range; web: Range | null };
   declared: Array<Range>;
 };
@@ -969,7 +1088,7 @@ export function parseSpec(
   for (const name of parser.classDeclarations.keys())
     parser.declaredClass(name);
   const members: Array<Member> = [];
-  const props: Array<PropertyMember & { bindable: string | null }> = [];
+  const props: Array<ViewProp> = [];
   const owner = definition.name;
   const declared = nodes(node(declaration.body)?.body);
   for (const member of declared) {
@@ -1005,7 +1124,8 @@ export function parseSpec(
           if (parsed.kind !== "property")
             return parser.fail(prop, "props must be fields");
           props.push({
-            ...parsed,
+            name: parsed.name,
+            type: parsed.type,
             bindable: isBindable
               ? typeof eventName === "string"
                 ? eventName
@@ -1031,17 +1151,24 @@ export function parseSpec(
     members.push(parser.member(member, owner));
   }
   const { permissions, workers } = optionsOf(parser, definition.options);
+  const view =
+    definition.kind === "view"
+      ? viewOf(parser, declaration, definition.name, props, members)
+      : null;
   const spec: Spec = {
     name: definition.name,
     kind: definition.kind,
     interface: definition.interface,
     doc: parser.doc(declaration).text,
-    members,
-    props,
+    members: view == null ? members : [],
+    view: view?.info ?? null,
     enums: [...parser.enums.values()],
-    records: [...parser.records.values()],
+    records: [...parser.records.values(), ...(view?.records ?? [])],
     unions: [...parser.unions.values()],
-    classes: [...parser.classes.values()],
+    classes: [
+      ...parser.classes.values(),
+      ...(view == null ? [] : [view.owner]),
+    ],
     externals: [...parser.externals.values()],
     permissions,
     workers,
@@ -1052,6 +1179,7 @@ export function parseSpec(
   spec.hash = hashOf(spec);
   return {
     ...spec,
+    file,
     call: {
       start: definition.call.start,
       end: definition.call.end,

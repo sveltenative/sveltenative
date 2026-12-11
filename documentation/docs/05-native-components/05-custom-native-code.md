@@ -320,181 +320,211 @@ Each JavaScript runtime creates a module on first use and drops it when the runt
 
 ## Native views
 
-You declare a native view with `nativeView`, passing its props, its events with their details, and its methods as type arguments:
+A native view is a spec too. You declare it in a `.native.ts` file with `defineView`, and its interface lists the view's props, events, and methods:
 
 ```ts
-/// file: src/native.ts
-import { nativeView } from "@sveltenative/core/native";
-import WebSlider from "./WebSlider.svelte";
+/// file: src/slider.native.ts
+import type { Bindable, Event } from "@sveltenative/core/native";
+import { defineView } from "@sveltenative/core/native";
 
-export const slider = nativeView<
-  { value: number; min: number; max: number },
-  { change: { value: number } },
-  { reset: () => void }
->("Slider", { web: WebSlider });
+export interface SliderChange {
+  value: number;
+}
+
+export interface Slider {
+  props: { value: Bindable<number>; min: number; max: number; label: string };
+  events: { change: Event<SliderChange> };
+  methods: { reset(): void };
+}
+
+export const { attach: slider, Component: SliderView } = defineView<Slider>(
+  "Slider",
+  { web: async () => import("./WebSlider.svelte") },
+);
 ```
 
-Because nothing checks these types against your Swift or Kotlin, keep them in step by hand. At runtime, the host rejects any view, prop, or method it doesn't know, with an error that names it.
+Props, event details, and method parameters take the same types as a module's functions. The CLI generates the native side's types from the spec, and the build fails when the Swift or Kotlin code doesn't match them.
 
-The view goes on an ordinary element, through an [attachment](https://svelte.dev/docs/svelte/@attach):
+`defineView` returns a component and an attachment for the view:
 
 ```svelte
 <!--- file: Volume.svelte --->
 <script lang="ts">
-  import { slider } from "./native.ts";
+  import { SliderView } from "./slider.native.ts";
 
   let volume = $state(40);
+  let slider: ReturnType<typeof SliderView>;
 </script>
 
-<div
+<SliderView
+  bind:this={slider}
+  bind:value={volume}
+  min={0}
+  max={100}
+  label="Volume"
   class="volume"
-  {@attach slider(() => ({
-    value: volume,
-    min: 0,
-    max: 100,
-    onchange: (detail) => {
-      volume = detail.value;
-    },
-  }))}
-></div>
+/>
+<button onclick={() => slider.reset()}>Reset</button>
 ```
+
+The component renders a `<div>` that holds the native view, and it passes its other attributes (such as `class`, `style`, and `aria-label`) to that `<div>`. Each event arrives at its matching `on` prop (`onchange` for `change`) with its detail. When an event declares a result, as in `Event<Detail, boolean>`, the handler's return value goes back to the native code synchronously.
 
 The core lays out the element as a normal box, and the native view, which fills its content box the way an `<iframe>` fills its own, also sizes the element. Its natural size (`intrinsicContentSize` on iOS, or its measured size on Android) becomes the element's content size, as a web component's size would on the web. If the element has children, the children size it instead. You can also override the size in CSS with a `width` or a `height`.
 
-Props come from a function, so that the attachment runs once and the view isn't recreated on every change. When `volume` changes, only the props that changed go to the native side. Each event arrives at its matching `on` prop with its detail, and whatever that function returns goes back to the native code synchronously.
-
-The view is destroyed when its element leaves the page.
+When a prop changes, the native side receives all of the props in one call, along with a set that marks the ones that changed. The view is destroyed when its element leaves the page.
 
 ### Binding a value
 
-A generic component can't forward `bind:value`, which is why we recommend a small wrapper component for each view that takes a value:
-
-```svelte
-<!--- file: Slider.svelte --->
-<script lang="ts">
-  import { slider } from "./native.ts";
-
-  let {
-    value = $bindable(0),
-    min = 0,
-    max = 100,
-  }: { value?: number; min?: number; max?: number } = $props();
-</script>
-
-<div
-  class="slider"
-  {@attach slider(() => ({
-    value,
-    min,
-    max,
-    onchange: (detail) => {
-      value = detail.value;
-    },
-  }))}
-></div>
-```
-
-...and then `<Slider bind:value={volume} />` works as you'd expect.
+`Bindable<number>` makes a prop work with `bind:`. When the native side emits the `change` event, the component writes the field of the event's detail that has the prop's name back to the bound value. To bind through another event, name it, as in `Bindable<number, "input">`.
 
 ### Calling a view's methods
 
-To call a view's methods, create a ref with `ref()` and pass it to the attachment as its second argument:
+The component exports the view's methods, which you call through `bind:this`, as `slider.reset()` does above. Each method returns its value (a Promise if it is an `async` method). Calling a method while the view isn't mounted throws an error.
+
+### Using the attachment
+
+To put the view on an element that you write yourself, use the [attachment](https://svelte.dev/docs/svelte/@attach). To call the view's methods, create a ref with `ref()` and pass it as the attachment's second argument:
 
 ```svelte
 <!--- file: Volume.svelte --->
 <script lang="ts">
-  import { slider } from "./native.ts";
+  import { slider } from "./slider.native.ts";
 
-  const volume = slider.ref();
+  let volume = $state(40);
+  const ref = slider.ref();
 </script>
 
 <div
   class="volume"
-  {@attach slider(() => ({ value: 40, min: 0, max: 100 }), volume)}
+  {@attach slider(
+    () => ({
+      value: volume,
+      min: 0,
+      max: 100,
+      label: "Volume",
+      onchange: (detail) => {
+        volume = detail.value;
+      },
+    }),
+    ref,
+  )}
 ></div>
-<button onclick={() => volume.reset()}>Reset</button>
+<button onclick={() => ref.reset()}>Reset</button>
 ```
 
-A method defined with `Function` returns its value, while one defined with `AsyncFunction` returns a Promise. Calling a method while the view isn't mounted throws an error.
+Props come from a function, so that the attachment runs once and the view isn't recreated on every change.
 
 ### Writing a view's native side
 
-You define views in a module that uses a small DSL modeled on the [Expo Modules API](https://docs.expo.dev/modules/module-api/). On iOS, it looks like this:
+On iOS, you can write the view in SwiftUI or UIKit. In SwiftUI, the view conforms to the generated `SliderContentSpec`:
 
 ```swift
-/// file: ios/SliderModule.swift
+/// file: ios/SliderContent.swift
 import SvelteNative
-import UIKit
+import SwiftUI
 
-final class SliderModule: Module {
-  func definition() -> ModuleDefinition {
-    Name("Sliders")
+struct SliderContent: SliderContentSpec {
+  let props: SliderObservableProps
+  let events: SliderEvents
 
-    View("Slider", SliderView.init) {
-      Events("change")
-      Prop("value") { (view: SliderView, value: Double) in view.model.value = value }
-      Function("reset") { (view: SliderView) in view.reset() }
-    }
+  var body: some View {
+    let value = Binding(
+      get: { props.value },
+      set: { next in
+        props.value = next
+        events.change(SliderChange(value: next))
+      })
+    Slider(value: value, in: props.min...max(props.min, props.max))
+      .accessibilityLabel(props.label)
+  }
+
+  static func reset(props: SliderObservableProps, events: SliderEvents) {
+    props.value = props.min
+    events.change(SliderChange(value: props.min))
   }
 }
 ```
 
-The view factory receives a `ViewContext`, whose `emit` sends an event to that view's element. A view's `Function` and `AsyncFunction` take the view as their first argument. The host reads the view's size after it applies props. When the size changes for another reason, call `invalidateSize()` on the context. For SwiftUI content, wrap it in `HostingView` (a `UIView` that reports the content's ideal size):
+`SliderObservableProps` is an `@Observable` class that holds the current props, so the body redraws when one of them changes. `SliderEvents` has a method for each event. For an event with a result, that method returns the app's answer, or `nil` when nothing answered. Because a SwiftUI view is a value, the view's methods are static functions that receive the same props and events. The host shows the content in a `HostingView`, which reports the content's ideal size.
+
+A UIKit view is a `UIView` subclass that conforms to `SliderViewSpec`. Along with the events it gets in its initializer, `update` receives the props with the set of the ones that changed (all of them on the first call):
 
 ```swift
 /// file: ios/SliderView.swift
 import SvelteNative
-import SwiftUI
+import UIKit
 
-final class SliderView: UIView {
-  let model: SliderModel
-  private let hosting: HostingView<SliderContent>
+final class SliderView: UISlider, SliderViewSpec {
+  private let events: SliderEvents
 
-  init(context: ViewContext) {
-    let model = SliderModel()
-    self.model = model
-    hosting = HostingView(SliderContent(model: model))
+  init(events: SliderEvents) {
+    self.events = events
     super.init(frame: .zero)
-    model.onChange = { value in context.emit("change", ["value": value]) }
-    addSubview(hosting)
+    addAction(
+      UIAction { [unowned self] _ in
+        self.events.change(SliderChange(value: Double(value)))
+      }, for: .valueChanged)
   }
 
-  override var intrinsicContentSize: CGSize {
-    hosting.intrinsicContentSize
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
   }
 
-  // ...
+  func update(_ props: SliderProps, changed: SliderProps.Changed) {
+    if changed.contains(.min) { minimumValue = Float(props.min) }
+    if changed.contains(.max) { maximumValue = Float(props.max) }
+    if changed.contains(.value) { value = Float(props.value) }
+    if changed.contains(.label) { accessibilityLabel = props.label }
+  }
+
+  func reset() {
+    value = minimumValue
+    events.change(SliderChange(value: Double(minimumValue)))
+  }
 }
 ```
 
-The Kotlin side reads the same:
+On Android, a Compose view is an `object` (or a class without parameters) that implements `SliderContentSpec`:
 
 ```kotlin
-/// file: android/com/example/SliderModule.kt
+/// file: android/com/example/SliderContent.kt
 package com.example
 
-import dev.sveltenative.Module
-import dev.sveltenative.ModuleDefinition
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.sveltenative.specs.SliderChange
+import dev.sveltenative.specs.SliderContentSpec
+import dev.sveltenative.specs.SliderEvents
+import dev.sveltenative.specs.SliderProps
 
-class SliderModule : Module() {
-  override fun definition() =
-    ModuleDefinition {
-      Name("Sliders")
+object SliderContent : SliderContentSpec {
+  @Composable
+  override fun Content(props: SliderProps, events: SliderEvents) {
+    Slider(
+      value = props.value.toFloat(),
+      onValueChange = { events.change(SliderChange(it.toDouble())) },
+      valueRange = props.min.toFloat()..props.max.toFloat(),
+      modifier = Modifier.semantics { contentDescription = props.label },
+    )
+  }
 
-      View("Slider", ::SliderView) {
-        Events("change")
-        Prop("value") { view: SliderView, value: Double -> view.value = value.toFloat() }
-        Function("reset") { view: SliderView -> view.reset() }
-      }
-    }
+  override fun reset(props: SliderProps, events: SliderEvents) {
+    events.change(SliderChange(props.min))
+  }
 }
 ```
 
-Any Android `View` works, including a Compose view (`AbstractComposeView` or `ComposeView`). Props decode from JSON into the types you declare (`Decodable` types in Swift, and strings, numbers, booleans, lists, and maps in Kotlin). Event details encode back the same way. Props, functions, and `emit` run on the main thread, but an `AsyncFunction` runs off it.
+The content recomposes whenever a prop changes. An Android `View` works like a UIKit view: it's a subclass that takes `(context: Context, events: SliderEvents)` and implements `SliderViewSpec`, whose `update(props, changed)` receives a `SliderChanges` with a flag for each prop.
+
+Write one implementation of each view per platform. Props, events, and methods all run on the main thread, including async methods, which run on the main actor in Swift and on `Dispatchers.Main.immediate` in Kotlin. When the view's natural size changes without a prop change, call `events.invalidateSize()`.
 
 ## Linking the native code
 
-The CLI finds every `.native.ts` file in your app's `src` folder and generates its native code. It compiles the Swift files in `ios/` and the Kotlin files in `android/` into the app, finds the class that implements each spec, and registers it at startup. A spec without an implementation fails the build for that platform.
+The CLI finds every `.native.ts` file in your app's `src` folder and generates its native code. It compiles the Swift files in `ios/` and the Kotlin files in `android/` into the app, finds the code that implements each spec, and registers it at startup. If a spec has no implementation on a platform it targets, the build fails for that platform. A Compose view also turns on the Compose compiler.
 
 Other settings go in a `sveltenative` field of your `package.json`:
 
@@ -502,11 +532,8 @@ Other settings go in a `sveltenative` field of your `package.json`:
 /// file: package.json
 {
   "sveltenative": {
-    "ios": { "modules": ["SliderModule"] },
     "android": {
-      "modules": ["com.example.SliderModule"],
       "permissions": ["android.permission.VIBRATE"],
-      "compose": true,
       "dependencies": ["androidx.compose.material3:material3:1.5.0"]
     }
   }
@@ -515,17 +542,16 @@ Other settings go in a `sveltenative` field of your `package.json`:
 
 These keys are available:
 
-- `ios.modules` and `android.modules`, the classes that define native views (fully qualified on Android)
 - `ios.sources` and `android.sources`, to use a folder other than `ios` or `android`
 - `ios.packages`, Swift packages to add (`url`, `version` or `exact`, and `products`)
 - `ios.info`, keys to merge into `Info.plist` (such as a usage description)
 - `android.dependencies`, Gradle coordinates to add
 - `android.permissions`, permissions to add to the manifest
-- `android.compose`, to turn on the Compose compiler
+- `android.compose`, to turn on the Compose compiler for Compose code outside a view
 
 Because the CLI also reads the specs and this field from your app's direct dependencies, an npm package can ship native code with its TypeScript and work without setup.
 
-If you'd rather write your own app delegate or activity, register the modules before the first view appears: call `registerNativeModules(DeviceModule.self)` and `registerModules(SliderModule.self)` on iOS, or `registerNativeModules("Device" to { DeviceModule() })` and `registerModules(::SliderModule)` on Android.
+If you'd rather write your own app delegate or activity, register the specs before the first view appears. Each view registers through its generated `ViewModule` class: call `registerNativeModules(DeviceModule.self, SliderViewModule.self)` on iOS, or `registerNativeModules("Device" to { DeviceModule() }, "Slider" to { SliderViewModule() })` on Android.
 
 ## The dev app
 
@@ -553,13 +579,13 @@ export default {
 } satisfies WebModule<Device>;
 ```
 
-For an `Observed` property, the web implementation has a getter, and `observe` receives the property's name with a function to call when the value changes. Stream methods return a `ReadableStream`, and methods that take an `AbortSignal` receive one.
+For an `Observed` property, the web implementation has a getter. `observe` receives the property's name, along with a function to call when the value changes. Stream methods return a `ReadableStream`, and methods that take an `AbortSignal` receive one.
 
 For a class, the web file also exports a class with the same name, which can extend `NativeObject` and implement `observe` for its events. Without one, `new` throws a `NotSupportedError`.
 
 The web build bundles this file, but native builds leave it out. Without a web implementation, `Device.supported` is `false` on the web, where a call throws a `NotSupportedError` naming the missing function.
 
-Because there's no native code on the web, `nativeView` requires a `web` component. The attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
+Because there's no native code on the web, `defineView` requires a `web` component. The component or the attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
 
 ```svelte
 <!--- file: WebSlider.svelte --->
@@ -568,11 +594,13 @@ Because there's no native code on the web, `nativeView` requires a `web` compone
     value,
     min,
     max,
+    label,
     onchange,
   }: {
     value: number;
     min: number;
     max: number;
+    label: string;
     onchange?: (detail: { value: number }) => unknown;
   } = $props();
 
@@ -583,6 +611,7 @@ Because there's no native code on the web, `nativeView` requires a `web` compone
 
 <input
   type="range"
+  aria-label={label}
   {min}
   {max}
   {value}
@@ -621,7 +650,7 @@ it("binds the slider and reads the battery", async () => {
 });
 ```
 
-`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
+`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. The log also records each `update` of a view, with a bit mask of the props that changed and all of the props. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
 

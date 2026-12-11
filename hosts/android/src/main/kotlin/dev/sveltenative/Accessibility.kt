@@ -412,7 +412,7 @@ internal class Accessibility(
 
   private fun field(id: Int): View? {
     val kind = items[id]?.kind ?: return null
-    if (kind == EMBEDDED) return root.natives.view(id)?.takeIf { it.isAttachedToWindow }
+    if (kind == EMBEDDED) return root.embedded(id)?.takeIf { it.isAttachedToWindow }
     if (kind != TEXT_FIELD && kind != SEARCH_FIELD) return null
     return root.nodeView(id)?.field?.takeIf { it.isAttachedToWindow }
   }

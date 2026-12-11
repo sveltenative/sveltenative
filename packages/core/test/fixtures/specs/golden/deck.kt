@@ -28,7 +28,7 @@ data class Shelf(
 }
 
 /** Holds sessions that another spec declares. */
-abstract class DeckSpec : NativeModule("Deck", "d706723f52b2e328") {
+abstract class DeckSpec : NativeModule("Deck", "f2d0db79933241fe") {
   abstract fun hold(session: SessionSpec): Int
 
   abstract fun shelf(): Shelf

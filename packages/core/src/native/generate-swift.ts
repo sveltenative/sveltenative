@@ -388,7 +388,7 @@ function slotCode({ slot, owner }: OwnedSlot): string {
   }
 }
 
-function signature(member: FunctionMember): string {
+function signature(member: FunctionMember, isMain = false): string {
   const params = member.params
     .filter((param) => !isSignal(param.type))
     .map(
@@ -399,12 +399,15 @@ function signature(member: FunctionMember): string {
   const effects = member.isAsync ? " async throws" : " throws";
   const returns =
     member.returns.kind === "void" ? "" : ` -> ${swiftType(member.returns)}`;
-  return `${member.isAsync ? "@concurrent " : ""}func ${name(member.name)}(${params})${effects}${returns}`;
+  return `${!isMain && member.isAsync ? "@concurrent " : ""}func ${name(member.name)}(${params})${effects}${returns}`;
 }
 
-function requirement(member: FunctionMember | PropertyMember): string {
+function requirement(
+  member: FunctionMember | PropertyMember,
+  isMain: boolean,
+): string {
   if (member.kind === "function")
-    return `${comment(member.doc, "  ")}  ${signature(member)}`;
+    return `${comment(member.doc, "  ")}  ${signature(member, isMain)}`;
   return `${comment(member.doc, "  ")}  var ${name(member.name)}: ${swiftType(member.type)} { get${member.isReadonly ? "" : " set"} }`;
 }
 
@@ -415,11 +418,19 @@ function changer(property: PropertyMember, index: number): string {
 function emitter(event: EventMember, index: number): string {
   const method = `emit${pascal(event.name)}`;
   const hasDetail = event.detail.kind !== "void";
+  const isAnswered = event.result.kind !== "void";
   const param = hasDetail ? `_ detail: ${swiftType(event.detail)}` : "";
+  const emit = `nativeEmit(${index}, ${hasDetail ? "w" : "nil"})`;
+  const send = isAnswered
+    ? `    return nativeAnswer(${emit}) { (r: inout NativeReader) throws in try ${read(event.result)} }`
+    : `    ${emit}`;
   const encode = hasDetail
-    ? `    var w = nativeWriter()\n    do {\n      ${write(event.detail, "detail")}\n    } catch {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)`
-    : `    nativeEmit(${index}, nil)`;
-  return `${comment(event.doc, "  ")}  func ${method}(${param}) {\n${encode}\n  }`;
+    ? `    var w = nativeWriter()\n    do {\n      ${write(event.detail, "detail")}\n    } catch {\n      nativeFailed(error)\n      return${isAnswered ? " nil" : ""}\n    }\n${send}`
+    : send;
+  const head = isAnswered
+    ? `  @discardableResult\n  func ${method}(${param}) -> ${swiftType(event.result)}?`
+    : `  func ${method}(${param})`;
+  return `${comment(event.doc, "  ")}${head} {\n${encode}\n  }`;
 }
 
 function records(spec: Spec): Array<string> {
@@ -489,6 +500,7 @@ function protocol(
   slots: Array<{ slot: OwnedSlot; index: number }>,
   head: Array<string>,
   extensions: Array<string>,
+  isMain = false,
 ): Array<string> {
   const observable = members.filter(
     (member) =>
@@ -500,7 +512,7 @@ function protocol(
     ...head,
     ...members
       .filter((member) => member.kind !== "event")
-      .map((member) => requirement(member)),
+      .map((member) => requirement(member, isMain)),
   ];
   const all = [...extensions];
   const out: Array<string> = [];
@@ -533,12 +545,90 @@ function initializer(owner: ClassSpec): string {
   return `  init(${params}) throws`;
 }
 
-export function generateSwift(spec: Spec, source: string): string {
+export type SwiftView = { kind: "uikit" | "swiftui"; type: string };
+
+function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
+  const { view } = spec;
+  if (view == null) return [];
+  const type = pascal(spec.name);
+  const implementer = chosen ?? { kind: "uikit", type: `${type}View` };
+  const props = `${type}Props`;
+  const size = `${type}Size`;
+  const instance = view.instance;
+  const isSwiftUI = implementer.kind === "swiftui";
+  const missing = JSON.stringify(`the ${spec.name} view isn't mounted`);
+  const changed = view.props.map(
+    (prop, index) =>
+      `    static let ${name(prop.name)} = Changed(rawValue: ${1 << index})`,
+  );
+  const observable = view.props.map(
+    (prop) => `  var ${name(prop.name)}: ${swiftType(prop.type)}`,
+  );
+  const events = view.events.map((event) => {
+    const hasDetail = event.detail.kind !== "void";
+    const param = hasDetail ? `_ detail: ${swiftType(event.detail)}` : "";
+    const call = `instance?.emit${pascal(event.name)}(${hasDetail ? "detail" : ""})`;
+    return event.result.kind === "void"
+      ? `${comment(event.doc, "  ")}  func ${name(event.name)}(${param}) {\n    ${call}\n  }`
+      : `${comment(event.doc, "  ")}  @discardableResult\n  func ${name(event.name)}(${param}) -> ${swiftType(event.result)}? {\n    ${call}\n  }`;
+  });
+  const context = `props: ${type}ObservableProps, events: ${type}Events`;
+  const contentMethods = view.methods.map((method) => {
+    const params = method.params
+      .map((param) => `, ${param.name}: ${swiftType(param.type)}`)
+      .join("");
+    const returns =
+      method.returns.kind === "void" ? "" : ` -> ${swiftType(method.returns)}`;
+    return `${comment(method.doc, "  ")}  static func ${name(method.name)}(${context}${params}) ${method.isAsync ? "async throws" : "throws"}${returns}`;
+  });
+  const forwarded = view.methods.map((method) => {
+    const params = method.params
+      .map((param) => `${param.name}: ${swiftType(param.type)}`)
+      .join(", ");
+    const labels = method.params.map((param) => `${param.name}: ${param.name}`);
+    const returns =
+      method.returns.kind === "void" ? "" : ` -> ${swiftType(method.returns)}`;
+    const effects = method.isAsync ? "async throws" : "throws";
+    const call = isSwiftUI
+      ? `${implementer.type}.${name(method.name)}(${["props: mounted()", "events: events", ...labels].join(", ")})`
+      : `mounted().${name(method.name)}(${labels.join(", ")})`;
+    return `  func ${name(method.name)}(${params}) ${effects}${returns} {\n    try ${method.isAsync ? "await " : ""}${call}\n  }`;
+  });
+  const stored = isSwiftUI
+    ? `  private var model: ${type}ObservableProps?\n  private var view: HostingView<${implementer.type}>?`
+    : `  private var view: ${implementer.type}?`;
+  const mounted = isSwiftUI
+    ? `  private func mounted() throws -> ${type}ObservableProps {\n    guard let model else { throw DOMError.invalidState(${missing}) }\n    return model\n  }`
+    : `  private func mounted() throws -> ${implementer.type} {\n    guard let view else { throw DOMError.invalidState(${missing}) }\n    return view\n  }`;
+  const apply = isSwiftUI
+    ? `    if let model {\n      model.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let model = ${type}ObservableProps(props)\n      let created = HostingView(${implementer.type}(props: model, events: events))\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    }`
+    : `    if let view {\n      view.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let created = ${implementer.type}(events: events)\n      created.update(props, changed: .all)\n      view = created\n      nativeEmbed(created, node: node)\n    }`;
+  const released = isSwiftUI
+    ? "    model = nil\n    view = nil"
+    : "    view = nil";
+  return [
+    `extension ${props} {\n  struct Changed: OptionSet, Sendable {\n    let rawValue: Int\n\n${changed.join("\n")}\n    static let all = Changed(rawValue: ${2 ** view.props.length - 1})\n  }\n}`,
+    `@MainActor\n@Observable\nfinal class ${type}ObservableProps {\n${observable.join("\n")}\n\n  init(_ props: ${props}) {\n${view.props.map((prop) => `    ${name(prop.name)} = props.${name(prop.name)}`).join("\n")}\n  }\n\n  func update(_ props: ${props}, changed: ${props}.Changed) {\n${view.props.map((prop) => `    if changed.contains(.${name(prop.name)}) { ${name(prop.name)} = props.${name(prop.name)} }`).join("\n")}\n  }\n}`,
+    `@MainActor\nfinal class ${type}Events {\n  private weak var instance: ${instance}?\n\n  init(_ instance: ${instance}) {\n    self.instance = instance\n  }\n\n${[...events, "  func invalidateSize() {\n    instance?.invalidateSize()\n  }"].join("\n\n")}\n}`,
+    `${comment(spec.doc)}@MainActor\nprotocol ${type}ViewSpec: UIView {\n${[`  init(events: ${type}Events)`, `  func update(_ props: ${props}, changed: ${props}.Changed)`, ...view.methods.map((method) => requirement(method, true))].join("\n")}\n}`,
+    `${comment(spec.doc)}@MainActor\nprotocol ${type}ContentSpec: View {\n${[`  init(${context})`, ...contentMethods].join("\n")}\n}`,
+    `final class ${type}ViewModule: ${type}Spec {\n  init() {}\n}`,
+    `final class ${instance}: NativeObject, ${instance}Spec {\n  private let node: Int\n${stored}\n  private lazy var events = ${type}Events(self)\n\n  init(node: Int, props: ${props}) throws {\n    self.node = node\n  }\n\n  func update(changed: Int, props: ${props}) throws -> ${size} {\n${apply}\n    return measured()\n  }\n\n  func close() throws {\n    nativeEmbed(nil, node: node)\n${released}\n  }\n\n  func invalidateSize() {\n    emitResize(measured())\n  }\n\n  private func measured() -> ${size} {\n    guard let view else { return ${size}(width: 0, height: 0) }\n    let size = nativeMeasure(view)\n    return ${size}(width: size.width, height: size.height)\n  }\n\n${[mounted, ...forwarded].join("\n\n")}\n}`,
+  ];
+}
+
+export function generateSwift(
+  spec: Spec,
+  source: string,
+  implementer?: SwiftView,
+): string {
   const type = pascal(spec.name);
   const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
   const parts = [
     `// Generated from ${source} by Svelte Native. Edits are overwritten.`,
-    "import Foundation\nimport SvelteNative",
+    spec.view == null
+      ? "import Foundation\nimport SvelteNative"
+      : "import Foundation\nimport SvelteNative\nimport SwiftUI\nimport UIKit",
     ...records(spec),
     ...protocol(
       type,
@@ -566,7 +656,9 @@ export function generateSwift(spec: Spec, source: string): string {
         [
           `  nonisolated static var nativeModuleName: String { ${JSON.stringify(spec.name)} }`,
         ],
+        owner.isView === true,
       ),
     );
+  parts.push(...viewParts(spec, implementer));
   return `${parts.join("\n\n")}\n`;
 }

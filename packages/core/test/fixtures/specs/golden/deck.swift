@@ -32,7 +32,7 @@ protocol DeckSpec: NativeModule {
 extension DeckSpec {
   static var nativeName: String { "Deck" }
 
-  static var nativeHash: String { "d706723f52b2e328" }
+  static var nativeHash: String { "f2d0db79933241fe" }
 
   func nativeSlots() -> [NativeSlot] {
     [

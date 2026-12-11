@@ -38,12 +38,26 @@ open class NativeObject: Equatable {
 
   open var nativeSize: Int { 0 }
 
-  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) {
+  @discardableResult
+  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
     nativeOwner?.emit(nativeBase + slot, writer, object: nativeHandle)
   }
 
   public func nativeWriter() -> NativeWriter {
     NativeWriter(owner: nativeOwner)
+  }
+
+  public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    nativeOwner?.answer(data, read)
+  }
+
+  public func nativeEmbed(_ view: UIView?, node: Int) {
+    nativeOwner?.embed(view, node: UInt32(node))
+  }
+
+  public func nativeMeasure(_ view: UIView) -> (width: Double, height: Double) {
+    let size = view.intrinsicContentSize
+    return (max(0, size.width), max(0, size.height))
   }
 
   public func nativeFailed(_ error: Error) {
@@ -622,8 +636,13 @@ public struct NativeWriter {
 }
 
 extension NativeModule {
-  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) {
+  @discardableResult
+  public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) -> Data? {
     NativeModules.emit(self, slot: slot, writer: writer)
+  }
+
+  public func nativeAnswer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.answer(data, read)
   }
 
   public func nativeWriter() -> NativeWriter {
@@ -650,6 +669,8 @@ final class NativeModules {
   private static var nextObject = 0.0
 
   private weak var engine: SNEngine?
+  weak var host: SvelteNativeView?
+  private var views: Dictionary<UInt32, UIView> = [:]
   private var instances: Array<any NativeModule> = []
   private var slots: Array<NativeSlot> = []
   private var bases: Dictionary<String, Int> = [:]
@@ -678,6 +699,7 @@ final class NativeModules {
     streams = [:]
     callbacks.generation += 1
     objects = [:]
+    views = [:]
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     slots = []
@@ -697,20 +719,44 @@ final class NativeModules {
     return Double(base)
   }
 
-  static func emit(_ module: some NativeModule, slot: Int, writer: NativeWriter?) {
-    guard let binding = bindings[ObjectIdentifier(module)] else { return }
-    binding.owner.emit(binding.base + slot, writer, object: 0)
+  static func emit(_ module: some NativeModule, slot: Int, writer: NativeWriter?) -> Data? {
+    guard let binding = bindings[ObjectIdentifier(module)] else { return nil }
+    return binding.owner.emit(binding.base + slot, writer, object: 0)
   }
 
-  func emit(_ id: Int, _ writer: NativeWriter?, object: Double) {
-    guard let engine else { return }
-    if let writer {
-      writer.bytes.withUnsafeBytes {
-        _ = engine.emitNative(UInt32(id), object: object, bytes: $0.baseAddress, length: $0.count)
-      }
-    } else {
-      _ = engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0)
+  func emit(_ id: Int, _ writer: NativeWriter?, object: Double) -> Data? {
+    guard let engine else { return nil }
+    guard let writer else { return engine.emitNative(UInt32(id), object: object, bytes: nil, length: 0) }
+    return writer.bytes.withUnsafeBytes {
+      engine.emitNative(UInt32(id), object: object, bytes: $0.baseAddress, length: $0.count)
     }
+  }
+
+  func answer<T>(_ data: Data?, _ read: (inout NativeReader) throws -> T) -> T? {
+    guard let data else { return nil }
+    return data.withUnsafeBytes { bytes in
+      var reader = NativeReader(bytes, modules: self)
+      do {
+        return try read(&reader)
+      } catch {
+        log.error("an event's answer didn't decode: \(String(describing: error), privacy: .public)")
+        return nil
+      }
+    }
+  }
+
+  func embed(_ view: UIView?, node: UInt32) {
+    if let view {
+      views[node] = view
+    } else {
+      views[node]?.removeFromSuperview()
+      views[node] = nil
+    }
+    host?.embed(node)
+  }
+
+  func view(for node: UInt32) -> UIView? {
+    views[node]
   }
 
   private func base(of object: NativeObject) throws -> Int {

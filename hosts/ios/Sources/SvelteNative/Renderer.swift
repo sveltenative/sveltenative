@@ -281,7 +281,7 @@ final class Renderer {
   }
 
   func embed(_ id: UInt32) {
-    entries[id]?.view?.embed(owner.natives.view(for: id))
+    entries[id]?.view?.embed(owner.embedded(id))
   }
 
   func attachSurface(_ id: UInt32) {
@@ -513,7 +513,7 @@ final class Renderer {
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
-    view.embed(owner.natives.view(for: node.id))
+    view.embed(owner.embedded(node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })

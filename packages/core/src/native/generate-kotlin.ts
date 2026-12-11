@@ -592,9 +592,15 @@ function emitter(slot: OwnedSlot["slot"], index: number): string {
   if (slot.kind !== "event") return "";
   const { member } = slot;
   const method = `emit${pascal(member.name)}`;
+  const isAnswered = member.result.kind !== "void";
+  const returns = isAnswered ? `: ${kotlinType(member.result)}?` : "";
+  const emit = `nativeEmit(${index}, ${member.detail.kind === "void" ? "null" : "w"})`;
+  const send = isAnswered
+    ? `return nativeAnswer(${emit}) { r -> ${read(member.result, "r")} }`
+    : emit;
   return member.detail.kind === "void"
-    ? `${comment(member.doc, "  ")}  fun ${method}() {\n    nativeEmit(${index}, null)\n  }`
-    : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)}) {\n    val w = nativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)\n  }`;
+    ? `${comment(member.doc, "  ")}  fun ${method}()${returns} {\n    ${send}\n  }`
+    : `${comment(member.doc, "  ")}  fun ${method}(detail: ${kotlinType(member.detail)})${returns} {\n    val w = nativeWriter()\n    try {\n      ${write(member.detail, "detail")}\n    } catch (error: Exception) {\n      nativeFailed(error)\n      return${isAnswered ? " null" : ""}\n    }\n    ${send}\n  }`;
 }
 
 function declarations(
@@ -630,10 +636,102 @@ function declarations(
   };
 }
 
+export type KotlinView = {
+  kind: "view" | "compose";
+  type: string;
+  isObject: boolean;
+};
+
+const VIEW_IMPORTS =
+  "import android.content.Context\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext";
+const COMPOSE_IMPORTS =
+  "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView";
+
+function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
+  const { view } = spec;
+  if (view == null) return [];
+  const type = pascal(spec.name);
+  const implementer = chosen ?? {
+    kind: "view",
+    type: `${type}View`,
+    isObject: false,
+  };
+  const props = `${type}Props`;
+  const size = `${type}Size`;
+  const instance = view.instance;
+  const isCompose = implementer.kind === "compose";
+  const content = implementer.isObject
+    ? implementer.type
+    : `${implementer.type}()`;
+  const missing = JSON.stringify(`the ${spec.name} view isn't mounted`);
+  const flags = view.props.map(
+    (prop, index) =>
+      `  val ${name(prop.name)}: Boolean get() = bits and ${1 << index} != 0`,
+  );
+  const events = view.events.map((event) => {
+    const hasDetail = event.detail.kind !== "void";
+    const param = hasDetail ? `detail: ${kotlinType(event.detail)}` : "";
+    const returns =
+      event.result.kind === "void" ? "" : `: ${kotlinType(event.result)}?`;
+    return `${comment(event.doc, "  ")}  fun ${name(event.name)}(${param})${returns} = instance.emit${pascal(event.name)}(${hasDetail ? "detail" : ""})`;
+  });
+  const methodSignature = (
+    method: FunctionMember,
+    leading: Array<string>,
+  ): string => {
+    const params = [
+      ...leading,
+      ...method.params.map(
+        (param) => `${name(param.name)}: ${kotlinType(param.type)}`,
+      ),
+    ].join(", ");
+    const returns =
+      method.returns.kind === "void" ? "" : `: ${kotlinType(method.returns)}`;
+    return `${method.isAsync ? "suspend " : ""}fun ${name(method.name)}(${params})${returns}`;
+  };
+  const context = [`props: ${props}`, `events: ${type}Events`];
+  const forwarded = view.methods.map((method) => {
+    const labels = method.params.map((param) => name(param.name));
+    const call = isCompose
+      ? `content.${name(method.name)}(${["mounted().props", "events", ...labels].join(", ")})`
+      : `mounted().${name(method.name)}(${labels.join(", ")})`;
+    const body = method.isAsync
+      ? `withContext(Dispatchers.Main.immediate) { ${call} }`
+      : call;
+    return `  override ${methodSignature(method, [])} = ${body}`;
+  });
+  const viewType = isCompose ? `${type}Compose` : implementer.type;
+  const apply = isCompose
+    ? "      current.props = props"
+    : `      current.update(props, ${type}Changes(changed))`;
+  const create = isCompose
+    ? `${type}Compose(nativeContext(), content, events, props)`
+    : `${implementer.type}(nativeContext(), events).also { it.update(props, ${type}Changes.All) }`;
+  const out = [
+    `@JvmInline\nvalue class ${type}Changes(val bits: Int) {\n${flags.join("\n")}\n\n  companion object {\n    val All = ${type}Changes(${2 ** view.props.length - 1})\n  }\n}`,
+    `class ${type}Events internal constructor(private val instance: ${instance}) {\n${[...events, "  fun invalidateSize() = instance.invalidateSize()"].join("\n\n")}\n}`,
+  ];
+  if (isCompose)
+    out.push(
+      `${comment(spec.doc)}interface ${type}ContentSpec {\n${[`  @Composable\n  fun Content(${context.join(", ")})`, ...view.methods.map((method) => `${comment(method.doc, "  ")}  ${methodSignature(method, context)}`)].join("\n\n")}\n}`,
+      `private class ${type}Compose(\n  context: Context,\n  private val content: ${type}ContentSpec,\n  private val events: ${type}Events,\n  props: ${props},\n) : AbstractComposeView(context) {\n  var props by mutableStateOf(props)\n\n  @Composable\n  override fun Content() {\n    content.Content(props, events)\n  }\n}`,
+    );
+  else
+    out.push(
+      `${comment(spec.doc)}interface ${type}ViewSpec {\n${[`  fun update(props: ${props}, changed: ${type}Changes)`, ...view.methods.map((method) => `${comment(method.doc, "  ")}  ${methodSignature(method, [])}`)].join("\n\n")}\n}`,
+    );
+  out.push(
+    `class ${type}ViewModule : ${type}Spec()`,
+    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec() {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${content}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}): ${size} {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n    return measured()\n  }\n\n  override fun close() {\n    nativeEmbed(null, node) {}\n    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}\n}`,
+  );
+  return out;
+}
+
 export function generateKotlin(
   spec: Spec,
   source: string,
   implementers: Record<string, string> = {},
+  implementer?: KotlinView,
 ): string {
   const type = pascal(spec.name);
   const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
@@ -669,7 +767,11 @@ export function generateKotlin(
   body.push(...thunks);
   const parts = [
     `// Generated from ${source} by Svelte Native. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
-    "import androidx.annotation.Keep\nimport dev.sveltenative.BlobRef\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeObject\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+    [
+      "import androidx.annotation.Keep\nimport dev.sveltenative.BlobRef\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeObject\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+      ...(spec.view == null ? [] : [VIEW_IMPORTS]),
+      ...(implementer?.kind === "compose" ? [COMPOSE_IMPORTS] : []),
+    ].join("\n"),
     ...types(spec),
   ];
   if (module.observable != null) parts.push(module.observable);
@@ -687,5 +789,6 @@ export function generateKotlin(
       `${comment(owner.doc)}abstract class ${owner.name}Spec : NativeObject() {\n${[`  final override val nativeModuleName: String = ${JSON.stringify(spec.name)}`, ...declared.body].join("\n\n")}\n}`,
     );
   }
+  parts.push(...viewParts(spec, implementer));
   return `${parts.join("\n\n")}\n`;
 }
