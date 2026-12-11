@@ -129,6 +129,20 @@ internal data class MediaFullscreen(
   }
 }
 
+internal data class MediaPoster(
+  val width: Double,
+  val height: Double,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(width)
+    w.f64(height)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaPoster = MediaPoster(width = r.f64(), height = r.f64())
+  }
+}
+
 internal data class MediaFrame(
   val id: Int,
   val width: Int,
@@ -195,8 +209,8 @@ internal data class SnMediaSize(
   }
 }
 
-internal abstract class SnMediaSpec : NativeModule("sn.media", "ab3b42b9bc8126b5") {
-  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "", "", "", "", "", "", "", "", "", "", "", "")
+internal abstract class SnMediaSpec : NativeModule("sn.media", "246536d3db86c0a6") {
+  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
@@ -211,7 +225,8 @@ internal abstract class SnMediaSpec : NativeModule("sn.media", "ab3b42b9bc8126b5
       14 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Volume, active)
       15 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Seek, active)
       16 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Fullscreen, active)
-      17 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Resize, active)
+      17 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Poster, active)
+      18 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Resize, active)
     }
   }
 
@@ -273,6 +288,7 @@ internal enum class SnMediaInstanceObservable {
   Volume,
   Seek,
   Fullscreen,
+  Poster,
   Resize,
 }
 
@@ -405,7 +421,7 @@ internal abstract class SnMediaInstanceSpec : NativeObject() {
     nativeEmit(16, w)
   }
 
-  fun emitResize(detail: SnMediaSize) {
+  fun emitPoster(detail: MediaPoster) {
     val w = nativeWriter()
     try {
       detail.write(w)
@@ -414,6 +430,17 @@ internal abstract class SnMediaInstanceSpec : NativeObject() {
       return
     }
     nativeEmit(17, w)
+  }
+
+  fun emitResize(detail: SnMediaSize) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(18, w)
   }
 }
 
@@ -460,6 +487,8 @@ internal class SnMediaEvents internal constructor(internal val instance: SnMedia
   fun seek(detail: MediaTime) = instance.emitSeek(detail)
 
   fun fullscreen(detail: MediaFullscreen) = instance.emitFullscreen(detail)
+
+  fun poster(detail: MediaPoster) = instance.emitPoster(detail)
 
   fun invalidateSize() = instance.invalidateSize()
 }

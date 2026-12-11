@@ -9,6 +9,7 @@ import {
   beginFrame,
   didRequestClose,
   document,
+  elementById,
   elementWithId,
   flush,
   handlerDescriptors,
@@ -17,6 +18,7 @@ import {
   interfaces,
   keyboardMoved,
   nativeHost,
+  nextNodeId,
   onFlush,
   onLayout,
   scrollToFragment,
@@ -104,6 +106,7 @@ import {
   visibilityChanged,
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
+import { installRenderTiming, runScript, urlChanged } from "#web/rendering";
 import { installSensors, sensorsVisibility } from "#web/sensors";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
@@ -238,6 +241,8 @@ class SessionHistory {
         `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${this.current.url.origin}' and URL '${this.current.url.href}'.`,
         "SecurityError",
       );
+    if (next.href !== this.current.url.href)
+      urlChanged(next.href, isReplace ? "replace" : "push");
     this.put(
       {
         url: next,
@@ -326,6 +331,8 @@ class SessionHistory {
       const previous = this.current.url;
       this.index = index;
       this.save();
+      if (previous.href !== target.url.href)
+        urlChanged(target.url.href, "traverse");
       fireOnWindow(new PopStateEvent("popstate", { state: target.state }));
       if (
         withoutHash(previous) === withoutHash(target.url) &&
@@ -1167,7 +1174,9 @@ export function installWindow(): void {
     const startingFrame = (callback: FrameRequestCallback): number =>
       frame((time) => {
         beginFrame();
-        callback(relativeTime(time));
+        runScript("FrameRequestCallback", "user-callback", callback, [
+          relativeTime(time),
+        ]);
       });
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);
@@ -1177,6 +1186,7 @@ export function installWindow(): void {
     request: (callback) => request(callback),
     state: paintLevel,
   });
+  installRenderTiming({ element: elementById, nextNode: nextNodeId });
   const stopPaint = onFlush(() => {
     if (!shouldWatchPaint()) stopPaint();
   });

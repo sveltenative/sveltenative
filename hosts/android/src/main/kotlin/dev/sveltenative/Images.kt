@@ -244,7 +244,7 @@ internal class Images(
   fun picture(url: String, onError: () -> Unit, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Loading =
     original(url, onError) { _, image -> if (image is Vector) onVector(image) else onBitmap(image.toBitmap()) }
 
-  fun layer(url: String, layer: Layer, done: () -> Unit): Loading =
+  fun layer(url: String, layer: Layer, done: (Float, Float) -> Unit): Loading =
     original(url) { data, image ->
       if (image is Vector) {
         layer.place(image, host()::layerTile)
@@ -253,12 +253,12 @@ internal class Images(
         if (width > 0 && height > 0) {
           sized(data, width, height, true) { bitmap ->
             layer.show(bitmap)
-            done()
+            done(image.naturalWidth, image.naturalHeight)
           }
         }
       } else {
         layer.place(image.toBitmap(), host()::layerTile)
-        done()
+        done(image.width.toFloat(), image.height.toFloat())
       }
     }
 

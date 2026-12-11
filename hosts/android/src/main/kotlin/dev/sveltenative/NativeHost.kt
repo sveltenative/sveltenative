@@ -327,6 +327,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
+  fun backgroundPainted(id: Int, url: String, width: Float, height: Float) {
+    if (handle != 0L) nativeBackground(handle, id, url, width, height)
+  }
+
   fun openURL(url: String) {
     val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -383,6 +387,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
+  private external fun nativeBackground(handle: Long, id: Int, url: String, width: Float, height: Float)
 
   private external fun nativeSetImageData(handle: Long, url: String, data: ByteArray)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray

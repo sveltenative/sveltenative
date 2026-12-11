@@ -14,6 +14,8 @@ export function sourceStamp(platform: NativePlatform): string {
     "crates/core",
     `hosts/${platform}`,
     `packages/cli/src/${platform}.ts`,
+    "hermes",
+    "scripts/hermes.ts",
     platform === "ios"
       ? "scripts/ios-frameworks.ts"
       : "scripts/build-android-core.ts",

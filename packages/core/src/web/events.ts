@@ -813,11 +813,13 @@ function invokeStep(
 
 export const timedDispatch: {
   observe: ((event: Event, start: number, end: number) => void) | null;
-} = { observe: null };
+  begin: ((event: Event) => void) | null;
+} = { observe: null, begin: null };
 
 export function dispatch(target: EventTarget, event: Event): void {
   const slot = eventSlot(event);
   const observe = slot.isTrusted ? timedDispatch.observe : null;
+  if (observe != null) timedDispatch.begin?.(event);
   const start = observe == null ? 0 : performance.now();
   if (isActivating(event, slot)) {
     const state = activation();

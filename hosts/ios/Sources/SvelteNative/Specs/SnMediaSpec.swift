@@ -176,6 +176,28 @@ extension MediaFullscreen: NativeRecord {
   }
 }
 
+struct MediaPoster: Sendable, Equatable {
+  var width: Double
+  var height: Double
+
+  init(width: Double, height: Double) {
+    self.width = width
+    self.height = height
+  }
+}
+
+extension MediaPoster: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    width = try r.f64()
+    height = try r.f64()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.f64(width)
+    w.f64(height)
+  }
+}
+
 struct MediaFrame: Sendable, Equatable {
   var id: Int
   var width: Int
@@ -298,7 +320,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "ab3b42b9bc8126b5" }
+  static var nativeHash: String { "246536d3db86c0a6" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -355,6 +377,7 @@ extension SnMediaSpec {
     .event { active, o in (o as? SnMediaInstance)?.observe(.volume, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.seek, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.fullscreen, active: active) },
+    .event { active, o in (o as? SnMediaInstance)?.observe(.poster, active: active) },
     .event { active, o in (o as? SnMediaInstance)?.observe(.resize, active: active) },
     ]
   }
@@ -372,6 +395,7 @@ enum SnMediaInstanceObservable: Sendable {
   case volume
   case seek
   case fullscreen
+  case poster
   case resize
 }
 
@@ -505,7 +529,7 @@ extension SnMediaInstanceSpec {
     nativeEmit(16, w)
   }
 
-  func emitResize(_ detail: SnMediaSize) {
+  func emitPoster(_ detail: MediaPoster) {
     var w = nativeWriter()
     do {
       try detail.write(to: &w)
@@ -514,6 +538,17 @@ extension SnMediaInstanceSpec {
       return
     }
     nativeEmit(17, w)
+  }
+
+  func emitResize(_ detail: SnMediaSize) {
+    var w = nativeWriter()
+    do {
+      try detail.write(to: &w)
+    } catch {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(18, w)
   }
 }
 
@@ -638,6 +673,10 @@ final class SnMediaEvents {
 
   func fullscreen(_ detail: MediaFullscreen) {
     instance?.emitFullscreen(detail)
+  }
+
+  func poster(_ detail: MediaPoster) {
+    instance?.emitPoster(detail)
   }
 
   func invalidateSize() {

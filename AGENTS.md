@@ -33,6 +33,7 @@ Svelte components (HTML elements, CSS, and TypeScript) compiled into native iOS 
 | `packages/cli`  | The `sveltenative` CLI: dev, drive, oracle, verify                  |
 | `hosts/ios`     | Swift package: the iOS host                                         |
 | `hosts/android` | Gradle library: the Android host                                    |
+| `hermes`        | Our patches to Hermes, built by `scripts/hermes.ts` (`pnpm hermes`) |
 | `apps/*`        | The ladder apps                                                     |
 | `tools/oracle`  | The Chromium differential oracle                                    |
 
