@@ -73,7 +73,7 @@ SnMeasured textPath(void*, SnStr text, const SnFont* font, bool, SnPathSink* sin
   env->DeleteLocalRef(features);
   env->DeleteLocalRef(metrics);
   if (commands != nullptr) env->DeleteLocalRef(commands);
-  return {out[0], out[1], out[2], out[3], out[4]};
+  return {out[0], out[1], out[2], out[3], out[4], 0, 0, 0, 0, 0, 0};
 }
 
 bool decodeImage(void*, const uint8_t* data, size_t length, SnImageSink* sink) {

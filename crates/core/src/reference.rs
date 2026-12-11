@@ -7,6 +7,7 @@ use tiny_skia::{
 
 use crate::Core;
 use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
+use crate::decoration::{self, Line, TextPaint};
 use crate::ffi::{
     self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_PATTERN,
     SN_SVG_PAINT_RADIAL, SN_SVG_PICTURE, SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT,
@@ -14,6 +15,7 @@ use crate::ffi::{
 };
 use crate::paint;
 use crate::tree::NodeId;
+use crate::values::Rgba;
 use crate::vector::{self, DisplayList};
 
 const GLYPH_EDGE: f32 = 1.5;
@@ -74,6 +76,14 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
             (count > 0).then_some((node.id, count))
         })
         .collect();
+    let texts: HashMap<u32, TextPaint> = nodes
+        .iter()
+        .filter(|node| node.effects & ffi::SN_EFFECT_TEXT != 0)
+        .filter_map(|node| {
+            let position = core.render_position(node.id)?;
+            Some((node.id, decoration::text_paint(core, position)?))
+        })
+        .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -106,6 +116,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         clips,
         masks,
         filters,
+        texts,
         children,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
@@ -147,6 +158,7 @@ struct Painter<'a> {
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
     filters: HashMap<u32, usize>,
+    texts: HashMap<u32, TextPaint>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -225,17 +237,27 @@ impl Painter<'_> {
         }
         if node.visible && node.text.len > 0 {
             let text = String::from_utf8_lossy(unsafe { slice(node.text.ptr, node.text.len) });
-            self.glyphs(
-                &TextRequest {
-                    text: &text,
-                    font: &font_spec(&node.font),
-                    letter_spacing: node.font.letter_spacing,
-                    word_spacing: node.word_spacing,
-                    kerning: true,
-                    rtl: node.rtl,
-                },
-                matrix.pre_translate(0.0, node.baseline),
-                Some(solid(node.color)),
+            let font = font_spec(&node.font);
+            let request = TextRequest {
+                text: &text,
+                font: &font,
+                letter_spacing: node.font.letter_spacing,
+                word_spacing: node.word_spacing,
+                kerning: true,
+                rtl: node.rtl,
+            };
+            let decorated = self.texts.get(&node.id).cloned();
+            if let Some(paint) = &decorated {
+                for shadow in paint.shadows.iter().rev() {
+                    self.text_shadow(&request, paint, shadow, node.baseline, matrix);
+                }
+            }
+            self.html_text(
+                &request,
+                decorated.as_ref(),
+                node.baseline,
+                matrix,
+                solid(node.color),
                 None,
             );
         }
@@ -638,6 +660,256 @@ impl Painter<'_> {
         self.glyphs(&request, transform, fill, stroke);
     }
 
+    fn html_text(
+        &mut self,
+        request: &TextRequest,
+        decorated: Option<&TextPaint>,
+        baseline: f32,
+        matrix: Transform,
+        color: Paint,
+        shadow: Option<Paint>,
+    ) {
+        let pick = |base: Rgba| shadow.clone().unwrap_or_else(|| solid(base.into()));
+        if let Some(paint) = decorated {
+            for line in paint.lines.iter().filter(|line| !line.over_text) {
+                self.decoration_line(request, line, baseline, matrix, pick(line.color));
+            }
+        }
+        let glyph_paint = shadow.clone().unwrap_or(color);
+        self.glyphs(
+            request,
+            matrix.pre_translate(0.0, baseline),
+            Some(glyph_paint),
+            None,
+        );
+        let Some(paint) = decorated else {
+            return;
+        };
+        for line in paint.lines.iter().filter(|line| line.over_text) {
+            self.decoration_line(request, line, baseline, matrix, pick(line.color));
+        }
+        let Some(mark) = &paint.mark else {
+            return;
+        };
+        let mark_font = FontSpec {
+            size: paint.mark_size,
+            ..request.font.clone()
+        };
+        let mark_paint = pick(paint.mark_color);
+        let width = |text: &str, font: &FontSpec| {
+            glyphs::source()
+                .run(&TextRequest {
+                    text,
+                    font,
+                    ..*request
+                })
+                .advance
+        };
+        let mark_width = width(mark, &mark_font);
+        for (at, ch) in request.text.char_indices() {
+            if ch.is_whitespace() || ch.is_control() || is_punctuation(ch) {
+                continue;
+            }
+            let start = width(&request.text[..at], request.font);
+            let advance = width(&request.text[at..at + ch.len_utf8()], request.font);
+            let x = start + (advance - request.letter_spacing - mark_width) / 2.0;
+            self.glyphs(
+                &TextRequest {
+                    text: mark,
+                    font: &mark_font,
+                    letter_spacing: 0.0,
+                    word_spacing: 0.0,
+                    kerning: true,
+                    rtl: false,
+                },
+                matrix.pre_translate(x, baseline + paint.mark_y),
+                Some(mark_paint.clone()),
+                None,
+            );
+        }
+    }
+
+    fn text_shadow(
+        &mut self,
+        request: &TextRequest,
+        decorated: &TextPaint,
+        shadow: &decoration::TextShadow,
+        baseline: f32,
+        matrix: Transform,
+    ) {
+        let Some(layer) = Pixmap::new(self.size.width(), self.size.height()) else {
+            return;
+        };
+        self.canvas.push(layer);
+        let shifted = matrix.pre_translate(shadow.x, shadow.y);
+        let tint = solid(shadow.color.into());
+        self.html_text(
+            request,
+            Some(decorated),
+            baseline,
+            shifted,
+            tint.clone(),
+            Some(tint),
+        );
+        let Some(mut layer) = self.canvas.pop() else {
+            return;
+        };
+        gaussian(&mut layer, shadow.blur / 2.0 * self.scale);
+        let outer = clip(&self.groups);
+        if let Some(below) = self.canvas.last_mut() {
+            below.draw_pixmap(
+                0,
+                0,
+                layer.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                outer,
+            );
+        }
+    }
+
+    fn decoration_line(
+        &mut self,
+        request: &TextRequest,
+        line: &Line,
+        baseline: f32,
+        matrix: Transform,
+        paint: Paint,
+    ) {
+        let [x, y, width, height] = line.rect;
+        let mut builder = PathBuilder::new();
+        let mut stroke = None;
+        match line.kind {
+            decoration::STROKE => {
+                builder.move_to(x, y);
+                builder.line_to(width, y);
+                stroke = Some(Stroke {
+                    width: height,
+                    line_cap: if line.round {
+                        tiny_skia::LineCap::Round
+                    } else {
+                        tiny_skia::LineCap::Butt
+                    },
+                    dash: (line.dash[0] + line.dash[1] > 0.0)
+                        .then(|| tiny_skia::StrokeDash::new(line.dash.to_vec(), 0.0))
+                        .flatten(),
+                    ..Stroke::default()
+                });
+            }
+            decoration::WAVE => {
+                let [wavelength, distance] = line.dash;
+                let mut at = x + line.phase;
+                builder.move_to(at, line.center);
+                while at < x + width + wavelength {
+                    builder.cubic_to(
+                        at + wavelength * 0.5,
+                        line.center + distance,
+                        at + wavelength * 0.5,
+                        line.center - distance,
+                        at + wavelength,
+                        line.center,
+                    );
+                    at += wavelength;
+                }
+                stroke = Some(Stroke {
+                    width: line.thickness,
+                    ..Stroke::default()
+                });
+            }
+            _ => {
+                if let Some(rect) = Rect::from_xywh(x, y, width, height) {
+                    builder.push_rect(rect);
+                }
+            }
+        }
+        let Some(path) = builder.finish() else {
+            return;
+        };
+        let mut shapes = rect([x, line.rect[1], width, line.rect[3]], matrix);
+        if line.kind == decoration::STROKE {
+            shapes = rect(
+                [
+                    x - height,
+                    y - height,
+                    width - x + 2.0 * height,
+                    2.0 * height,
+                ],
+                matrix,
+            );
+        }
+        let mut clip = if line.kind == decoration::WAVE {
+            self.mask(&shapes)
+        } else {
+            None
+        };
+        if line.skip != 0 {
+            let intercepts = self.intercepts(request, line.band, baseline, matrix);
+            let mut mask = clip.take().or_else(|| {
+                let mut full = Mask::new(self.size.width(), self.size.height())?;
+                full.data_mut().fill(255);
+                Some(self.within(full))
+            });
+            if let Some(mask) = &mut mask {
+                for [start, end] in intercepts {
+                    let corner = |px: f32, py: f32| {
+                        let mut point = Point::from_xy(px, py);
+                        matrix.map_point(&mut point);
+                        point
+                    };
+                    let top_left = corner(start - line.dilation, line.band[0] - 1.0);
+                    let bottom_right = corner(end + line.dilation, line.band[1] + 1.0);
+                    erase(mask, top_left, bottom_right);
+                }
+            }
+            clip = mask;
+        }
+        self.push(1.0, clip);
+        match stroke {
+            Some(stroke) => self.stroke(&path, &paint, &stroke, matrix),
+            None => self.fill(&path, &paint, FillRule::Winding, matrix),
+        }
+        self.pop();
+    }
+
+    fn intercepts(
+        &self,
+        request: &TextRequest,
+        band: [f32; 2],
+        baseline: f32,
+        matrix: Transform,
+    ) -> Vec<[f32; 2]> {
+        let run = glyphs::source().run(request);
+        let Some(path) = run.path else {
+            return Vec::new();
+        };
+        let scale = self.scale;
+        let bounds = path.bounds();
+        let left = bounds.left().floor();
+        let columns = ((bounds.right() - left) * scale).ceil().max(1.0) as u32;
+        let rows = ((band[1] - band[0]) * scale).ceil().max(1.0) as u32;
+        let Some(mut ink) = Mask::new(columns, rows) else {
+            return Vec::new();
+        };
+        let _ = matrix;
+        let place = Transform::from_scale(scale, scale).pre_translate(-left, -(band[0] - baseline));
+        ink.fill_path(&path, FillRule::Winding, true, place);
+        let mut out: Vec<[f32; 2]> = Vec::new();
+        let mut open: Option<u32> = None;
+        for column in 0..=columns {
+            let inked = column < columns
+                && (0..rows).any(|row| ink.data()[(row * columns + column) as usize] > 0);
+            match (inked, open) {
+                (true, None) => open = Some(column),
+                (false, Some(start)) => {
+                    out.push([left + start as f32 / scale, left + column as f32 / scale]);
+                    open = None;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     fn glyphs(
         &mut self,
         request: &TextRequest,
@@ -788,6 +1060,85 @@ impl Painter<'_> {
                 Transform::identity(),
                 outer,
             );
+        }
+    }
+}
+
+fn is_punctuation(ch: char) -> bool {
+    ch.is_ascii_punctuation()
+        || matches!(ch, '\u{2000}'..='\u{206F}' | '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF0F}')
+}
+
+fn erase(mask: &mut Mask, top_left: Point, bottom_right: Point) {
+    let (width, height) = (mask.width() as i32, mask.height() as i32);
+    let x0 = (top_left.x.floor() as i32).clamp(0, width);
+    let x1 = (bottom_right.x.ceil() as i32).clamp(0, width);
+    let y0 = (top_left.y.floor() as i32).clamp(0, height);
+    let y1 = (bottom_right.y.ceil() as i32).clamp(0, height);
+    let data = mask.data_mut();
+    for row in y0..y1 {
+        for column in x0..x1 {
+            data[(row * width + column) as usize] = 0;
+        }
+    }
+}
+
+fn gaussian(pixmap: &mut Pixmap, sigma: f32) {
+    if sigma <= 0.0 {
+        return;
+    }
+    let radius = (3.0 * sigma).ceil() as i32;
+    let weights: Vec<f32> = (-radius..=radius)
+        .map(|offset| (-(offset * offset) as f32 / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let weights: Vec<f32> = weights.iter().map(|weight| weight / total).collect();
+    let (width, height) = (pixmap.width() as i32, pixmap.height() as i32);
+    let (mut left, mut top, mut right, mut bottom) = (width, height, -1, -1);
+    for (index, pixel) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
+        if pixel[3] != 0 {
+            let (x, y) = (index as i32 % width, index as i32 / width);
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+        }
+    }
+    if right < left {
+        return;
+    }
+    let (left, right) = ((left - radius).max(0), (right + radius).min(width - 1));
+    let (top, bottom) = ((top - radius).max(0), (bottom + radius).min(height - 1));
+    let at = |x: i32, y: i32, channel: i32| ((y * width + x) * 4 + channel) as usize;
+    let source: Vec<f32> = pixmap.data().iter().map(|&byte| f32::from(byte)).collect();
+    let mut across = vec![0.0f32; source.len()];
+    for y in top..=bottom {
+        for x in left..=right {
+            for channel in 0..4 {
+                let mut sum = 0.0;
+                for (index, weight) in weights.iter().enumerate() {
+                    let sx = x + index as i32 - radius;
+                    if (0..width).contains(&sx) {
+                        sum += weight * source[at(sx, y, channel)];
+                    }
+                }
+                across[at(x, y, channel)] = sum;
+            }
+        }
+    }
+    let data = pixmap.data_mut();
+    for y in top..=bottom {
+        for x in left..=right {
+            for channel in 0..4 {
+                let mut sum = 0.0;
+                for (index, weight) in weights.iter().enumerate() {
+                    let sy = y + index as i32 - radius;
+                    if (top..=bottom).contains(&sy) {
+                        sum += weight * across[at(x, sy, channel)];
+                    }
+                }
+                data[at(x, y, channel)] = sum.round().clamp(0.0, 255.0) as u8;
+            }
         }
     }
 }

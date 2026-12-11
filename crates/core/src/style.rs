@@ -423,6 +423,9 @@ pub struct ComputedStyle {
     pub text_decoration_line: u8,
     pub text_decoration_style: u8,
     pub text_decoration_color: ColorValue,
+    pub text_decoration_thickness: Thickness,
+    pub text_decoration_inset: Option<[Len; 2]>,
+    pub decoration_font: FontBox,
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
@@ -464,10 +467,59 @@ impl ObjectFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Thickness {
+    Auto,
+    FromFont,
+    Len(Len),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontBox {
+    pub size: f32,
+    pub ascent: f32,
+    pub layout_ascent: f32,
+    pub descent: f32,
+    pub underline: Option<[f32; 2]>,
+}
+
+impl FontBox {
+    pub const NONE: Self = Self {
+        size: 0.0,
+        ascent: 0.0,
+        layout_ascent: 0.0,
+        descent: 0.0,
+        underline: None,
+    };
+
+    pub fn of(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer) -> Self {
+        let measured = measurer.measure("", style);
+        let total = measured.float_ascent + measured.descent;
+        Self {
+            size: style.font_size,
+            ascent: measured.float_ascent,
+            layout_ascent: measured.ascent,
+            descent: if total > 0.0 {
+                style.font_size * measured.descent / total
+            } else {
+                0.0
+            },
+            underline: (measured.underline_thickness > 0.0)
+                .then_some([measured.underline_position, measured.underline_thickness]),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Applied {
     pub lines: u8,
     pub style: u8,
     pub color: Rgba,
+    pub thickness: f32,
+    pub rounded: bool,
+    pub offset: Option<f32>,
+    pub position: u8,
+    pub inset: Option<[f32; 2]>,
+    pub font: FontBox,
 }
 
 impl Applied {
@@ -475,6 +527,12 @@ impl Applied {
         lines: 0,
         style: 0,
         color: Rgba::TRANSPARENT,
+        thickness: 0.0,
+        rounded: false,
+        offset: None,
+        position: 0,
+        inset: Some([0.0; 2]),
+        font: FontBox::NONE,
     };
 }
 
@@ -493,6 +551,17 @@ impl Decoration {
     pub const UNDERLINE: u8 = 1;
     pub const OVERLINE: u8 = 2;
     pub const LINE_THROUGH: u8 = 4;
+    pub const BLINK: u8 = 8;
+    pub const SPELLING_ERROR: u8 = 16;
+    pub const GRAMMAR_ERROR: u8 = 32;
+    const LINES: [(u8, &'static str); 6] = [
+        (Self::UNDERLINE, "underline"),
+        (Self::OVERLINE, "overline"),
+        (Self::LINE_THROUGH, "line-through"),
+        (Self::BLINK, "blink"),
+        (Self::SPELLING_ERROR, "spelling-error"),
+        (Self::GRAMMAR_ERROR, "grammar-error"),
+    ];
     const STYLES: [&'static str; 5] = ["solid", "double", "dotted", "dashed", "wavy"];
 }
 
@@ -591,6 +660,9 @@ impl ComputedStyle {
             text_decoration_line: 0,
             text_decoration_style: 0,
             text_decoration_color: ColorValue::Current,
+            text_decoration_thickness: Thickness::Auto,
+            text_decoration_inset: Some([Len::ZERO; 2]),
+            decoration_font: FontBox::NONE,
             decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
@@ -681,10 +753,24 @@ impl ComputedStyle {
         }
         let mut applied = self.decoration.applied;
         let used = applied.iter().filter(|item| item.lines != 0).count();
+        let font = self.decoration_font;
+        let thickness = match self.text_decoration_thickness {
+            Thickness::Len(len) => len.resolve(font.size),
+            Thickness::FromFont => font.underline.map_or(font.size / 10.0, |[_, thick]| thick),
+            Thickness::Auto => font.size / 10.0,
+        };
         let own = Applied {
             lines: self.text_decoration_line,
             style: self.text_decoration_style,
             color: self.text_decoration_color.resolve(self.color),
+            thickness,
+            rounded: matches!(self.text_decoration_thickness, Thickness::Len(_)),
+            offset: self.text.underline_offset.map(|len| len.resolve(font.size)),
+            position: self.text.underline_position,
+            inset: self
+                .text_decoration_inset
+                .map(|inset| inset.map(|len| len.resolve(font.size))),
+            font,
         };
         if used < Decoration::DEPTH {
             applied[used] = own;
@@ -1218,7 +1304,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "list-style" => generated::expand(value).unwrap_or_default(),
         "text-decoration" => {
             if keyword {
-                return ["line", "style", "color"]
+                return ["line", "style", "color", "thickness"]
                     .iter()
                     .map(|part| (format!("text-decoration-{part}"), value.to_owned()))
                     .collect();
@@ -1226,11 +1312,16 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             let mut lines = Vec::new();
             let mut style = "solid";
             let mut color = "currentcolor".to_owned();
+            let mut thickness = "auto";
             for part in &parts {
                 match *part {
                     "none" => {}
-                    "underline" | "overline" | "line-through" => lines.push(*part),
+                    _ if Decoration::LINES.iter().any(|(_, name)| name == part) => {
+                        lines.push(*part);
+                    }
                     _ if Decoration::STYLES.contains(part) => style = part,
+                    "auto" | "from-font" => thickness = part,
+                    _ if values::length(part, &NO_UNITS).is_some() => thickness = part,
                     _ => color = (*part).to_owned(),
                 }
             }
@@ -1243,6 +1334,35 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-line".to_owned(), line),
                 ("text-decoration-style".to_owned(), style.to_owned()),
                 ("text-decoration-color".to_owned(), color),
+                ("text-decoration-thickness".to_owned(), thickness.to_owned()),
+            ]
+        }
+        "text-emphasis" => {
+            if keyword {
+                return ["style", "color"]
+                    .iter()
+                    .map(|part| (format!("text-emphasis-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let mut style = Vec::new();
+            let mut color = "currentcolor".to_owned();
+            for part in &parts {
+                if part.starts_with(['"', '\'']) || typography::is_emphasis_word(part) {
+                    style.push(*part);
+                } else {
+                    color = (*part).to_owned();
+                }
+            }
+            vec![
+                (
+                    "text-emphasis-style".to_owned(),
+                    if style.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        style.join(" ")
+                    },
+                ),
+                ("text-emphasis-color".to_owned(), color),
             ]
         }
         "size" => pair("width", "height"),
@@ -2014,6 +2134,10 @@ impl ComputedStyle {
             "text-decoration-line" => self.text_decoration_line = from.text_decoration_line,
             "text-decoration-style" => self.text_decoration_style = from.text_decoration_style,
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
+            "text-decoration-thickness" => {
+                self.text_decoration_thickness = from.text_decoration_thickness;
+            }
+            "text-decoration-inset" => self.text_decoration_inset = from.text_decoration_inset,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
             "contain" => self.contain = from.contain,
@@ -2074,7 +2198,7 @@ impl ComputedStyle {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
         }
         if typography::is_longhand(name) {
-            return typography::set(Rc::make_mut(&mut self.text), name, value, units);
+            return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -2788,17 +2912,51 @@ impl ComputedStyle {
                 true
             }
             "text-decoration-line" => {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                if words == ["none"] {
+                    self.text_decoration_line = 0;
+                    return true;
+                }
                 let mut lines = 0;
-                for part in value.split_whitespace() {
-                    lines |= match part {
-                        "none" => 0,
-                        "underline" => Decoration::UNDERLINE,
-                        "overline" => Decoration::OVERLINE,
-                        "line-through" => Decoration::LINE_THROUGH,
-                        _ => return false,
+                for word in &words {
+                    let Some(&(bit, _)) = Decoration::LINES.iter().find(|(_, name)| name == word)
+                    else {
+                        return false;
                     };
+                    let error = bit >= Decoration::SPELLING_ERROR;
+                    if lines & bit != 0 || (error && words.len() > 1) {
+                        return false;
+                    }
+                    lines |= bit;
                 }
                 self.text_decoration_line = lines;
+                true
+            }
+            "text-decoration-thickness" => {
+                self.text_decoration_thickness = match value {
+                    "auto" => Thickness::Auto,
+                    "from-font" => Thickness::FromFont,
+                    _ => match values::length(value, units) {
+                        Some(len) => Thickness::Len(len),
+                        None => return false,
+                    },
+                };
+                true
+            }
+            "text-decoration-inset" => {
+                if value == "auto" {
+                    self.text_decoration_inset = None;
+                    return true;
+                }
+                let parts: Option<Vec<Len>> = value
+                    .split_whitespace()
+                    .map(|part| values::length(part, units).filter(|len| len.pct == 0.0))
+                    .collect();
+                match parts.as_deref() {
+                    Some([both]) => self.text_decoration_inset = Some([*both; 2]),
+                    Some([start, end]) => self.text_decoration_inset = Some([*start, *end]),
+                    _ => return false,
+                }
                 true
             }
             "text-decoration-style" => Decoration::STYLES
@@ -2996,13 +3154,18 @@ impl ComputedStyle {
                 .unwrap_or(ColorValue::Current)
                 .resolve(self.color)
                 .to_css(),
+            "text-decoration-thickness" => match self.text_decoration_thickness {
+                Thickness::Auto => "auto".to_owned(),
+                Thickness::FromFont => "from-font".to_owned(),
+                Thickness::Len(len) => len.css(),
+            },
+            "text-decoration-inset" => match self.text_decoration_inset {
+                None => "auto".to_owned(),
+                Some([start, end]) if start == end => start.css(),
+                Some([start, end]) => format!("{} {}", start.css(), end.css()),
+            },
             "text-decoration-line" => {
-                let names = [
-                    (Decoration::UNDERLINE, "underline"),
-                    (Decoration::OVERLINE, "overline"),
-                    (Decoration::LINE_THROUGH, "line-through"),
-                ];
-                let set: Vec<&str> = names
+                let set: Vec<&str> = Decoration::LINES
                     .iter()
                     .filter(|(bit, _)| self.text_decoration_line & bit != 0)
                     .map(|(_, name)| *name)
@@ -3062,7 +3225,9 @@ impl ComputedStyle {
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
-            _ if typography::is_longhand(name) => typography::css_value(&self.text, name)?,
+            _ if typography::is_longhand(name) => {
+                typography::css_value(&self.text, name, self.color)?
+            }
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -5250,6 +5415,9 @@ impl Styler {
             )
         {
             style.decoration = initial.decoration;
+        }
+        if style.text_decoration_line != 0 {
+            style.decoration_font = FontBox::of(&style, lookup.measurer);
         }
         (style, important)
     }

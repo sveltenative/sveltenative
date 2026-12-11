@@ -344,7 +344,10 @@ final class Renderer {
       entry.mask = (node.mask, node.mask == 0 ? nil : owner.mask(node.id))
     }
     guard node.effectsKey != entry.effects.key else { return }
-    entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
+    var effects = node.hasBoxEffects ? owner.paint(node.id, key: node.effectsKey) : .none
+    effects.key = node.effectsKey
+    effects.text = node.hasTextPaint ? owner.textPaint(node.id) : nil
+    entry.effects = effects
   }
 
   func refreshControls() {
@@ -398,7 +401,9 @@ final class Renderer {
     if node.parent == noNode { return node.id == top || owner.surfaceContainer(node.id) != nil }
     if node.kind == .scroller || pinned.contains(node.id) { return true }
     let region = region(node.parent)
-    let reach = entry.effects.shadows.map(\.reach).max() ?? 0
+    let reach = max(
+      entry.effects.shadows.map(\.reach).max() ?? 0,
+      entry.effects.text?.reach(node.frame.size, baseline: node.baseline) ?? 0)
     let frame = node.paintedFrame.insetBy(dx: -reach - node.outlineWidth, dy: -reach - node.outlineWidth)
     return frame.minX <= region.maxX && frame.maxX >= region.minX && frame.minY <= region.maxY
       && frame.maxY >= region.minY

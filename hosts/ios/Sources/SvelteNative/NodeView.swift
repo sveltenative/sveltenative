@@ -49,7 +49,6 @@ struct Node {
   var placeholderColor: SnColor
   var caretColor: SnColor
   var isDark: Bool
-  var decoration: TextDecoration
   var scroll: UInt8
   var contentSize: CGSize
   var scrollOrigin: CGPoint
@@ -119,7 +118,6 @@ struct Node {
     placeholderColor = node.placeholder_color
     caretColor = node.caret_color
     isDark = node.dark
-    decoration = TextDecoration(node.decorations)
     scroll = node.scroll
     contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
     scrollOrigin = CGPoint(x: CGFloat(node.scroll_origin.0), y: CGFloat(node.scroll_origin.1))
@@ -173,7 +171,11 @@ struct Node {
     return out.offsetBy(dx: frame.minX, dy: frame.minY)
   }
 
-  var hasEffects: Bool { effects != 0 }
+  static let textEffect: UInt8 = 32
+
+  var hasBoxEffects: Bool { effects & ~Self.textEffect != 0 }
+
+  var hasTextPaint: Bool { effects & Self.textEffect != 0 }
 
   var wantsClipper: Bool { clips && kind == .box }
 
@@ -677,10 +679,11 @@ final class NodeView: UIView {
       textLayer = text
       let key = TextKey(
         text: node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl, color: node.color.rgba,
-        decoration: node.decoration, baseline: node.baseline, size: size, scale: scale, fonts: engine.generation)
+        paint: effects.text == nil ? 0 : effects.key, baseline: node.baseline, size: size, scale: scale,
+        fonts: engine.generation)
       if text.key != key {
         text.key = key
-        text.show(node, engine: engine, color: node.color, in: CGRect(origin: .zero, size: size))
+        text.show(node, engine: engine, color: node.color, paint: effects.text, in: CGRect(origin: .zero, size: size))
       }
     }
 
@@ -1218,35 +1221,13 @@ final class ClipTextLayer: CALayer {
   }
 }
 
-struct TextDecoration: Equatable {
-  struct Line: Equatable {
-    var lines: UInt8
-    var style: UInt8
-    var color: SnColor
-
-    static func == (a: Line, b: Line) -> Bool {
-      a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
-    }
-  }
-
-  var applied: Array<Line>
-
-  init(_ list: (SnDecoration, SnDecoration, SnDecoration)) {
-    applied = [list.0, list.1, list.2].filter { $0.lines != 0 }.map {
-      Line(lines: $0.lines, style: $0.style, color: $0.color)
-    }
-  }
-
-  var isNarrow: Bool { applied.allSatisfy { $0.color.isNarrow } }
-}
-
 struct TextKey: Equatable {
   var text: String
   var style: TextStyle
   var wordSpacing: CGFloat
   var rtl: Bool
   var color: Array<Float>
-  var decoration: TextDecoration
+  var paint: UInt64
   var baseline: CGFloat
   var size: CGSize
   var scale: CGFloat
@@ -1258,42 +1239,55 @@ final class TextLayer: CALayer {
   private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   var key: TextKey?
   private var line: CTLine?
-  private var font: CTFont?
+  private var characters: NSString = ""
   private var color: CGColor?
-  private var decoration: TextDecoration?
+  private var paint: TextPaint?
+  private var mark: CTLine?
   private var baseline: CGFloat = 0
-  private var contentWidth: CGFloat = 0
-  private var overhang: CGFloat = 0
-  private var rtl = false
+  private var start: CGFloat = 0
+  private var letterSpacing: CGFloat = 0
+  private var origin: CGPoint = .zero
+  private var inks: Dictionary<Array<CGFloat>, Array<(CGFloat, CGFloat)>> = [:]
 
-  func show(_ node: Node, engine: TextEngine, color: SnColor, in content: CGRect) {
-    show(
-      engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
-      font: engine.font(for: node.textStyle), color: color.cgColor, decoration: node.decoration,
-      baseline: node.baseline, in: content, overhang: (node.textStyle.size / 2).rounded(.up), rtl: node.rtl,
-      space: color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
-  }
-
-  private func show(
-    _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
-    overhang: CGFloat, rtl: Bool, space: CGColorSpace?
-  ) {
+  @MainActor
+  func show(_ node: Node, engine: TextEngine, color: SnColor, paint: TextPaint?, in content: CGRect) {
+    let string = engine.attributed(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl)
+    let line = CTLineCreateWithAttributedString(string)
     self.line = line
-    self.rtl = rtl
-    self.font = font
-    self.color = color
-    self.decoration = decoration.applied.isEmpty ? nil : decoration
-    self.baseline = baseline
-    self.contentWidth = content.width
-    self.overhang = overhang
-    let box = content.insetBy(dx: -overhang / 2, dy: -overhang)
+    characters = string.string as NSString
+    self.color = color.cgColor
+    self.paint = paint
+    inks = [:]
+    if let paint, !paint.mark.isEmpty {
+      var style = node.textStyle
+      style.size = paint.markSize
+      style.letterSpacing = 0
+      mark = engine.line(paint.mark, style: style)
+    } else {
+      mark = nil
+    }
+    baseline = node.baseline
+    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    letterSpacing = node.textStyle.letterSpacing
     let scale = contentsScale
+    let overhang = (node.textStyle.size / 2).rounded(.up)
+    var box = CGRect(origin: .zero, size: content.size).insetBy(dx: -overhang / 2, dy: -overhang)
+    if let paint {
+      let ink = paint.ink(around: box, baseline: baseline)
+      let grow = { (amount: CGFloat) in (max(0, amount) * scale).rounded(.up) / scale }
+      let (left, top) = (grow(box.minX - ink.minX), grow(box.minY - ink.minY))
+      box = CGRect(
+        x: box.minX - left, y: box.minY - top, width: box.width + left + grow(ink.maxX - box.maxX),
+        height: box.height + top + grow(ink.maxY - box.maxY))
+    }
+    origin = CGPoint(x: -box.minX, y: -box.minY)
     frame = CGRect(
-      origin: box.origin,
+      origin: CGPoint(x: content.minX + box.minX, y: content.minY + box.minY),
       size: CGSize(width: (box.width * scale).rounded(.up) / scale, height: (box.height * scale).rounded(.up) / scale))
-    contents = rasterized(in: space)
+    contents = rasterized(in: color.isNarrow && paint?.isNarrow != false ? Self.narrowSpace : Self.wideSpace)
   }
 
+  @MainActor
   private func rasterized(in space: CGColorSpace?) -> CGImage? {
     let scale = contentsScale
     let width = Int((bounds.width * scale).rounded(.up))
@@ -1303,75 +1297,220 @@ final class TextLayer: CALayer {
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     else { return nil }
+    for shadow in (paint?.shadows ?? []).reversed() {
+      guard let cast = cast(shadow, width: width, height: height) else { continue }
+      context.draw(cast, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
     context.translateBy(x: 0, y: CGFloat(height))
     context.scaleBy(x: scale, y: -scale)
     drawText(in: context, color: nil)
     return context.makeImage()
   }
 
+  @MainActor
+  private func cast(_ shadow: Shadow, width: Int, height: Int) -> CGImage? {
+    guard let color = shadow.color.cgColor,
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: Effecter.space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let scale = contentsScale
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: scale, y: -scale)
+    context.translateBy(x: origin.x + shadow.offset.width, y: origin.y + shadow.offset.height)
+    drawContent(context, glyphs: color, tint: color)
+    guard let image = context.makeImage() else { return nil }
+    let sigma = shadow.blur / 2 * scale
+    guard sigma >= 0.5, var pixels = Pixels(image) else { return image }
+    pixels.blur(sigma)
+    return pixels.image()
+  }
+
   func drawText(in context: CGContext, color override: CGColor?) {
-    guard let line, let font, let color = override ?? color else { return }
+    guard let color = override ?? color else { return }
+    context.saveGState()
+    context.translateBy(x: origin.x, y: origin.y)
+    drawContent(context, glyphs: color, tint: override)
+    context.restoreGState()
+  }
+
+  private func drawContent(_ context: CGContext, glyphs color: CGColor, tint: CGColor?) {
+    guard let line else { return }
+    let lines = paint?.lines ?? []
+    for decoration in lines where !decoration.overText {
+      draw(decoration, in: context, tint: tint)
+    }
+    context.saveGState()
     context.textMatrix = .identity
-    context.translateBy(x: 0, y: bounds.height)
-    context.scaleBy(x: 1, y: -1)
     context.setFillColor(color)
-    let y = bounds.height - overhang - baseline
-    let start = rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
-    context.textPosition = CGPoint(x: overhang / 2 + start, y: y)
+    context.translateBy(x: start, y: baseline)
+    context.scaleBy(x: 1, y: -1)
+    context.textPosition = .zero
     CTLineDraw(line, context)
-    if let decoration, contentWidth > 0 {
-      for line in decoration.applied {
-        decorate(context, line, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
+    context.restoreGState()
+    for decoration in lines where decoration.overText {
+      draw(decoration, in: context, tint: tint)
+    }
+    drawMarks(in: context, tint: tint)
+  }
+
+  private func draw(_ decoration: TextPaint.Line, in context: CGContext, tint: CGColor?) {
+    guard let color = tint ?? decoration.color.cgColor else { return }
+    let rect = decoration.rect
+    context.saveGState()
+    defer { context.restoreGState() }
+    if decoration.kind == 2 { context.clip(to: CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])) }
+    if decoration.skip != 0 { skipInk(decoration, in: context) }
+    switch decoration.kind {
+    case 1:
+      context.setStrokeColor(color)
+      context.setLineWidth(rect[3])
+      context.setLineCap(decoration.round ? .round : .butt)
+      if decoration.dash[0] + decoration.dash[1] > 0 { context.setLineDash(phase: 0, lengths: decoration.dash) }
+      context.move(to: CGPoint(x: rect[0], y: rect[1]))
+      context.addLine(to: CGPoint(x: rect[2], y: rect[1]))
+      context.strokePath()
+    case 2:
+      let (wavelength, distance, center) = (decoration.dash[0], decoration.dash[1], decoration.center)
+      guard wavelength > 0 else { return }
+      var x = rect[0] + decoration.phase
+      context.move(to: CGPoint(x: x, y: center))
+      while x < rect[0] + rect[2] + wavelength {
+        context.addCurve(
+          to: CGPoint(x: x + wavelength, y: center), control1: CGPoint(x: x + wavelength / 2, y: center + distance),
+          control2: CGPoint(x: x + wavelength / 2, y: center - distance))
+        x += wavelength
       }
+      context.setStrokeColor(color)
+      context.setLineWidth(decoration.thickness)
+      context.strokePath()
+    default:
+      context.setFillColor(color)
+      context.fill(CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]))
     }
   }
 
-  private func decorate(
-    _ context: CGContext, _ decoration: TextDecoration.Line, font: CTFont, from x: CGFloat, width: CGFloat,
-    baseline: CGFloat, fallback: CGColor
-  ) {
-    let thickness = max(1 / contentsScale, CTFontGetUnderlineThickness(font))
-    var offsets: Array<CGFloat> = []
-    if decoration.lines & 1 != 0 { offsets.append(CTFontGetUnderlinePosition(font)) }
-    if decoration.lines & 2 != 0 { offsets.append(CTFontGetAscent(font)) }
-    if decoration.lines & 4 != 0 { offsets.append(CTFontGetXHeight(font) / 2) }
-    context.saveGState()
-    context.setStrokeColor(decoration.color.cgColor ?? fallback)
-    context.setLineWidth(thickness)
-    for offset in offsets {
-      let y = baseline + offset
-      switch decoration.style {
-      case 1:
-        for shift in [thickness, -thickness] {
-          context.move(to: CGPoint(x: x, y: y + shift))
-          context.addLine(to: CGPoint(x: x + width, y: y + shift))
-        }
-        context.strokePath()
-      case 4:
-        let wave = thickness * 2
-        var position = x
-        context.move(to: CGPoint(x: x, y: y))
-        var up = true
-        while position < x + width {
-          let next = min(position + wave * 2, x + width)
-          context.addQuadCurve(
-            to: CGPoint(x: next, y: y), control: CGPoint(x: (position + next) / 2, y: y + (up ? wave : -wave)))
-          position = next
-          up.toggle()
-        }
-        context.strokePath()
-      default:
-        switch decoration.style {
-        case 2: context.setLineDash(phase: 0, lengths: [thickness, thickness])
-        case 3: context.setLineDash(phase: 0, lengths: [thickness * 3, thickness * 3])
-        default: context.setLineDash(phase: 0, lengths: [])
-        }
-        context.move(to: CGPoint(x: x, y: y))
-        context.addLine(to: CGPoint(x: x + width, y: y))
-        context.strokePath()
+  private func skipInk(_ decoration: TextPaint.Line, in context: CGContext) {
+    let key = [decoration.band.top, decoration.band.bottom, decoration.skip == 2 ? 1 : 0]
+    let found = inks[key] ?? intercepts(decoration.band, all: decoration.skip == 2)
+    inks[key] = found
+    guard !found.isEmpty else { return }
+    let snap = { (x: CGFloat, rule: FloatingPointRoundingRule) -> CGFloat in
+      let device = context.convertToDeviceSpace(CGPoint(x: x, y: 0))
+      return context.convertToUserSpace(CGPoint(x: device.x.rounded(rule), y: device.y)).x
+    }
+    var holes: Array<(CGFloat, CGFloat)> = []
+    for (low, high) in found.sorted(by: { $0.0 < $1.0 }) {
+      let (a, b) = (snap(low - decoration.dilation, .down), snap(high + decoration.dilation, .up))
+      let hole = (min(a, b), max(a, b))
+      if let last = holes.last, hole.0 <= last.1 {
+        holes[holes.count - 1].1 = max(last.1, hole.1)
+      } else {
+        holes.append(hole)
       }
     }
+    let area = context.boundingBoxOfClipPath
+    let (top, bottom) = (decoration.band.top - 1, decoration.band.bottom + 1)
+    var keep = [
+      CGRect(x: area.minX, y: area.minY, width: area.width, height: top - area.minY),
+      CGRect(x: area.minX, y: bottom, width: area.width, height: area.maxY - bottom),
+    ]
+    var x = area.minX
+    for (low, high) in holes {
+      keep.append(CGRect(x: x, y: top, width: low - x, height: bottom - top))
+      x = max(x, high)
+    }
+    keep.append(CGRect(x: x, y: top, width: area.maxX - x, height: bottom - top))
+    context.clip(to: keep.filter { $0.width > 0 && $0.height > 0 })
+  }
+
+  private func intercepts(_ band: (top: CGFloat, bottom: CGFloat), all: Bool) -> Array<(CGFloat, CGFloat)> {
+    guard let line, band.bottom > band.top else { return [] }
+    var out: Array<(CGFloat, CGFloat)> = []
+    for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
+      let attributes = CTRunGetAttributes(run) as NSDictionary
+      guard let font = attributes[kCTFontAttributeName as String].map({ $0 as! CTFont }) else { continue }
+      let count = CTRunGetGlyphCount(run)
+      var glyphs = Array(repeating: CGGlyph(0), count: count)
+      var positions = Array(repeating: CGPoint.zero, count: count)
+      var indices = Array(repeating: CFIndex(0), count: count)
+      CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+      CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+      CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+      for index in 0..<count {
+        if !all, scalar(at: indices[index])?.properties.isIdeographic == true { continue }
+        var transform = CGAffineTransform(
+          a: 1, b: 0, c: 0, d: -1, tx: start + positions[index].x, ty: baseline - positions[index].y)
+        guard let path = CTFontCreatePathForGlyph(font, glyphs[index], &transform) else { continue }
+        let bounds = path.boundingBoxOfPath
+        guard !bounds.isNull, bounds.maxY > band.top, bounds.minY < band.bottom else { continue }
+        let strip = CGPath(
+          rect: CGRect(x: bounds.minX - 1, y: band.top, width: bounds.width + 2, height: band.bottom - band.top),
+          transform: nil)
+        for piece in path.intersection(strip).componentsSeparated() {
+          let box = piece.boundingBoxOfPath
+          if !box.isNull, box.width > 0 { out.append((box.minX, box.maxX)) }
+        }
+      }
+    }
+    return out
+  }
+
+  private func drawMarks(in context: CGContext, tint: CGColor?) {
+    guard let line, let mark, let paint, let color = tint ?? paint.markColor.cgColor else { return }
+    let width = CTLineGetTypographicBounds(mark, nil, nil, nil)
+    let y = baseline + paint.markY
+    context.saveGState()
+    context.textMatrix = .identity
+    context.setFillColor(color)
+    for center in markCenters(line) {
+      context.saveGState()
+      context.translateBy(x: center - width / 2, y: y)
+      context.scaleBy(x: 1, y: -1)
+      context.textPosition = .zero
+      CTLineDraw(mark, context)
+      context.restoreGState()
+    }
     context.restoreGState()
+  }
+
+  private func markCenters(_ line: CTLine) -> Array<CGFloat> {
+    var centers: Array<CGFloat> = []
+    var seen: Set<CFIndex> = []
+    for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
+      let count = CTRunGetGlyphCount(run)
+      var positions = Array(repeating: CGPoint.zero, count: count)
+      var advances = Array(repeating: CGSize.zero, count: count)
+      var indices = Array(repeating: CFIndex(0), count: count)
+      CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+      CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
+      CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+      for index in 0..<count where seen.insert(indices[index]).inserted {
+        guard let scalar = scalar(at: indices[index]), Self.takesMark(scalar) else { continue }
+        centers.append(start + positions[index].x + (advances[index].width - letterSpacing) / 2)
+      }
+    }
+    return centers
+  }
+
+  private func scalar(at index: CFIndex) -> Unicode.Scalar? {
+    guard index >= 0, index < characters.length else { return nil }
+    let unit = characters.character(at: index)
+    if UTF16.isLeadSurrogate(unit), index + 1 < characters.length {
+      let trail = characters.character(at: index + 1)
+      guard UTF16.isTrailSurrogate(trail) else { return nil }
+      return Unicode.Scalar(0x10000 + (UInt32(unit) - 0xD800) << 10 + (UInt32(trail) - 0xDC00))
+    }
+    return Unicode.Scalar(unit)
+  }
+
+  private static let punctuation: Array<ClosedRange<UInt32>> = [
+    0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E, 0x2000...0x206F, 0x3000...0x303F, 0xFF01...0xFF0F,
+  ]
+
+  private static func takesMark(_ scalar: Unicode.Scalar) -> Bool {
+    !scalar.properties.isWhitespace && scalar.properties.generalCategory != .control
+      && !punctuation.contains { $0.contains(scalar.value) }
   }
 }
 

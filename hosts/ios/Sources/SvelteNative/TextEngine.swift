@@ -70,7 +70,9 @@ final class TextEngine {
       x_height: Float(xHeight),
       avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
       max_char_width: Float(ascent),
-      vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0))
+      vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
+      float_ascent: Float(CTFontGetAscent(resolved)), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
+      underline_thickness: Float(CTFontGetUnderlineThickness(resolved)))
   }
 
   private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {
@@ -99,6 +101,10 @@ final class TextEngine {
   }
 
   func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {
+    CTLineCreateWithAttributedString(attributed(text, style: style, wordSpacing: wordSpacing, rtl: rtl))
+  }
+
+  func attributed(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> NSAttributedString {
     var attributes: Dictionary<NSAttributedString.Key, Any> = [
       .font: font(for: style),
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
@@ -116,7 +122,7 @@ final class TextEngine {
         string.addAttribute(.kern, value: style.letterSpacing + wordSpacing, range: NSRange(location: index, length: 1))
       }
     }
-    return CTLineCreateWithAttributedString(string)
+    return string
   }
 
   private func textPresentation(_ text: String) -> String {

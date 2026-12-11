@@ -151,6 +151,7 @@ struct Effects {
   var backdrop: Array<FilterStep>
   var opacity: CGFloat
   var dropShadow: Shadow?
+  var text: TextPaint?
 
   static var none: Effects { Effects() }
 
@@ -197,6 +198,86 @@ struct Effects {
 
   var outer: Array<Shadow> { shadows.filter { !$0.inset } }
   var inset: Array<Shadow> { shadows.filter(\.inset) }
+}
+
+struct TextPaint {
+  struct Line {
+    var kind: UInt8
+    var overText: Bool
+    var skip: UInt8
+    var round: Bool
+    var color: SnColor
+    var rect: Array<CGFloat>
+    var dash: Array<CGFloat>
+    var phase: CGFloat
+    var center: CGFloat
+    var band: (top: CGFloat, bottom: CGFloat)
+    var dilation: CGFloat
+    var thickness: CGFloat
+
+    init(_ line: SnTextLine) {
+      kind = line.kind
+      overText = line.over_text
+      skip = line.skip
+      round = line.round
+      color = line.color
+      rect = [line.rect.0, line.rect.1, line.rect.2, line.rect.3].map { CGFloat($0) }
+      dash = [CGFloat(line.dash.0), CGFloat(line.dash.1)]
+      phase = CGFloat(line.phase)
+      center = CGFloat(line.center)
+      band = (CGFloat(line.band.0), CGFloat(line.band.1))
+      dilation = CGFloat(line.dilation)
+      thickness = CGFloat(line.thickness)
+    }
+
+    var bounds: CGRect {
+      guard kind == 1 else { return CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) }
+      let (start, end, width) = (min(rect[0], rect[2]), max(rect[0], rect[2]), rect[3])
+      return CGRect(x: start - width, y: rect[1] - width, width: end - start + 2 * width, height: 2 * width)
+    }
+  }
+
+  var lines: Array<Line>
+  var shadows: Array<Shadow>
+  var mark: String
+  var markColor: SnColor
+  var markSize: CGFloat
+  var markY: CGFloat
+
+  init(_ paint: SnTextPaint) {
+    lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
+    shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
+    mark = String(paint.mark)
+    markColor = paint.mark_color
+    markSize = CGFloat(paint.mark_size)
+    markY = CGFloat(paint.mark_y)
+  }
+
+  var isNarrow: Bool { lines.allSatisfy(\.color.isNarrow) && (mark.isEmpty || markColor.isNarrow) }
+
+  func ink(around box: CGRect, baseline: CGFloat) -> CGRect {
+    var ink = box
+    for line in lines {
+      ink = ink.union(line.bounds)
+    }
+    if !mark.isEmpty {
+      ink = ink.union(
+        CGRect(
+          x: box.minX - markSize / 2, y: baseline + markY - markSize * 1.5, width: box.width + markSize,
+          height: markSize * 2))
+    }
+    var out = ink
+    for shadow in shadows {
+      let reach = shadow.blur * 1.5
+      out = out.union(ink.offsetBy(dx: shadow.offset.width, dy: shadow.offset.height).insetBy(dx: -reach, dy: -reach))
+    }
+    return out
+  }
+
+  func reach(_ size: CGSize, baseline: CGFloat) -> CGFloat {
+    let ink = ink(around: CGRect(origin: .zero, size: size), baseline: baseline)
+    return max(0, -ink.minX, -ink.minY, ink.maxX - size.width, ink.maxY - size.height)
+  }
 }
 
 @MainActor

@@ -202,3 +202,4 @@ export function finishShare(app: App, isDone: boolean): void {
   const share = internals(app).shares.shift();
   if (share != null) nativeHost()?.shared?.(share.id, isDone);
 }
+export type { DeviceSystem } from "./web/user-agent.ts";

@@ -94,20 +94,24 @@ Utilities, theme variables, `dark:`, responsive variants, and arbitrary values a
 
 When the user lifts their finger, the platform's scroll view asks the core where to stop: a fling goes to the snap position closest to where it would have stopped, and a drag that ends without one settles on the nearest position. `scrollTo`, `scrollBy`, `scrollIntoView`, and the `scrollTop` and `scrollLeft` setters land on snap positions too. When the layout changes, the container stays on the element it snapped to. The container fires `scrollsnapchanging` and `scrollsnapchange` with `snapTargetBlock` and `snapTargetInline`.
 
+## Text decoration and shadows
+
+`text-decoration` and its longhands, `text-underline-offset`, `text-underline-position`, `text-decoration-skip-ink`, `text-shadow`, and `text-emphasis` work the same way they do in Chrome. The core places every line, shadow, and emphasis mark using Chromium's rules, including how it rounds thicknesses and positions to device pixels. Each platform draws them with its own text engine. Underlines break around the descenders of `g` and `p`, and wavy or dotted lines keep the same rhythm they have in Chrome.
+
 ## Unsupported CSS
 
 The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
 
 ```svelte
 <style>
-  .title {
-    text-shadow: 0 1px 2px black;
+  .formula {
+    math-style: compact;
   }
 </style>
 ```
 
 ```
-text-shadow: 0 1px 2px black is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
+math-style: compact is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
 ```
 
 The build carries on. On the web the declaration stays, but the native app drops it, just as a browser drops a property it doesn't know.

@@ -10,6 +10,7 @@ import type {
   HeadlessSurface,
 } from "./headless-natives.ts";
 import type { Host, HostStorage } from "./host.ts";
+import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -141,7 +142,7 @@ type LoadedImage =
 
 export type HeadlessOptions = {
   viewport?: HeadlessViewport;
-  profile?: "android" | "ios";
+  profile?: Profile;
   localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => ImageSize;
@@ -463,11 +464,11 @@ class Headless {
     return null;
   }
 
-  get profile(): "android" | "ios" {
+  get profile(): Profile {
     return this.host.profile ?? "android";
   }
 
-  set profile(value: "android" | "ios") {
+  set profile(value: Profile) {
     this.host.profile = value;
     this.core.setViewport({ ...this.viewport, profile: value });
   }

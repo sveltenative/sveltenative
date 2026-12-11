@@ -387,6 +387,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
+  internal fun textPaint(id: Int): FloatArray = host.textPaint(id)
+
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
   internal fun clip(id: Int): FloatArray = host.clip(id)
@@ -510,7 +512,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       val parentView = views[parentId]
       val container =
         when {
-          frame[at + 93] > 0 -> views[frame[at + 91]]?.container
+          frame[at + 38] > 0 -> views[frame[at + 91]]?.container
           parentView != null -> parentView.container
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content

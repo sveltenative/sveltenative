@@ -7,6 +7,7 @@ pub mod computed;
 pub mod container;
 pub mod css;
 pub mod cssom;
+pub mod decoration;
 pub mod device;
 pub mod ffi;
 pub mod font;
@@ -5454,6 +5455,14 @@ impl Core {
             matrix = paint::project(&self.step(index, scrolled), &matrix);
         }
         Some(matrix)
+    }
+
+    pub(crate) fn absolute_at(&self, index: usize) -> Option<Frame> {
+        self.absolute(index, false)
+    }
+
+    pub(crate) fn font_metrics(&self, style: &ComputedStyle) -> text::Measured {
+        self.measurer.measure("", style)
     }
 
     fn absolute(&self, index: usize, scrolled: bool) -> Option<Frame> {
