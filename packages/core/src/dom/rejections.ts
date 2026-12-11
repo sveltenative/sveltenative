@@ -1,4 +1,5 @@
-import { PromiseRejectionEvent } from "./events.ts";
+import { PromiseRejectionEvent } from "#web/events";
+import { fireOnWindow } from "./window.ts";
 
 type Rejection = { promise: Promise<unknown>; reason: unknown };
 
@@ -6,13 +7,16 @@ const aboutToBeNotified: Array<Rejection> = [];
 const outstanding = new WeakMap<Promise<unknown>, unknown>();
 const state = { isScheduled: false };
 
-function fire(type: string, { promise, reason }: Rejection): Event {
+function fire(
+  type: string,
+  { promise, reason }: Rejection,
+): PromiseRejectionEvent {
   const event = new PromiseRejectionEvent(type, {
     cancelable: type === "unhandledrejection",
     promise,
     reason,
   });
-  dispatchEvent(event);
+  fireOnWindow(event);
   return event;
 }
 

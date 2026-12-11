@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { trackRejection } from "#web/rejections";
+import { trackRejection } from "#dom/rejections";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
@@ -12,7 +12,9 @@ it("fires unhandledrejection and rejectionhandled as the HTML standard does", as
   const events: Array<string> = [];
   const promise = Promise.resolve();
   const handledEarly = Promise.resolve();
+  const trusted: Array<boolean> = [];
   const listen = (event: Event): void => {
+    trusted.push(event.isTrusted);
     const rejection = event as PromiseRejectionEvent;
     events.push(
       `${event.type} ${rejection.promise === promise} ${String(rejection.reason)} ${event.cancelable}`,
@@ -33,6 +35,7 @@ it("fires unhandledrejection and rejectionhandled as the HTML standard does", as
     "unhandledrejection true boom true",
     "rejectionhandled true boom false",
   ]);
+  expect(trusted).toEqual([true, true]);
   removeEventListener("unhandledrejection", listen);
   removeEventListener("rejectionhandled", listen);
   await app.destroy();

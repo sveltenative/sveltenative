@@ -21,7 +21,7 @@ import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "#web/intersection";
-import { trackRejection } from "#web/rejections";
+import { trackRejection } from "./rejections.ts";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
