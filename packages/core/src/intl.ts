@@ -192,7 +192,7 @@ function unmarkedParts(parts: Array<Part>): Array<Part> {
       out.push(part);
       continue;
     }
-    if (previous?.type === "day")
+    if (previous?.type === "day" || previous?.type === "year")
       out[out.length - 1] = {
         ...previous,
         value: dayName(previous.value, part.value.slice(at + 1, at + 2)),
@@ -690,7 +690,11 @@ export function installIntl(
     const facts = hostFacts(call, "DateTimeFormat", tag, type);
     if (facts == null) return;
     addCalendar(call, type);
-    const patch = calendarPatch(facts, registerDays);
+    const patch = calendarPatch(
+      facts,
+      registerDays,
+      type === "japanese" && tag.split("-", 1)[0] === "ja",
+    );
     entry.sources.set(key, patch.formats);
     entry.patches.set(key, patch.data);
   };
@@ -816,7 +820,12 @@ export function installIntl(
     if (name === "PluralRules" && !isSafari()) dropAliases(installed, locales);
     else if (name === "DateTimeFormat") hostZones(installed);
     else if (name === "ListFormat" && isSafari()) isolateLists(installed);
-    else if (name === "supportedValuesOf") listZones(loaded().tables.zoneList);
+    else if (name === "supportedValuesOf")
+      listZones(
+        isSafari()
+          ? [...loaded().tables.zoneList, "UTC"]
+          : loaded().tables.zoneList,
+      );
   };
 
   const install = (name: string): void => {
