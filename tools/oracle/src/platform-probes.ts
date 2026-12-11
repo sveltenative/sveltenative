@@ -340,6 +340,127 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       }
       return out;
     },
+    async contentEditable(tools) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const states: Array<unknown> = [];
+      for (const value of [
+        null,
+        "",
+        "true",
+        "false",
+        "plaintext-only",
+        "TRUE",
+        "bogus",
+      ]) {
+        const element = document.createElement("div");
+        if (value != null) element.setAttribute("contenteditable", value);
+        const child = document.createElement("span");
+        element.append(child);
+        host.append(element);
+        const style = getComputedStyle(element);
+        states.push({
+          value,
+          contentEditable: element.contentEditable,
+          isContentEditable: element.isContentEditable,
+          child: child.isContentEditable,
+          tabIndex: element.tabIndex,
+          spellcheck: element.spellcheck,
+          userModify: style.getPropertyValue("-webkit-user-modify"),
+          overflowWrap: style.getPropertyValue("overflow-wrap"),
+          lineBreak: style.getPropertyValue("-webkit-line-break"),
+        });
+      }
+      host.replaceChildren();
+      const editor = document.createElement("div");
+      editor.setAttribute("contenteditable", "");
+      host.append(editor);
+      editor.focus();
+      const events: Array<unknown> = [];
+      const log = (event: Event): void => {
+        const input = event as InputEvent;
+        events.push([
+          event.type,
+          input.inputType,
+          input.data,
+          input.isComposing,
+          event.cancelable,
+        ]);
+      };
+      editor.addEventListener("beforeinput", log);
+      editor.addEventListener("input", log);
+      const fields = {
+        isFocused: document.activeElement === editor,
+        inputMode: editor.inputMode,
+        enterKeyHint: editor.enterKeyHint,
+        autocapitalize: editor.autocapitalize,
+        hasAutocorrect: "autocorrect" in editor,
+      };
+      await tools.edit(editor, "ab");
+      await tools.edit(editor, null);
+      const typed = { html: editor.getHTML(), events: events.splice(0) };
+      const commands: Array<unknown> = [];
+      const legacy: {
+        execCommand: (name: string, isUi: boolean, value: string) => boolean;
+        queryCommandState: (name: string) => boolean;
+        queryCommandValue: (name: string) => string;
+      } = document;
+      for (const [command = "", value = "", markup = ""] of [
+        ["insertParagraph", "", "foo|"],
+        ["insertParagraph", "", "<p>foo|bar</p>"],
+        ["insertLineBreak", "", "foo|"],
+        ["bold", "", "f[o]o"],
+        ["italic", "", "f[o]o"],
+        ["underline", "", "f[o]o"],
+        ["strikethrough", "", "f[o]o"],
+        ["foreColor", "red", "f[o]o"],
+        ["backColor", "red", "f[o]o"],
+        ["fontName", "serif", "f[o]o"],
+        ["fontSize", "5", "f[o]o"],
+        ["removeFormat", "", "<b>f[o]o</b>"],
+        ["formatBlock", "h1", "foo|"],
+        ["insertUnorderedList", "", "foo|"],
+        ["insertOrderedList", "", "<ul><li>foo|</li></ul>"],
+        ["indent", "", "foo|"],
+        ["outdent", "", "<blockquote>foo|</blockquote>"],
+        ["justifyCenter", "", "foo|"],
+        ["createLink", "http://a.test/", "f[o]o"],
+        ["insertHTML", "<p>x</p>", "foo|bar"],
+        ["insertText", "x", "foo|"],
+        ["delete", "", "foo|"],
+      ]) {
+        editor.innerHTML = markup.replaceAll(/[|[\]]/g, "");
+        const text =
+          editor.firstChild?.nodeType === 3 ? editor.firstChild : null;
+        const target =
+          text ?? editor.querySelector("p, li, blockquote, b")?.firstChild;
+        const plain = markup.replaceAll(/<[^>]*>/g, "");
+        const start = plain.search(/[|[]/);
+        const end = plain.includes("]") ? plain.indexOf("]") - 1 : start;
+        if (target != null)
+          getSelection()?.setBaseAndExtent(target, start, target, end);
+        events.length = 0;
+        const isDone = legacy.execCommand(command, false, value);
+        commands.push([
+          command,
+          isDone,
+          editor.getHTML(),
+          events.splice(0),
+          legacy.queryCommandState("bold"),
+          legacy.queryCommandValue("formatBlock"),
+        ]);
+      }
+      editor.blur();
+      document.designMode = "on";
+      const design = {
+        mode: document.designMode,
+        body: document.body.isContentEditable,
+        editor: editor.isContentEditable,
+      };
+      document.designMode = "off";
+      host.remove();
+      return { states, fields, typed, commands, design };
+    },
     async navigatorIdentity() {
       const read = async (): Promise<Record<string, unknown>> => {
         const fields = [

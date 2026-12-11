@@ -975,6 +975,348 @@
       ["number", "{}", "", false, false, true, "Enter a number"],
       ["number", "{}", "", false, false, true, "Enter a number"]
     ],
+    "contentEditable": {
+      "states": [
+        {
+          "value": null,
+          "contentEditable": "inherit",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        },
+        {
+          "value": "",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "true",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "false",
+          "contentEditable": "false",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        },
+        {
+          "value": "plaintext-only",
+          "contentEditable": "plaintext-only",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write-plaintext-only",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "TRUE",
+          "contentEditable": "true",
+          "isContentEditable": true,
+          "child": true,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-write",
+          "overflowWrap": "break-word",
+          "lineBreak": "after-white-space"
+        },
+        {
+          "value": "bogus",
+          "contentEditable": "inherit",
+          "isContentEditable": false,
+          "child": false,
+          "tabIndex": -1,
+          "spellcheck": true,
+          "userModify": "read-only",
+          "overflowWrap": "normal",
+          "lineBreak": "auto"
+        }
+      ],
+      "fields": {
+        "isFocused": true,
+        "inputMode": "",
+        "enterKeyHint": "",
+        "autocapitalize": "",
+        "hasAutocorrect": true
+      },
+      "typed": {
+        "html": "a",
+        "events": [
+          ["beforeinput", "insertText", "ab", false, true],
+          ["input", "insertText", "ab", false, false],
+          ["beforeinput", "deleteContentBackward", null, false, true],
+          ["input", "deleteContentBackward", null, false, false]
+        ]
+      },
+      "commands": [
+        [
+          "insertParagraph",
+          true,
+          "foo<div><br></div>",
+          [
+            ["beforeinput", "insertParagraph", null, false, true],
+            ["input", "insertParagraph", null, false, false]
+          ],
+          false,
+          "div"
+        ],
+        [
+          "insertParagraph",
+          true,
+          "<p>foo</p><p>bar</p>",
+          [
+            ["beforeinput", "insertParagraph", null, false, true],
+            ["input", "insertParagraph", null, false, false]
+          ],
+          false,
+          "p"
+        ],
+        [
+          "insertLineBreak",
+          true,
+          "foo<br><br>",
+          [
+            ["beforeinput", "insertLineBreak", null, false, true],
+            ["input", "insertLineBreak", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "bold",
+          true,
+          "f<b>o</b>o",
+          [
+            ["beforeinput", "formatBold", null, false, true],
+            ["input", "formatBold", null, false, false]
+          ],
+          true,
+          ""
+        ],
+        [
+          "italic",
+          true,
+          "f<i>o</i>o",
+          [
+            ["beforeinput", "formatItalic", null, false, true],
+            ["input", "formatItalic", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "underline",
+          true,
+          "f<u>o</u>o",
+          [
+            ["beforeinput", "formatUnderline", null, false, true],
+            ["input", "formatUnderline", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "strikethrough",
+          true,
+          "f<strike>o</strike>o",
+          [
+            ["beforeinput", "formatStrikeThrough", null, false, true],
+            ["input", "formatStrikeThrough", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "foreColor",
+          true,
+          "f<font color=\"#ff0000\">o</font>o",
+          [
+            ["beforeinput", "formatFontColor", "red", false, true],
+            ["input", "formatFontColor", "red", false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "backColor",
+          true,
+          "f<span style=\"background-color: red;\">o</span>o",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "fontName",
+          true,
+          "f<font face=\"serif\">o</font>o",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "fontSize",
+          true,
+          "f<font size=\"5\">o</font>o",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "removeFormat",
+          true,
+          "<b>f</b>o<b>o</b>",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "formatBlock",
+          true,
+          "<h1>foo</h1>",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          true,
+          "h1"
+        ],
+        [
+          "insertUnorderedList",
+          true,
+          "<ul><li>foo<br></li></ul>",
+          [
+            ["beforeinput", "insertUnorderedList", null, false, true],
+            ["input", "insertUnorderedList", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "insertOrderedList",
+          true,
+          "<ol><li>foo<br></li></ol>",
+          [
+            ["beforeinput", "insertOrderedList", null, false, true],
+            ["input", "insertOrderedList", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "indent",
+          true,
+          "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo</blockquote>",
+          [
+            ["beforeinput", "formatIndent", null, false, true],
+            ["input", "formatIndent", null, false, false]
+          ],
+          false,
+          "blockquote"
+        ],
+        [
+          "outdent",
+          true,
+          "foo",
+          [
+            ["beforeinput", "formatOutdent", null, false, true],
+            ["input", "formatOutdent", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "justifyCenter",
+          true,
+          "<div style=\"text-align: center;\">foo</div>",
+          [
+            ["beforeinput", "", null, false, true],
+            ["input", "", null, false, false]
+          ],
+          false,
+          "div"
+        ],
+        [
+          "createLink",
+          true,
+          "f<a href=\"http://a.test/\">o</a>o",
+          [
+            ["beforeinput", "insertLink", "http://a.test/", false, true],
+            ["input", "insertLink", "http://a.test/", false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "insertHTML",
+          true,
+          "fooxbar<br>",
+          [
+            ["beforeinput", "insertText", null, false, true],
+            ["input", "insertText", null, false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "insertText",
+          true,
+          "foox",
+          [
+            ["beforeinput", "insertText", "x", false, true],
+            ["input", "insertText", "x", false, false]
+          ],
+          false,
+          ""
+        ],
+        [
+          "delete",
+          true,
+          "fo",
+          [
+            ["beforeinput", "deleteContentBackward", null, false, true],
+            ["input", "deleteContentBackward", null, false, false]
+          ],
+          false,
+          ""
+        ]
+      ],
+      "design": { "mode": "on", "body": true, "editor": true }
+    },
     "navigatorIdentity": {
       "window": {
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",

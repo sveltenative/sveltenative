@@ -43,9 +43,31 @@ const shared: PlatformTools = {
 };
 
 const tools: Record<"android" | "ios", PlatformTools> = {
-  ios: shared,
+  ios: {
+    ...shared,
+    async edit(field, text) {
+      if (!field.isContentEditable) {
+        await shared.edit(field, text);
+        return;
+      }
+      const legacy: {
+        execCommand: (name: string, isUi: boolean, value: string) => boolean;
+      } = document;
+      legacy.execCommand(
+        text == null ? "delete" : "insertText",
+        false,
+        text ?? "",
+      );
+      app.settle();
+    },
+  },
   android: {
     ...shared,
+    async edit(field, text) {
+      if (!field.isContentEditable) await shared.edit(field, text);
+      else if (text == null) app.ime("key", { key: "Backspace", shift: false });
+      else app.ime("insert", { text });
+    },
     chooserText(field) {
       app.settle();
       const nodes = internals(app).core.render();
