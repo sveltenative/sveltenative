@@ -11,6 +11,14 @@ export function treeChanged(): void {
   tree.version += 1;
 }
 
+export const treeHooks: {
+  attached: ((node: SNNode) => void) | null;
+  detaching: ((node: SNNode) => void) | null;
+  attribute:
+    | ((owner: object, name: string, previous: string | undefined) => void)
+    | null;
+} = { attached: null, detaching: null, attribute: null };
+
 type ListState = {
   source: (() => Array<unknown>) | null;
   version: number;
