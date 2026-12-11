@@ -12,6 +12,8 @@ type Lookup<T> = { entries: Array<T>; locales: Record<string, number> };
 export type Tables = {
   regional: Array<string>;
   zones: Array<string>;
+  zoneIds: Record<string, string>;
+  zoneList: Array<string>;
   gaps: Array<string>;
   numberingSystems: Array<string>;
   plurals: () => Lookup<unknown>;
@@ -61,6 +63,7 @@ export type DateFacts = {
   yearNames?: Array<string>;
   days?: Record<string, Array<string>>;
   leap?: LeapMonth;
+  adarII?: { format: Widths<string>; standalone: Widths<string> };
   dateStyles: Styles;
   timeStyles: Styles;
   glue: Styles;
@@ -70,6 +73,7 @@ export type DateFacts = {
   intervalSamples?: Record<string, Ranges>;
   fallback: string;
   gmt: string;
+  gmtZero?: string;
   hourFormat: string;
 };
 
@@ -816,8 +820,30 @@ function rewritten(
   };
 }
 
+export const ADAR_II = 13;
+
+function withMonth(
+  months: Widths<Array<string>>,
+  names: Widths<string>,
+): Widths<Array<string>> {
+  return months.map((list, width) => [
+    ...Array.from({ length: ADAR_II }, (_, index) => list[index] ?? ""),
+    names[width as 0 | 1 | 2],
+  ]) as Widths<Array<string>>;
+}
+
+function withAdarII(facts: DateFacts): DateFacts {
+  const { adarII } = facts;
+  if (adarII == null) return facts;
+  return {
+    ...facts,
+    months: withMonth(facts.months, adarII.format),
+    standaloneMonths: withMonth(facts.standaloneMonths, adarII.standalone),
+  };
+}
+
 function spacedFacts(facts: DateFacts): DateFacts {
-  return rewritten(facts, spaced);
+  return withAdarII(rewritten(facts, spaced));
 }
 
 export const DAY_MARK = "\u{2063}";
@@ -929,7 +955,9 @@ function dateData(raw: DateFacts, context: Context): unknown {
     gregorianEras(shortEras),
     gregorianEras(longEras),
   ]);
-  const nu = [...new Set([facts.nu, "latn"])];
+  const nu = [
+    ...new Set([facts.nu, "latn", ...context.tables.numberingSystems]),
+  ];
   const type = facts.calendar ?? "gregorian";
   const key = calendarKey(type);
   const overlay = type === "gregorian" ? null : context.calendar(type);
@@ -945,6 +973,7 @@ function dateData(raw: DateFacts, context: Context): unknown {
     month: named(facts.months),
     timeZoneName: timeZoneNames(context),
     gmtFormat: facts.gmt,
+    gmtZeroFormat: facts.gmtZero,
     hourFormat: facts.hourFormat,
     dateFormat: facts.dateStyles,
     timeFormat: facts.timeStyles,

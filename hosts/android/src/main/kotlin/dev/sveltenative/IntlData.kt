@@ -81,7 +81,7 @@ internal object IntlData {
       val locale = requested.setKeywordValue("calendar", calendarName)
       if (calendarOf(locale).type != calendarName) return ""
       when (kind) {
-        "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", Calendar.getInstance(requested).type)
+        "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", defaultCalendar(requested))
         "zone" -> zoneFacts(locale, parsed)
         else -> null
       }?.toString() ?: return ""
@@ -108,6 +108,7 @@ internal object IntlData {
 
   private const val FIRST_TIME = -5364662400000L
   private const val LAST_TIME = 7258118400000L
+  private const val ADAR_II = 1710460800000L
 
   private fun zoneOffsets(id: String): String {
     val rules = runCatching { java.time.ZoneId.of(id).rules }.getOrNull() ?: return ""
@@ -127,6 +128,13 @@ internal object IntlData {
   private val calendars = HashMap<String, Calendar>()
 
   private fun calendarOf(locale: ULocale): Calendar = Calendar.getInstance(utc, locale)
+
+  private fun defaultCalendar(locale: ULocale): String =
+    locale.getKeywordValue("calendar") ?: when (ULocale.addLikelySubtags(locale).country) {
+      "TH" -> "buddhist"
+      "AF", "IR" -> "persian"
+      else -> "gregorian"
+    }
 
   private fun dateOf(calendar: Calendar, at: Long): JSONArray {
     calendar.timeInMillis = at
@@ -254,13 +262,16 @@ internal object IntlData {
     val calendar = calendarOf(locale)
     val eraCount = calendar.getActualMaximum(Calendar.ERA) + 1
     fun eras(pattern: String) = JSONArray((0 until if (eraCount > 512) 0 else eraCount).map { era ->
-      format(pattern, calendar.apply {
-        clear()
-        set(Calendar.ERA, era)
-        set(Calendar.YEAR, 100)
-        set(Calendar.MONTH, 0)
-        set(Calendar.DAY_OF_MONTH, 1)
-      }.timeInMillis)
+      val inEra = (11 downTo 0).asSequence().map { month ->
+        calendar.apply {
+          clear()
+          set(Calendar.ERA, era)
+          set(Calendar.YEAR, 1)
+          set(Calendar.MONTH, month)
+          set(Calendar.DAY_OF_MONTH, 1)
+        }.timeInMillis
+      }.firstOrNull { calendar.timeInMillis = it; calendar[Calendar.ERA] == era }
+      if (inEra == null) symbols.eras.getOrElse(era) { "" } else format(pattern, inEra)
     })
     val dates = JSONObject()
     if (calendar.type != "gregorian")
@@ -332,6 +343,12 @@ internal object IntlData {
           for (token in tokens) put(token, JSONArray((0 until count).map { format(token, first + it * 86_400_000L) }))
         })
       }
+      if (calendar.type == "hebrew") {
+        put("adarII", JSONObject().apply {
+          put("format", JSONArray(listOf(format("MMMMM", ADAR_II), format("MMM", ADAR_II), format("MMMM", ADAR_II))))
+          put("standalone", JSONArray(listOf(format("LLLLL", ADAR_II), format("LLL", ADAR_II), format("LLLL", ADAR_II))))
+        })
+      }
       if (isCyclic(calendar)) {
         calendar.timeInMillis = start
         val era = calendar[Calendar.ERA]
@@ -389,6 +406,7 @@ internal object IntlData {
       put("intervalSamples", samples)
       put("fallback", fallback)
       put("gmt", zoneFormat.gmtPattern)
+      put("gmtZero", zoneFormat.gmtZeroFormat)
       put("hourFormat", hourFormat)
     }
   }

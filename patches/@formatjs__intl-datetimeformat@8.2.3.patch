@@ -1,0 +1,38 @@
+diff --git a/polyfill-force.js b/polyfill-force.js
+index cc071ee0963beda9bc97c9c4741c65f89bb7e91a..04d3551abfd3b772194a03fee1e6be53f67ca736 100755
+--- a/polyfill-force.js
++++ b/polyfill-force.js
+@@ -985,13 +985,14 @@ function CanonicalizeTimeZoneName(tz, { zoneNames, uppercaseLinks }) {
+ 	}
+ 	const uppercasedTz = apply$3(toUpperCase$1, tz, []);
+ 	if (uppercasedTz === "UTC" || uppercasedTz === "ETC/UTC" || uppercasedTz === "ETC/GMT") return "UTC";
+-	let ianaTimeZone = HasOwnProperty(uppercaseLinks, uppercasedTz) ? uppercaseLinks[uppercasedTz] : void 0;
+-	if (ianaTimeZone !== "Etc/UTC" && ianaTimeZone !== "Etc/GMT" && (ianaTimeZone === void 0 || apply$3(indexOf, zoneNames, [ianaTimeZone]) < 0)) for (let index = zoneNames.length - 1; index >= 0; index--) {
++	let ianaTimeZone;
++	for (let index = zoneNames.length - 1; index >= 0; index--) {
+ 		const zone = zoneNames[index];
+ 		if (apply$3(toUpperCase$1, zone, []) !== uppercasedTz) continue;
+ 		ianaTimeZone = zone;
+ 		break;
+ 	}
++	if (ianaTimeZone === void 0 && HasOwnProperty(uppercaseLinks, uppercasedTz)) ianaTimeZone = uppercaseLinks[uppercasedTz];
+ 	if (!ianaTimeZone) {
+ 		const links = objectKeys$2(uppercaseLinks);
+ 		for (let index = links.length - 1; index >= 0; index--) {
+@@ -1584,14 +1585,14 @@ function FormatDateTimePattern(dtf, patternParts, epochNanoseconds, isPlain, imp
+ 		});
+ 		else if (p === "timeZoneName") {
+ 			const f = ownField(format, "timeZoneName") ?? internalSlots.timeZoneName;
+-			const { timeZoneName, gmtFormat, hourFormat } = dataLocaleData;
++			const { timeZoneName, gmtFormat, gmtZeroFormat, hourFormat } = dataLocaleData;
+ 			const timeZone = internalSlots.dataTimeZone ?? (internalSlots.timeZone || getDefaultTimeZone());
+ 			const zoneNames = ownField(timeZoneName, timeZone);
+ 			const timeZoneData = epochNanoseconds >= bigIntFrom(0) || timeZone === "UTC" ? zoneNames : void 0;
+ 			const specific = f === "long" ? ownField(zoneNames, tm.inDST ? "longDaylight" : "longStandard") : f === "short" ? ownField(zoneNames, tm.inDST ? "shortDaylight" : "shortStandard") : void 0;
+ 			const generic = f === "shortGeneric" || f === "longGeneric" ? ownField(timeZoneData, f) : void 0;
+ 			const names = f === "short" || f === "long" ? ownField(timeZoneData, f) : void 0;
+-			const value = specific || generic || (names && !(tm.inDST && names[0] === names[1]) ? names[+tm.inDST] : void 0) || (offsetToGmtString(gmtFormat, hourFormat, tm.timeZoneOffset, f === "long" || f === "longGeneric" || f === "longOffset" ? "long" : "short", numberFormatters) ?? internalSlots.timeZone ?? timeZone);
++			const value = specific || generic || (names && !(tm.inDST && names[0] === names[1]) ? names[+tm.inDST] : void 0) || ((tm.timeZoneOffset === 0 ? gmtZeroFormat : void 0) ?? offsetToGmtString(gmtFormat, hourFormat, tm.timeZoneOffset, f === "long" || f === "longGeneric" || f === "longOffset" ? "long" : "short", numberFormatters) ?? internalSlots.timeZone ?? timeZone);
+ 			setDataProperty(result, `${result.length}`, {
+ 				type: p,
+ 				value

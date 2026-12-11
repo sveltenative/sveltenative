@@ -187,6 +187,8 @@ overrides:
 
 patchedDependencies:
   '@acemir/cssom@0.10.1': c4e285bc2d452af9cd1ae04ba559c7fd76336e1d148d5327ffdb049d5e8113dc
+  '@formatjs/intl-datetimeformat@8.2.3': 6d7334bf871366a392440fdecb4df0138374e6a4468c8bf3e5d2b62c4a97c44e
+  '@formatjs/intl-enumerator@2.1.2': e18d205a883aac29af73e96557309807191ac65590c445ea6c7900967e7cae93
   '@formatjs/intl-numberformat@10.2.1': 036ce95a0fa71ded918afe27acb2da8907d0ba0aee1910af697f0269f7cd09fa
   '@formatjs/intl-pluralrules@7.2.1': 808bdbeae400ffeccaf41dd3c097542499686c19306ad90807a57a82b090eff8
 
@@ -447,7 +449,7 @@ importers:
         version: 0.10.1(patch_hash=c4e285bc2d452af9cd1ae04ba559c7fd76336e1d148d5327ffdb049d5e8113dc)
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
-        version: 8.2.3
+        version: 8.2.3(patch_hash=6d7334bf871366a392440fdecb4df0138374e6a4468c8bf3e5d2b62c4a97c44e)
       '@formatjs/intl-displaynames':
         specifier: 8.0.6
         version: 8.0.6
@@ -456,7 +458,7 @@ importers:
         version: 0.13.3
       '@formatjs/intl-enumerator':
         specifier: 2.1.2
-        version: 2.1.2
+        version: 2.1.2(patch_hash=e18d205a883aac29af73e96557309807191ac65590c445ea6c7900967e7cae93)
       '@formatjs/intl-listformat':
         specifier: 9.1.3
         version: 9.1.3
@@ -3940,7 +3942,7 @@ snapshots:
 
   '@formatjs/fast-memoize@3.1.8': {}
 
-  '@formatjs/intl-datetimeformat@8.2.3':
+  '@formatjs/intl-datetimeformat@8.2.3(patch_hash=6d7334bf871366a392440fdecb4df0138374e6a4468c8bf3e5d2b62c4a97c44e)':
     dependencies:
       '@formatjs/intl-localematcher': 0.10.4
 
@@ -3953,7 +3955,7 @@ snapshots:
       '@formatjs/bigdecimal': 0.2.12
       '@formatjs/intl-localematcher': 0.10.4
 
-  '@formatjs/intl-enumerator@2.1.2':
+  '@formatjs/intl-enumerator@2.1.2(patch_hash=e18d205a883aac29af73e96557309807191ac65590c445ea6c7900967e7cae93)':
     dependencies:
       '@formatjs/ecma402-abstract': 3.0.8
       tslib: 2.9.1
