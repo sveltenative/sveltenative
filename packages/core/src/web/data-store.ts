@@ -1,5 +1,3 @@
-import { callHost, hasHostChannel, onHostEvent } from "./channel.ts";
-import { DOMException } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 
 export type Entry = [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
@@ -8,11 +6,11 @@ export type StoreOp =
   | { type: "delete"; key: Uint8Array }
   | { type: "range"; lower: Uint8Array; upper: Uint8Array };
 export type Estimate = { usage: number; quota: number };
-type ReadOptions = {
+export type ReadOptions = {
   limit?: number | undefined;
   isReverse?: boolean | undefined;
 };
-type Range = [Uint8Array, Uint8Array];
+export type Range = [Uint8Array, Uint8Array];
 export type DataStore = {
   readRanges: (
     ranges: Array<Range>,
@@ -29,7 +27,9 @@ export type DataStore = {
 
 const OPS = { put: 0, delete: 1, range: 2 } as const;
 
-function frame(parts: Array<Uint8Array | number>): Uint8Array<ArrayBuffer> {
+export function frame(
+  parts: Array<Uint8Array | number>,
+): Uint8Array<ArrayBuffer> {
   let length = 0;
   for (const part of parts)
     length += typeof part === "number" ? 1 : 4 + part.byteLength;
@@ -48,7 +48,7 @@ function frame(parts: Array<Uint8Array | number>): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function encodeWrite(ops: Array<StoreOp>): Uint8Array<ArrayBuffer> {
+export function encodeWrite(ops: Array<StoreOp>): Uint8Array<ArrayBuffer> {
   const parts: Array<Uint8Array | number> = [];
   for (const op of ops) {
     parts.push(OPS[op.type]);
@@ -110,7 +110,7 @@ export function decodeEntries(bytes: Uint8Array): Array<Entry> {
   return entries;
 }
 
-function splitEntries(entries: Array<Entry>): Array<Array<Entry>> {
+export function splitEntries(entries: Array<Entry>): Array<Array<Entry>> {
   const groups: Array<Array<Entry>> = [[]];
   for (const entry of entries) {
     if (entry[0].byteLength === 0) groups.push([]);
@@ -128,84 +128,6 @@ export function successor(prefix: Uint8Array): Uint8Array<ArrayBuffer> {
     }
   }
   return Uint8Array.of(0xff, 0xff, 0xff, 0xff);
-}
-
-type Pending = {
-  resolve: (data: ArrayBuffer | null) => void;
-  reject: (error: Error) => void;
-};
-
-class HostRequests {
-  private readonly pending = new Map<number, Pending>();
-  private nextId = 0;
-  private isListening = false;
-
-  private listen(): void {
-    if (this.isListening) return;
-    this.isListening = true;
-    onHostEvent("store.done", (id, detail, reply) => {
-      const waiting = this.pending.get(id);
-      if (waiting == null) return;
-      this.pending.delete(id);
-      if (typeof detail.error === "string")
-        waiting.reject(
-          new DOMException(
-            detail.error,
-            detail.quota === true ? "QuotaExceededError" : "UnknownError",
-          ),
-        );
-      else waiting.resolve(reply);
-    });
-  }
-
-  async send(
-    op: string,
-    detail: Record<string, unknown>,
-    data: Uint8Array<ArrayBuffer>,
-  ): Promise<ArrayBuffer | null> {
-    this.listen();
-    const id = ++this.nextId;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      callHost(op, id, detail, data.buffer);
-    });
-  }
-}
-
-const requests = new HostRequests();
-
-export function hostDataStore(origin: string): DataStore | null {
-  if (!hasHostChannel()) return null;
-  const readRanges = async (
-    ranges: Array<Range>,
-    options?: ReadOptions,
-  ): Promise<Array<Array<Entry>>> => {
-    const reply = await requests.send(
-      "store.read",
-      { origin, limit: options?.limit, reverse: options?.isReverse === true },
-      frame(ranges.flat()),
-    );
-    return reply == null
-      ? ranges.map(() => [])
-      : splitEntries(decodeEntries(new Uint8Array(reply)));
-  };
-  return {
-    readRanges,
-    read: async (lower, upper, options) => {
-      const [entries] = await readRanges([[lower, upper]], options);
-      return entries ?? [];
-    },
-    write: async (ops) => {
-      if (ops.length === 0) return;
-      await requests.send("store.write", { origin }, encodeWrite(ops));
-    },
-    estimate: () => {
-      const reply = callHost("store.estimate", 0, {
-        origin,
-      }) as Partial<Estimate> | null;
-      return { usage: reply?.usage ?? 0, quota: reply?.quota ?? 0 };
-    },
-  };
 }
 
 const MANAGER = Symbol("StorageManager");

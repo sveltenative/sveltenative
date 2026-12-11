@@ -30,7 +30,6 @@ import {
   SNText,
   SVGAnimatedString,
 } from "#renderer";
-import { callHost, hasHostChannel, onHostEvent } from "#web/channel";
 import {
   ClipboardEvent,
   ClipboardItem,
@@ -40,17 +39,14 @@ import {
   DragEvent,
   installClipboard,
 } from "#web/clipboard";
+import Clipboard from "#web/clipboard.native";
 import {
   deserialize,
   markPlatform,
   serialize,
   serializeMessage,
 } from "#web/clone";
-import {
-  createStorageManager,
-  hostDataStore,
-  StorageManager,
-} from "#web/data-store";
+import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   CompositionEvent,
   currentEvent,
@@ -99,7 +95,9 @@ import {
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
 import { installSharing } from "#web/share";
-import { StorageEvent } from "#web/storage";
+import { hostDataStore, StorageEvent } from "#web/storage";
+import Storage from "#web/storage.native";
+import System from "#web/system.native";
 import {
   browserIdentity,
   DEVICE_SYSTEMS,
@@ -251,15 +249,12 @@ class SessionHistory {
 
   load(url: URL): void {
     this.document = 1;
-    const saved = callHost("session.load", 0, { origin: SESSION_HISTORY }) as {
-      history?: string;
-    } | null;
-    if (saved?.history != null) {
+    const history = Storage.supported
+      ? Storage.session(SESSION_HISTORY).history
+      : undefined;
+    if (history != null) {
       const { entries, index, document } = deserialize(
-        Uint8Array.from(
-          atob(saved.history),
-          (unit) => unit.codePointAt(0) ?? 0,
-        ),
+        Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
       ) as Saved;
       this.document = document + 1;
       this.entries = entries.map((entry) => ({
@@ -285,11 +280,12 @@ class SessionHistory {
       index: this.index,
       document: this.document,
     };
-    callHost("session.set", 0, {
-      origin: SESSION_HISTORY,
-      key: "history",
-      value: btoa(fromCodeUnits(serialize(saved))),
-    });
+    if (Storage.supported)
+      Storage.setSession(
+        SESSION_HISTORY,
+        "history",
+        btoa(fromCodeUnits(serialize(saved))),
+      );
   }
 
   back(): void {
@@ -628,26 +624,20 @@ function updateNavigator(changes: Record<string, unknown>, type: string): void {
   fireOnWindow(new Event(type));
 }
 
-onHostEvent("network", (_, { isOnline }) => {
-  updateNavigator(
-    { onLine: isOnline === true },
-    isOnline === true ? "online" : "offline",
-  );
+System.on("online", (isOnline) => {
+  updateNavigator({ onLine: isOnline }, isOnline ? "online" : "offline");
 });
 
-onHostEvent("languages", (_, { languages }) => {
-  const list = Array.isArray(languages)
-    ? languages.filter((language) => typeof language === "string")
-    : [];
+System.on("languages", (list) => {
   if (list.length === 0) return;
   updateNavigator(
-    { language: list[0], languages: Object.freeze(list) },
+    { language: list[0], languages: Object.freeze([...list]) },
     "languagechange",
   );
 });
 
-onHostEvent("scale", (_, { scale }) => {
-  screenScale.value = Number(scale) || 1;
+System.on("scaled", (scale) => {
+  screenScale.value = scale > 0 ? scale : 1;
   refreshMedia();
 });
 
@@ -947,15 +937,22 @@ function navigatorMember(key: string, value: unknown): PropertyDescriptor {
   };
 }
 
+function systemVersion(): Partial<DeviceSystem> {
+  const { os, browser, model } = System.version();
+  return {
+    ...(os != null && { os }),
+    ...(browser != null && { browser }),
+    model,
+  };
+}
+
 function navigatorFields(kind: Profile): Record<string, unknown> {
   let identity: BrowserIdentity | null = null;
   let data: NavigatorUAData | null = null;
   const current = (): BrowserIdentity => {
     identity ??= browserIdentity(kind, {
       ...DEVICE_SYSTEMS[kind],
-      ...(callHost("system", 0, {
-        profile: kind,
-      }) as Partial<DeviceSystem> | null),
+      ...(System.supported && systemVersion()),
     });
     return identity;
   };
@@ -1109,14 +1106,14 @@ export function installWindow(): void {
       Object.assign(navigatorFields(kind), {
         language: languages[0],
         languages,
-        onLine: callHost("network") !== false,
+        onLine: !System.supported || System.isOnline(),
         cookieEnabled: true,
         maxTouchPoints: 5,
         hardwareConcurrency: host?.hardwareConcurrency ?? 1,
         webdriver: false,
         userActivation,
-        ...installSharing(host, () => location.href),
-        ...(hasHostChannel() &&
+        ...installSharing(() => location.href),
+        ...(Clipboard.supported &&
           installClipboard({
             profile,
             hasFocus: () => document.hasFocus(),
@@ -1131,7 +1128,7 @@ export function installWindow(): void {
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => {
-      screenScale.value ??= Number(callHost("scale")) || null;
+      screenScale.value ??= (System.supported && System.scale()) || null;
       return screenScale.value ?? 1;
     },
     set: (value: unknown) => {

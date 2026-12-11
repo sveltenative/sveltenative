@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
+import { connection } from "#connection";
 import { AbortController } from "#web/events";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 import { Blob, File, FORM_DATA, FORM_ENTRIES, FormData } from "#web/form-data";
@@ -383,22 +384,25 @@ it("accepts stream request bodies only with half duplex", async () => {
 });
 
 it("streams a request body to a host that takes uploads, chunk by chunk", async () => {
-  const calls: Array<{ op: string; json: string; data: string | null }> = [];
+  const calls: Array<{ member: string; args: Array<unknown> }> = [];
   const native: Host = {
     apply: () => {},
     baseURL: "http://localhost:5173/",
     request: () => {
-      throw new Error("a streamed body goes through the upload channel");
+      throw new Error("a streamed body goes through the uploads module");
     },
-    web: (op, _id, json, data) => {
-      calls.push({
-        op,
-        json,
-        data: data == null ? null : new TextDecoder().decode(data),
-      });
-      return "";
+    natives: {
+      bind: () => false,
+      call: (name, member, args) => {
+        if (name === "sn.uploads") calls.push({ member, args });
+      },
+      get: () => {},
+      set: () => {},
+      observe: () => {},
+      construct: () => ({}),
     },
   };
+  connection.host = native;
   const fetch = createFetch(native);
   const encoder = new TextEncoder();
   const chunks = new TransformStream<string, Uint8Array>({
@@ -410,25 +414,36 @@ it("streams a request body to a host that takes uploads, chunk by chunk", async 
   const writer = chunks.writable.getWriter();
   const pending = fetch("/upload", { method: "POST", body, duplex: "half" });
   await vi.waitFor(() => expect(calls).toHaveLength(1));
-  expect(calls[0]?.op).toBe("upload.start");
-  expect(JSON.parse(calls[0]?.json ?? "")).toMatchObject({
-    method: "POST",
-    url: "http://localhost:5173/upload",
-  });
+  expect(calls[0]?.member).toBe("start");
+  expect(calls[0]?.args.slice(0, 3)).toEqual([
+    1,
+    "POST",
+    "http://localhost:5173/upload",
+  ]);
   void writer.write("one ");
   await vi.waitFor(() => expect(calls).toHaveLength(2));
   void writer.write("two");
   void writer.close();
   await vi.waitFor(() => expect(calls).toHaveLength(4));
-  expect(calls.slice(1).map(({ op, data }) => [op, data])).toEqual([
-    ["upload.chunk", "one "],
-    ["upload.chunk", "two"],
-    ["upload.end", null],
+  expect(
+    calls
+      .slice(1)
+      .map(({ member, args }) => [
+        member,
+        args[1] instanceof ArrayBuffer
+          ? new TextDecoder().decode(args[1])
+          : null,
+      ]),
+  ).toEqual([
+    ["write", "one "],
+    ["write", "two"],
+    ["end", null],
   ]);
   native.responded?.(1, 201, "Created", "http://localhost:5173/upload", []);
   native.completed?.(1, null);
   const response = await pending;
   expect(response.status).toBe(201);
+  connection.host = null;
 });
 
 type FileLike = {

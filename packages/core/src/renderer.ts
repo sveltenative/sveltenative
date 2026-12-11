@@ -16,8 +16,10 @@ import type { Host } from "./host.ts";
 import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
 import type { ResourceRecord } from "./web/performance.ts";
+import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import {
@@ -108,7 +110,6 @@ import {
   validate,
   valueAsNumber,
 } from "./validity.ts";
-import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
 import {
   ClipboardEvent,
   DataTransfer,
@@ -117,6 +118,7 @@ import {
   textEntries,
   writeClipboard,
 } from "./web/clipboard.ts";
+import Editor from "./web/editor.native.ts";
 import {
   accelerator,
   CompositionEvent,
@@ -147,6 +149,7 @@ import {
   trust,
   userActivation,
 } from "./web/events.ts";
+import Files from "./web/files.native.ts";
 import {
   File,
   FileList,
@@ -154,8 +157,10 @@ import {
   FORM_ENTRIES,
   FormData,
 } from "./web/form-data.ts";
+import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
+import System from "./web/system.native.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -239,8 +244,6 @@ export type Change =
     };
 
 export const journal: { log: Array<Change> | null } = { log: null };
-
-const connection: { host: Host | null } = { host: null };
 
 const layoutListeners = new Set<() => void>();
 
@@ -551,7 +554,6 @@ const lifetimes = new FinalizationRegistry<number>((id) => {
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
-  attachChannel(backend);
   for (const child of nodesOf(roots().head)) detach(child);
   bridge.connect(backend);
   bridge.emit(
@@ -565,6 +567,7 @@ export function connect(backend: Host): void {
     slots(roots().head).nodeId,
     slots(roots().body).nodeId,
   );
+  for (const module of [Editor, Files, Forms, System]) void module.supported;
 }
 
 export function elementById(id: number): SNElement | undefined {
@@ -1741,10 +1744,6 @@ const focus: {
 } = { element: null, isEdited: false, isPointer: false };
 
 const BODY_ID = 1;
-
-export function nativeHost(): Host | null {
-  return connection.host;
-}
 
 export type Animator = {
   animate: (element: SNElement, keyframes: unknown, options: unknown) => object;
@@ -4159,11 +4158,8 @@ onRangeGeometry(
 );
 
 onControlSelection((control, { start, end, direction }) => {
-  callHost("selection.set", slots(control as SNElement).nodeId, {
-    start,
-    end,
-    direction,
-  });
+  if (Forms.supported)
+    Forms.select(slots(control as SNElement).nodeId, start, end, direction);
 });
 
 function fileLabel(list: FileList | null): string {
@@ -4178,49 +4174,30 @@ function pickFiles(input: SNElement): void {
     );
     return;
   }
-  callHost("file.pick", slots(input).nodeId, {
-    accept: slots(input).attributes.get("accept") ?? "",
-    multiple: slots(input).attributes.has("multiple"),
-    capture: slots(input).attributes.get("capture") ?? null,
-  });
+  if (!Files.supported) return;
+  Files.pick(
+    slots(input).nodeId,
+    slots(input).attributes.get("accept") ?? "",
+    slots(input).attributes.has("multiple"),
+    slots(input).attributes.get("capture") ?? null,
+  );
 }
 
-type PickedFile = {
-  name: string;
-  type: string;
-  size: number;
-  lastModified: number;
-};
-
-onHostEvent("file.picked", (id, { files }, data) => {
-  const input = bridge.element(id);
+Files.on("picked", ({ node, files }) => {
+  const input = bridge.element(node);
   if (input == null) return;
-  if (!Array.isArray(files)) {
+  if (files == null) {
     fire(input, "cancel", { bubbles: true });
     return;
   }
-  const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
-  let offset = 0;
-  const picked: Array<File> = [];
-  for (const file of files as Array<PickedFile>) {
-    picked.push(
-      new File([bytes.subarray(offset, offset + file.size)], file.name, {
-        type: file.type,
-        lastModified: file.lastModified,
-      }),
-    );
-    offset += file.size;
-  }
-  input.files = new FileList(picked);
+  input.files = new FileList(files as Array<File>);
   fire(input, "input", { bubbles: true, composed: true });
   fire(input, "change", { bubbles: true });
 });
 
-onHostEvent("selection", (id, detail) => {
-  const element = bridge.element(id);
+Forms.on("selected", ({ node, anchor, focus }) => {
+  const element = bridge.element(node);
   if (element == null || !isSelectable(element)) return;
-  const anchor = Number(detail.anchor);
-  const focus = Number(detail.focus);
   const start = Math.min(anchor, focus);
   const end = Math.max(anchor, focus);
   selectControl(element, start, end, directionOf(anchor, focus), {
@@ -7009,15 +6986,14 @@ function download(anchor: SNElement, url: URL): void {
     .then(async (response) => {
       if (!response.ok) return;
       const blob = await response.blob();
-      nativeHost()?.web?.(
-        "download.save",
-        0,
-        JSON.stringify({
-          name: downloadName(requested, response, url),
-          type: blob.type,
-        }),
-        await blob.arrayBuffer(),
-      );
+      if (Files.supported)
+        Files.save(
+          new globalThis.File(
+            [new Uint8Array(await blob.arrayBuffer())],
+            downloadName(requested, response, url),
+            { type: blob.type },
+          ),
+        );
     })
     .catch(() => {});
 }
@@ -7246,26 +7222,24 @@ function openPicker(input: SNElement): void {
     slots(input).attributes.get(name) ?? "";
   const anchor = input.getBoundingClientRect();
   pickerTypes.set(input, input.type);
-  callHost("picker.open", slots(input).nodeId, {
+  if (!Forms.supported) return;
+  Forms.openPicker(slots(input).nodeId, {
     type: input.type,
     value: input.value,
     min: attribute("min"),
     max: attribute("max"),
     step: attribute("step"),
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
+    box: boxOf(anchor),
   });
 }
 
-onHostEvent("picker.picked", (id, { value }) => {
-  const input = bridge.element(id);
+Forms.on("chosen", ({ node, value }) => {
+  const input = bridge.element(node);
   if (input == null) return;
   const type = pickerTypes.get(input);
   pickerTypes.delete(input);
   if (
-    typeof value !== "string" ||
+    value == null ||
     value === input.value ||
     !input.isConnected ||
     input.type !== type ||
@@ -7274,6 +7248,10 @@ onHostEvent("picker.picked", (id, { value }) => {
     return;
   setControlValue(input, value);
 });
+
+function boxOf(rect: DOMRect): FieldBox {
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
 
 function showNativePicker(input: SNElement): void {
   if (input.type === "file") pickFiles(input);
@@ -7739,7 +7717,7 @@ const bubble: { id: number | null; keyboard: number } = {
 
 function hideBubble(): void {
   if (bubble.id == null) return;
-  callHost("bubble.hide", bubble.id);
+  if (Forms.supported) Forms.hideBubble(bubble.id);
   bubble.id = null;
 }
 
@@ -7750,14 +7728,13 @@ function showBubble(element: SNElement, isRevealed = true): void {
     element.scrollIntoView();
   bubble.id = slots(element).nodeId;
   const anchor = element.getBoundingClientRect();
-  callHost("bubble.show", slots(element).nodeId, {
-    message: element.validationMessage,
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
-    limit: visible,
-  });
+  if (Forms.supported)
+    Forms.showBubble(
+      slots(element).nodeId,
+      element.validationMessage,
+      boxOf(anchor),
+      visible,
+    );
 }
 
 export function keyboardMoved(inset: number): void {
@@ -9230,7 +9207,7 @@ function hideFieldPopups(field: SNElement): void {
 
 function hideSuggestions(): void {
   if (suggesting.id === 0) return;
-  callHost("datalist.hide", suggesting.id);
+  if (Forms.supported) Forms.hideSuggestions(suggesting.id);
   suggesting.id = 0;
 }
 
@@ -9243,18 +9220,13 @@ function suggest(input: SNElement): void {
   }
   const anchor = input.getBoundingClientRect();
   suggesting.id = slots(input).nodeId;
-  callHost("datalist.show", slots(input).nodeId, {
-    options,
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-    height: anchor.height,
-  });
+  if (Forms.supported)
+    Forms.showSuggestions(slots(input).nodeId, options, boxOf(anchor));
 }
 
-onHostEvent("datalist.picked", (id, { value }) => {
-  const input = bridge.element(id);
-  if (input == null || typeof value !== "string" || !isMutable(input)) return;
+Forms.on("suggested", ({ node, value }) => {
+  const input = bridge.element(node);
+  if (input == null || !isMutable(input)) return;
   setControlValue(input, value);
   suggest(input);
 });
@@ -10463,3 +10435,5 @@ installObservable();
 installElementMembers();
 installHTMLInsertion();
 installLegacyObjects();
+
+export { nativeHost } from "./connection.ts";

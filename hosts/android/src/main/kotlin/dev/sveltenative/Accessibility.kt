@@ -590,7 +590,7 @@ internal class Accessibility(
     private fun labeledField(id: Int): View? {
       val field = field(id) ?: return null
       if (items[id]?.kind == EMBEDDED) {
-        (field as? FrameView)?.label = items[id]?.label ?: ""
+        (field as? SnFrameView)?.label = items[id]?.label ?: ""
         return field
       }
       if ((field.accessibilityDelegate as? FieldDelegate)?.provider !== this) field.accessibilityDelegate = FieldDelegate(id, this)
@@ -779,7 +779,7 @@ internal class Accessibility(
         fieldInfo.getBoundsInScreen(frame)
         val label =
           if (item.kind == EMBEDDED) {
-            AccessibilityNodeInfoCompat.wrap(fieldInfo).containerTitle?.toString() ?: (field as? FrameView)?.label
+            AccessibilityNodeInfoCompat.wrap(fieldInfo).containerTitle?.toString() ?: (field as? SnFrameView)?.label
           } else {
             fieldInfo.hintText?.toString()
           }

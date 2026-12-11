@@ -25,24 +25,19 @@ private let measure: SnMeasure = { context, text, font in
   private let fonts: FontLoader
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
-  private let data: DataStore
+  let data: DataStore
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
   private let grip = ResizeGrip()
   private let longPress = UILongPressGestureRecognizer()
-  private let selectionOverlay = TextSelectionOverlay()
-  private let contentEditor = ContentEditor()
+  let selectionOverlay = TextSelectionOverlay()
+  let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
-  private let transport = Transport()
+  let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
-  private(set) lazy var natives = Natives(owner: self)
   private let modules = NativeModules()
-  private lazy var web = WebBridge(
-    host: self, transport: transport, store: data, engine: { [unowned self] in engine },
-    control: { [unowned self] in renderer.view($0)?.control },
-    bottomInset: { [unowned self] in max(keyboardInset, safeAreaInsets.bottom) })
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
@@ -64,7 +59,6 @@ private let measure: SnMeasure = { context, text, font in
   private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
-  private var activeShare: (identifier: Double, controller: UIActivityViewController)?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
   private var wanted: Array<WebFace> = []
@@ -108,13 +102,8 @@ private let measure: SnMeasure = { context, text, font in
     grip.owner = self
     addSubview(contentEditor)
     addSubview(selectionOverlay)
-    selectionOverlay.emit = { [unowned self] op, detail in
-      let json = (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-      let result = engine?.webEvent(op, id: 0, json: json, data: nil) ?? ""
-      render()
-      return result
-    }
-    contentEditor.emit = selectionOverlay.emit
+    selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
+    contentEditor.module = selectionOverlay.module
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
     selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
     selectionOverlay.engine = textEngine
@@ -177,7 +166,6 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
-    natives.reset()
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -214,11 +202,9 @@ private let measure: SnMeasure = { context, text, font in
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
     contentEditor.end()
     transport.cancelAll()
-    web.reset()
     sweep?.stop()
     sweep = nil
     overlays.reset()
-    natives.reset()
     modules.reset()
     engine = nil
     sn_core_free(core)
@@ -282,9 +268,10 @@ private let measure: SnMeasure = { context, text, font in
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     textEngine.scale = max(traitCollection.displayScale, 1)
+    let previous = env?.scale
     env = next
     sn_core_set_env(core, next)
-    web.scaleChanged(next.scale)
+    if let previous, previous != next.scale { modules.instance(SystemHost.self)?.emitScaled(Double(next.scale)) }
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
     render()
@@ -722,7 +709,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func textControlDidChangeSelection(_ control: any TextControl) {
-    web.selectionChanged(control)
+    modules.instance(FormsHost.self)?.selectionChanged(control)
   }
 
   func textControlDidBeginEditing(_ control: any TextControl) {
@@ -846,28 +833,31 @@ private let measure: SnMeasure = { context, text, font in
     transport.cancel(request)
   }
 
-  public func engineWeb(_ op: String, id: Double, json: String, data: Data?) -> String {
-    switch op {
-    case "text.selection": selectionOverlay.update(json)
-    case "editor.focus": contentEditor.begin(object(json))
-    case "editor.state": contentEditor.state(object(json))
-    case "editor.drive": contentEditor.drive(object(json))
-    case "editor.blur":
-      contentEditor.end()
-      if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
-    default: return web.handle(op, id: id, json: json, data: data)
-    }
-    return ""
+  func editorBlurred() {
+    contentEditor.end()
+    if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
   }
 
-  private func object(_ json: String) -> Dictionary<String, Any> {
-    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
+  func presenter() -> UIViewController? {
+    overlays.presenter()
+  }
+
+  func textControl(_ node: UInt32) -> (any TextControl)? {
+    renderer.view(node)?.control
+  }
+
+  var bottomInset: CGFloat {
+    max(keyboardInset, safeAreaInsets.bottom)
+  }
+
+  var displayScale: Double {
+    Double(env?.scale ?? Float(traitCollection.displayScale))
   }
 
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y, "claimed": overlays.claims(point)])
+    modules.instance(EditorHost.self)?.emitPress(Press(x: point.x, y: point.y, claimed: overlays.claims(point)))
   }
 
   public func gestureRecognizer(
@@ -1028,9 +1018,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
-    Overlays.names.contains(name)
-      ? overlays.call(handle, name: name, method: method, props: props)
-      : natives.call(handle, name: name, method: method, props: props)
+    overlays.call(handle, name: name, method: method, props: props)
   }
 
   func embed(_ node: UInt32) {
@@ -1038,7 +1026,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func embedded(_ node: UInt32) -> UIView? {
-    modules.view(for: node) ?? natives.view(for: node)
+    modules.view(for: node)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {
@@ -1136,38 +1124,6 @@ private let measure: SnMeasure = { context, text, font in
     UIApplication.shared.open(target)
   }
 
-  public func engineShare(_ identifier: Double, title: String, text: String, url: String) {
-    var items: [Any] = []
-    if !text.isEmpty { items.append(text) }
-    if let link = URL(string: url), !url.isEmpty { items.append(link) }
-    if items.isEmpty { items.append(title) }
-    guard let presenter = overlays.presenter() else {
-      engine?.shared(identifier, done: false)
-      return
-    }
-    let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-    controller.popoverPresentationController?.sourceView = self
-    controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
-    controller.completionWithItemsHandler = { [weak self] _, completed, _, _ in
-      self?.finishShare(identifier, done: completed)
-    }
-    activeShare = (identifier, controller)
-    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
-  }
-
-  public func engineDismissShare() {
-    guard let (identifier, controller) = activeShare else { return }
-    controller.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
-      self?.finishShare(identifier, done: false)
-    }
-  }
-
-  private func finishShare(_ identifier: Double, done: Bool) {
-    guard activeShare?.identifier == identifier else { return }
-    activeShare = nil
-    engine?.shared(identifier, done: done)
-  }
-
   public func engineFocus(_ target: UInt32) {
     if renderer.view(target) == nil, renderer.node(target) != nil { renderer.reveal(target) }
     guard let control = renderer.view(target)?.control else {
@@ -1204,7 +1160,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineType(_ target: UInt32, text: String, marked: Array<String>) {
-    if let frame = renderer.view(target)?.embedded as? FrameView {
+    if let frame = renderer.view(target)?.embedded as? SnFrameView {
       frame.insert(text)
       return
     }

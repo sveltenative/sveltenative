@@ -17,6 +17,9 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { RUNTIME_PATH } from "./runtime-path.ts";
+import Sockets from "./sockets.native.ts";
+import Uploads from "./uploads.native.ts";
 import { currentIdentity } from "./user-agent.ts";
 
 type Receiver = (
@@ -37,10 +40,13 @@ export const FAILED = 2;
 export const NETWORK = 3;
 export const STORAGE = 4;
 const DISENTANGLED = 5;
-export const RUNTIME_PATH = "/__sveltenative/worker-runtime.js";
 
 const TOKEN = Symbol("MessagePort");
 const PROXY_BASE = 0x40_00_00_00;
+const RELAYED = new Map<string, object>([
+  ["sn.sockets", Sockets],
+  ["sn.uploads", Uploads],
+]);
 const receivers = new Map<number, Receiver>();
 const portIds = new WeakMap<object, number>();
 const proxied = new Map<number, Proxied>();
@@ -316,7 +322,7 @@ function relay(): void {
   const native = host();
   if (state.relayed === native) return;
   state.relayed = native;
-  const { responded, received, completed, webEvent } = native;
+  const { responded, received, completed } = native;
   native.responded = (id, ...rest) => {
     if (!isForwarded(id, ["responded", ...rest])) responded?.(id, ...rest);
   };
@@ -327,12 +333,19 @@ function relay(): void {
     if (isForwarded(id, ["completed", error])) proxied.delete(id);
     else completed?.(id, error);
   };
-  native.webEvent = (op, id, json, data) => {
-    if (!isForwarded(id, ["webEvent", op, json, data]))
-      return webEvent?.(op, id, json, data) ?? "";
-    if (op === "ws.close") proxied.delete(id);
-    return "";
-  };
+  if (!Sockets.supported) return;
+  for (const event of [
+    "opened",
+    "received",
+    "sent",
+    "failed",
+    "closed",
+  ] as const)
+    Sockets.on(event, (detail) => {
+      const { id, ...rest } = detail as { id: number };
+      const isSent = isForwarded(id, ["spec", "sn.sockets", event, rest]);
+      if (isSent && event === "closed") proxied.delete(id);
+    });
 }
 
 function scriptURL(url: unknown, prefix: string): string {
@@ -418,14 +431,16 @@ function forward(worker: Worker, request: Array<unknown>): void {
       if (id != null) native.cancelRequest?.(id);
       break;
     }
-    case "web": {
-      const [name, json, data] = rest;
-      native.web?.(
-        String(name),
-        proxy(worker, slot, Number(local)),
-        String(json),
-        (data as ArrayBuffer | null) ?? null,
-      );
+    case "spec": {
+      const [name, member, ...args] = rest;
+      const module = RELAYED.get(String(name));
+      const body: unknown =
+        module == null ? undefined : Reflect.get(module, String(member));
+      if (typeof body === "function")
+        Reflect.apply(body, module, [
+          proxy(worker, slot, Number(local)),
+          ...args,
+        ]);
       break;
     }
     default:
@@ -542,7 +557,7 @@ export class Worker extends EventTarget {
     for (const id of slot.requests.values()) {
       if (!proxied.delete(id)) continue;
       native.cancelRequest?.(id);
-      native.web?.("ws.close", id, "{}", null);
+      if (Sockets.supported) Sockets.close(id, null, "");
     }
     slot.requests.clear();
   }

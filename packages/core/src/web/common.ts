@@ -1,4 +1,4 @@
-import "./event-globals.ts";
+import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
 import "core-js/modules/es.array.to-sorted.js";
 import "core-js/modules/es.typed-array.to-reversed.js";
@@ -7,7 +7,6 @@ import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { attachChannel } from "./channel.ts";
 import { installTransfer, structuredClone } from "./clone.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
@@ -32,7 +31,6 @@ export const native = (
 
 installTransfer();
 installPerformance();
-if (native != null) attachChannel(native);
 
 const randomBytes = native?.randomBytes;
 if (randomBytes != null) {
@@ -45,8 +43,9 @@ if (randomBytes != null) {
   registerLazyHostType("CryptoKey", subtlePart);
 }
 
-installObjectURLs(URL);
 define("URL", URL);
+installObjectURLs(URL);
+if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 define("structuredClone", structuredClone);
 define("Headers", Headers);
@@ -76,7 +75,12 @@ if (native?.request != null) {
   define("XMLHttpRequestUpload", XMLHttpRequestUpload);
   define("XMLHttpRequest", XMLHttpRequest);
 }
-if (native?.web != null) define("WebSocket", WebSocket);
+if (
+  native?.nativeModule != null ||
+  native?.natives != null ||
+  native?.worker != null
+)
+  define("WebSocket", WebSocket);
 
 if (native?.portChannel != null) {
   connectMessaging(native);

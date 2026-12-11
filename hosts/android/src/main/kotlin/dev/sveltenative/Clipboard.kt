@@ -18,6 +18,7 @@ import org.json.JSONObject
 
 public class ClipboardProvider : FileProvider() {
   override fun getType(uri: Uri): String? {
+    if (uri.pathSegments.firstOrNull() == "share") return super.getType(uri)
     val name = uri.lastPathSegment ?: return null
     return URLDecoder.decode(name.substringBeforeLast('.'), "UTF-8")
   }
@@ -28,30 +29,9 @@ internal object Clipboard {
 
   private const val FOLDER = "sveltenative-clipboard"
 
-  fun decode(detail: JSONObject, data: ByteArray?): List<Entry> {
-    val bytes = data ?: ByteArray(0)
-    val types = detail.optJSONArray("types") ?: JSONArray()
-    var offset = 0
-    return (0 until types.length()).map { index ->
-      val type = types.getJSONObject(index)
-      val end = minOf(bytes.size, offset + type.optInt("size"))
-      Entry(type.optString("type"), bytes.copyOfRange(offset, end)).also { offset = end }
-    }
-  }
-
-  fun encode(entries: List<Entry>): Pair<JSONObject, ByteArray> {
-    val types = JSONArray()
-    val out = ByteArrayOutputStream()
-    for (entry in entries) {
-      types.put(JSONObject().put("type", entry.type).put("size", entry.data.size))
-      out.write(entry.data)
-    }
-    return JSONObject().put("types", types) to out.toByteArray()
-  }
-
   private fun manager(context: Context): ClipboardManager = context.getSystemService(ClipboardManager::class.java)
 
-  private fun authority(context: Context) = "${context.packageName}.sveltenative.clipboard"
+  fun authority(context: Context) = "${context.packageName}.sveltenative.clipboard"
 
   fun write(context: Context, entries: List<Entry>) {
     val clipboard = manager(context)

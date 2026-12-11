@@ -35,11 +35,11 @@ export function webView<Spec extends ViewSpec>(
   ref?: ViewMethods<Spec>,
 ) => (element: HTMLElement) => () => void {
   let loaded = componentOf(web);
+  let loading: Promise<void> | null = null;
   const load = async (): Promise<void> => {
     if (typeof web === "function")
       loaded = componentOf(await (web as () => Promise<unknown>)());
   };
-  const loading = loaded == null ? load() : null;
   const show =
     (props: () => ViewProps<Spec>, ref?: ViewMethods<Spec>) =>
     (element: HTMLElement): (() => void) => {
@@ -59,7 +59,7 @@ export function webView<Spec extends ViewSpec>(
           return Reflect.apply(method, mounted, args) as unknown;
         });
       };
-      if (loaded == null) void loading?.then(start);
+      if (loaded == null) void (loading ??= load()).then(start);
       else start();
       return () => {
         isDone = true;

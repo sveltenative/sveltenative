@@ -6,6 +6,9 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import androidx.annotation.Keep
+import dev.sveltenative.specs.SnCanvasViewModule
+import dev.sveltenative.specs.SnFrameViewModule
+import dev.sveltenative.specs.SnMediaViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.cancellation.CancellationException
@@ -34,6 +37,8 @@ public open class DOMException(public val name: String, message: String) : Excep
     public fun data(message: String): DOMException = DOMException("DataError", message)
     public fun security(message: String): DOMException = DOMException("SecurityError", message)
     public fun operation(message: String): DOMException = DOMException("OperationError", message)
+    public fun quotaExceeded(message: String): DOMException = DOMException("QuotaExceededError", message)
+    public fun unknown(message: String): DOMException = DOMException("UnknownError", message)
 
     internal fun nameOf(error: Throwable): String =
       when (error) {
@@ -329,6 +334,9 @@ public abstract class NativeObject {
   internal var nativeBase = 0
   internal var nativeOwner: NativeModules? = null
 
+  internal val nativeView: SvelteNativeView?
+    get() = nativeOwner?.view
+
   public abstract val nativeModuleName: String
 
   public open val nativeSize: Long
@@ -384,7 +392,12 @@ public abstract class NativeModule(public val nativeName: String, public val nat
     get() = modules?.view?.context ?: error("$nativeName is not attached to an app")
 
   public val activity: Activity?
-    get() = modules?.view?.natives?.activity
+    get() = modules?.view?.activity
+
+  internal val nativeView: SvelteNativeView?
+    get() = modules?.view
+
+  internal open fun detach() {}
 
   public abstract val nativeSignatures: Array<String>
 
@@ -438,7 +451,22 @@ public abstract class NativeModule(public val nativeName: String, public val nat
 
 internal class NativeModules(val view: SvelteNativeView, private val host: NativeHost) {
   companion object {
-    val registered = linkedMapOf<String, () -> NativeModule>("sn.permissions" to ::PermissionsHost)
+    val registered =
+      linkedMapOf<String, () -> NativeModule>(
+        "sn.permissions" to ::PermissionsHost,
+        "sn.system" to ::SystemHost,
+        "sn.storage" to ::StorageHost,
+        "sn.clipboard" to ::ClipboardHost,
+        "sn.sockets" to ::SocketsHost,
+        "sn.uploads" to ::UploadsHost,
+        "sn.files" to ::FilesHost,
+        "sn.share" to ::ShareHost,
+        "sn.forms" to ::FormsHost,
+        "sn.editor" to ::EditorHost,
+        "sn.frame" to ::SnFrameViewModule,
+        "sn.canvas" to ::SnCanvasViewModule,
+        "sn.media" to ::SnMediaViewModule,
+      )
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 
@@ -573,7 +601,10 @@ internal class NativeModules(val view: SvelteNativeView, private val host: Nativ
   fun reset() {
     scope.cancel()
     scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    for (module in modules.values) module.modules = null
+    for (module in modules.values) {
+      module.detach()
+      module.modules = null
+    }
     modules.clear()
     jobs.clear()
     streams.clear()

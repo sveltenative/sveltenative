@@ -1,4 +1,4 @@
-import type { HostDetail } from "#web/channel";
+import type { EditorTraits } from "#web/editor.native";
 import { profile } from "#profile";
 import {
   caretPoint,
@@ -8,7 +8,6 @@ import {
   SNElement,
   textHooks,
 } from "#renderer";
-import { callHost, onHostEvent } from "#web/channel";
 import {
   ClipboardEvent,
   DataTransfer,
@@ -17,6 +16,7 @@ import {
   textEntries,
   writeClipboard,
 } from "#web/clipboard";
+import Editor from "#web/editor.native";
 import {
   CompositionEvent,
   dispatch,
@@ -925,7 +925,7 @@ export function activeEditor(): Element | null {
   return session.host;
 }
 
-function traits(host: Element): HostDetail {
+function traits(host: Element): EditorTraits {
   const inherited = (name: string): string | null => {
     for (let at: Element | null = host; at != null; at = at.parentElement) {
       const value = at.getAttribute(name);
@@ -948,7 +948,7 @@ function sendState(): void {
   const json = JSON.stringify(state);
   if (json === session.sent) return;
   session.sent = json;
-  if (state != null) callHost("editor.state", 0, state);
+  if (state != null && Editor.supported) Editor.update(state);
 }
 
 export function syncEditor(): void {
@@ -964,12 +964,12 @@ export function syncEditor(): void {
     session.host = next;
     session.sent = "";
     if (next == null) {
-      callHost("editor.blur", 0);
+      if (Editor.supported) Editor.blur();
       return;
     }
     const state = editorState();
     session.sent = JSON.stringify(state);
-    callHost("editor.focus", 0, { ...traits(next), ...state });
+    if (Editor.supported) Editor.focus(traits(next), state);
     return;
   }
   if (!session.isEditing) sendState();
@@ -1010,14 +1010,6 @@ function run(
   const state = editorState();
   session.sent = JSON.stringify(state);
   return state;
-}
-
-function number(detail: HostDetail, key: string): number {
-  return Number(detail[key] ?? 0);
-}
-
-function string(detail: HostDetail, key: string): string {
-  return typeof detail[key] === "string" ? detail[key] : "";
 }
 
 function firstPosition(element: Element): Point {
@@ -1126,51 +1118,46 @@ export function editorFocused(focused: SNElement | null): void {
 }
 
 export function installEditor(): void {
-  onHostEvent("editor.state", () => run(() => {}));
-  onHostEvent("editor.insert", (_id, detail) =>
+  Editor.on("sync", () => run(() => {}));
+  Editor.on("insert", (text) =>
     run(
       () => {
-        insert(string(detail, "text"));
+        insert(text);
       },
       profile() === "android" || session.composition != null ? "ime" : "typing",
     ),
   );
-  onHostEvent("editor.mark", (_id, detail) =>
+  Editor.on("mark", ({ text, start, end }) =>
     run(() => {
-      mark(
-        string(detail, "text"),
-        number(detail, "start"),
-        number(detail, "end"),
-      );
+      mark(text, start, end);
     }, "compose"),
   );
-  onHostEvent("editor.unmark", () => run(unmark, "ime"));
-  onHostEvent("editor.history", () => ({ undo: canUndo(), redo: canRedo() }));
-  onHostEvent("editor.undo", () => run(platformUndo));
-  onHostEvent("editor.copy", () =>
+  Editor.on("unmark", () => run(unmark, "ime"));
+  Editor.on("history", () => ({ undo: canUndo(), redo: canRedo() }));
+  Editor.on("undo", () => run(platformUndo));
+  Editor.on("copy", () =>
     run(() => {
       didCopySelection("copy");
     }),
   );
-  onHostEvent("editor.cut", () => run(cutSelection, "command"));
-  onHostEvent("editor.paste", (_id, detail) =>
+  Editor.on("cut", () => run(cutSelection, "command"));
+  Editor.on("paste", (value) =>
     run(() => {
-      pasteText(string(detail, "value"));
+      pasteText(value);
     }, "command"),
   );
-  onHostEvent("editor.redo", () => run(platformRedo));
-  onHostEvent("editor.region", (_id, detail) =>
+  Editor.on("redo", () => run(platformRedo));
+  Editor.on("region", ({ start, end }) =>
     run(() => {
-      setRegion(number(detail, "start"), number(detail, "end"));
+      setRegion(start, end);
     }),
   );
-  onHostEvent("editor.key", (_id, detail) =>
+  Editor.on("key", ({ key, shift }) =>
     run(
       () => {
-        const key = string(detail, "key");
         switch (key) {
           case "Enter": {
-            enter(detail.shift === true);
+            enter(shift);
             break;
           }
           case "Backspace": {
@@ -1184,49 +1171,42 @@ export function installEditor(): void {
         }
       },
       "typing",
-      KEY_DELETIONS.get(string(detail, "key")),
+      KEY_DELETIONS.get(key),
     ),
   );
-  onHostEvent("editor.surrounding", (_id, detail) =>
+  Editor.on("surrounding", ({ before, after }) =>
     run(
       () => {
-        deleteSurrounding(number(detail, "before"), number(detail, "after"));
+        deleteSurrounding(before, after);
       },
       "ime",
       "backward",
     ),
   );
-  onHostEvent("editor.select", (_id, detail) =>
+  Editor.on("select", ({ start, end }) =>
     run(() => {
       const model = currentModel();
-      if (model != null)
-        selectIndices(model, number(detail, "start"), number(detail, "end"));
+      if (model != null) selectIndices(model, start, end);
     }),
   );
-  onHostEvent("editor.replace", (_id, detail) =>
+  Editor.on("replace", ({ start, end, text }) =>
     run(() => {
-      replace(
-        number(detail, "start"),
-        number(detail, "end"),
-        string(detail, "text"),
-      );
+      replace(start, end, text);
     }, "command"),
   );
-  onHostEvent("editor.rects", (_id, detail) => {
+  Editor.on("rects", ({ start, end }) => {
     const model = currentModel();
-    return model == null
-      ? []
-      : rectsOf(model, number(detail, "start"), number(detail, "end"));
+    return model == null ? [] : rectsOf(model, start, end);
   });
-  onHostEvent("editor.caret", (_id, detail) => {
+  Editor.on("caret", (offset) => {
     const model = currentModel();
     if (model == null) return null;
-    const [node, offset] = pointAt(model, number(detail, "offset"));
-    return caretRect(node, offset);
+    const [node, at] = pointAt(model, offset);
+    return caretRect(node, at);
   });
-  onHostEvent("editor.closest", (_id, detail) => {
+  Editor.on("closest", ({ x, y }) => {
     const model = currentModel();
-    const point = caretPoint(number(detail, "x"), number(detail, "y"));
+    const point = caretPoint(x, y);
     if (model == null || point == null) return null;
     const value: unknown = point[0];
     return indexAt(model, [value as Node, point[1]]);

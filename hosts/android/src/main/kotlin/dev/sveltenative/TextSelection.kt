@@ -14,15 +14,16 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
-import org.json.JSONArray
-import org.json.JSONObject
+import dev.sveltenative.specs.HandleDrag
+import dev.sveltenative.specs.SelectionCaret
+import dev.sveltenative.specs.SelectionView
 import kotlin.math.roundToInt
 
 private const val DEFAULT_HIGHLIGHT = 0x6633B5E5
 private const val BLINK = 500L
 
-private fun cssColor(value: Any?): Int? {
-  val css = value as? String ?: return null
+private fun cssColor(css: String?): Int? {
+  if (css == null) return null
   val parts = Regex("[0-9.]+").findAll(css).map { it.value.toDouble() }.toList()
   if (parts.size < 3) return null
   val alpha = ((if (parts.size > 3) parts[3] else 1.0) * 255).roundToInt()
@@ -35,7 +36,8 @@ private class Piece(val bounds: RectF, val background: Int, val color: Int, val 
 internal class TextSelectionOverlay(
   context: Context,
   private val fragment: (Int) -> NodeView?,
-  private val emit: (String, JSONObject) -> Unit,
+  private val module: () -> EditorHost?,
+  private val sync: () -> Unit,
 ) : View(context) {
   private val density = resources.displayMetrics.density
   private val paint = Paint()
@@ -73,40 +75,35 @@ internal class TextSelectionOverlay(
     return null
   }
 
-  fun update(json: String) {
-    val state = if (json.isEmpty()) JSONObject() else JSONObject(json)
-    val list = state.optJSONArray("pieces") ?: JSONArray()
+  fun update(state: SelectionView?) {
     area = RectF()
-    pieces = (0 until list.length()).mapNotNull { index ->
-      val piece = list.optJSONObject(index) ?: return@mapNotNull null
-      val x = piece.optDouble("x").toFloat()
-      val y = piece.optDouble("y").toFloat()
-      val bounds = RectF(x * density, y * density, (x + piece.optDouble("width").toFloat()) * density, (y + piece.optDouble("height").toFloat()) * density)
+    pieces = (state?.pieces ?: emptyList()).map { piece ->
+      val x = piece.x.toFloat()
+      val y = piece.y.toFloat()
+      val bounds = RectF(x * density, y * density, (x + piece.width.toFloat()) * density, (y + piece.height.toFloat()) * density)
       area.union(bounds)
       Piece(
         bounds,
-        cssColor(if (piece.isNull("background")) null else piece.opt("background")) ?: DEFAULT_HIGHLIGHT,
-        cssColor(piece.opt("color")) ?: Color.BLACK,
-        piece.optInt("fragment"),
-        piece.optDouble("left").toFloat() * density,
-        piece.optDouble("top").toFloat() * density,
+        cssColor(piece.background) ?: DEFAULT_HIGHLIGHT,
+        cssColor(piece.color) ?: Color.BLACK,
+        piece.fragment.toInt(),
+        piece.left.toFloat() * density,
+        piece.top.toFloat() * density,
       )
     }
-    val points = state.optJSONArray("handles")
-    handles = (0 until (points?.length() ?: 0)).mapNotNull { index ->
-      val point = points?.optJSONArray(index) ?: return@mapNotNull null
-      val drawable = drawables[index] ?: return@mapNotNull null
-      val x = point.optDouble(0).toFloat() * density
-      val bottom = (point.optDouble(1) + point.optDouble(2)).toFloat() * density
+    handles = (state?.handles ?: emptyList()).withIndex().mapNotNull { (index, point) ->
+      if (point.size < 3) return@mapNotNull null
+      val drawable = drawables.getOrNull(index) ?: return@mapNotNull null
+      val x = point[0].toFloat() * density
+      val bottom = (point[1] + point[2]).toFloat() * density
       val width = drawable.intrinsicWidth
       val left = (x - if (index == 0) width * 3 / 4f else width / 4f).toInt()
       Rect(left, bottom.toInt(), left + width, bottom.toInt() + drawable.intrinsicHeight)
     }
     for (handle in handles) area.bottom = maxOf(area.bottom, handle.bottom.toFloat())
-    placeCaret(state.optJSONArray("caret"))
-    text = state.optString("text")
-    val menu = state.optJSONArray("menu")
-    val next = (0 until (menu?.length() ?: 0)).map { menu?.optString(it) ?: "" }
+    placeCaret(state?.caret)
+    text = state?.text ?: ""
+    val next = state?.menu ?: emptyList()
     when {
       next.isEmpty() -> close()
       mode == null || next != items -> {
@@ -120,15 +117,16 @@ internal class TextSelectionOverlay(
     invalidate()
   }
 
-  private fun placeCaret(values: JSONArray?) {
+  private fun placeCaret(shown: SelectionCaret?) {
+    val values = shown?.rect
     val next =
-      if (values == null || values.length() < 4) null
+      if (values == null || values.size < 4) null
       else {
-        val x = values.optDouble(0).toFloat() * density
-        val y = values.optDouble(1).toFloat() * density
-        RectF(x - density, y, x + density, y + values.optDouble(3).toFloat() * density)
+        val x = values[0].toFloat() * density
+        val y = values[1].toFloat() * density
+        RectF(x - density, y, x + density, y + values[3].toFloat() * density)
       }
-    caretColor = cssColor(values?.opt(4)) ?: Color.BLACK
+    caretColor = cssColor(shown?.color) ?: Color.BLACK
     if (next == caret) return
     caret = next
     removeCallbacks(blink)
@@ -180,14 +178,8 @@ internal class TextSelectionOverlay(
       else -> "end"
     }
     dragging = if (phase == "end") null else handle
-    emit(
-      "text.handle",
-      JSONObject()
-        .put("handle", handle)
-        .put("x", (event.x / density).toDouble())
-        .put("y", (event.y / density).toDouble())
-        .put("phase", phase),
-    )
+    module()?.emitDrag(HandleDrag(handle, (event.x / density).toDouble(), (event.y / density).toDouble(), phase))
+    sync()
     return true
   }
 
@@ -207,8 +199,8 @@ internal class TextSelectionOverlay(
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
       when (item.itemId) {
-        android.R.id.copy -> emit("text.action", JSONObject().put("action", "copy"))
-        android.R.id.selectAll -> emit("text.action", JSONObject().put("action", "selectAll"))
+        android.R.id.copy -> action("copy")
+        android.R.id.selectAll -> action("selectAll")
         android.R.id.shareText -> share()
         else -> return false
       }
@@ -218,12 +210,18 @@ internal class TextSelectionOverlay(
     override fun onDestroyActionMode(mode: ActionMode) {
       if (isClosing) return
       this@TextSelectionOverlay.mode = null
-      emit("text.dismiss", JSONObject())
+      module()?.emitDismiss()
+      sync()
     }
 
     override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
       area.roundOut(outRect)
     }
+  }
+
+  private fun action(name: String) {
+    module()?.emitAction(name)
+    sync()
   }
 
   private fun shareTitle(): CharSequence {
