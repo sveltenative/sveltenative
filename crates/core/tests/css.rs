@@ -2063,3 +2063,68 @@ fn internal_media_features_match_only_in_the_user_agent_sheet() {
         assert!(!media_matches(query, &env), "{query}");
     }
 }
+
+#[test]
+fn read_write_follows_the_nearest_valid_contenteditable_like_chromium() {
+    let mut b = Builder::new();
+    b.sheet(":read-write { margin-left: 1px; }");
+    let mut matched = Vec::new();
+    for (outer, inner) in [
+        ("", None),
+        ("TRUE", None),
+        ("false", None),
+        ("plaintext-only", None),
+        ("PLAINTEXT-ONLY", None),
+        ("bogus", None),
+        ("", Some("bogus")),
+        ("false", Some("bogus")),
+        ("true", Some("false")),
+    ] {
+        let host = b.element(BODY, "div", &[("contenteditable", outer)]);
+        let parent = match inner {
+            Some(value) => b.element(host, "div", &[("contenteditable", value)]),
+            None => host,
+        };
+        let child = b.element(parent, "span", &[]);
+        matched.push((parent, child));
+    }
+    let mut core = b.core();
+    let found: Vec<(bool, bool)> = matched
+        .into_iter()
+        .map(|(parent, child)| {
+            (
+                value(&mut core, parent, "margin-left") == "1px",
+                value(&mut core, child, "margin-left") == "1px",
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (true, true),
+            (true, true),
+            (false, false),
+            (true, true),
+            (true, true),
+            (false, false),
+            (true, true),
+            (false, false),
+            (false, false),
+        ]
+    );
+}
+
+#[test]
+fn read_write_updates_descendants_when_contenteditable_changes() {
+    let mut b = Builder::new();
+    b.sheet(":read-write { margin-left: 1px; }");
+    let host = b.element(BODY, "div", &[]);
+    let middle = b.element(host, "div", &[("contenteditable", "bogus")]);
+    let child = b.element(middle, "span", &[]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, child, "margin-left"), "0px");
+    set_attr(&mut core, host, "contenteditable", "true");
+    assert_eq!(value(&mut core, child, "margin-left"), "1px");
+    set_attr(&mut core, middle, "contenteditable", "false");
+    assert_eq!(value(&mut core, child, "margin-left"), "0px");
+}
