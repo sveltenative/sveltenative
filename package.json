@@ -11,7 +11,7 @@
     "fast": "node scripts/heavy.ts --mem=14000 node scripts/fast.ts",
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore && pnpm --filter kit run check",
     "specs": "node scripts/specs.ts",
-    "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core",
+    "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate sveltenative-crypto --output crates/core/include/sveltenative_crypto.h crates/crypto",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
     "pack": "node scripts/heavy.ts node scripts/pack.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
@@ -27,7 +27,8 @@
     "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
     "schema": "node scripts/schema.ts",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
-    "capture-platform": "node scripts/capture-platform.ts"
+    "capture-platform": "node scripts/capture-platform.ts",
+    "device-text": "node scripts/device-text.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

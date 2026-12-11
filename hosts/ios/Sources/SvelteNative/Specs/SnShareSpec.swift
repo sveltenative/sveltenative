@@ -5,12 +5,13 @@ import Foundation
 @MainActor
 protocol SnShareSpec: NativeModule {
   @concurrent func share(title: String, text: String, url: String, files: [BlobRef]) async throws -> Bool
+  func dismiss() throws
 }
 
 extension SnShareSpec {
   static var nativeName: String { "sn.share" }
 
-  static var nativeHash: String { "13cdba8989bf5722" }
+  static var nativeHash: String { "909efcd22feab8fa" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -23,6 +24,10 @@ extension SnShareSpec {
       return {
         return .bool(try await self.share(title: p0, text: p1, url: p2, files: p3))
       }
+    },
+    .sync { a in
+      try self.dismiss()
+      return .void
     },
     ]
   }

@@ -1,0 +1,67 @@
+import { spawn, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it } from "vitest";
+import { lockDirectory } from "@sveltenative/cli/internal/hosts";
+
+const HOSTS = fileURLToPath(new URL("../src/hosts.ts", import.meta.url));
+const directories: Array<string> = [];
+
+function scratch(): string {
+  const directory = mkdtempSync(path.join(tmpdir(), "sveltenative-lock-"));
+  directories.push(directory);
+  return directory;
+}
+
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+it("makes a second build in the same checkout wait for the first", async () => {
+  const directory = scratch();
+  const release = lockDirectory(directory);
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { lockDirectory } from ${JSON.stringify(HOSTS)};
+lockDirectory(${JSON.stringify(directory)})();
+process.stdout.write(String(Date.now()));`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    output += chunk;
+  });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  await delay(600);
+  const released = Date.now();
+  release();
+  await exited;
+  expect(Number(output)).toBeGreaterThanOrEqual(released);
+});
+
+it("takes over a lock whose build has exited", () => {
+  const directory = scratch();
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  mkdirSync(path.join(directory, ".build-lock"));
+  writeFileSync(path.join(directory, ".build-lock", "pid"), String(pid));
+  const started = Date.now();
+  lockDirectory(directory)();
+  expect(Date.now() - started).toBeLessThan(200);
+  expect(readdirSync(directory)).toEqual([]);
+});

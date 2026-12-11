@@ -1058,6 +1058,7 @@ enum Kind {
     Font,
     Grid,
     WhiteSpace,
+    Variant,
 }
 
 struct Shorthand {
@@ -1610,6 +1611,20 @@ static SHORTHANDS: &[Shorthand] = &[
         [0, 1, 2, 3]
     ),
     sh!(
+        "text-box",
+        Parts,
+        ["text-box-trim", "text-box-edge"],
+        ["trim-both", "auto"],
+        [0, 1]
+    ),
+    sh!(
+        "-webkit-text-stroke",
+        Parts,
+        ["-webkit-text-stroke-width", "-webkit-text-stroke-color"],
+        ["initial", "initial"],
+        [0, 1]
+    ),
+    sh!(
         "text-emphasis",
         Parts,
         ["text-emphasis-style", "text-emphasis-color"],
@@ -1735,6 +1750,32 @@ static SHORTHANDS: &[Shorthand] = &[
         [],
         [0, 1]
     ),
+    sh!(
+        "font-variant",
+        Variant,
+        [
+            "font-variant-ligatures",
+            "font-variant-caps",
+            "font-variant-alternates",
+            "font-variant-numeric",
+            "font-variant-east-asian",
+            "font-variant-position",
+            "font-variant-emoji"
+        ],
+        [],
+        [0, 1, 2, 3, 4, 5, 6]
+    ),
+    sh!(
+        "font-synthesis",
+        Variant,
+        [
+            "font-synthesis-weight",
+            "font-synthesis-style",
+            "font-synthesis-small-caps"
+        ],
+        [],
+        [0, 1, 2]
+    ),
 ];
 
 fn shorthand(name: &str) -> Option<&'static Shorthand> {
@@ -1780,6 +1821,12 @@ fn assign_parts(shorthand: &Shorthand, parts: &[String]) -> Option<Vec<Option<St
     {
         slots[2] = Some("none".to_owned());
         return Some(slots);
+    }
+    if shorthand.name == "text-box"
+        && let [only] = parts
+        && only.eq_ignore_ascii_case("normal")
+    {
+        return Some(vec![Some("none".to_owned()), Some("auto".to_owned())]);
     }
     while at < parts.len() {
         let mut matched = false;
@@ -1927,6 +1974,10 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
         }
         Kind::Font => font(&nodes)?,
         Kind::Grid => grid(shorthand, &nodes)?,
+        Kind::Variant => crate::variant::expand(shorthand.name, value)?
+            .into_iter()
+            .map(|(longhand, value)| longhand_value(&longhand, &value))
+            .collect::<Option<_>>()?,
         Kind::WhiteSpace => {
             let pair = match lower.as_str() {
                 "normal" => ("collapse", "wrap"),
@@ -2448,6 +2499,12 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 Some(values.join(" "))
             }
         }
+        Kind::Parts if shorthand.name == "text-box" => Some(match (values[0], values[1]) {
+            ("none", "auto") => "normal".to_owned(),
+            (trim, "auto") => trim.to_owned(),
+            ("trim-both", edge) => edge.to_owned(),
+            (trim, edge) => format!("{trim} {edge}"),
+        }),
         Kind::Parts => {
             let parts: Vec<&str> = values
                 .iter()
@@ -2678,6 +2735,16 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 parts.pop();
             }
             Some(parts.join(" / "))
+        }
+        Kind::Variant => {
+            let read = |longhand: &str| {
+                shorthand
+                    .longhands
+                    .iter()
+                    .position(|name| *name == longhand)
+                    .map(|index| values[index].to_owned())
+            };
+            crate::variant::shorthand(shorthand.name, &read)?.filter(|text| !text.is_empty())
         }
         Kind::WhiteSpace => Some(
             match (values[0], values[1]) {

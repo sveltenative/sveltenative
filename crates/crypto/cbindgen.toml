@@ -1,0 +1,10 @@
+language = "C"
+include_guard = "SVELTENATIVE_CRYPTO_H"
+usize_is_size_t = true
+cpp_compat = true
+no_includes = true
+sys_includes = ["stdbool.h", "stddef.h", "stdint.h"]
+documentation = false
+
+[export]
+item_types = ["functions"]

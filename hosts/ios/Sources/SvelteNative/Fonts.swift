@@ -16,6 +16,8 @@ final class WebFace: @unchecked Sendable {
   let ranges: Array<ClosedRange<UInt32>>
   var index = 0
   var state = State.idle
+  var data: Data?
+  private var palettes: Dictionary<String, CTFontDescriptor> = [:]
 
   init(_ face: SnFontFace) {
     family = String(face.family).lowercased()
@@ -36,6 +38,50 @@ final class WebFace: @unchecked Sendable {
   var descriptor: CTFontDescriptor? {
     if case .loaded(let descriptor) = state { return descriptor }
     return nil
+  }
+
+  func descriptor(palette program: String) -> CTFontDescriptor? {
+    guard let base = descriptor else { return nil }
+    guard !program.isEmpty, let data else { return base }
+    if let known = palettes[program] { return known }
+    let made = Self.paletted(data, program).flatMap { CTFontManagerCreateFontDescriptorFromData($0 as CFData) } ?? base
+    palettes[program] = made
+    return made
+  }
+
+  private static func paletted(_ data: Data, _ program: String) -> Data? {
+    var bytes = Array(data)
+    let u32 = { (at: Int) -> Int in
+      at + 4 <= bytes.count ? Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3]) : -1
+    }
+    let start = u32(0) == 0x7474_6366 ? u32(12) : 0
+    guard start >= 0, start + 6 <= bytes.count else { return nil }
+    let tables = Int(bytes[start + 4]) << 8 | Int(bytes[start + 5])
+    guard let record = (0..<tables).map({ start + 12 + 16 * $0 }).first(where: { u32($0) == 0x4350_414C }) else { return nil }
+    let offset = u32(record + 8)
+    let length = u32(record + 12)
+    guard offset >= 0, length > 0, offset + length <= bytes.count else { return nil }
+    let table = Array(bytes[offset..<offset + length])
+    let text = Array(program.utf8)
+    var colors = Array(repeating: UInt32(0), count: 65536)
+    let count = text.withUnsafeBufferPointer { text in
+      table.withUnsafeBufferPointer { table in
+        sn_font_palette(SnStr(ptr: text.baseAddress, len: text.count), table.baseAddress, table.count, &colors, colors.count)
+      }
+    }
+    guard count > 0 else { return nil }
+    let big16 = { (value: Int) in [UInt8(value >> 8 & 255), UInt8(value & 255)] }
+    var cpal: Array<UInt8> = [0, 0] + big16(count) + [0, 1] + big16(count) + [0, 0, 0, 14, 0, 0]
+    for color in colors[0..<count] {
+      cpal += [UInt8(color >> 8 & 255), UInt8(color >> 16 & 255), UInt8(color >> 24 & 255), UInt8(color & 255)]
+    }
+    let aligned = (bytes.count + 3) & ~3
+    bytes += Array(repeating: 0, count: aligned - bytes.count)
+    bytes += cpal
+    for (index, value) in [aligned, cpal.count].enumerated() {
+      for shift in 0..<4 { bytes[record + 8 + index * 4 + shift] = UInt8(value >> (24 - 8 * shift) & 255) }
+    }
+    return Data(bytes)
   }
 
   var status: UInt8 {
@@ -146,6 +192,7 @@ final class FontLoader {
             let descriptor = CTFontManagerCreateFontDescriptorFromData(decoded as CFData)
           {
             face.state = .loaded(descriptor)
+            face.data = decoded
             self.loaded(face)
           } else {
             self.attempt(face, from: index + 1)

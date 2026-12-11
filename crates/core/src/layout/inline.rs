@@ -30,7 +30,12 @@ const SOFT: u8 = 1;
 const HARD: u8 = 2;
 const HYPHEN: u8 = 4;
 const AUTO: u8 = 8;
+const PHRASE: u8 = 16;
 const EPSILON: f32 = 1e-3;
+
+fn slack() -> f32 {
+    1.0 / crate::device::units() + EPSILON
+}
 const NO_KEY: u64 = u64::MAX;
 const NO_SOURCE: u32 = u32::MAX;
 
@@ -133,6 +138,10 @@ pub(super) struct Inline {
     boxes: Vec<InlineBox>,
     pieces: Vec<Piece>,
     widths: Vec<f32>,
+    spacing: Vec<f32>,
+    gaps: Vec<(u32, f32)>,
+    leads: Vec<(u32, f32, bool)>,
+    ends: Vec<(u32, f32)>,
     pub atomics: Vec<usize>,
     pub oofs: Vec<usize>,
     pub floats: Vec<usize>,
@@ -141,8 +150,11 @@ pub(super) struct Inline {
     pub memo: Option<(u32, f32, f32)>,
     pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
+    pub lines: Vec<[f32; 4]>,
     pub changed: bool,
     pub height: Option<f32>,
+    pub lead: f32,
+    pub trim: [bool; 2],
 }
 
 pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32 {
@@ -158,6 +170,31 @@ pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32
 }
 
 impl Inline {
+    fn lead(&self, start: Cut) -> f32 {
+        let piece = start.piece as usize;
+        let paragraph = (piece == 0
+            || self
+                .pieces
+                .get(piece - 1)
+                .is_some_and(|before| before.brk == HARD))
+            && self
+                .pieces
+                .get(piece)
+                .is_none_or(|at| at.start == start.byte);
+        self.leads
+            .iter()
+            .find(|lead| lead.0 == start.byte && (lead.2 || !paragraph))
+            .map_or(0.0, |lead| lead.1)
+    }
+
+    fn squeeze(&self, piece: usize) -> f32 {
+        let end = self.pieces[piece].end;
+        self.ends
+            .iter()
+            .find(|end_at| end_at.0 == end)
+            .map_or(0.0, |end_at| end_at.1)
+    }
+
     fn rise(&self, mut b: usize) -> f32 {
         let mut out = 0.0;
         while b != 0 {
@@ -194,12 +231,14 @@ pub(super) struct Cached {
     left: f32,
     right: f32,
     origin: Option<(f32, f32)>,
+    end: f32,
 }
 
 struct Fit {
     need: f32,
     limit: f32,
     exact: bool,
+    retried: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -270,6 +309,7 @@ pub(super) struct LineSpan {
     hard: bool,
     hyphen: bool,
     width: f32,
+    squeeze: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -293,6 +333,7 @@ pub(super) struct Arranged {
     pub last: Option<f32>,
     pub left: f32,
     pub right: f32,
+    pub end: f32,
     pub oof: OofCandidates,
 }
 
@@ -591,6 +632,10 @@ impl Layout<'_> {
             boxes: builder.boxes,
             pieces: Vec::new(),
             widths: Vec::new(),
+            spacing: Vec::new(),
+            gaps: Vec::new(),
+            leads: Vec::new(),
+            ends: Vec::new(),
             atomics: builder.atomics,
             oofs: builder.oofs,
             floats: builder.floats,
@@ -600,7 +645,10 @@ impl Layout<'_> {
             arranged: None,
             changed: true,
             fragments: Vec::new(),
+            lines: Vec::new(),
             height: None,
+            lead: 0.0,
+            trim: [false; 2],
         };
         self.segment(&mut inline, base);
         Box::new(inline)
@@ -754,6 +802,27 @@ impl Layout<'_> {
             }
         };
         let mut at = 0u32;
+        if let Some(mask) = style.text.security_mask() {
+            let mut transformed = String::new();
+            for ch in raw.chars() {
+                let offset = at;
+                at += ch.len_utf16() as u32;
+                transformed.clear();
+                transform(
+                    &mut transformed,
+                    ch,
+                    style.text_transform,
+                    &mut builder.word_start,
+                );
+                for _ in transformed.chars() {
+                    buffer.push(mask);
+                }
+                offsets.resize(buffer.len(), offset);
+            }
+            builder.pending = false;
+            flush(builder, &mut buffer, &mut offsets);
+            return;
+        }
         for ch in raw.chars() {
             let offset = at;
             at += ch.len_utf16() as u32;
@@ -924,6 +993,92 @@ impl Layout<'_> {
             }
         }
         breaks.extend(hyphens);
+        let autospaced = |this: &Self, item: u32| {
+            let item = inline.items[item as usize];
+            item.kind == ItemKind::Text
+                && this
+                    .style(item.style_of)
+                    .is_some_and(|style| style.text.keyword("text-autospace") == "normal")
+        };
+        let mut gaps = Vec::new();
+        if (0..inline.items.len() as u32).any(|item| autospaced(self, item)) {
+            let chinese = self
+                .tree
+                .language(inline.boxes[0].element)
+                .and_then(|language| language.split(['-', '_']).next())
+                .is_some_and(|primary| primary.eq_ignore_ascii_case("zh"));
+            for offset in super::autospace::offsets(text, chinese) {
+                let before = item_at[text.floor_char_boundary(offset - 1)];
+                let after = item_at[offset];
+                if before == u32::MAX || !autospaced(self, before) || !autospaced(self, after) {
+                    continue;
+                }
+                let size = self
+                    .style(inline.items[before as usize].style_of)
+                    .map_or(0.0, |style| style.font_size);
+                gaps.push((offset, size / 8.0));
+                breaks.push((offset, 0));
+            }
+        }
+        let trim_of = |this: &Self, item: u32| {
+            let item = inline.items[item as usize];
+            (item.kind == ItemKind::Text)
+                .then(|| this.style(item.style_of))
+                .flatten()
+                .filter(|style| !super::han::exclusive(&style.font_settings))
+                .map(|style| style.text.keyword("text-spacing-trim"))
+                .filter(|&trim| trim != "space-all")
+        };
+        let mut leads = Vec::new();
+        let mut ends = Vec::new();
+        if text
+            .chars()
+            .any(|ch| super::han::kind(ch) != super::han::Kind::Other)
+            && (0..inline.items.len() as u32).any(|item| trim_of(self, item).is_some())
+        {
+            breaks.sort_unstable();
+            let split = |offset: usize| breaks.binary_search_by_key(&offset, |&(at, _)| at).is_ok();
+            let mut last: Option<(char, u32)> = None;
+            let mut kerned_at = Vec::new();
+            for (offset, ch) in text.char_indices() {
+                let item = item_at[offset];
+                let trim = (item != u32::MAX).then(|| trim_of(self, item)).flatten();
+                if let (Some(_), Some((previous, owner))) = (trim, last)
+                    && (owner != item || split(offset) || !self.contextual(inline, item))
+                {
+                    let (kind, before) = (super::han::kind(ch), super::han::kind(previous));
+                    let kerned = if owner == item && self.contextual(inline, item) {
+                        Some((offset, self.pair(inline, item, previous, ch)))
+                    } else if super::han::kerns_last(kind, before) {
+                        Some((offset, self.halt(inline, owner, previous)))
+                    } else if super::han::kerns(kind, before) {
+                        Some((offset, self.halt(inline, item, ch)))
+                    } else {
+                        None
+                    };
+                    if let Some((offset, delta)) = kerned.filter(|&(_, delta)| delta > 0.0) {
+                        gaps.push((offset, -delta));
+                        kerned_at.push((offset, 0));
+                    }
+                }
+                if let Some(trim) = trim {
+                    if super::han::opens(ch) && trim != "normal" {
+                        let delta = self.halt(inline, item, ch);
+                        if delta > 0.0 {
+                            leads.push((offset as u32, delta, trim == "trim-start"));
+                        }
+                    }
+                    if super::han::closes(ch) {
+                        let delta = self.halt(inline, item, ch);
+                        if delta > 0.0 {
+                            ends.push(((offset + ch.len_utf8()) as u32, delta));
+                        }
+                    }
+                }
+                last = trim.map(|_| (ch, item));
+            }
+            breaks.extend(kerned_at);
+        }
         breaks.sort_unstable();
         breaks.dedup_by(|next, kept| {
             if next.0 == kept.0 {
@@ -933,6 +1088,7 @@ impl Layout<'_> {
                 false
             }
         });
+        self.phrase(inline, text, &item_at, &mut breaks);
         let mut pieces = Vec::new();
         let mut cursor = 0;
         for (index, item) in inline.items.iter().enumerate() {
@@ -1058,6 +1214,22 @@ impl Layout<'_> {
             };
         }
         inline.widths = vec![f32::NAN; pieces.len()];
+        inline.spacing = vec![0.0; pieces.len()];
+        inline.gaps = gaps
+            .iter()
+            .map(|&(offset, gap)| (offset as u32, gap))
+            .collect();
+        inline.leads = leads;
+        inline.ends = ends;
+        for (offset, gap) in gaps {
+            if let Some(k) = pieces.iter().rposition(|piece| {
+                piece.end as usize == offset
+                    && piece.end > piece.start
+                    && inline.items[piece.item as usize].kind == ItemKind::Text
+            }) {
+                inline.spacing[k] += gap;
+            }
+        }
         inline.pieces = pieces;
     }
 }
@@ -1091,6 +1263,37 @@ fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
             (font * percent / 100.0 * 64.0).trunc() / 64.0 / scale
         }
         _ => floor64(style.used_line_height(normal)),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Indent {
+    px: f32,
+    hanging: bool,
+    each_line: bool,
+}
+
+impl Indent {
+    const NONE: Self = Self {
+        px: 0.0,
+        hanging: false,
+        each_line: false,
+    };
+
+    fn of(style: &ComputedStyle, px: f32) -> Self {
+        Self {
+            px,
+            hanging: style.text_indent_hanging,
+            each_line: style.text_indent_each_line,
+        }
+    }
+
+    fn at(self, first: bool, after_hard: bool) -> f32 {
+        if (first || (self.each_line && after_hard)) != self.hanging {
+            self.px
+        } else {
+            0.0
+        }
     }
 }
 
@@ -1149,7 +1352,42 @@ fn shift(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LineFit {
+    font: f32,
+    paint: f32,
+    total: f32,
+}
+
+impl LineFit {
+    pub(super) const NONE: Self = Self {
+        font: 1.0,
+        paint: 1.0,
+        total: 1.0,
+    };
+
+    fn scaled(scale: f32) -> Self {
+        Self {
+            font: 1.0,
+            paint: scale,
+            total: scale,
+        }
+    }
+}
+
+fn restrict_paint(scale: f32, grow: bool, limit: Option<f32>) -> f32 {
+    match limit {
+        None => scale,
+        Some(limit) if grow => scale.min(limit.max(1.0)),
+        Some(limit) => scale.max(limit.min(1.0)),
+    }
+}
+
 struct Placed {
+    flexible: f32,
+    total: f32,
+    text: f32,
+    spaced: bool,
     height: f32,
     space: f32,
     baseline: f32,
@@ -1166,6 +1404,188 @@ enum Truncate {
 }
 
 impl Layout<'_> {
+    fn phrase(&self, inline: &Inline, text: &str, item_at: &[u32], breaks: &mut Vec<(usize, u8)>) {
+        let phrased = |at: usize| {
+            let item = item_at[at];
+            item != u32::MAX && {
+                let item = inline.items[item as usize];
+                self.style(item.style_of).is_some_and(|style| {
+                    style.word_break == WordBreak::AutoPhrase
+                        && wraps(style)
+                        && self
+                            .tree
+                            .language(item.style_of)
+                            .and_then(|language| language.split(['-', '_']).next())
+                            .is_some_and(|primary| primary.eq_ignore_ascii_case("ja"))
+                })
+            }
+        };
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for (at, ch) in text.char_indices() {
+            if !super::phrase::is_phrase_char(ch) || !phrased(at) {
+                continue;
+            }
+            let end = at + ch.len_utf8();
+            match ranges.last_mut() {
+                Some(range) if range.1 == at => range.1 = end,
+                _ => ranges.push((at, end)),
+            }
+        }
+        if ranges.is_empty() {
+            return;
+        }
+        let inside = |at: usize| ranges.iter().any(|&(start, end)| start <= at && at < end);
+        let substituted: String = text
+            .char_indices()
+            .map(|(at, ch)| match (inside(at), ch.len_utf8()) {
+                (true, 4) => '\u{10428}',
+                (true, _) => '\u{2c30}',
+                (false, _) => ch,
+            })
+            .collect();
+        let allowed: Vec<usize> = unicode_linebreak::linebreaks(&substituted)
+            .filter(|&(_, opportunity)| opportunity == unicode_linebreak::BreakOpportunity::Allowed)
+            .map(|(at, _)| at)
+            .collect();
+        let mut chosen = Vec::new();
+        for &(start, end) in &ranges {
+            if text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(super::phrase::opens_after)
+            {
+                chosen.push(start);
+            }
+            chosen.extend(
+                super::phrase::boundaries(&text[start..end])
+                    .into_iter()
+                    .map(|at| start + at),
+            );
+            if text[end..]
+                .chars()
+                .next()
+                .is_some_and(super::phrase::closes_before)
+            {
+                chosen.push(end);
+            }
+        }
+        for (at, _) in text.char_indices().skip(1) {
+            let before = text[..at].chars().next_back().map_or(0, char::len_utf8);
+            if !inside(at) && !inside(at - before) {
+                continue;
+            }
+            let soft = allowed.binary_search(&at).is_ok() || chosen.contains(&at);
+            match breaks.binary_search_by_key(&at, |&(position, _)| position) {
+                Ok(index) if breaks[index].1 == SOFT && !soft => breaks[index].1 = PHRASE,
+                Ok(index) if breaks[index].1 == 0 && soft => breaks[index].1 = SOFT,
+                Ok(_) => {}
+                Err(index) if soft => breaks.insert(index, (at, SOFT)),
+                Err(_) => {}
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unphrase(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        basis: f32,
+        available: f32,
+        first: usize,
+        byte: u32,
+        last: usize,
+        mut trial: Run,
+    ) -> Option<(Cut, f32)> {
+        let mut chosen = None;
+        for k in first..last {
+            let piece = inline.pieces[k];
+            let from = if k == first { byte } else { piece.start };
+            let width = self.slice_width(inline, k, from, piece.end, atomics, basis);
+            if inline.items[piece.item as usize].kind == ItemKind::Text {
+                trial.text(key(piece), width);
+            } else {
+                trial.fixed(width);
+            }
+            if piece.brk != PHRASE {
+                continue;
+            }
+            let ended = trial.total() - inline.spacing[k];
+            if chosen.is_none() || ended <= available + slack() {
+                chosen = Some((k + 1, ended));
+            }
+            if ended > available + slack() {
+                break;
+            }
+        }
+        let (next, width) = chosen?;
+        Some((
+            Cut {
+                piece: next as u32,
+                byte: inline.pieces[next].start,
+            },
+            width,
+        ))
+    }
+
+    fn halt(&mut self, inline: &Inline, item: u32, ch: char) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        self.state.fonts.halt(item.aux, ch, style, self.measurer)
+    }
+
+    fn pair(&mut self, inline: &Inline, item: u32, first: char, second: char) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let fonts = &mut self.state.fonts;
+        let mut buffer = [0; 8];
+        let mut join = |text: &[char]| {
+            let mut length = 0;
+            for ch in text {
+                length += ch.encode_utf8(&mut buffer[length..]).len();
+            }
+            fonts.width(
+                item.aux,
+                std::str::from_utf8(&buffer[..length]).unwrap_or_default(),
+                style,
+                self.measurer,
+            )
+        };
+        let together = join(&[first, second]);
+        let apart = join(&[first]) + join(&[second]);
+        (apart - together).max(0.0)
+    }
+
+    fn contextual(&mut self, inline: &Inline, item: u32) -> bool {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        self.state.fonts.contextual(item.aux, style, self.measurer)
+    }
+
+    fn fit_widths(&mut self, inline: &Inline, unit: &Unit, font: f32, spaced: bool) -> (f32, f32) {
+        let item = inline.items[unit.item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let slice = &inline.text[unit.start as usize..unit.end as usize];
+        let spaces = spaces(slice) as f32;
+        let mut scaled = style.clone();
+        scaled.font_size *= font;
+        let with = if font == 1.0 {
+            ceil64(unit.acc)
+        } else {
+            let id = self.state.fonts.id(&scaled, self.measurer);
+            let width = self.state.fonts.width(id, slice, &scaled, self.measurer);
+            ceil64(f64::from(width) + f64::from(scaled.word_spacing * spaces))
+        };
+        if !spaced {
+            return (with, with);
+        }
+        scaled.letter_spacing = 0.0;
+        scaled.word_spacing = 0.0;
+        let id = self.state.fonts.id(&scaled, self.measurer);
+        let without = self.state.fonts.width(id, slice, &scaled, self.measurer);
+        (with, ceil64(f64::from(without)))
+    }
+
     fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
         let item = inline.items[item as usize];
         let style = self.style(item.style_of).expect("styled");
@@ -1262,7 +1682,7 @@ impl Layout<'_> {
                 self.text_width(inline, item_index, from, from + location as u32),
             );
             let width = line.total() + hyphen;
-            if width <= available + EPSILON {
+            if width <= available + slack() {
                 chosen = Some((location, width));
                 break;
             }
@@ -1296,6 +1716,67 @@ impl Layout<'_> {
         crate::typography::tab_width(size, space + word, space - letter, letter, position)
     }
 
+    fn ceiled_end(
+        &mut self,
+        inline: &mut Inline,
+        cut: Cut,
+        before: Run,
+        last: usize,
+        available: f32,
+    ) -> Option<(f64, f64, f64, f64)> {
+        let piece = inline.pieces[last];
+        if inline.items[piece.item as usize].kind != ItemKind::Text {
+            return None;
+        }
+        let from = if last == cut.piece as usize {
+            cut.byte
+        } else {
+            piece.start
+        };
+        let tail_start = from
+            + inline.text[from as usize..piece.end as usize]
+                .char_indices()
+                .last()?
+                .0 as u32;
+        let units = f64::from(crate::device::units());
+        let continues = before.key == key(piece);
+        let (committed, acc) = if continues {
+            (f64::from(before.committed), before.acc)
+        } else {
+            (f64::from(before.total()), 0.0)
+        };
+        let start = inline.pieces[cut.piece as usize];
+        let mut origin = 0.0;
+        if continues && start.item == piece.item {
+            for k in 0..cut.piece as usize {
+                if inline.pieces[k].item == piece.item {
+                    origin += f64::from(self.slice_width(
+                        inline,
+                        k,
+                        inline.pieces[k].start,
+                        inline.pieces[k].end,
+                        &[],
+                        0.0,
+                    ));
+                }
+            }
+            if cut.byte > start.start {
+                origin += f64::from(self.text_width(inline, piece.item, start.start, cut.byte));
+            }
+        }
+        let prefix = f64::from(self.text_width(inline, piece.item, from, tail_start));
+        let tail = f64::from(self.text_width(inline, piece.item, tail_start, piece.end)) * units;
+        let ceil = |value: f64| (value - 1e-4).ceil();
+        let raw = (origin + acc + prefix) * units;
+        let base = committed * units - ceil(origin * units);
+        Some((
+            f64::from(available) * units + 1.0,
+            base + ceil(raw),
+            tail,
+            base + ceil(raw + tail),
+        ))
+    }
+
     fn slice_width(
         &mut self,
         inline: &mut Inline,
@@ -1310,11 +1791,19 @@ impl Layout<'_> {
         match item.kind {
             ItemKind::Text if from == piece.start && to == piece.end => {
                 if inline.widths[k].is_nan() {
-                    inline.widths[k] = self.text_width(inline, piece.item, from, to);
+                    inline.widths[k] =
+                        self.text_width(inline, piece.item, from, to) + inline.spacing[k];
                 }
                 inline.widths[k]
             }
-            ItemKind::Text => self.text_width(inline, piece.item, from, to),
+            ItemKind::Text => {
+                self.text_width(inline, piece.item, from, to)
+                    + if to == piece.end {
+                        inline.spacing[k]
+                    } else {
+                        0.0
+                    }
+            }
             ItemKind::Atomic => atomics
                 .get(item.aux as usize)
                 .map_or(0.0, |atomic| atomic.width),
@@ -1350,7 +1839,7 @@ impl Layout<'_> {
             if kind == ItemKind::Text && piece.flags & WORD != 0 {
                 let mut trial = run;
                 trial.text(key(piece), width);
-                if trial.total() > available + EPSILON {
+                if trial.total() > available + slack() {
                     let allowed =
                         piece.flags & ANYWHERE != 0 || (piece.flags & EMERGENCY != 0 && !intrinsic);
                     if !allowed {
@@ -1369,7 +1858,7 @@ impl Layout<'_> {
                             self.text_width(inline, piece.item, from, bounds[middle - 1]);
                         let mut fit = run;
                         fit.text(key(piece), candidate);
-                        if fit.total() <= available + EPSILON {
+                        if fit.total() <= available + slack() {
                             low = middle;
                         } else {
                             high = middle - 1;
@@ -1444,7 +1933,7 @@ impl Layout<'_> {
         inline: &mut Inline,
         atomics: &[Atomic],
         available: f32,
-        indent: f32,
+        indent: Indent,
         intrinsic: bool,
         basis: f32,
     ) -> (Vec<LineSpan>, Fit) {
@@ -1456,7 +1945,13 @@ impl Layout<'_> {
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
         while (cut.piece as usize) < count {
-            let indent = if lines.is_empty() { indent } else { 0.0 };
+            let first = lines.is_empty();
+            let after_hard = lines.last().is_some_and(|line: &LineSpan| line.hard);
+            let indent = if intrinsic && !first && !after_hard {
+                0.0
+            } else {
+                indent.at(first, after_hard)
+            };
             let (line, _) = self.break_line(
                 inline,
                 atomics,
@@ -1481,7 +1976,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut Vec<LineSpan>,
         width: f32,
-        indent: f32,
+        indent: Indent,
         style: &ComputedStyle,
     ) {
         let balanced = match style.text_wrap_style {
@@ -1539,7 +2034,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut [LineSpan],
         range: std::ops::Range<usize>,
-        indent: f32,
+        indent: Indent,
         params: &super::wrap::Params,
     ) -> bool {
         let start = lines[range.start].start;
@@ -1563,7 +2058,11 @@ impl Layout<'_> {
         }
         candidates.push(end);
         hyphenated.push(false);
-        let lead = if range.start == 0 { indent } else { 0.0 };
+        let lead = indent.at(
+            range.start == 0,
+            range.start > 0 && lines[range.start - 1].hard,
+        );
+        let rest = indent.at(false, false);
         let mut measure = |this: &mut Self, from: usize, to: usize| {
             let piece = candidates[from];
             let cut = Cut {
@@ -1578,7 +2077,7 @@ impl Layout<'_> {
                 atomics,
                 cut,
                 f32::INFINITY,
-                if from == 0 { lead } else { 0.0 },
+                if from == 0 { lead } else { rest },
                 false,
                 params.available,
                 &mut Fit::new(),
@@ -1610,7 +2109,7 @@ impl Layout<'_> {
         atomics: &[Atomic],
         lines: &mut Vec<LineSpan>,
         width: f32,
-        indent: f32,
+        indent: Indent,
     ) {
         let count = lines.len();
         if count > super::wrap::MAX_BALANCED_LINES {
@@ -1628,8 +2127,12 @@ impl Layout<'_> {
         while lower + epsilon < upper {
             let middle = (upper + lower) / 2;
             let available = middle as f32 / unit;
-            let (trial, _) = self.break_lines(inline, atomics, available, indent, false, width);
-            if trial.len() > count || trial.iter().any(|line| line.width > available + EPSILON) {
+            let (trial, trial_fit) =
+                self.break_lines(inline, atomics, available, indent, false, width);
+            if trial_fit.retried
+                || trial.len() > count
+                || trial.iter().any(|line| line.width > available + slack())
+            {
                 lower = middle;
             } else {
                 upper = middle;
@@ -1655,6 +2158,8 @@ impl Layout<'_> {
         stop: Option<usize>,
     ) -> (LineSpan, Option<(usize, f32)>) {
         let count = inline.pieces.len();
+        let indent = indent - inline.lead(cut);
+        let mut squeezed = false;
         let mut run = Run::new();
         if indent != 0.0 {
             run.fixed(indent);
@@ -1682,7 +2187,7 @@ impl Layout<'_> {
             let segment_start = index;
             let mut last = index;
             while last + 1 < count
-                && (inline.pieces[last].brk == 0
+                && (matches!(inline.pieces[last].brk, 0 | PHRASE)
                     || (stop.is_none() && inline.pieces[last].brk == AUTO))
             {
                 last += 1;
@@ -1691,7 +2196,11 @@ impl Layout<'_> {
             let mut hanging: Option<Run> = None;
             let mut segment_content = false;
             let mut lead = leading;
+            let mut before_last = next;
             for k in segment_start..=last {
+                if k == last {
+                    before_last = next;
+                }
                 let piece = inline.pieces[k];
                 let item = inline.items[piece.item as usize];
                 if item.kind == ItemKind::Float && pending.get(item.aux as usize) == Some(&true) {
@@ -1704,6 +2213,7 @@ impl Layout<'_> {
                         hard: false,
                         hyphen: false,
                         width,
+                        squeeze: false,
                     };
                     return (
                         line,
@@ -1761,7 +2271,29 @@ impl Layout<'_> {
                 }
             }
             let segment_width = hanging.unwrap_or(next).total();
-            if segment_content && segment_width > available + EPSILON {
+            let trailing = if intrinsic { 0.0 } else { inline.spacing[last] };
+            let squeeze = if intrinsic { 0.0 } else { inline.squeeze(last) };
+            let mut overflows = segment_width - trailing > available + slack();
+            let ceiled = if !intrinsic && segment_content && (squeeze > 0.0 || trailing < 0.0) {
+                self.ceiled_end(inline, cut, before_last, last, available)
+            } else {
+                None
+            };
+            let squeezes = overflows
+                && ceiled.is_some_and(|(room, position, tail, end)| {
+                    squeeze > 0.0
+                        && end > room
+                        && position + tail - f64::from(squeeze * crate::device::units())
+                            <= room + 1e-4
+                })
+                && segment_content;
+            if !overflows
+                && trailing < 0.0
+                && ceiled.is_some_and(|(room, position, tail, _)| position + tail > room + 1e-4)
+            {
+                overflows = true;
+            }
+            if segment_content && overflows && !squeezes {
                 if let Some((split, split_width)) = self.hyphenate(
                     inline,
                     atomics,
@@ -1788,6 +2320,21 @@ impl Layout<'_> {
                     break (self.trim_open(inline, cut, end), false, end_width, hyphen);
                 }
                 fit.exact = false;
+                if !intrinsic
+                    && let Some((split, split_width)) = self.unphrase(
+                        inline,
+                        atomics,
+                        basis,
+                        available,
+                        segment_start,
+                        byte,
+                        last,
+                        run,
+                    )
+                {
+                    fit.retried = true;
+                    break (split, false, split_width, false);
+                }
                 if let Some((split, split_width)) = self.emergency(
                     inline,
                     atomics,
@@ -1804,7 +2351,8 @@ impl Layout<'_> {
                 }
             }
             let hyphen = self.hyphen_at(inline, last);
-            let ended = segment_width + hyphen.unwrap_or(0.0);
+            let ended = segment_width - trailing + hyphen.unwrap_or(0.0)
+                - if squeezes { squeeze } else { 0.0 };
             if segment_content {
                 fit.need = fit.need.max(ended);
             }
@@ -1814,8 +2362,21 @@ impl Layout<'_> {
             width = segment_width;
             index = last + 1;
             previous = Some((index, ended, hyphen.is_some()));
-            if content && ended <= available + EPSILON {
+            if content && ended <= available + slack() {
                 good = previous;
+            }
+            if squeezes {
+                squeezed = true;
+                let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
+                break (
+                    Cut {
+                        piece: index as u32,
+                        byte,
+                    },
+                    inline.pieces[last].brk == HARD,
+                    ended,
+                    false,
+                );
             }
             if inline.pieces[last].brk == HARD {
                 let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
@@ -1849,6 +2410,7 @@ impl Layout<'_> {
                 hard,
                 hyphen,
                 width: line_width,
+                squeeze: squeezed,
             },
             None,
         )
@@ -2062,9 +2624,9 @@ impl Layout<'_> {
             return (min, max);
         }
         let root = inline.boxes[0].element;
-        let indent = self
-            .style(root)
-            .map_or(0.0, |style| snap(style.text_indent.px));
+        let indent = self.style(root).map_or(Indent::NONE, |style| {
+            Indent::of(style, snap(style.text_indent.px))
+        });
         let minimum = self.atomics(inline, AvailableSpace::MinContent, None, false);
         let min = self
             .break_lines(inline, &minimum, 0.0, indent, true, 0.0)
@@ -2129,6 +2691,10 @@ impl Layout<'_> {
                     fragment.x += origin.0 - x;
                     fragment.y += origin.1 - y;
                 }
+                for line in &mut inline.lines {
+                    line[0] += origin.0 - x;
+                    line[1] += origin.1 - y;
+                }
                 inline.changed = true;
                 inline.arranged = Some(Cached {
                     origin: Some(origin),
@@ -2141,13 +2707,16 @@ impl Layout<'_> {
                 last: cached.last,
                 left: cached.left,
                 right: cached.right,
+                end: cached.end,
                 oof: OofCandidates::new(),
             };
         }
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
-        let indent = snap(style.text_indent.resolve(width));
+        let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
         let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
-        self.rewrap(inline, &atomics, &mut lines, width, indent, style);
+        if !fit.retried {
+            self.rewrap(inline, &atomics, &mut lines, width, indent, style);
+        }
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
             .then_some(style.line_clamp)
             .flatten()
@@ -2176,6 +2745,7 @@ impl Layout<'_> {
             });
         if emit {
             inline.fragments.clear();
+            inline.lines.clear();
             inline.changed = true;
         }
         let mut arranged = Arranged {
@@ -2184,19 +2754,26 @@ impl Layout<'_> {
             last: None,
             left: 0.0,
             right: 0.0,
+            end: 0.0,
             oof: OofCandidates::new(),
         };
         let count = lines.len();
+        let fits = match style.text.text_fit {
+            Some(fit) if inline.floats.is_empty() => {
+                self.fit_scales(inline, &lines, fit, width, indent, &atomics)
+            }
+            _ => Vec::new(),
+        };
+        let reusable = reusable && fits.is_empty();
         let mut top = 0.0;
         let marked = inline
             .boxes
             .iter()
             .any(|inline_box| inline_box.marks != [0.0; 2]);
-        let mut space = if marked {
-            style.padding[0].resolve(width)
-        } else {
-            0.0
-        };
+        let mut space = style.padding[0].resolve(width) + inline.lead.max(0.0);
+        let edges = self.trim_edges(inline, style);
+        let mut trim_start = inline.trim[0];
+        let mut trimmed_end = 0.0;
         for (index, line) in lines.iter().enumerate() {
             let hidden = clamp.is_some_and(|clamp| index >= clamp);
             let truncate = if !emit || hidden {
@@ -2208,39 +2785,99 @@ impl Layout<'_> {
             } else {
                 Truncate::No
             };
+            let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+            let fit = fits.get(index).copied().unwrap_or(LineFit::NONE);
+            let saved = (fit != LineFit::NONE).then(|| self.scale_boxes(inline, fit));
+            self.fit = fit;
+            let edge = |value: f32| {
+                if fit.total == 1.0 {
+                    value
+                } else {
+                    crate::device::scale_unit(value, fit.total)
+                }
+            };
+            let mut line_top = top;
+            if trim_start && !hidden {
+                let probe = self.place_line(
+                    inline,
+                    line,
+                    index + 1 == count,
+                    width,
+                    [0.0, width],
+                    line_indent,
+                    &atomics,
+                    top,
+                    false,
+                    hidden,
+                    Truncate::No,
+                    origin,
+                    None,
+                    &mut OofCandidates::new(),
+                );
+                if probe.content {
+                    line_top = top + edge(edges[0]) - probe.baseline;
+                    trim_start = false;
+                }
+            }
             let placed = self.place_line(
                 inline,
                 line,
-                index,
                 index + 1 == count,
                 width,
                 [0.0, width],
-                indent,
+                line_indent,
                 &atomics,
-                top,
+                line_top,
                 emit,
                 hidden,
                 truncate,
                 origin,
-                marked.then_some(space),
+                (marked || index + 1 == count).then_some(space),
                 &mut arranged.oof,
             );
-            if marked && placed.content {
+            self.fit = LineFit::NONE;
+            if let Some(saved) = saved {
+                for (inline_box, metrics) in inline.boxes.iter_mut().zip(saved) {
+                    [
+                        inline_box.ascent,
+                        inline_box.descent,
+                        inline_box.leading,
+                        inline_box.line_height,
+                        inline_box.x_height,
+                        inline_box.font_size,
+                    ] = metrics.0;
+                    inline_box.marks = metrics.1;
+                }
+            }
+            if placed.content && (marked || index + 1 == count) {
                 space = placed.space;
+                arranged.end = space;
             }
             if placed.content && !hidden {
                 if arranged.first.is_none() {
-                    arranged.first = Some(top + placed.baseline);
+                    arranged.first = Some(line_top + placed.baseline);
                 }
-                arranged.last = Some(top + placed.baseline);
+                arranged.last = Some(line_top + placed.baseline);
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
-            top += placed.height;
+            if emit && placed.content && !hidden {
+                inline.lines.push([
+                    origin.0 + placed.left,
+                    origin.1 + line_top,
+                    placed.right - placed.left,
+                    placed.height,
+                ]);
+            }
+            top = line_top + placed.height;
             if !hidden {
                 arranged.height = top;
             }
+            if inline.trim[1] && index + 1 == count && placed.content && !hidden {
+                trimmed_end = placed.height - placed.baseline - edge(edges[1]);
+            }
         }
+        arranged.height -= trimmed_end;
         if marked && space < 0.0 {
             arranged.height -= (-space).min(style.padding[2].resolve(width));
         }
@@ -2253,8 +2890,287 @@ impl Layout<'_> {
             left: arranged.left,
             right: arranged.right,
             origin: emit.then_some(origin),
+            end: arranged.end,
         });
         arranged
+    }
+
+    fn scale_boxes(&mut self, inline: &mut Inline, fit: LineFit) -> Vec<([f32; 6], [f32; 2])> {
+        let mut saved = Vec::with_capacity(inline.boxes.len());
+        for index in 0..inline.boxes.len() {
+            let style = self.style(inline.boxes[index].element);
+            let fixed = style.is_some_and(|style| matches!(style.line_height, LineHeight::Px(_)));
+            let normal = style.is_some_and(|style| matches!(style.line_height, LineHeight::Normal));
+            let scaled_font = style.filter(|_| fit.font != 1.0).map(|style| {
+                let mut scaled = style.clone();
+                scaled.font_size *= fit.font;
+                let font = self.state.fonts.id(&scaled, self.measurer);
+                let metrics = self.state.fonts.metrics(font);
+                let normal = matches!(style.line_height, LineHeight::Normal);
+                (metrics, line_height(&scaled, metrics.line_height), normal)
+            });
+            let inline_box = &mut inline.boxes[index];
+            saved.push((
+                [
+                    inline_box.ascent,
+                    inline_box.descent,
+                    inline_box.leading,
+                    inline_box.line_height,
+                    inline_box.x_height,
+                    inline_box.font_size,
+                ],
+                inline_box.marks,
+            ));
+            let scaled = |value: f32| crate::device::scale_unit(value, fit.total);
+            let painted = |value: f32| {
+                if fit.paint == 1.0 {
+                    value
+                } else {
+                    crate::device::scale_unit(value, fit.paint)
+                }
+            };
+            inline_box.marks = inline_box.marks.map(scaled);
+            inline_box.font_size *= fit.font * fit.paint;
+            match scaled_font {
+                Some((metrics, font_line_height, _)) if index > 0 => {
+                    inline_box.ascent = painted(metrics.ascent);
+                    inline_box.descent = painted(metrics.descent);
+                    inline_box.line_height = if fixed {
+                        font_line_height
+                    } else {
+                        painted(font_line_height)
+                    };
+                    inline_box.leading = crate::device::floor(
+                        (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
+                    );
+                    inline_box.x_height = metrics.x_height * fit.paint;
+                }
+                _ => {
+                    let used = (normal && scaled_font.is_none() && fit.total != 1.0).then(|| {
+                        let above = inline_box.ascent
+                            + crate::device::floor(
+                                (inline_box.line_height - inline_box.ascent - inline_box.descent)
+                                    / 2.0,
+                            );
+                        [scaled(above), scaled(inline_box.line_height - above)]
+                    });
+                    inline_box.ascent = scaled(inline_box.ascent);
+                    inline_box.descent = scaled(inline_box.descent);
+                    if !fixed {
+                        inline_box.line_height = scaled(inline_box.line_height);
+                    }
+                    inline_box.leading = crate::device::floor(
+                        (inline_box.line_height - inline_box.ascent - inline_box.descent) / 2.0,
+                    );
+                    inline_box.x_height *= fit.total;
+                    if let Some([used_above, used_below]) = used {
+                        let above = inline_box.above().max(used_above);
+                        let below = inline_box.below().max(used_below);
+                        inline_box.leading = above - inline_box.ascent;
+                        inline_box.line_height = above + below;
+                    }
+                    if let Some((metrics, _, true)) = scaled_font {
+                        let leading = crate::device::floor(
+                            (metrics.line_height - metrics.ascent - metrics.descent) / 2.0,
+                        );
+                        let used_above = painted(metrics.ascent + leading);
+                        let used_below = painted(metrics.line_height - metrics.ascent - leading);
+                        let above = inline_box.above().max(used_above);
+                        let below = inline_box.below().max(used_below);
+                        inline_box.leading = above - inline_box.ascent;
+                        inline_box.line_height = above + below;
+                    }
+                }
+            }
+        }
+        saved
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn measure_fit(
+        &mut self,
+        inline: &mut Inline,
+        lines: &[LineSpan],
+        index: usize,
+        fit: LineFit,
+        width: f32,
+        indent: Indent,
+        atomics: &[Atomic],
+    ) -> Placed {
+        let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+        let mut oof = OofCandidates::new();
+        self.fit = fit;
+        let placed = self.place_line(
+            inline,
+            &lines[index],
+            index + 1 == lines.len(),
+            width,
+            [0.0, width],
+            line_indent,
+            atomics,
+            0.0,
+            false,
+            false,
+            Truncate::No,
+            (0.0, 0.0),
+            None,
+            &mut oof,
+        );
+        self.fit = LineFit::NONE;
+        placed
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_scales(
+        &mut self,
+        inline: &mut Inline,
+        lines: &[LineSpan],
+        fit: crate::typography::TextFit,
+        width: f32,
+        indent: Indent,
+        atomics: &[Atomic],
+    ) -> Vec<LineFit> {
+        let count = lines.len();
+        let mut measured = Vec::with_capacity(count);
+        for index in 0..count {
+            let line_indent = indent.at(index == 0, index > 0 && lines[index - 1].hard);
+            let placed =
+                self.measure_fit(inline, lines, index, LineFit::NONE, width, indent, atomics);
+            measured.push((
+                placed.flexible,
+                placed.total,
+                line_indent,
+                lines[index].hard || index + 1 == count,
+                placed.spaced,
+            ));
+        }
+        let epsilon = 2.0;
+        let scale_of = |flexible: f32, total: f32| {
+            let remaining = width - total;
+            (flexible > 0.0 && remaining.abs() >= epsilon && remaining + flexible > 0.0)
+                .then(|| (remaining + flexible) / flexible)
+        };
+        match fit.target {
+            crate::typography::FitTarget::Consistent => {
+                let overflows = measured
+                    .iter()
+                    .any(|&(_, total, _, _, _)| width - total <= -epsilon);
+                if overflows == fit.grow {
+                    return Vec::new();
+                }
+                let mut minimum: Option<(f32, usize)> = None;
+                for (index, &(flexible, total, _, _, _)) in measured.iter().enumerate() {
+                    if let Some(scale) = scale_of(flexible, total)
+                        && minimum.is_none_or(|(least, _)| scale < least)
+                    {
+                        minimum = Some((scale, index));
+                    }
+                }
+                let Some((scale, at)) = minimum else {
+                    return Vec::new();
+                };
+                let additional = if measured[at].4 {
+                    let font = LineFit {
+                        font: scale,
+                        paint: 1.0,
+                        total: 1.0,
+                    };
+                    let placed = self.measure_fit(inline, lines, at, font, width, indent, atomics);
+                    let remaining = width - placed.total;
+                    if remaining.abs() >= epsilon && placed.text > 0.0 {
+                        (placed.text + remaining) / placed.text
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let scale = fit.restrict(scale);
+                measured
+                    .iter()
+                    .map(|&(_, _, _, _, spaced)| {
+                        if !spaced {
+                            return LineFit::scaled(scale);
+                        }
+                        if additional == 1.0 {
+                            return LineFit {
+                                font: scale,
+                                paint: 1.0,
+                                total: scale,
+                            };
+                        }
+                        let paint = restrict_paint(
+                            additional,
+                            scale > 1.0,
+                            fit.limit.map(|limit| limit / scale),
+                        );
+                        LineFit {
+                            font: scale,
+                            paint,
+                            total: paint,
+                        }
+                    })
+                    .collect()
+            }
+            target => {
+                let mut fits = Vec::with_capacity(count);
+                for (index, &(flexible, total, indent_at, last, spaced)) in
+                    measured.iter().enumerate()
+                {
+                    let diff = width - total - indent_at;
+                    if diff.abs() < epsilon
+                        || (diff > 0.0) != fit.grow
+                        || flexible <= 0.0
+                        || (last && target == crate::typography::FitTarget::PerLine)
+                    {
+                        fits.push(LineFit::NONE);
+                        continue;
+                    }
+                    let scale = fit.restrict((width - (total - flexible)) / flexible);
+                    if !spaced {
+                        fits.push(LineFit::scaled(scale));
+                        continue;
+                    }
+                    let font = LineFit {
+                        font: scale,
+                        paint: 1.0,
+                        total: 1.0,
+                    };
+                    let placed =
+                        self.measure_fit(inline, lines, index, font, width, indent, atomics);
+                    let paint = if (width - placed.total - indent_at).abs() >= epsilon
+                        && placed.flexible > 0.0
+                    {
+                        restrict_paint(
+                            (width - (placed.total - placed.flexible)) / placed.flexible,
+                            scale > 1.0,
+                            fit.limit.map(|limit| limit / scale),
+                        )
+                    } else {
+                        1.0
+                    };
+                    fits.push(LineFit {
+                        font: scale,
+                        paint,
+                        total: scale * paint,
+                    });
+                }
+                fits
+            }
+        }
+    }
+
+    fn trim_edges(&self, inline: &Inline, style: &ComputedStyle) -> [f32; 2] {
+        let metrics = self.state.fonts.metrics(inline.boxes[0].font);
+        let [over, under] = style.text_box_edge.unwrap_or([0, 0]);
+        [
+            match over {
+                1 => round64(metrics.cap_height),
+                2 => round64(metrics.x_height),
+                _ => metrics.ascent,
+            },
+            if under == 1 { 0.0 } else { metrics.descent },
+        ]
     }
 
     fn arrange_around(
@@ -2268,9 +3184,11 @@ impl Layout<'_> {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
-        let indent = snap(style.text_indent.resolve(width));
+        let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
+        let mut after_hard = false;
         if emit {
             inline.fragments.clear();
+            inline.lines.clear();
             inline.changed = true;
         }
         inline.arranged = None;
@@ -2280,6 +3198,7 @@ impl Layout<'_> {
             last: None,
             left: 0.0,
             right: 0.0,
+            end: 0.0,
             oof: OofCandidates::new(),
         };
         let count = inline.pieces.len();
@@ -2292,12 +3211,48 @@ impl Layout<'_> {
             .float_mark();
         let mut shapes: (usize, Vec<Exclusion>) = (usize::MAX, Vec::new());
         let guess = inline.boxes[0].line_height;
-        let mut top = 0.0f32;
+        let edges = self.trim_edges(inline, style);
         let mut index = 0;
         let mut cut = Cut {
             piece: 0,
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
+        let mut top = 0.0f32;
+        if inline.trim[0] && count > 0 {
+            let lead = indent.at(true, false);
+            let skipped = vec![false; inline.floats.len()];
+            let (line, _) = self.break_line(
+                inline,
+                &atomics,
+                cut,
+                width,
+                lead,
+                false,
+                width,
+                &mut Fit::new(),
+                &skipped,
+                None,
+            );
+            let probe = self.place_line(
+                inline,
+                &line,
+                line.end.piece as usize >= count,
+                width,
+                [0.0, width],
+                lead,
+                &atomics,
+                0.0,
+                false,
+                false,
+                Truncate::No,
+                origin,
+                None,
+                &mut OofCandidates::new(),
+            );
+            if probe.content {
+                top = edges[0] - probe.baseline;
+            }
+        }
         loop {
             for float in deferred.drain(..) {
                 self.place_float(inline, float, top, width, emit, origin, space);
@@ -2305,7 +3260,7 @@ impl Layout<'_> {
             if cut.piece as usize >= count {
                 break;
             }
-            let lead = if index == 0 { indent } else { 0.0 };
+            let lead = indent.at(index == 0, after_hard);
             let mut min_y = top;
             let mut after = None;
             let mut need = guess;
@@ -2391,11 +3346,10 @@ impl Layout<'_> {
                 let placed = self.place_line(
                     inline,
                     &line,
-                    index,
                     last,
                     width,
                     [x, room],
-                    indent,
+                    lead,
                     &atomics,
                     y,
                     false,
@@ -2415,11 +3369,10 @@ impl Layout<'_> {
             let placed = self.place_line(
                 inline,
                 &line,
-                index,
                 last,
                 width,
                 [slot[0], slot[2]],
-                indent,
+                lead,
                 &atomics,
                 slot[1],
                 emit,
@@ -2437,9 +3390,21 @@ impl Layout<'_> {
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
+            if emit && placed.content {
+                inline.lines.push([
+                    origin.0 + placed.left,
+                    origin.1 + slot[1],
+                    placed.right - placed.left,
+                    placed.height,
+                ]);
+            }
             top = slot[1] + placed.height;
             arranged.height = top;
+            if inline.trim[1] && last && placed.content {
+                arranged.height -= placed.height - placed.baseline - edges[1];
+            }
             cut = line.end;
+            after_hard = line.hard;
             index += 1;
         }
         arranged
@@ -2634,7 +3599,6 @@ impl Layout<'_> {
         &mut self,
         inline: &mut Inline,
         line: &LineSpan,
-        index: usize,
         last: bool,
         width: f32,
         slot: [f32; 2],
@@ -2648,7 +3612,6 @@ impl Layout<'_> {
         annotation: Option<f32>,
         oof: &mut OofCandidates,
     ) -> Placed {
-        let first = index == 0;
         let count = inline.pieces.len();
         let start = line.start.piece as usize;
         let end_piece = line.end.piece as usize;
@@ -2661,13 +3624,19 @@ impl Layout<'_> {
         while tail > start && inline.is_trailing(tail - 1) {
             tail -= 1;
         }
+        let indent = indent - inline.lead(line.start);
+        let squeeze = stop
+            .checked_sub(1)
+            .filter(|_| line.squeeze)
+            .map(|k| (inline.pieces[k].end, inline.squeeze(k)));
         let mut units: Vec<Unit> = Vec::new();
         let mut leading = true;
         let mut run = Run::new();
-        if first && indent != 0.0 {
+        if indent != 0.0 {
             run.fixed(indent);
         }
         let mut after_tab = false;
+        let mut trimmed = None;
         for k in start..stop {
             let piece = inline.pieces[k];
             let from = if k == start {
@@ -2698,6 +3667,13 @@ impl Layout<'_> {
                 let is_tab = piece.flags & TAB != 0;
                 let width = if is_tab {
                     self.tab_width(inline, piece.item, run.total())
+                } else if k + 1 == stop && to == piece.end && (stop < count || squeeze.is_some()) {
+                    let mut slice = self.slice_width(inline, k, from, to, atomics, width);
+                    if stop < count {
+                        trimmed = Some(to);
+                        slice -= inline.spacing[k];
+                    }
+                    slice - squeeze.map_or(0.0, |(_, amount)| amount)
                 } else {
                     self.slice_width(inline, k, from, to, atomics, width)
                 };
@@ -2760,9 +3736,34 @@ impl Layout<'_> {
                 });
             }
         }
+        let fit = self.fit;
+        let mut spaced = false;
+        let mut flexible = 0.0;
+        let mut text = 0.0;
         for unit in &mut units {
-            if inline.items[unit.item as usize].kind == ItemKind::Text {
-                unit.width = ceil64(unit.acc);
+            let item = inline.items[unit.item as usize];
+            if item.kind != ItemKind::Text {
+                continue;
+            }
+            let unit_spaced = self
+                .style(item.style_of)
+                .is_some_and(|style| style.letter_spacing != 0.0 || style.word_spacing != 0.0);
+            spaced |= unit_spaced;
+            let (with, without) = if fit.font != 1.0 || unit_spaced {
+                self.fit_widths(inline, unit, fit.font, unit_spaced)
+            } else {
+                let width = ceil64(unit.acc);
+                (width, width)
+            };
+            unit.width = with;
+            if !unit.hang {
+                flexible += without;
+            }
+            if fit.paint != 1.0 {
+                unit.width = crate::device::scale_unit(unit.width, fit.paint);
+            }
+            if !unit.hang {
+                text += unit.width;
             }
         }
         if line.hyphen
@@ -2794,9 +3795,7 @@ impl Layout<'_> {
             .map(|unit| unit.width)
             .sum();
         let mut total: f32 = units.iter().map(|unit| unit.width).sum::<f32>() - hanging;
-        if first {
-            total += indent;
-        }
+        total += indent;
         for b in 1..boxes {
             let inline_box = &inline.boxes[b];
             if open_on[b] {
@@ -2810,6 +3809,7 @@ impl Layout<'_> {
                 content |= edge > 0.0;
             }
         }
+        let measured_total = total - indent;
         let root_style = self.style(inline.boxes[0].element).expect("styled");
         let rtl = inline.rtl;
         let align = line_align(root_style, last || line.hard);
@@ -2884,7 +3884,7 @@ impl Layout<'_> {
         let mut right_cut = vec![true; boxes];
         let mut present = vec![false; boxes];
         present[0] = true;
-        let mut x = if first && !rtl { indent } else { 0.0 };
+        let mut x = if rtl { 0.0 } else { indent };
         let mut stack: Vec<u16> = Vec::new();
         let mut path: Vec<u16> = Vec::new();
         let close =
@@ -2950,7 +3950,7 @@ impl Layout<'_> {
             .filter(|unit| unit.hang)
             .map(|unit| unit.width)
             .sum();
-        let visual = x - hanging + if first && rtl { indent } else { 0.0 };
+        let visual = x - hanging + if rtl { indent } else { 0.0 };
         let free = slot[1] - visual;
         let align_right = match align {
             TextAlign::Left | TextAlign::WebkitLeft => Some(false),
@@ -3091,12 +4091,21 @@ impl Layout<'_> {
         let mut space = 0.0;
         if content && let Some(previous) = annotation {
             let (mut over, mut under) = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut marked = [false; 2];
             for b in 0..boxes {
                 if present[b] && groups[b] == 0 {
                     let inline_box = &inline.boxes[b];
                     over = over.min(shifts[b] - inline_box.ascent - inline_box.marks[0]);
                     under = under.max(shifts[b] + inline_box.descent + inline_box.marks[1]);
+                    marked[0] |= inline_box.marks[0] > 0.0;
+                    marked[1] |= inline_box.marks[1] > 0.0;
                 }
+            }
+            if !marked[0] {
+                over = over.max(line_top);
+            }
+            if !marked[1] {
+                under = under.min(line_bottom);
             }
             if over.is_finite() {
                 let overflow = (line_top - over).max(0.0);
@@ -3230,6 +4239,20 @@ impl Layout<'_> {
                             _ => 0,
                         };
                         let mut push = |end: u32, unit_width: f32, x: f32, hidden: bool| {
+                            let inside = |at: u32| {
+                                at > unit.start && (at < end || (at == end && end == unit.end))
+                            };
+                            let gaps: Rc<[(u32, f32)]> = inline
+                                .gaps
+                                .iter()
+                                .filter(|&&(at, _)| inside(at) && Some(at) != trimmed)
+                                .map(|&(at, gap)| (at - unit.start, gap))
+                                .chain(
+                                    squeeze
+                                        .filter(|&(at, _)| inside(at) && at == end)
+                                        .map(|(at, amount)| (at - unit.start, -amount)),
+                                )
+                                .collect();
                             let source = source_of(
                                 &inline.text,
                                 &inline.source,
@@ -3250,8 +4273,10 @@ impl Layout<'_> {
                                     source,
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
-                                    word_spacing: style.word_spacing + expansion,
-                                    letter_spacing: spread,
+                                    word_spacing: style.word_spacing * fit.paint + expansion,
+                                    letter_spacing: spread
+                                        + style.letter_spacing * (fit.paint - 1.0),
+                                    gaps,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
                                             && style
@@ -3264,6 +4289,7 @@ impl Layout<'_> {
                                         owner_box.opacity
                                     },
                                     line: [owner_box.ascent - base_of(owner), height],
+                                    scale: fit.font * fit.paint,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -3313,8 +4339,10 @@ impl Layout<'_> {
                                     rtl: unit_rtl,
                                     word_spacing: 0.0,
                                     letter_spacing: 0.0,
+                                    gaps: Rc::from([]),
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
+                                    scale: fit.font * fit.paint,
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -3352,8 +4380,10 @@ impl Layout<'_> {
                                 rtl: false,
                                 word_spacing: 0.0,
                                 letter_spacing: 0.0,
+                                gaps: Rc::from([]),
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
+                                scale: fit.font * fit.paint,
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -3457,8 +4487,10 @@ impl Layout<'_> {
                         rtl,
                         word_spacing: 0.0,
                         letter_spacing: 0.0,
+                        gaps: Rc::from([]),
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
+                        scale: fit.font * fit.paint,
                     },
                     hidden,
                     margin: [0.0; 4],
@@ -3467,6 +4499,10 @@ impl Layout<'_> {
             }
         }
         Placed {
+            flexible,
+            total: measured_total,
+            text,
+            spaced,
             height,
             space,
             baseline,
@@ -3508,8 +4544,21 @@ impl Layout<'_> {
         let Some(mut inline) = self.state.boxes[b].inline.take() else {
             return LayoutOutput::HIDDEN;
         };
-        let style = std::mem::take(&mut self.state.boxes[b].style);
         let basis = inputs.parent_size.width.unwrap_or(0.0);
+        let lead = self.annotation_lead(b, basis);
+        if lead != inline.lead {
+            inline.lead = lead;
+            inline.arranged = None;
+        }
+        let trim = match self.trims.last() {
+            Some(&(top, trim)) if top == b => trim,
+            _ => [false; 2],
+        };
+        if trim != inline.trim {
+            inline.trim = trim;
+            inline.arranged = None;
+        }
+        let style = std::mem::take(&mut self.state.boxes[b].style);
         let element = self.state.boxes[b].element;
         let (padding, mut border) = match element.and_then(|element| self.style(element)) {
             Some(style) => super::edges(style, basis),
@@ -3657,6 +4706,11 @@ impl Layout<'_> {
                     y: false,
                 },
             );
+            self.state.boxes[b].lend = if arranged.end > 0.0 && border[2] == 0.0 {
+                output.size.height - border[2] - inset[0] - arranged.height + arranged.end
+            } else {
+                0.0
+            };
             output.oof_candidates = arranged.oof;
             output.oof_positioning_area = Some(OofPositioningArea {
                 size: Size {
@@ -3676,6 +4730,110 @@ impl Layout<'_> {
         }
         self.state.boxes[b].inline = Some(inline);
         output
+    }
+
+    fn flows(&self, b: usize) -> bool {
+        let style = &self.state.boxes[b].style;
+        style.display == taffy::Display::Block
+            && style.float == taffy::Float::None
+            && style.position != taffy::Position::Absolute
+    }
+
+    fn parent_box(&self, b: usize) -> Option<usize> {
+        let mut current = self.tree.node(self.state.boxes[b].element?).parent;
+        let parent = loop {
+            let id = current?;
+            if let Some(parent) = self.state.box_of(id) {
+                break parent;
+            }
+            current = self.tree.node(id).parent;
+        };
+        let holds = |candidate: usize| self.state.boxes[candidate].children.contains(&b);
+        let parent = if holds(parent) {
+            parent
+        } else {
+            self.state.boxes[parent]
+                .children
+                .iter()
+                .copied()
+                .find(|&child| holds(child))?
+        };
+        matches!(
+            self.state.boxes[parent].style.display,
+            taffy::Display::Block | taffy::Display::FlowRoot
+        )
+        .then_some(parent)
+    }
+
+    fn box_edges(&self, b: usize, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        match self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+        {
+            Some(style) => {
+                let (padding, border) = super::edges(style, basis);
+                let margin = std::array::from_fn(|side| {
+                    style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
+                });
+                (margin, padding, border)
+            }
+            None => ([0.0; 4], [0.0; 4], [0.0; 4]),
+        }
+    }
+
+    fn annotation_lead(&self, b: usize, basis: f32) -> f32 {
+        let (margin, _, border) = self.box_edges(b, basis);
+        if border[0] != 0.0 || !self.flows(b) {
+            return 0.0;
+        }
+        let (mut positive, mut negative) = (margin[0].max(0.0), margin[0].min(0.0));
+        let mut lend = 0.0;
+        let mut node = b;
+        while let Some(parent) = self.parent_box(node) {
+            let children = &self.state.boxes[parent].children;
+            let slot = children
+                .iter()
+                .position(|&child| child == node)
+                .unwrap_or(0);
+            if let Some(&previous) = children[..slot]
+                .iter()
+                .rev()
+                .find(|&&child| self.flows(child))
+            {
+                let bottom = self.box_edges(previous, basis).0[2];
+                positive = positive.max(bottom);
+                negative = negative.min(bottom);
+                if node == b {
+                    lend = self.lend(previous, basis);
+                }
+                break;
+            }
+            let (margin, padding, border) = self.box_edges(parent, basis);
+            if padding[0] != 0.0 || border[0] != 0.0 || !self.flows(parent) {
+                break;
+            }
+            positive = positive.max(margin[0]);
+            negative = negative.min(margin[0]);
+            node = parent;
+        }
+        positive + negative + lend
+    }
+
+    fn lend(&self, b: usize, basis: f32) -> f32 {
+        let node = &self.state.boxes[b];
+        if matches!(node.content, Content::Inline) {
+            return node.lend;
+        }
+        let Some(&last) = node.children.iter().rev().find(|&&child| self.flows(child)) else {
+            return 0.0;
+        };
+        let inner = self.lend(last, basis);
+        let (_, padding, border) = self.box_edges(b, basis);
+        if inner > 0.0 && border[2] == 0.0 {
+            inner + padding[2]
+        } else {
+            0.0
+        }
     }
 
     fn claim_in_inline(
@@ -3798,6 +4956,7 @@ impl Fit {
             need: 0.0,
             limit: f32::INFINITY,
             exact: true,
+            retried: false,
         }
     }
 }

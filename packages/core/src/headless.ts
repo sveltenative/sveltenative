@@ -36,9 +36,10 @@ import {
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
+import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
-import { HeadlessWorkers } from "./headless-workers.ts";
+import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -46,10 +47,12 @@ import renderer, {
   beginFrame,
   body,
   clear,
+  codeOfKey,
   connect,
   didHostKey,
   didPerformAction,
   elementById,
+  emulateComposition,
   emulateTyping,
   endFrame,
   flush,
@@ -71,7 +74,10 @@ import renderer, {
 import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
-import { report } from "./web/events.ts";
+import { structuredClone } from "./web/clone.ts";
+import { createCrypto, Crypto } from "./web/crypto.ts";
+import { ProgressEvent, report } from "./web/events.ts";
+import { FileReader } from "./web/file-reader.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import {
@@ -80,6 +86,7 @@ import {
 } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
+import { part } from "./web/parts.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage, hostDataStore } from "./web/storage.ts";
@@ -194,6 +201,9 @@ function imeEvent(
     }
     case "insert": {
       return [op, String(detail.text ?? "")];
+    }
+    case "paste": {
+      return [op, String(detail.value ?? "")];
     }
     case "caret": {
       return [op, Number(detail.offset ?? 0)];
@@ -384,10 +394,7 @@ class Headless {
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
-      source: async () => {
-        const { workerRuntime } = await import("./vite-workers.ts");
-        return workerRuntime();
-      },
+      source: workerRuntime,
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
@@ -405,7 +412,20 @@ class Headless {
       transformHandler,
     };
     connectMessaging(host);
-    Object.assign(globalThis, messagingGlobals);
+    Object.assign(globalThis, messagingGlobals, { FileReader, ProgressEvent });
+    const webGlobals = {
+      structuredClone,
+      crypto: createCrypto(randomBuffer, subtle),
+      Crypto,
+      SubtleCrypto: part("subtle").SubtleCrypto,
+      CryptoKey: part("subtle").CryptoKey,
+    };
+    for (const [name, value] of Object.entries(webGlobals))
+      Object.defineProperty(globalThis, name, {
+        value,
+        writable: true,
+        configurable: true,
+      });
     connect(host);
     connection.settle = () => {
       this.settle();
@@ -671,6 +691,12 @@ class Headless {
     });
   }
 
+  compose(element: Element, text: string, marked: Array<string>): void {
+    emulateComposition(own(element), text, marked, () => {
+      this.settle();
+    });
+  }
+
   press(element: Element, key: string): boolean {
     const isDefault = shouldInsertKey(slots(own(element)).nodeId, key);
     this.settle();
@@ -718,6 +744,11 @@ class Headless {
   }
 
   dismiss(reason: "outside" | "escape" = "outside"): boolean {
+    if (this.internal.web.shares.length > 0) {
+      this.internal.web.finishShare(false);
+      this.settle();
+      return true;
+    }
     const top = this.internal.natives.top();
     if (top == null) throw new Error("nothing is presented");
     const isDismissed = this.internal.natives.dismiss(top.handle, reason);
@@ -970,10 +1001,12 @@ class Headless {
   }
 
   hardwareKey(key: string, { shiftKey = false } = {}): boolean {
+    const code = codeOfKey(key);
+    const modifiers = shiftKey ? 1 : 0;
     this.settle();
-    const isDone = didHostKey(key, true, shiftKey);
+    const isDone = didHostKey(code, key, true, modifiers);
     this.settle();
-    didHostKey(key, false, shiftKey);
+    didHostKey(code, key, false, modifiers);
     this.settle();
     return isDone;
   }

@@ -724,6 +724,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       ),
       TextField.Look(
         typeface = paint.typeface,
+        locales = paint.textLocales,
         textSize = paint.textSize,
         letterSpacing = paint.letterSpacing,
         lineHeight = if (lineHeight < 0) -1f else lineHeight * root.density,
@@ -779,6 +780,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
       px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
     )
+    if (!view.isAttachedToWindow) return requestLayout()
     view.measure(
       MeasureSpec.makeMeasureSpec(embeddedRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(embeddedRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
@@ -1203,7 +1205,25 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val paint = textPaint()
     paint.color = glyphColor
     paint.maskFilter = mask
-    root.typesetter.draw(canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density)
+    val gaps = ink?.decor?.gaps ?: IntArray(0)
+    val gapSizes = ink?.decor?.gapSizes?.let { sizes -> FloatArray(sizes.size) { sizes[it] * density } } ?: FloatArray(0)
+    root.typesetter.draw(
+      canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
+      gaps, gapSizes,
+    )
+    val stroke = ink?.decor?.strokeWidth ?: 0f
+    if (stroke > 0f) {
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = stroke * density
+      paint.strokeJoin = Paint.Join.MITER
+      paint.color = shadowColor ?: ink?.decor?.strokeColor ?: glyphColor
+      root.typesetter.draw(
+        canvas, text, paint, family, fontWeight, italic, boxWidth * density, baseline * density, flags and RTL != 0, wordSpacing * density,
+        gaps, gapSizes,
+      )
+      paint.style = Paint.Style.FILL
+      paint.strokeWidth = 0f
+    }
     paint.maskFilter = null
     for (line in lines) if (line.overText) drawInkLine(canvas, line, shadowColor)
     fill.maskFilter = null

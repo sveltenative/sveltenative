@@ -198,6 +198,7 @@ extern "C" fn measure(
         float_ascent: 0.0,
         underline_position: 0.0,
         underline_thickness: 0.0,
+        cap_height: 0.0,
     }
 }
 
@@ -537,6 +538,7 @@ extern "C" fn generational(
         float_ascent: 0.0,
         underline_position: 0.0,
         underline_thickness: 0.0,
+        cap_height: 0.0,
     }
 }
 
@@ -628,6 +630,7 @@ extern "C" fn reporting(
         float_ascent: 0.0,
         underline_position: 0.0,
         underline_thickness: 0.0,
+        cap_height: 0.0,
     }
 }
 
@@ -1922,6 +1925,7 @@ impl sveltenative_core::text::TextMeasurer for Proportional {
             float_ascent: 0.0,
             underline_position: 0.0,
             underline_thickness: 0.0,
+            cap_height: 0.0,
         }
     }
 }

@@ -16,6 +16,7 @@ import {
   interfaces,
   keyboardMoved,
   nativeHost,
+  onFlush,
   onLayout,
   scrollToFragment,
   selection,
@@ -85,6 +86,13 @@ import { FileList } from "#web/form-data";
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
+import {
+  installWindowPerformance,
+  rawTime,
+  relativeTime,
+  shouldWatchPaint,
+  visibilityChanged,
+} from "#web/performance";
 import { installPermissions } from "#web/permissions";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
@@ -822,6 +830,7 @@ function interfaceGlobals(): Record<string, unknown> {
 }
 
 function scrollPosition(axis: "x" | "y"): number {
+  flush();
   return slots(html).scrollPosition[axis];
 }
 
@@ -1025,6 +1034,15 @@ function installStorageManager(): { storage?: StorageManager } {
   return { storage: createStorageManager(store) };
 }
 
+function paintLevel(): number {
+  const { body } = document;
+  if (body.firstChild == null) return 0;
+  return (body.textContent ?? "").trim() !== "" ||
+    body.querySelector("img, svg, canvas, video") != null
+    ? 2
+    : 1;
+}
+
 export function installWindow(): void {
   const host = nativeHost();
   session.load(initialURL());
@@ -1121,7 +1139,7 @@ export function installWindow(): void {
   if (!("requestAnimationFrame" in globalThis)) {
     define("requestAnimationFrame", (callback: (time: number) => void) =>
       setTimeout(() => {
-        callback(performance.now());
+        callback(rawTime());
       }, 16),
     );
     define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
@@ -1133,11 +1151,19 @@ export function installWindow(): void {
     const startingFrame = (callback: FrameRequestCallback): number =>
       frame((time) => {
         beginFrame();
-        callback(time);
+        callback(relativeTime(time));
       });
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);
   }
+  const request = requestAnimationFrame;
+  installWindowPerformance({
+    request: (callback) => request(callback),
+    state: paintLevel,
+  });
+  const stopPaint = onFlush(() => {
+    if (!shouldWatchPaint()) stopPaint();
+  });
   define("matchMedia", matchMedia);
   define("getComputedStyle", getComputedStyle);
   define("getSelection", () => selection);
@@ -1252,6 +1278,7 @@ export function installWindow(): void {
   host.visibility = (isHidden) => {
     if (!isHidden) permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
+    visibilityChanged(isHidden ? "hidden" : "visible");
     const event = new Event("visibilitychange", { bubbles: true });
     trust(event);
     dispatch(document, event);

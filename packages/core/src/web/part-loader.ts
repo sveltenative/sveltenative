@@ -1,0 +1,36 @@
+import type { Host } from "#host";
+import type { Parts } from "./parts.ts";
+
+export const PARTS_GLOBAL = "__sveltenativeParts";
+export const PARTS_PATH = "/__sveltenative/";
+export const SHARED_GLOBAL = "__sveltenativeShared";
+
+const listeners = new Map<string, Array<() => void>>();
+
+function loaded(): Partial<Parts> {
+  return (Reflect.get(globalThis, PARTS_GLOBAL) ?? {}) as Partial<Parts>;
+}
+
+export function isPartLoaded(name: keyof Parts): boolean {
+  return loaded()[name] != null;
+}
+
+export function whenPartLoads(name: keyof Parts, callback: () => void): void {
+  listeners.set(name, [...(listeners.get(name) ?? []), callback]);
+}
+
+export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
+  const found = loaded()[name];
+  if (found != null) return found;
+  const host = Reflect.get(globalThis, "__sveltenative") as Host | undefined;
+  const base =
+    host?.scriptBase ??
+    (Reflect.get(globalThis, "location") as { href: string } | undefined)?.href;
+  const url = new URL(`${PARTS_PATH}${name}.js`, base).href;
+  const exports = host?.load?.(url) === true ? loaded()[name] : null;
+  if (exports == null) throw new Error(`could not load ${url}`);
+  const callbacks = listeners.get(name) ?? [];
+  listeners.delete(name);
+  for (const callback of callbacks) callback();
+  return exports;
+}

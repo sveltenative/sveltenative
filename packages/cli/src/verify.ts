@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
-import { screen } from "./devices.ts";
+import { client, screen } from "./devices.ts";
 
 type Tree = {
   tag: string;
@@ -28,6 +28,10 @@ const CHECKS: Array<Check> = [
   { name: "tablet", prefs: ["width=820", "height=1180"], resizes: true },
 ];
 const RESET = ["dark=false", "font-scale=1"];
+
+function handle(device: Device): string {
+  return device.id ?? device.name;
+}
 const PHONE = ["width=390", "height=844"];
 const CONTROLS = new Set([
   "button",
@@ -94,7 +98,7 @@ async function accessibility(
   device: Device,
 ): Promise<AXNode | null> {
   try {
-    return (await controller.drive("a11y", [], device.name)) as AXNode;
+    return (await controller.drive("a11y", [], handle(device))) as AXNode;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     process.stdout.write(
@@ -109,7 +113,7 @@ async function reader(
   device: Device,
 ): Promise<ReaderTree | null> {
   try {
-    return (await controller.drive("reader", [], device.name)) as ReaderTree;
+    return (await controller.drive("reader", [], handle(device))) as ReaderTree;
   } catch {
     return null;
   }
@@ -150,7 +154,7 @@ async function inspect(
   controller: Controller,
   device: Device,
 ): Promise<Array<string>> {
-  const tree = (await controller.drive("tree", [], device.name)) as Tree;
+  const tree = (await controller.drive("tree", [], handle(device))) as Tree;
   const overflowing = device.platform === "headless" ? [] : overflows(tree);
   const a11y = await accessibility(controller, device);
   if (a11y == null) return overflowing;
@@ -171,13 +175,13 @@ async function verifyDevice(
     await controller.drive(
       "prefer",
       [...RESET, ...(canResize ? PHONE : []), ...check.prefs],
-      device.name,
+      handle(device),
     );
     const found = await inspect(controller, device);
     for (const problem of found)
       problems.push(`${device.name} ${check.name}: ${problem}`);
     try {
-      const png = await screenshot(controller, device.name);
+      const png = await screenshot(controller, handle(device));
       writeFileSync(
         path.join(
           out,
@@ -190,12 +194,12 @@ async function verifyDevice(
   await controller.drive(
     "prefer",
     [...RESET, ...(canResize ? PHONE : [])],
-    device.name,
+    handle(device),
   );
   const logs = (await controller.drive(
     "logs",
     ["500"],
-    device.name,
+    handle(device),
   )) as Array<Log>;
   for (const log of logs) {
     if (log.level === "error")
@@ -210,6 +214,7 @@ export async function verify(
   controller: Controller,
   root: string,
   targets: Array<string> = [],
+  apps: Array<string> = [],
 ): Promise<number> {
   const connected = await controller.devices();
   if (connected.length === 0) throw new Error("no device is connected");
@@ -222,11 +227,17 @@ export async function verify(
       throw new Error(
         `no connected device matches ${target}; connected: ${connected.map((device) => `${device.name} (${device.platform})`).join(", ")}`,
       );
-  const devices = connected.filter(
+  const matching = connected.filter(
     (device) =>
       targets.length === 0 ||
       targets.includes(device.name) ||
       targets.includes(device.platform),
+  );
+  const chosen = new Set(
+    matching.map((device) => client(matching, device.name, apps)),
+  );
+  const devices = matching.filter(
+    (device) => chosen.has(device.id) || chosen.has(device.name),
   );
   const out = path.join(root, ".sveltenative", "verify");
   mkdirSync(out, { recursive: true });

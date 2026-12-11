@@ -1,3 +1,4 @@
+import "./web/ui-events.ts";
 import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
 import { defaultTreeAdapter, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
@@ -17,6 +18,7 @@ import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import type { ResourceRecord } from "./web/performance.ts";
 import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
@@ -118,6 +120,8 @@ import {
 } from "./web/clipboard.ts";
 import Editor from "./web/editor.native.ts";
 import {
+  accelerator,
+  CompositionEvent,
   consumeActivation,
   createSnapEvent,
   dispatch,
@@ -155,6 +159,7 @@ import {
 } from "./web/form-data.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
+import { finishImage, startImage } from "./web/performance.ts";
 import System from "./web/system.native.ts";
 
 export type Backend = {
@@ -531,6 +536,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
+    applyAnchoring(isScheduled);
     resnap(isScheduled);
   }
 }
@@ -2772,10 +2778,27 @@ export class SNElement extends SNNode {
   }
 
   getClientRects(): DOMRectList {
-    const rect = this.getBoundingClientRect();
-    return rectList(
-      rect.width === 0 && rect.height === 0 && !this.isConnected ? [] : [rect],
-    );
+    if (!this.isConnected) return rectList([]);
+    const { nodeId } = slots(this);
+    const [values = []] =
+      textQuery<Array<Array<number>>>({
+        op: "rects",
+        boxes: true,
+        parts: [[nodeId]],
+      }) ?? [];
+    const rects: Array<DOMRect> = [];
+    for (let index = 0; index + 3 < values.length; index += 4)
+      rects.push(
+        new DOMRect(
+          values[index],
+          values[index + 1],
+          values[index + 2],
+          values[index + 3],
+        ),
+      );
+    if (rects.length > 0) return rectList(rects);
+    const rect = nativeHost()?.rect?.(nodeId);
+    return rectList(rect == null ? [] : [this.getBoundingClientRect()]);
   }
 
   get offsetWidth(): number {
@@ -2823,6 +2846,7 @@ export class SNElement extends SNNode {
   }
 
   get scrollTop(): number {
+    bridge.flush();
     return slots(scrollerOf(this)).scrollPosition.y;
   }
 
@@ -2836,6 +2860,7 @@ export class SNElement extends SNNode {
   }
 
   get scrollLeft(): number {
+    bridge.flush();
     return slots(scrollerOf(this)).scrollPosition.x;
   }
 
@@ -4120,7 +4145,13 @@ export const textHooks: {
   tap: (x: number, y: number) => void;
   command: (command: string, value: string) => boolean;
   focused: (element: SNElement | null) => void;
-} = { tap: () => {}, command: () => false, focused: () => {} };
+  key: (key: string, isShift: boolean, isCommand: boolean) => boolean;
+} = {
+  tap: () => {},
+  command: () => false,
+  focused: () => {},
+  key: () => false,
+};
 
 onRangeGeometry(
   (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
@@ -5425,7 +5456,7 @@ function floorDevicePixel(value: number): number {
 
 function devicePixel(value: number): number {
   const scale = deviceScale();
-  return Math.round(value * scale) / scale;
+  return Math.fround(Math.round(value * scale) / scale);
 }
 
 function clientSize(element: SNElement): [width: number, height: number] {
@@ -5465,18 +5496,22 @@ function scrollWith(
     floorDevicePixel(exactY),
   ];
   const position = {
-    x: Math.max(
-      0 - originX,
-      Math.min(
-        devicePixel(end.x),
-        devicePixel(width) - devicePixel(clientWidth) - originX,
+    x: Math.fround(
+      Math.max(
+        0 - originX,
+        Math.min(
+          devicePixel(end.x),
+          devicePixel(width) - devicePixel(clientWidth) - originX,
+        ),
       ),
     ),
-    y: Math.max(
-      0 - originY,
-      Math.min(
-        devicePixel(end.y),
-        devicePixel(height) - devicePixel(clientHeight) - originY,
+    y: Math.fround(
+      Math.max(
+        0 - originY,
+        Math.min(
+          devicePixel(end.y),
+          devicePixel(height) - devicePixel(clientHeight) - originY,
+        ),
       ),
     ),
   };
@@ -5525,6 +5560,26 @@ function resnapScroller(
   if (isMoving) queueScroll(scroller, "scroll", scrollAt);
   snapChange(scroller, landing, at);
   if (isMoving) queueScroll(scroller, "scrollend", scrollAt);
+}
+
+function applyAnchoring(isScheduled: boolean): void {
+  const adjusted = askCore({ op: "anchored" });
+  if (!Array.isArray(adjusted)) return;
+  const at =
+    isScheduled || frames.isInside
+      ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
+      : frames.index + 2;
+  for (const { id, x, y } of adjusted as Array<{
+    id: number;
+    x: number;
+    y: number;
+  }>) {
+    const scroller = id === 0 ? html : bridge.element(id);
+    if (scroller?.isConnected !== true) continue;
+    slots(scroller).scrollPosition = { x, y };
+    nativeHost()?.scrollTo?.(slots(scroller).nodeId, x, y);
+    queueScroll(scroller, "scroll", at);
+  }
 }
 
 function resnap(isScheduled: boolean): void {
@@ -6022,10 +6077,19 @@ function writeRawAttribute(
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
   if (name === "src" && slots(element).tag === "img")
-    slots(element).isImageComplete = text === "";
+    imageSourceChanged(element, text);
   if (name === "style") bridge.syncBase();
   bridgeAttribute(element, name, text);
   hiddenSet(element, name);
+}
+
+const imageLoads = new WeakMap<SNElement, ResourceRecord>();
+
+function imageSourceChanged(element: SNElement, text: string): void {
+  slots(element).isImageComplete = text === "";
+  const record = text === "" ? null : startImage(resolveURL(text, element));
+  if (record == null) imageLoads.delete(element);
+  else imageLoads.set(element, record);
 }
 
 function hiddenSet(element: SNElement, name: string): void {
@@ -7779,13 +7843,21 @@ function detailsOf(summary: SNElement): SNElement | null {
 type FireInit = EventInit & {
   key?: string;
   code?: string;
+  location?: number;
   shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+  modifierCapsLock?: boolean;
+  modifierNumLock?: boolean;
+  modifierScrollLock?: boolean;
   repeat?: boolean;
   keyCode?: number;
   charCode?: number;
   detail?: number;
   data?: string | null;
   inputType?: string;
+  isComposing?: boolean;
   relatedTarget?: SNElement | null;
   submitter?: SNElement | null;
   formData?: object;
@@ -7813,6 +7885,9 @@ const EVENT_KINDS = new Map<string, string>([
   ["beforeinput", "input"],
   ["submit", "submit"],
   ["formdata", "formdata"],
+  ["compositionstart", "composition"],
+  ["compositionupdate", "composition"],
+  ["compositionend", "composition"],
   ["click", "mouse"],
   ["dblclick", "mouse"],
   ["contextmenu", "mouse"],
@@ -7849,10 +7924,15 @@ function createEvent(type: string, fired: FireInit): Event {
       });
     }
     case "input": {
-      return new InputEvent(type, init);
+      return type === "input" && init.inputType == null
+        ? new Event(type, init)
+        : new InputEvent(type, init);
     }
     case "submit": {
       return new SubmitEvent(type, init);
+    }
+    case "composition": {
+      return new CompositionEvent(type, { view: globalThis, ...init });
     }
     case "formdata": {
       return new FormDataEvent(type, {
@@ -8584,12 +8664,18 @@ function implicitSubmit(input: SNElement): void {
   if (fields.length <= 1) submit(form, null);
 }
 
-const pasting: { pending: { id: number; text: string } | null } = {
-  pending: null,
-};
+const pending: {
+  edit: {
+    id: number;
+    inputType: string;
+    data: string | null;
+    isCanceled: boolean;
+  } | null;
+  undone: { id: number; caret: number } | null;
+} = { edit: null, undone: null };
 
 function didPaste(element: SNElement, value: string): boolean {
-  pasting.pending = null;
+  pending.edit = null;
   const entries = pastedEntries(value);
   const target = focus.element ?? element;
   const paste = new ClipboardEvent("paste", {
@@ -8611,8 +8697,40 @@ function didPaste(element: SNElement, value: string): boolean {
     data: text,
   });
   if (before.defaultPrevented) return false;
-  pasting.pending = { id: slots(target).nodeId, text };
+  pending.edit = {
+    id: slots(target).nodeId,
+    inputType: "insertFromPaste",
+    data: text,
+    isCanceled: false,
+  };
   return true;
+}
+
+function didChangeHistory(element: SNElement, value: string): boolean {
+  pending.edit = null;
+  const target = focus.element ?? element;
+  const undone = pending.undone;
+  pending.undone = null;
+  if (value === "" && undone?.id === slots(target).nodeId)
+    selectControl(target, undone.caret, undone.caret, "none", {
+      isSelectFired: false,
+      isForced: true,
+    });
+  if (value === "" || !isTextControl(target)) return true;
+  const inputType = value === "redo" ? "historyRedo" : "historyUndo";
+  const before = fire(target, "beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType,
+    data: null,
+  });
+  pending.edit = {
+    id: slots(target).nodeId,
+    inputType,
+    data: null,
+    isCanceled: before.defaultPrevented,
+  };
+  return !before.defaultPrevented;
 }
 
 function replaceControlText(
@@ -8799,42 +8917,234 @@ export function editControl(
   return CONTROL_COMMANDS.get(command)?.(element, [start, end], value) ?? null;
 }
 
-export function hostInput(id: number, value: string): void {
+const composing: {
+  current: { id: number; start: number; base: string; text: string } | null;
+} = { current: null };
+
+export function hostInput(
+  id: number,
+  value: string,
+  marked: [number, number] | null = null,
+): void {
   const element = bridge.element(id);
   if (element == null) return;
-  const pasted = pasting.pending?.id === id ? pasting.pending.text : null;
-  pasting.pending = null;
+  if (marked != null || composing.current?.id === id) {
+    composeControl(element, value, marked);
+    return;
+  }
+  const edit = pending.edit?.id === id ? pending.edit : null;
+  pending.edit = null;
+  if (edit?.isCanceled === true) {
+    emitAttribute(element, "value", element.value);
+    return;
+  }
+  if (edit == null && value === element.value) return;
   const key = {
     bubbles: true,
     cancelable: true,
     key: "Unidentified",
     keyCode: 229,
   };
-  if (pasted == null) fire(element, "keydown", key);
+  if (edit == null) fire(element, "keydown", key);
   if (bubble.id === id) hideBubble();
+  const typed = edit == null ? typedOf(element.value, value) : null;
+  if (
+    typed != null &&
+    fire(element, "beforeinput", { ...typed, bubbles: true, cancelable: true })
+      .defaultPrevented
+  ) {
+    emitAttribute(element, "value", element.value);
+    fire(element, "keyup", key);
+    return;
+  }
+  const span =
+    edit?.inputType.startsWith("history") === true
+      ? changedSpan(element.value, value)
+      : null;
+  const caret = writeHostValue(element, value, span?.end);
+  if (caret != null && span != null) pending.undone = { id, caret };
+  userEdited(element);
+  fire(element, "input", {
+    bubbles: true,
+    ...(typed ?? {
+      inputType: edit?.inputType ?? "",
+      data: edit?.data ?? null,
+    }),
+  });
+  if (edit == null) fire(element, "keyup", key);
+  suggest(element);
+}
+
+function userEdited(element: SNElement): void {
+  slots(element).isUserEdited = true;
+  markValidity();
+  if (element === focus.element) focus.isEdited = true;
+}
+
+function didFireComposing(
+  element: SNElement,
+  type: "beforeinput" | "input",
+  inputType: string,
+  data: string | null,
+): boolean {
+  const isCommit = inputType === "insertFromComposition";
+  return !fire(element, type, {
+    bubbles: true,
+    cancelable: type === "beforeinput" && isCommit,
+    inputType,
+    data,
+    isComposing: !isCommit,
+  }).defaultPrevented;
+}
+
+function fireComposition(element: SNElement, type: string, data: string): void {
+  fire(element, type, { bubbles: true, cancelable: true, data });
+}
+
+function insertComposition(
+  element: SNElement,
+  value: string,
+  text: string,
+): void {
+  fireComposition(element, "compositionupdate", text);
+  didFireComposing(element, "beforeinput", "insertCompositionText", text);
+  writeHostValue(element, value);
+  userEdited(element);
+  didFireComposing(
+    element,
+    "input",
+    "insertCompositionText",
+    text === "" ? null : text,
+  );
+}
+
+function markControl(
+  element: SNElement,
+  value: string,
+  [start, end]: [number, number],
+): void {
+  const text = value.slice(start, end);
+  composing.current =
+    text === ""
+      ? null
+      : {
+          id: slots(element).nodeId,
+          start,
+          base: value.slice(0, start) + value.slice(end),
+          text,
+        };
+  insertComposition(element, value, text);
+  if (text === "") fireComposition(element, "compositionend", "");
+}
+
+function commitControl(
+  element: SNElement,
+  value: string,
+  previous: { start: number; base: string; text: string },
+  committed: string,
+): void {
+  composing.current = null;
+  if (profile() === "android") {
+    insertComposition(element, value, committed);
+    fireComposition(element, "compositionend", committed);
+    return;
+  }
+  didFireComposing(element, "beforeinput", "deleteCompositionText", null);
+  writeHostValue(element, previous.base, previous.start);
+  if (previous.text !== "")
+    didFireComposing(element, "input", "deleteCompositionText", null);
+  if (
+    committed !== "" &&
+    didFireComposing(element, "beforeinput", "insertFromComposition", committed)
+  ) {
+    writeHostValue(element, value, previous.start + committed.length);
+    userEdited(element);
+    didFireComposing(element, "input", "insertFromComposition", committed);
+  } else {
+    emitAttribute(element, "value", element.value);
+  }
+  fireComposition(element, "compositionend", committed);
+}
+
+function composeControl(
+  element: SNElement,
+  value: string,
+  marked: [number, number] | null,
+): void {
+  const isAndroid = profile() === "android";
+  const key = {
+    bubbles: true,
+    cancelable: true,
+    key: "Unidentified",
+    keyCode: 229,
+    isComposing: true,
+  };
+  if (isAndroid) fire(element, "keydown", key);
+  const previous = composing.current;
+  const isMarking = marked != null && (isAndroid || marked[0] !== marked[1]);
+  if (previous == null && marked != null && marked[0] !== marked[1])
+    fireComposition(element, "compositionstart", "");
+  if (isMarking) markControl(element, value, marked);
+  else if (previous != null) {
+    const added = Math.max(0, value.length - previous.base.length);
+    const committed =
+      marked == null ? value.slice(previous.start, previous.start + added) : "";
+    commitControl(element, value, previous, committed);
+  }
+  if (isAndroid) fire(element, "keyup", key);
+  suggest(element);
+}
+
+function writeHostValue(
+  element: SNElement,
+  value: string,
+  at?: number,
+): number | null {
   const selected = isSelectable(element)
     ? { ...controlSelection(element) }
     : null;
   const previous = element.value.length;
   if (hasLiveValue(element)) setLiveValue(element, value);
   else writeAttribute(element, "value", value, false);
-  if (selected != null) {
-    const caret = selected.end + element.value.length - previous;
-    selectControl(element, caret, caret, "none", {
-      isSelectFired: false,
-      isPushed: false,
-    });
-  }
-  slots(element).isUserEdited = true;
-  markValidity();
-  if (element === focus.element) focus.isEdited = true;
-  fire(element, "input", {
-    bubbles: true,
-    inputType: pasted == null ? "insertText" : "insertFromPaste",
-    data: pasted,
+  if (selected == null) return null;
+  const caret = at ?? selected.end + element.value.length - previous;
+  selectControl(element, caret, caret, "none", {
+    isSelectFired: false,
+    isPushed: false,
   });
-  if (pasted == null) fire(element, "keyup", key);
-  suggest(element);
+  return caret;
+}
+
+function typedOf(
+  before: string,
+  after: string,
+): { inputType: string; data: string | null } {
+  const { start, end } = changedSpan(before, after);
+  const inserted = after.slice(start, end);
+  return inserted === "" && before.length > after.length
+    ? { inputType: "deleteContentBackward", data: null }
+    : { inputType: "insertText", data: inserted };
+}
+
+function changedSpan(
+  before: string,
+  after: string,
+): { start: number; end: number } {
+  let start = 0;
+  while (
+    start < before.length &&
+    start < after.length &&
+    before[start] === after[start]
+  )
+    start += 1;
+  let end = 0;
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before.at(-1 - end) === after.at(-1 - end)
+  )
+    end += 1;
+  return { start, end: after.length - end };
 }
 
 function suggestions(
@@ -8887,15 +9197,15 @@ Forms.on("suggested", ({ node, value }) => {
   suggest(input);
 });
 
-const RANGE_KEYS = new Map<string, number>([
-  ["PageUp", 33],
-  ["PageDown", 34],
-  ["End", 35],
-  ["Home", 36],
-  ["ArrowLeft", 37],
-  ["ArrowUp", 38],
-  ["ArrowRight", 39],
-  ["ArrowDown", 40],
+const RANGE_KEYS = new Set([
+  "PageUp",
+  "PageDown",
+  "End",
+  "Home",
+  "ArrowLeft",
+  "ArrowUp",
+  "ArrowRight",
+  "ArrowDown",
 ]);
 
 function rangeKeyTarget(element: SNElement, key: string): number {
@@ -8917,47 +9227,151 @@ function rangeKeyTarget(element: SNElement, key: string): number {
   return Number(element.value) + (deltas[key] ?? 0);
 }
 
-function didRangeKey(
-  element: SNElement,
-  key: string,
-  isDown: boolean,
-  isShift: boolean,
-  isRepeat: boolean,
-): boolean {
-  const init = {
-    bubbles: true,
-    cancelable: true,
-    key,
-    code: key,
-    keyCode: RANGE_KEYS.get(key) ?? 0,
-    shiftKey: isShift,
-    repeat: isRepeat,
-  };
-  if (!isDown) {
-    fire(element, "keyup", init);
-    return true;
-  }
-  if (fire(element, "keydown", init).defaultPrevented) return true;
+function stepRangeByKey(element: SNElement, key: string): void {
   const value = sanitizeValue(
     "range",
     String(rangeKeyTarget(element, key)),
     slots(element).attributes,
   );
   if (value !== element.value) setControlValue(element, value);
-  return true;
 }
 
-const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
-  Tab: { code: "Tab", keyCode: 9 },
-  Enter: { code: "Enter", keyCode: 13 },
-  " ": { code: "Space", keyCode: 32 },
-  ArrowUp: { code: "ArrowUp", keyCode: 38 },
-  ArrowDown: { code: "ArrowDown", keyCode: 40 },
-  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
-  ArrowRight: { code: "ArrowRight", keyCode: 39 },
-  Home: { code: "Home", keyCode: 36 },
-  End: { code: "End", keyCode: 35 },
+const MODIFIER_BITS = new Map<string, number>([
+  ["ShiftLeft", 1],
+  ["ShiftRight", 1],
+  ["ControlLeft", 2],
+  ["ControlRight", 2],
+  ["AltLeft", 4],
+  ["AltRight", 4],
+  ["MetaLeft", 8],
+  ["MetaRight", 8],
+  ["CapsLock", 16],
+  ["NumLock", 32],
+  ["ScrollLock", 64],
+]);
+
+const SHORTCUT_BITS = 2 | 4 | 8;
+
+const KEY_CODES: Record<string, number> = {
+  Backspace: 8,
+  Tab: 9,
+  Enter: 13,
+  NumpadEnter: 13,
+  ShiftLeft: 16,
+  ShiftRight: 16,
+  ControlLeft: 17,
+  ControlRight: 17,
+  AltLeft: 18,
+  AltRight: 18,
+  Pause: 19,
+  CapsLock: 20,
+  Escape: 27,
+  Space: 32,
+  PageUp: 33,
+  PageDown: 34,
+  End: 35,
+  Home: 36,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  Insert: 45,
+  Delete: 46,
+  MetaLeft: 91,
+  MetaRight: 92,
+  ContextMenu: 93,
+  NumpadMultiply: 106,
+  NumpadAdd: 107,
+  NumpadSubtract: 109,
+  NumpadDecimal: 110,
+  NumpadDivide: 111,
+  NumLock: 144,
+  ScrollLock: 145,
+  Semicolon: 186,
+  Equal: 187,
+  Comma: 188,
+  Minus: 189,
+  Period: 190,
+  Slash: 191,
+  Backquote: 192,
+  BracketLeft: 219,
+  Backslash: 220,
+  BracketRight: 221,
+  Quote: 222,
 };
+
+const NAMED_CODES: Record<string, string> = {
+  " ": "Space",
+  Shift: "ShiftLeft",
+  Control: "ControlLeft",
+  Alt: "AltLeft",
+  Meta: "MetaLeft",
+};
+
+export function codeOfKey(key: string): string {
+  if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^\d$/.test(key)) return `Digit${key}`;
+  return NAMED_CODES[key] ?? key;
+}
+
+function keyCodeOf(code: string): number {
+  const isAndroid = profile() === "android";
+  if (isAndroid && code === "Quote") return 192;
+  if (!isAndroid && code === "NumLock") return 12;
+  if (/^Key[A-Z]$/.test(code) || /^Digit\d$/.test(code))
+    return code.codePointAt(code.length - 1) ?? 0;
+  if (/^Numpad\d$/.test(code))
+    return (isAndroid ? 48 : 96) + Number(code.slice(6));
+  if (/^F\d+$/.test(code)) return 111 + Number(code.slice(1));
+  return KEY_CODES[code] ?? 0;
+}
+
+function locationOf(code: string): number {
+  if (code.startsWith("Numpad")) return profile() === "ios" ? 0 : 3;
+  if (!MODIFIER_BITS.has(code) || code.endsWith("Lock")) return 0;
+  return code.endsWith("Left") ? 1 : 2;
+}
+
+function charCodeOf(key: string): number {
+  if (key === "Enter") return 13;
+  return [...key].length === 1 ? (key.codePointAt(0) ?? 0) : 0;
+}
+
+function stateOf(code: string, isDown: boolean, modifiers: number): number {
+  const bit = MODIFIER_BITS.get(code) ?? 0;
+  const state = profile() === "ios" ? modifiers & ~96 : modifiers;
+  if (bit === 0 || bit >= 16) return state;
+  return isDown ? state | bit : state & ~bit;
+}
+
+accelerator.modifier = () => (profile() === "android" ? "Control" : "");
+
+type KeyInit = FireInit & { key: string; code: string; state: number };
+
+function keyInitOf(
+  code: string,
+  key: string,
+  state: number,
+  isRepeat: boolean,
+): KeyInit {
+  return {
+    bubbles: true,
+    cancelable: true,
+    key,
+    code,
+    state,
+    keyCode: keyCodeOf(code),
+    location: locationOf(code),
+    repeat: profile() === "ios" && isRepeat,
+    shiftKey: (state & 1) !== 0,
+    ctrlKey: (state & 2) !== 0,
+    altKey: (state & 4) !== 0,
+    metaKey: (state & 8) !== 0,
+    modifierCapsLock: (state & 16) !== 0,
+    modifierNumLock: (state & 32) !== 0,
+    modifierScrollLock: (state & 64) !== 0,
+  };
+}
 
 const SELECT_STEPS: Record<string, number> = {
   ArrowUp: -1,
@@ -8971,7 +9385,14 @@ const SELECT_STEPS: Record<string, number> = {
 export function shouldInsertKey(id: number, key: string): boolean {
   const element = bridge.element(id);
   if (element == null) return true;
-  const init = { bubbles: true, cancelable: true, key, ...HARDWARE_KEYS[key] };
+  const code = codeOfKey(key);
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key,
+    code,
+    keyCode: keyCodeOf(code),
+  };
   const down = fire(element, "keydown", init);
   let isDefault = !down.defaultPrevented;
   if (isDefault && key === "Escape" && didRequestClose()) isDefault = false;
@@ -8988,6 +9409,27 @@ export function shouldInsertKey(id: number, key: string): boolean {
   }
   fire(element, "keyup", init);
   return isDefault;
+}
+
+export function emulateComposition(
+  element: SNElement,
+  text: string,
+  marked: Array<string>,
+  settle: () => void,
+): void {
+  if (focus.element !== element) hostFocused(slots(element).nodeId);
+  const { start, end } = controlSelection(element);
+  const before = element.value.slice(0, start);
+  const after = element.value.slice(end);
+  for (const step of marked) {
+    hostInput(slots(element).nodeId, before + step + after, [
+      start,
+      start + step.length,
+    ]);
+    settle();
+  }
+  hostInput(slots(element).nodeId, before + text + after);
+  settle();
 }
 
 export function emulateTyping(
@@ -9179,6 +9621,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     collapse: (element) => didToggle(element, false),
     setValue: didSetValue,
     paste: didPaste,
+    history: didChangeHistory,
     scrollUp: (element) => didScrollPage(element, 0, -1),
     scrollDown: (element) => didScrollPage(element, 0, 1),
     scrollLeft: (element) => didScrollPage(element, -1, 0),
@@ -9258,105 +9701,113 @@ function keyRole(element: SNElement): string | null {
   }
 }
 
+const IOS_UNTABBABLE = new Set(["button", "link", "checkbox", "radio"]);
+
+function isTabStop(element: SNElement): boolean {
+  if (profile() !== "ios" || slots(element).attributes.has("tabindex"))
+    return true;
+  return !IOS_UNTABBABLE.has(keyRole(element) ?? "") && !isRange(element);
+}
+
 function didMoveTabFocus(isBackward: boolean): boolean {
   const order: Array<SNElement> = [];
   const ids = nativeHost()?.focusOrder?.() ?? [];
   for (const id of ids) {
     const element = bridge.element(id);
-    if (element != null) order.push(element);
+    if (element != null && isTabStop(element)) order.push(element);
   }
   if (order.length === 0) return false;
   const index = focus.element == null ? -1 : order.indexOf(focus.element);
-  const step = isBackward ? -1 : 1;
   const next =
     index === -1
       ? order.at(isBackward ? -1 : 0)
-      : order.at((index + step) % order.length);
-  if (next == null) return false;
+      : order[index + (isBackward ? -1 : 1)];
+  if (next == null) {
+    focusElement(null, false);
+    return true;
+  }
   focusElement(next, false, true);
+  if (slots(next).tag === "input" && isTextControl(next))
+    selectControl(next, 0, next.value.length, "none");
   scrollToFocus(next);
   return true;
 }
 
-function scrollByPage(from: SNElement, direction: number): void {
-  for (const [scroller, port] of scrollports(from)) {
-    const top = scroller.scrollTop;
-    const limit = scroller.scrollHeight - port.height;
-    if (direction > 0 ? top >= limit : top <= 0) continue;
-    scroller.scrollTo(
-      scroller.scrollLeft,
-      top + direction * Math.max(1, Math.floor(port.height * 0.875)),
-    );
-    return;
-  }
+const PAGE_KEYS = new Set([" ", "PageUp", "PageDown"]);
+
+const LINE_STEPS: Record<string, [number, number]> = {
+  ArrowUp: [0, -40],
+  ArrowDown: [0, 40],
+  ArrowLeft: [-40, 0],
+  ArrowRight: [40, 0],
+  Home: [0, -Infinity],
+  End: [0, Infinity],
+};
+
+function scrollStep(
+  key: string,
+  isShift: boolean,
+  port: DOMRectLike,
+): [number, number] | null {
+  if (!PAGE_KEYS.has(key)) return LINE_STEPS[key] ?? null;
+  const isUp = key === "PageUp" || (key === " " && isShift);
+  return [0, (isUp ? -1 : 1) * Math.max(1, Math.floor(port.height * 0.875))];
 }
 
-function releaseKey(
-  target: SNElement,
+function didScrollByKey(
+  from: SNElement,
   key: string,
-  init: FireInit,
-  role: string | null,
-): void {
+  isShift: boolean,
+): boolean {
+  for (const [scroller, port] of scrollports(from)) {
+    const step = scrollStep(key, isShift, port);
+    if (step == null) return false;
+    const { scrollLeft: left, scrollTop: top } = scroller;
+    const x = Math.min(
+      Math.max(0, left + step[0]),
+      Math.max(0, scroller.scrollWidth - port.width),
+    );
+    const y = Math.min(
+      Math.max(0, top + step[1]),
+      Math.max(0, scroller.scrollHeight - port.height),
+    );
+    if (x === left && y === top) continue;
+    scroller.scrollTo(x, y);
+    return true;
+  }
+  return false;
+}
+
+function releaseKey(target: SNElement, init: KeyInit): void {
   const pressed = keyboard.spaced;
-  if (key === " ") keyboard.spaced = null;
+  if (init.key === " ") keyboard.spaced = null;
   const up = fire(target, "keyup", init);
   if (pressed !== target || up.defaultPrevented) return;
-  if (role !== "radio" || !target.checked) click(target, true, { detail: 0 });
-}
-
-function pressKey(
-  target: SNElement,
-  key: string,
-  init: FireInit,
-  role: string | null,
-): void {
-  const isActivator = role != null && role !== "link" && role !== "input";
-  if (key === " " && isActivator) keyboard.spaced = target;
-  const press = fire(target, "keypress", {
-    ...init,
-    charCode: init.keyCode ?? 0,
-  });
-  if (press.defaultPrevented) return;
-  if (key === " ") {
-    if (!isActivator) scrollByPage(target, init.shiftKey === true ? -1 : 1);
-  } else if (role === "button") {
+  if (keyRole(target) !== "radio" || !target.checked)
     click(target, true, { detail: 0 });
-  } else if (role != null && role !== "link") {
-    implicitSubmit(target);
-  }
 }
 
-function didSelectKey(
-  select: SNElement,
-  key: string,
-  isDown: boolean,
-  codes: { code: string; keyCode: number },
-  isShift: boolean,
-  isRepeat: boolean,
-): boolean {
-  const init = {
-    bubbles: true,
-    cancelable: true,
-    key,
-    ...codes,
-    shiftKey: isShift,
-    repeat: isRepeat,
-  };
-  if (!isDown) {
-    fire(select, "keyup", init);
-    return true;
-  }
-  if (
-    fire(select, "keydown", init).defaultPrevented ||
-    isDisabledControl(select)
-  )
-    return true;
+function isActivator(role: string | null): boolean {
+  return role != null && role !== "link" && role !== "input";
+}
+
+function didActivateByKey(target: SNElement, init: KeyInit): boolean {
+  const role = keyRole(target);
+  if (init.key === " " && isActivator(role)) return true;
+  if (role == null || init.key !== "Enter") return false;
+  if (role === "button" || role === "link") click(target, true, { detail: 0 });
+  else implicitSubmit(target);
+  return true;
+}
+
+function didSelectStep(select: SNElement, key: string): boolean {
+  if (isDisabledControl(select)) return true;
   if ((key === " " || key === "Enter") && isMenuList(select)) {
     openSelectPicker(select);
     return true;
   }
   const step = SELECT_STEPS[key];
-  if (step == null) return true;
+  if (step == null) return false;
   const options = optionsOf(select);
   const enabled = options.filter((option) => !isDisabledControl(option));
   const current = selectedOptionsOf(select).at(-1);
@@ -9484,44 +9935,268 @@ function openSelectPicker(select: SNElement): void {
   view.call("present", { items: pickerEntries(select) });
 }
 
-export function didHostKey(
-  key: string,
-  isDown: boolean,
-  isShift = false,
-  isRepeat = false,
-): boolean {
-  const focused = focus.element;
-  if (focused != null && RANGE_KEYS.has(key) && isRange(focused))
-    return didRangeKey(focused, key, isDown, isShift, isRepeat);
-  const codes = HARDWARE_KEYS[key];
-  if (codes == null) return false;
-  const target = focus.element ?? body;
-  if (key !== "Tab" && slots(target).tag === "select")
-    return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
-  if (
-    key !== "Tab" &&
-    (isTextControl(target) || isContentEditable(target) || codes.keyCode >= 35)
-  )
-    return false;
-  const init = {
+function editByKey(
+  element: SNElement,
+  [from, to]: [number, number],
+  text: string,
+  inputType: string,
+): void {
+  if (!isMutable(element)) return;
+  const data = inputType === "insertText" ? text : null;
+  const before = fire(element, "beforeinput", {
     bubbles: true,
     cancelable: true,
-    key,
-    ...codes,
-    shiftKey: isShift,
-    repeat: isRepeat,
+    inputType,
+    data,
+  });
+  if (before.defaultPrevented || (from === to && text === "")) return;
+  replaceControlText(element, from, to, text);
+  fire(element, "input", { bubbles: true, inputType, data });
+}
+
+function didMoveCaret(
+  element: SNElement,
+  key: string,
+  isShift: boolean,
+): boolean {
+  if (slots(element).tag === "textarea") return false;
+  if (key === "ArrowUp" || key === "ArrowDown") return true;
+  const { start, end, direction } = controlSelection(element);
+  const text = element.value;
+  const isBackward = direction === "backward";
+  const anchor = isBackward ? end : start;
+  const head = isBackward ? start : end;
+  const steps: Record<string, number> = {
+    Home: 0,
+    End: text.length,
+    ArrowLeft:
+      isShift || start === end ? head - codePointBefore(text, head) : start,
+    ArrowRight:
+      isShift || start === end ? head + codePointAfter(text, head) : end,
   };
-  const role = keyRole(target);
-  if (!isDown) {
-    releaseKey(target, key, init, role);
+  const next = Math.min(Math.max(0, steps[key] ?? head), text.length);
+  if (!isShift) {
+    selectControl(element, next, next, "none", { isSelectFired: false });
     return true;
   }
-  const down = fire(target, "keydown", init);
-  if (down.defaultPrevented) return true;
-  if (key === "Tab") return didMoveTabFocus(isShift);
-  if (key === "Enter" && role === "link") click(target, true, { detail: 0 });
-  else pressKey(target, key, init, role);
+  if (next < anchor) selectControl(element, next, anchor, "backward");
+  else
+    selectControl(element, anchor, next, next === anchor ? "none" : "forward");
   return true;
+}
+
+function didControlShortcut(element: SNElement, key: string): boolean {
+  const { start, end } = controlSelection(element);
+  switch (key.toLowerCase()) {
+    case "a": {
+      selectControl(element, 0, element.value.length, "none");
+      return true;
+    }
+    case "c": {
+      if (start !== end) didCopyControl(element, start, end, "copy");
+      return true;
+    }
+    case "x": {
+      return (
+        start === end ||
+        !didCopyControl(element, start, end, "cut") ||
+        didEditControl(element, [start, end], "", "deleteByCut")
+      );
+    }
+    case "v":
+    case "z":
+    case "y": {
+      return false;
+    }
+    default: {
+      return true;
+    }
+  }
+}
+
+function didIosControlKey(element: SNElement, init: KeyInit): boolean | null {
+  const { key, state } = init;
+  const { start, end } = controlSelection(element);
+  if ((state & SHORTCUT_BITS) === 2 && (key === "a" || key === "e")) {
+    const at = key === "a" ? 0 : element.value.length;
+    selectControl(element, at, at, "none", { isSelectFired: false });
+    return true;
+  }
+  if (key === "Home" || key === "End") return true;
+  if (key === "Enter" && slots(element).tag !== "textarea") {
+    if (TEXT_ENTRY.has(element.type)) {
+      commitChange(element);
+      implicitSubmit(element);
+    }
+    return true;
+  }
+  if (start !== end) return null;
+  if (key === "Delete") return start >= element.value.length || null;
+  if (key === "Backspace") return start === 0 || null;
+  return null;
+}
+
+function didEnterInControl(
+  element: SNElement,
+  [start, end]: [number, number],
+): boolean {
+  if (slots(element).tag === "textarea") {
+    editByKey(element, [start, end], "\n", "insertLineBreak");
+    return true;
+  }
+  const before = fire(element, "beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "insertLineBreak",
+  });
+  if (!before.defaultPrevented && TEXT_ENTRY.has(element.type)) {
+    commitChange(element);
+    implicitSubmit(element);
+  }
+  return true;
+}
+
+function deletionByKey(
+  element: SNElement,
+  key: string,
+  [start, end]: [number, number],
+): [number, number] {
+  if (start !== end) return [start, end];
+  const text = element.value;
+  return key === "Backspace"
+    ? [Math.max(0, start - codePointBefore(text, start)), end]
+    : [start, Math.min(text.length, start + codePointAfter(text, start))];
+}
+
+function didControlKey(element: SNElement, init: KeyInit): boolean {
+  const { key, state } = init;
+  if (profile() === "ios") {
+    const isDone = didIosControlKey(element, init);
+    if (isDone != null) return isDone;
+  }
+  if ((state & SHORTCUT_BITS) !== 0)
+    return (state & shortcutBit()) === 0 || didControlShortcut(element, key);
+  const { start, end } = controlSelection(element);
+  if (key === "Enter") return didEnterInControl(element, [start, end]);
+  if (key === "Backspace" || key === "Delete") {
+    const inputType =
+      key === "Backspace" ? "deleteContentBackward" : "deleteContentForward";
+    editByKey(
+      element,
+      deletionByKey(element, key, [start, end]),
+      "",
+      inputType,
+    );
+    return true;
+  }
+  if (LINE_STEPS[key] != null)
+    return didMoveCaret(element, key, (state & 1) !== 0);
+  if (charCodeOf(key) === 0) return false;
+  editByKey(element, [start, end], key, "insertText");
+  return true;
+}
+
+function shortcutBit(): number {
+  return profile() === "ios" ? 8 : 2;
+}
+
+function didEditingHostKey({ key, state }: KeyInit): boolean {
+  const isCommand = (state & SHORTCUT_BITS) === shortcutBit();
+  if (!isCommand && (state & SHORTCUT_BITS) !== 0) return true;
+  return textHooks.key(
+    key,
+    profile() !== "ios" && (state & 1) !== 0,
+    isCommand,
+  );
+}
+
+function didKeyDefault(target: SNElement, init: KeyInit): boolean {
+  const { key, state } = init;
+  const isShift = (state & 1) !== 0;
+  if (key === "Tab") {
+    if ((state & SHORTCUT_BITS) === 0) didMoveTabFocus(isShift);
+    return true;
+  }
+  if (key === "Escape") {
+    didRequestClose();
+    return true;
+  }
+  if (isTextControl(target)) return didControlKey(target, init);
+  if (isContentEditable(target)) return didEditingHostKey(init);
+  if ((state & SHORTCUT_BITS) !== 0) return false;
+  const isIos = profile() === "ios";
+  if (slots(target).tag === "select")
+    return isIos || didSelectStep(target, key);
+  if (isRange(target) && RANGE_KEYS.has(key)) {
+    stepRangeByKey(target, key);
+    return true;
+  }
+  const isActivated = didActivateByKey(target, init);
+  if (!isIos && !isActivated) didScrollByKey(target, key, isShift);
+  return true;
+}
+
+const IOS_SCROLL_KEYS: Record<string, number> = {
+  ArrowUp: 4 | 8,
+  ArrowDown: 4 | 8,
+  ArrowLeft: 4,
+  ArrowRight: 4,
+  PageUp: 0,
+  PageDown: 0,
+  " ": 1,
+};
+
+function didIosScroll(target: SNElement, { key, state }: KeyInit): boolean {
+  const allowed = IOS_SCROLL_KEYS[key];
+  if (
+    allowed == null ||
+    (state & 15 & ~allowed) !== 0 ||
+    isTextControl(target) ||
+    isContentEditable(target) ||
+    slots(target).tag === "select"
+  )
+    return false;
+  const isUp = key === "ArrowUp";
+  const page = isUp ? "PageUp" : "PageDown";
+  const extent = isUp ? "Home" : "End";
+  const step = (state & 8) !== 0 ? extent : (state & 4) !== 0 ? page : key;
+  didScrollByKey(target, step, (state & 1) !== 0);
+  return true;
+}
+
+const passed = new Set<string>();
+
+export function didHostKey(
+  code: string,
+  key: string,
+  isDown: boolean,
+  modifiers = 0,
+  isRepeat = false,
+): boolean {
+  const isIos = profile() === "ios";
+  const init = keyInitOf(code, key, stateOf(code, isDown, modifiers), isRepeat);
+  const target = focus.element ?? body;
+  if (!isDown) {
+    releaseKey(target, init);
+    return !passed.delete(code);
+  }
+  passed.delete(code);
+  if (fire(target, "keydown", init).defaultPrevented) return true;
+  if (key === " " && isActivator(keyRole(target))) keyboard.spaced = target;
+  if (isIos && didIosScroll(target, init)) return true;
+  const charCode = charCodeOf(key);
+  const isLinkEnter = key === "Enter" && keyRole(target) === "link";
+  if (
+    !isLinkEnter &&
+    charCode > 0 &&
+    (init.state & SHORTCUT_BITS) === 0 &&
+    fire(target, "keypress", { ...init, keyCode: charCode, charCode })
+      .defaultPrevented
+  )
+    return true;
+  if (didKeyDefault(target, init)) return true;
+  passed.add(code);
+  return false;
 }
 
 export function didPerformAction(
@@ -9559,6 +10234,9 @@ export function hostLoaded(
   slots(element).imageHeight = height;
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
+  const record = imageLoads.get(element);
+  imageLoads.delete(element);
+  if (record != null) finishImage(record);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
   if (intrinsic != null) {
     const floats = Float32Array.from(intrinsic);

@@ -21,10 +21,13 @@ const HTML_PIXELS = new Set([
   "BrokenImages",
   "ClipPathHtml",
   "FilterHtml",
+  "FontSynthesis",
+  "FontVariants",
   "MaskCompositeLegacy",
   "MaskHtml",
   "TextDecorationPaint",
   "TextEmphasisPaint",
+  "TextStroke",
 ]);
 const oracle = await startOracle({ scale: SCALE });
 const { fails, group, test } = sharded();

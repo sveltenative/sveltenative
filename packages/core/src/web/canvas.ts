@@ -1,5 +1,4 @@
 import { commands, OP } from "./canvas-commands.ts";
-import { registerHostType } from "./clone.ts";
 import { DOMException, EventTarget, withEventHandlers } from "./events.ts";
 import { Blob, blobBytes } from "./form-data.ts";
 import {
@@ -13,6 +12,7 @@ import {
   DOMRectReadOnly,
   matrixInit,
 } from "./geometry.ts";
+import { registerHostType } from "./host-types.ts";
 import { idl, illegal, mixin, slotted } from "./idl.ts";
 
 type Matrix = [number, number, number, number, number, number];

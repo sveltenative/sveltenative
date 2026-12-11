@@ -106,7 +106,13 @@ When the user lifts their finger, the platform's scroll view asks the core where
 
 The core finds line break opportunities the way Chrome does, including its rules for ASCII punctuation, so text wraps at the same places on every platform. `white-space` and its longhands (`white-space-collapse` and `text-wrap-mode`) accept every combination, and `line-break` supports `anywhere`. Because `text-wrap: balance` and `text-wrap: pretty` pick line breaks with Chromium's scoring, a balanced heading or a paragraph that avoids a one-word last line breaks the same way it does in Chrome.
 
-Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenate-character` changes the hyphen. `hyphens: auto` hyphenates words with the platform's hyphenation dictionaries and honors `hyphenate-limit-chars`. `text-align-last` aligns the last line and any line that ends at a `<br>`. `text-justify` accepts `none`, `inter-word`, and `inter-character`.
+Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenate-character` changes the hyphen. `hyphens: auto` hyphenates words with the platform's hyphenation dictionaries and honors `hyphenate-limit-chars`. `text-align-last` aligns the last line and any line that ends at a `<br>`. `text-justify` accepts `none`, `inter-word`, and `inter-character`. `text-indent` accepts `hanging` and `each-line`. With `text-autospace: normal`, the core adds an eighth of the font size between Chinese, Japanese, or Korean characters and adjacent Latin letters or digits, and drops that space at the end of a line, as Chrome does. `word-break: auto-phrase` keeps Japanese phrases together on lines of text in an element with `lang="ja"`. It uses the same phrase model as Chrome. If a phrase does not fit on a line, that line falls back to normal line breaking.
+
+## Fonts
+
+Characters the font lacks fall back to a system font, as they do in Chrome. The system font is chosen by script and by content language (taken from the nearest `lang` attribute), so that Han characters take the Japanese, Chinese, or Korean forms that match that language.
+
+`font-variant` and its longhands, `font-kerning`, and `letter-spacing` turn OpenType features on and off the way Chrome does. `font-size-adjust` scales the font by the metric you name. If the font has no small capitals, `font-variant-caps` draws scaled-down capitals instead, unless `font-synthesis-small-caps` is `none`.
 
 ## Unsupported CSS
 

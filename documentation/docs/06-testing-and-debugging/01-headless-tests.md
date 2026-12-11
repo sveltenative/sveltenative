@@ -63,6 +63,7 @@ export default defineConfig({
 - `tap(element)` fires the whole tap sequence, from `pointerdown` to `click`
 - `longPress(element)` opens the element's context menu
 - `type(element, text)` types into a text field, where `\n` presses the return key
+- `compose(element, text, marked)` composes text in a text field the way a Japanese, Chinese, or Korean keyboard does, where each `marked` string replaces the marked text in turn, and then `text` commits the composition
 - `press(element, key)` fires a key's `keydown` and `keyup`
 - `drag(element, points)` moves a touch along a path
 - `scroll(element, x, y)` scrolls a container

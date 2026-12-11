@@ -125,9 +125,10 @@ it("finds every dependency before the first load", () => {
 
 it("drives the app over the hub", async () => {
   expect(await controller.devices()).toEqual([
-    { name: "headless", platform: "headless" },
-    { name: "second", platform: "headless" },
+    { name: "headless", platform: "headless", id: "1" },
+    { name: "second", platform: "headless", id: "2" },
   ]);
+  expect(await drive("eval", ["1 + 1"], "2")).toBe(2);
   const tree = (await drive("tree")) as Tree;
   expect(find(tree, (node) => node.tag === "h1")?.text).toBe("Counter");
 
@@ -144,6 +145,20 @@ it("drives the app over the hub", async () => {
   const a11y = JSON.stringify(await drive("a11y"));
   expect(a11y).toContain('"role":"heading","name":"Counter","level":1');
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
+});
+
+it("lists and dismisses a pending share sheet", async () => {
+  await drive("eval", [
+    "globalThis.shareResult = 'pending'; navigator.share({ title: 'notes', text: 'hello' }).catch((error) => { globalThis.shareResult = error.name; }); 0",
+  ]);
+  expect(await drive("surfaces")).toEqual([
+    { handle: 0, name: "share", text: "notes hello" },
+  ]);
+  expect(await drive("dismiss")).toEqual({ dismissed: "share" });
+  await until(
+    async () => (await drive("eval", ["shareResult"])) === "AbortError",
+  );
+  expect(await drive("surfaces")).toEqual([]);
 });
 
 it("gives the app the same web classes that the globals use", async () => {

@@ -1,0 +1,19 @@
+import "./early-globals.ts";
+import * as eventsource from "./parts/eventsource.ts";
+import * as streams from "./parts/streams.ts";
+import * as subtle from "./parts/subtle.ts";
+import * as timing from "./parts/timing.ts";
+
+const PARTS = { eventsource, streams, subtle, timing };
+
+export type Parts = typeof PARTS;
+
+export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
+  return PARTS[name];
+}
+
+export function isPartLoaded(_name: keyof Parts): boolean {
+  return true;
+}
+
+export function whenPartLoads(_name: keyof Parts, _loaded: () => void): void {}

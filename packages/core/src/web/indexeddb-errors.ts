@@ -191,7 +191,10 @@ function translate(error: unknown, site: Site, context: string): unknown {
   if (!(error instanceof Error)) return error;
   const { name, message } = error;
   if (name === "DataCloneError")
-    return new DOMException(`${context}${message}`, name);
+    return new DOMException(
+      `${context}${message.replace("Failed to execute 'structuredClone' on 'Window': ", "")}`,
+      name,
+    );
   const code = CLASSIFIERS[name]?.(site);
   return code == null ? error : idbError(code, context);
 }

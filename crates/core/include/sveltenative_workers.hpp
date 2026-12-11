@@ -10,6 +10,8 @@
 #include <sveltenative.h>
 #endif
 
+#include "sveltenative_subtle.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -61,6 +63,8 @@ struct WorkerPlatform {
   SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
+  SubtlePlatform subtle;
+  std::function<std::u16string(const std::string &kind, const std::string &tag, const std::string &request)> intlData;
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
 };
@@ -384,6 +388,13 @@ class Worker {
       return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
+    if (platform_->intlData) {
+      host.setProperty(rt, "intlData", detail::hostFunction(rt, "intlData", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+        std::u16string text =
+            platform_->intlData(args[0].asString(rt).utf8(rt), args[1].asString(rt).utf8(rt), args[2].asString(rt).utf8(rt));
+        return jsi::Value(rt, jsi::String::createFromUtf16(rt, text.data(), text.size()));
+      }));
+    }
     host.setProperty(rt, "close", detail::hostFunction(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -534,6 +545,7 @@ class Worker {
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  if (platform_->subtle) installSubtle(rt, host, platform_->subtle);
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);

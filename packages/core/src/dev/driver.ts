@@ -14,6 +14,7 @@ import {
   didHostKey,
   document,
   elementById,
+  emulateComposition,
   emulateTyping,
   flush,
   html,
@@ -28,6 +29,7 @@ import {
 import Editor from "#web/editor.native";
 import Files from "#web/files.native";
 import Forms from "#web/forms.native";
+import { dismissShare, pendingShares } from "#web/share";
 import type { Op } from "./protocol.ts";
 import { dragOf, pointOf, preferences } from "./protocol.ts";
 import { devState } from "./state.ts";
@@ -247,7 +249,14 @@ function point(args: Array<string>): Point {
 }
 
 function surfaces(): unknown {
-  return nativeViews().map((view) => {
+  const shares = pendingShares().map((share) => ({
+    handle: 0,
+    name: "share",
+    text: [share.title, share.text, share.url]
+      .filter((part) => part !== "")
+      .join(" "),
+  }));
+  const views = nativeViews().map((view) => {
     const surface =
       typeof view.props.surface === "number"
         ? elementById(view.props.surface)
@@ -264,6 +273,7 @@ function surfaces(): unknown {
       }),
     };
   });
+  return [...views, ...shares];
 }
 
 function topView(name?: string): { handle: number; name: string } {
@@ -275,6 +285,16 @@ function topView(name?: string): { handle: number; name: string } {
   const top = views.at(-1);
   if (top == null) throw new Error("nothing is presented");
   return top;
+}
+
+function dismiss(args: Array<string>): unknown {
+  const [reason = "outside"] = args;
+  if (pendingShares().length > 0) {
+    dismissShare();
+    settle();
+    return { dismissed: "share" };
+  }
+  return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
 }
 
 function userAction(
@@ -395,32 +415,70 @@ async function frames(args: Array<string>): Promise<unknown> {
 
 const KEY_NAMES: Record<string, string> = {
   Enter: "Enter",
-  Space: " ",
+  Space: "Space",
   Tab: "Tab",
 };
 
 const EDITOR_KEYS = new Set(["Backspace", "Undo", "Redo"]);
 
+function keyOfCode(code: string, isShift: boolean): string {
+  if (/^Key[A-Z]$/.test(code))
+    return isShift ? code.slice(3) : code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (code === "Space") return " ";
+  return code.replace(/^(Shift|Control|Alt|Meta)(?:Left|Right)$/, "$1");
+}
+
+function pressCodes(spec: string, isHeld: boolean): void {
+  const codes = spec.split("+");
+  const held = codes.slice(0, -1);
+  const main = codes.at(-1) ?? "";
+  let modifiers = 0;
+  const send = (code: string, isDown: boolean, isRepeat = false): void => {
+    didHostKey(
+      code,
+      keyOfCode(code, (modifiers & 1) !== 0),
+      isDown,
+      modifiers,
+      isRepeat,
+    );
+    settle();
+  };
+  const bits: Record<string, number> = {
+    Shift: 1,
+    Control: 2,
+    Alt: 4,
+    Meta: 8,
+  };
+  for (const code of held) {
+    modifiers |= bits[keyOfCode(code, false)] ?? 0;
+    send(code, true);
+  }
+  send(main, true);
+  if (isHeld) send(main, true, true);
+  send(main, false);
+  for (const code of held.toReversed()) {
+    modifiers &= ~(bits[keyOfCode(code, false)] ?? 0);
+    send(code, false);
+  }
+}
+
 function press(args: Array<string>): unknown {
   const native = host();
-  const [name = "", modifier] = args;
-  const key = KEY_NAMES[name];
-  if (key == null) {
-    const focused = activeElement();
-    if (focused !== body && EDITOR_KEYS.has(name) && isContentEditable(focused))
-      return driveEditor(focused, { text: "", key: name });
+  const [name = "", option] = args;
+  const active = activeElement();
+  if (active !== body && EDITOR_KEYS.has(name) && isContentEditable(active))
+    return driveEditor(active, { text: "", key: name });
+  const named = KEY_NAMES[name];
+  const spec =
+    named == null ? name : option === "shift" ? `ShiftLeft+${named}` : named;
+  if (spec === "")
     throw new Error(
-      "key takes Enter, Space, or Tab, and Backspace, Undo, or Redo in an editable element",
+      "key takes Enter, Space, Tab, or physical key codes joined with +",
     );
-  }
-  const isShift = modifier === "shift";
-  if (native.press == null) {
-    didHostKey(key, true, isShift);
-    settle();
-    didHostKey(key, false, isShift);
-  } else {
-    native.press(key, isShift);
-  }
+  const isHeld = option === "hold";
+  if (native.press == null) pressCodes(spec, isHeld);
+  else native.press(spec, isHeld);
   settle();
   const focused = activeElement();
   return { key: name, focused: focused === body ? null : slots(focused).tag };
@@ -464,12 +522,17 @@ function driveEditor(
 }
 
 function compose(args: Array<string>): unknown {
+  const native = host();
   const [selector = "", text = "", ...marked] = args;
   const element = find(selector);
   actionable(element);
-  if (!isContentEditable(element))
+  if (isContentEditable(element)) return driveEditor(element, { text, marked });
+  if (!isTextControl(element))
     throw new Error(`<${slots(element).tag}> is not editable`);
-  return driveEditor(element, { text, marked });
+  if (native.type == null) emulateComposition(element, text, marked, settle);
+  else native.type(slots(element).nodeId, text, marked);
+  settle();
+  return { value: element.value };
 }
 
 const BASE64 = new Map(
@@ -721,8 +784,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return surfaces();
     }
     case "dismiss": {
-      const [reason = "outside"] = args;
-      return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
+      return dismiss(args);
     }
     case "select": {
       userAction(topView("menu"), "user-select", { title: args.join(" ") });

@@ -7,7 +7,7 @@ import {
   ProgressEvent,
   withEventHandlers,
 } from "./events.ts";
-import { Request, synchronousFetch } from "./fetch.ts";
+import { Request, setInitiator, synchronousFetch } from "./fetch.ts";
 import { Blob } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
 
@@ -522,6 +522,7 @@ class Transfer {
       signal: controller.signal,
       credentials: this.withCredentials ? "include" : "same-origin",
     });
+    setInitiator(request, "xmlhttprequest");
     if (this.isSync) {
       this.sendSync(request);
       return;

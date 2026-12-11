@@ -278,6 +278,9 @@ internal enum class SnEditorObservable {
   Unmark,
   History,
   Undo,
+  Copy,
+  Cut,
+  Paste,
   Redo,
   Region,
   Key,
@@ -293,7 +296,7 @@ internal enum class SnEditorObservable {
   Dismiss,
 }
 
-internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723b6") {
+internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa79a") {
   abstract fun focus(traits: EditorTraits, state: EditorState?)
 
   abstract fun update(state: EditorState)
@@ -344,8 +347,27 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
     return nativeAnswer(nativeEmit(10, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
-  fun emitRedo(): EditorState?? {
+  fun emitCopy(): EditorState?? {
     return nativeAnswer(nativeEmit(11, null)) { r -> r.optional { EditorState.read(this) } }
+  }
+
+  fun emitCut(): EditorState?? {
+    return nativeAnswer(nativeEmit(12, null)) { r -> r.optional { EditorState.read(this) } }
+  }
+
+  fun emitPaste(detail: String): EditorState?? {
+    val w = nativeWriter()
+    try {
+      w.string(detail)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return null
+    }
+    return nativeAnswer(nativeEmit(13, w)) { r -> r.optional { EditorState.read(this) } }
+  }
+
+  fun emitRedo(): EditorState?? {
+    return nativeAnswer(nativeEmit(14, null)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitRegion(detail: TextRange): EditorState?? {
@@ -356,7 +378,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(12, w)) { r -> r.optional { EditorState.read(this) } }
+    return nativeAnswer(nativeEmit(15, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitKey(detail: KeyPress): EditorState?? {
@@ -367,7 +389,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(13, w)) { r -> r.optional { EditorState.read(this) } }
+    return nativeAnswer(nativeEmit(16, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitSurrounding(detail: Surrounding): EditorState?? {
@@ -378,7 +400,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(14, w)) { r -> r.optional { EditorState.read(this) } }
+    return nativeAnswer(nativeEmit(17, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitSelect(detail: TextRange): EditorState?? {
@@ -389,7 +411,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(15, w)) { r -> r.optional { EditorState.read(this) } }
+    return nativeAnswer(nativeEmit(18, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitReplace(detail: Replacement): EditorState?? {
@@ -400,7 +422,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(16, w)) { r -> r.optional { EditorState.read(this) } }
+    return nativeAnswer(nativeEmit(19, w)) { r -> r.optional { EditorState.read(this) } }
   }
 
   fun emitRects(detail: TextRange): List<List<Double>>? {
@@ -411,7 +433,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(17, w)) { r -> r.array { this.array { this.f64() } } }
+    return nativeAnswer(nativeEmit(20, w)) { r -> r.array { this.array { this.f64() } } }
   }
 
   fun emitCaret(detail: Double): List<Double>?? {
@@ -422,7 +444,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(18, w)) { r -> r.optional { this.array { this.f64() } } }
+    return nativeAnswer(nativeEmit(21, w)) { r -> r.optional { this.array { this.f64() } } }
   }
 
   fun emitClosest(detail: EditPoint): Double?? {
@@ -433,7 +455,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(19, w)) { r -> r.optional { this.f64() } }
+    return nativeAnswer(nativeEmit(22, w)) { r -> r.optional { this.f64() } }
   }
 
   fun emitPress(detail: Press): Boolean? {
@@ -444,7 +466,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return null
     }
-    return nativeAnswer(nativeEmit(20, w)) { r -> r.bool() }
+    return nativeAnswer(nativeEmit(23, w)) { r -> r.bool() }
   }
 
   fun emitDrag(detail: HandleDrag) {
@@ -455,7 +477,7 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return
     }
-    nativeEmit(21, w)
+    nativeEmit(24, w)
   }
 
   fun emitAction(detail: String) {
@@ -466,14 +488,14 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       nativeFailed(error)
       return
     }
-    nativeEmit(22, w)
+    nativeEmit(25, w)
   }
 
   fun emitDismiss() {
-    nativeEmit(23, null)
+    nativeEmit(26, null)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()V", "()V", "()V", "()V", "()V", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("()V", "()V", "()V", "()V", "()V", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
@@ -483,19 +505,22 @@ internal abstract class SnEditorSpec : NativeModule("sn.editor", "ee400462cd6723
       8 -> observe(SnEditorObservable.Unmark, active)
       9 -> observe(SnEditorObservable.History, active)
       10 -> observe(SnEditorObservable.Undo, active)
-      11 -> observe(SnEditorObservable.Redo, active)
-      12 -> observe(SnEditorObservable.Region, active)
-      13 -> observe(SnEditorObservable.Key, active)
-      14 -> observe(SnEditorObservable.Surrounding, active)
-      15 -> observe(SnEditorObservable.Select, active)
-      16 -> observe(SnEditorObservable.Replace, active)
-      17 -> observe(SnEditorObservable.Rects, active)
-      18 -> observe(SnEditorObservable.Caret, active)
-      19 -> observe(SnEditorObservable.Closest, active)
-      20 -> observe(SnEditorObservable.Press, active)
-      21 -> observe(SnEditorObservable.Drag, active)
-      22 -> observe(SnEditorObservable.Action, active)
-      23 -> observe(SnEditorObservable.Dismiss, active)
+      11 -> observe(SnEditorObservable.Copy, active)
+      12 -> observe(SnEditorObservable.Cut, active)
+      13 -> observe(SnEditorObservable.Paste, active)
+      14 -> observe(SnEditorObservable.Redo, active)
+      15 -> observe(SnEditorObservable.Region, active)
+      16 -> observe(SnEditorObservable.Key, active)
+      17 -> observe(SnEditorObservable.Surrounding, active)
+      18 -> observe(SnEditorObservable.Select, active)
+      19 -> observe(SnEditorObservable.Replace, active)
+      20 -> observe(SnEditorObservable.Rects, active)
+      21 -> observe(SnEditorObservable.Caret, active)
+      22 -> observe(SnEditorObservable.Closest, active)
+      23 -> observe(SnEditorObservable.Press, active)
+      24 -> observe(SnEditorObservable.Drag, active)
+      25 -> observe(SnEditorObservable.Action, active)
+      26 -> observe(SnEditorObservable.Dismiss, active)
     }
   }
 

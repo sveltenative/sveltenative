@@ -1,3 +1,4 @@
+import type { Canonicalize } from "./intl-canonical.ts";
 import type {
   DayTable,
   FormatRequest,
@@ -6,6 +7,10 @@ import type {
   Tables,
 } from "./intl-data.ts";
 import type { Call } from "./intl-hosted.ts";
+import {
+  installCanonicalLocales,
+  withoutListAliases,
+} from "./intl-canonical.ts";
 import { installCollator } from "./intl-collator.ts";
 import {
   ADAR_II,
@@ -24,15 +29,10 @@ import {
   SYNTHESIZED,
 } from "./intl-data.ts";
 import { assembleHosted, gapLoader } from "./intl-hosted.ts";
-
-type IntlPolyfill = {
-  name: string;
-  isStubbed: boolean;
-  after: Array<string>;
-  triggers: Array<readonly [object, string]>;
-};
+import { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 
 type Payload = {
+  canonicalize: Canonicalize;
   checks: Record<string, () => boolean>;
   runs: Record<string, Array<() => void>>;
   tables: Tables;
@@ -42,6 +42,8 @@ type IntlHost = {
   platform?: string;
   languages?: Array<string>;
   intlData?: Call;
+  load?: (url: string) => boolean;
+  intl?: boolean;
 };
 
 type CalendarDay = {
@@ -75,6 +77,8 @@ function dateKind(trigger: string): DateKind {
 
 type Polyfilled = {
   __addLocaleData: (...entries: Array<LocaleEntry>) => void;
+  __hostDefault?: boolean;
+  __defaultLocale?: string;
   __addCalendarLocaleData?: (
     ...entries: Array<{
       locale: string;
@@ -367,7 +371,7 @@ function isSafari(): boolean {
 }
 
 function byLookup(name: string, options: unknown): unknown {
-  if (name !== "PluralRules" || options === null || isSafari()) return options;
+  if (name !== "PluralRules" || options === null) return options;
   if (
     typeof options === "object" &&
     Reflect.get(options, "localeMatcher") !== undefined
@@ -396,14 +400,30 @@ function hasLocale(name: string, tag: string): boolean {
   );
 }
 
-export function installIntl(
-  polyfills: Array<IntlPolyfill>,
-  loadPayload: () => Payload | undefined,
-): void {
+export function scriptPayload(base: string): () => Payload | undefined {
+  return () => {
+    host()?.load?.(new URL(INTL_SCRIPT, base).href);
+    return Reflect.get(globalThis, "__sveltenativeIntl") as Payload | undefined;
+  };
+}
+
+export function installIntl(loadPayload: () => Payload | undefined): void {
   const pending = new Map(
-    polyfills
-      .filter((polyfill) => polyfill.isStubbed)
-      .map((polyfill) => [polyfill.name, polyfill]),
+    INTL_APIS.filter(
+      ({ name, scope }) =>
+        scope === "constructor" ||
+        typeof Reflect.get(Intl, name) !== "function",
+    ).map((api) => [
+      api.name,
+      {
+        name: api.name,
+        after: api.after,
+        triggers: api.triggers.map(
+          ([type, key]) =>
+            [(type === "Number" ? Number : Date).prototype, key] as const,
+        ),
+      },
+    ]),
   );
   let payload: Payload | undefined;
   const loaded = (): Payload => {
@@ -412,11 +432,18 @@ export function installIntl(
       throw new TypeError("the Intl polyfills could not be loaded");
     return payload;
   };
+  const device = defaultLocale(deviceLanguage());
+  Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
+  const native = host();
+  const platform = native?.platform;
+  const isDevice = platform === "android" || platform === "ios";
+  const claimCanonical = isDevice
+    ? installCanonicalLocales(platform, () => loaded().canonicalize)
+    : undefined;
   const restores = new Map<string, Array<() => void>>();
   const stubs = new Map<string, unknown>();
   const bundled = new Map<string, Map<string, LocaleEntry>>();
   const ready = new Map<string, Map<string, boolean>>();
-  const device = defaultLocale(deviceLanguage());
 
   const isAliased = (name: string, tag: string): boolean => {
     if (loaded().tables.regional.includes(tag)) return false;
@@ -580,13 +607,31 @@ export function installIntl(
     if (changed.size > 0) registerDates(tag, entry, changed);
   };
 
+  let icuLocales: Set<string> | undefined;
+  const hostLocales = (): Set<string> | undefined => {
+    if (icuLocales != null || !isSafari()) return icuLocales;
+    const text = host()?.intlData?.("locales", "", "{}") ?? "";
+    if (text === "") return undefined;
+    icuLocales = new Set<string>();
+    for (const locale of JSON.parse(text) as Array<string>) {
+      if (locale === "und") continue;
+      icuLocales.add(locale);
+      const scriptless = /^([a-z]{2,3})-[A-Z][a-z]{3}-([A-Z]{2}|\d{3})$/u.exec(
+        locale,
+      );
+      if (scriptless != null)
+        icuLocales.add(`${scriptless[1]}-${scriptless[2]}`);
+    }
+    return icuLocales;
+  };
+
   const isSynthesized = (name: string, tag: string): boolean => {
     if (name === "PluralRules") {
-      const entry = pluralEntry(loaded().tables, tag);
+      const entry = pluralEntry(loaded().tables, tag, hostLocales());
       if (entry == null) return false;
       const installed = constructorOf(name);
       if (isSafari()) {
-        installed.__addLocaleData({ ...entry, locale: tag });
+        installed.__addLocaleData(entry);
         return true;
       }
       const keep = new Set(installed.availableLocales).add(entry.locale);
@@ -627,9 +672,11 @@ export function installIntl(
     const isBundled = (): boolean =>
       hasLocale(name, tag) || isAliased(name, tag);
     const isReady =
-      name === "PluralRules" || HOSTED.has(name)
-        ? isSynthesized(name, tag) || isBundled()
-        : isBundled() || isSynthesized(name, tag);
+      name === "PluralRules"
+        ? isSynthesized(name, tag)
+        : HOSTED.has(name)
+          ? isSynthesized(name, tag) || isBundled()
+          : isBundled() || isSynthesized(name, tag);
     known.set(tag, isReady);
     return isReady;
   };
@@ -699,12 +746,17 @@ export function installIntl(
     entry.patches.set(key, patch.data);
   };
 
+  const given = (name: string, locales: unknown): unknown =>
+    name === "PluralRules" && platform != null
+      ? withoutListAliases(platform, locales)
+      : locales;
+
   const withLocales = (
     name: string,
     args: Array<unknown>,
     kind: DateKind = ["any", "date"],
   ): Array<unknown> => {
-    const locales = ensure(name, args[0]);
+    const locales = ensure(name, given(name, args[0]));
     if (name === "DateTimeFormat") {
       withCalendar(args[0], args[1]);
       prepareFormats(dateTag(args[0]), requestOf(args[1], ...kind));
@@ -741,8 +793,12 @@ export function installIntl(
         if (key !== "supportedLocalesOf" || typeof value !== "function")
           return value;
         return (requested: unknown, options: unknown): unknown => {
-          ensure(name, requested, true);
-          return Reflect.apply(value, inner, [requested, options]) as unknown;
+          const locales = given(name, requested);
+          ensure(name, locales, true);
+          return Reflect.apply(value, inner, [
+            locales,
+            byLookup(name, options),
+          ]) as unknown;
         };
       },
     });
@@ -817,8 +873,11 @@ export function installIntl(
     installed: Polyfilled,
     locales: Set<string>,
   ): void => {
-    if (name === "PluralRules" && !isSafari()) dropAliases(installed, locales);
-    else if (name === "DateTimeFormat") hostZones(installed);
+    if (name === "PluralRules" && !isSafari()) {
+      dropAliases(installed, locales);
+      installed.__hostDefault = false;
+      installed.__defaultLocale = device;
+    } else if (name === "DateTimeFormat") hostZones(installed);
     else if (name === "ListFormat" && isSafari()) isolateLists(installed);
     else if (name === "supportedValuesOf")
       listZones(
@@ -846,7 +905,6 @@ export function installIntl(
     const { checks, runs } = loaded();
     if (checks[name]?.() !== true) return;
     for (const dependency of polyfill.after) install(dependency);
-    Reflect.set(Intl, HOST_DEFAULT_LOCALE, device);
     const [first, ...rest] = runs[name] ?? [];
     first?.();
     const installed = constructorOf(name);
@@ -860,6 +918,7 @@ export function installIntl(
       };
     }
     for (const run of rest) run();
+    claimCanonical?.();
     if (typeof add === "function") installed.__addLocaleData = add;
     adjust(name, installed, new Set(bundled.get(name)?.keys()));
     const isComposed = name === "DurationFormat";
@@ -916,7 +975,7 @@ export function installIntl(
     restores.set(name, [restoreIntl, ...restoreTriggers]);
   }
 
-  const call = host()?.intlData;
-  if (call != null && host()?.platform === "android")
-    installCollator(call, () => device);
+  if (native != null) native.intl = true;
+  const call = native?.intlData;
+  if (isDevice && call != null) installCollator(call, () => device);
 }

@@ -201,8 +201,6 @@ internal class ContentEditor(
     return call { it.emitInsert(String(Character.toChars(character))) }
   }
 
-  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = isEditing && key(event) || super.onKeyDown(keyCode, event)
-
   private inner class Connection : BaseInputConnection(this@ContentEditor, true) {
     override fun getEditable(): Editable = mirror
 
@@ -247,7 +245,7 @@ internal class ContentEditor(
     override fun setSelection(start: Int, end: Int): Boolean =
       call { it.emitSelect(TextRange(start.toDouble(), end.toDouble())) }
 
-    override fun sendKeyEvent(event: KeyEvent): Boolean = key(event)
+    override fun sendKeyEvent(event: KeyEvent): Boolean = if (event.scanCode != 0) super.sendKeyEvent(event) else key(event)
 
     override fun performEditorAction(editorAction: Int): Boolean =
       when (editorAction) {

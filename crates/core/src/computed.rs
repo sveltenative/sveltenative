@@ -125,6 +125,7 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             WordBreak::BreakAll => "break-all",
             WordBreak::KeepAll => "keep-all",
             WordBreak::BreakWord => "break-word",
+            WordBreak::AutoPhrase => "auto-phrase",
         }),
         "-webkit-line-clamp" => Some(
             style
@@ -477,7 +478,11 @@ pub fn is_shorthand(name: &str) -> bool {
             name,
             "text-decoration"
                 | "text-emphasis"
+                | "-webkit-text-stroke"
+                | "text-box"
                 | "font"
+                | "font-variant"
+                | "font-synthesis"
                 | "container"
                 | "transition"
                 | "animation"
@@ -669,6 +674,18 @@ pub fn shorthand(
             Some(read(&["list-style-position", "list-style-image", "list-style-type"])?.join(" "))
         }
         "text-emphasis" => Some(read(&["text-emphasis-style", "text-emphasis-color"])?.join(" ")),
+        "-webkit-text-stroke" => {
+            Some(read(&["-webkit-text-stroke-width", "-webkit-text-stroke-color"])?.join(" "))
+        }
+        "text-box" => {
+            let values = read(&["text-box-trim", "text-box-edge"])?;
+            Some(match (values[0].as_str(), values[1].as_str()) {
+                ("none", "auto") => "normal".to_owned(),
+                (trim, "auto") => trim.to_owned(),
+                ("trim-both", edge) => edge.to_owned(),
+                (trim, edge) => format!("{trim} {edge}"),
+            })
+        }
         "text-decoration" => {
             let values = read(&[
                 "text-decoration-line",
@@ -695,6 +712,10 @@ pub fn shorthand(
                 parts.join(" ")
             })
         }
+        "font-variant" | "font-synthesis" => {
+            let lookup = std::cell::RefCell::new(&mut get);
+            crate::variant::shorthand(name, &|longhand| (lookup.borrow_mut())(longhand))?
+        }
         "font" => {
             let values = read(&[
                 "font-style",
@@ -707,11 +728,29 @@ pub fn shorthand(
                 "font-variation-settings",
                 "font-optical-sizing",
                 "font-stretch",
+                "font-variant-caps",
+            ])?;
+            let initial = read(&[
+                "font-kerning",
+                "font-variant-ligatures",
+                "font-variant-east-asian",
+                "font-variant-position",
+                "font-variant-alternates",
+                "font-variant-emoji",
+                "font-size-adjust",
+                "font-language-override",
             ])?;
             if values[1] != "normal"
                 || values[6] != "normal"
                 || values[7] != "normal"
                 || values[8] != "auto"
+                || !matches!(values[10].as_str(), "normal" | "small-caps")
+                || initial
+                    .iter()
+                    .zip([
+                        "auto", "normal", "normal", "normal", "normal", "normal", "none", "normal",
+                    ])
+                    .any(|(value, default)| value != default)
             {
                 return Some(String::new());
             }
@@ -725,6 +764,9 @@ pub fn shorthand(
             let mut parts = Vec::new();
             if values[0] != "normal" {
                 parts.push(values[0].clone());
+            }
+            if values[10] != "normal" {
+                parts.push(values[10].clone());
             }
             if values[2] != "400" {
                 parts.push(values[2].clone());

@@ -59,7 +59,7 @@ Where the custom renderer still has gaps (`bind:` on elements, transitions, and 
 
 Your app's JavaScript runs on Hermes V1 on both platforms, on the UI thread, which is the same arrangement as a browser's main thread. That's why your event handler can update a view in the same frame as the touch that triggered it.
 
-Because Hermes doesn't support every modern feature, the build lowers syntax to ES2017 and adds the missing pieces it can, but dynamic `import()` doesn't work on a device.
+Because Hermes doesn't support every modern feature, the build lowers syntax to ES2024 (and async generators further) and adds the missing pieces it can, but dynamic `import()` doesn't work on a device.
 
 ### The core
 

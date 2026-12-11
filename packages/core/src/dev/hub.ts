@@ -103,6 +103,7 @@ export class Hub {
   >();
   private readonly server = new WebSocketServer({ noServer: true });
   private nextId = 0;
+  private nextClient = 0;
   private readonly start: () => Message;
   private readonly logger: () => Logger;
   private readonly detected: () => ReadonlySet<string>;
@@ -173,7 +174,8 @@ export class Hub {
           this.controllers.add(socket);
           return;
         }
-        const connection = new Connection(message.device, (payload) => {
+        const device = { ...message.device, id: String(++this.nextClient) };
+        const connection = new Connection(device, (payload) => {
           this.post(socket, { channel: "vite", payload });
         });
         this.connections.set(socket, connection);
@@ -256,7 +258,11 @@ export class Hub {
       socket,
       device,
     }));
-    const named = devices.filter(({ device }) => device.name === name);
+    const exact = devices.filter(({ device }) => device.id === name);
+    const named =
+      exact.length > 0
+        ? exact
+        : devices.filter(({ device }) => device.name === name);
     const matching =
       named.length > 0
         ? named

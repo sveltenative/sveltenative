@@ -30,6 +30,10 @@ internal class TextDecor(val key: Long, values: FloatArray) {
   val markSize: Float
   val markY: Float
   val mark: String
+  val gaps: IntArray
+  val gapSizes: FloatArray
+  val strokeWidth: Float
+  val strokeColor: Int
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -39,6 +43,15 @@ internal class TextDecor(val key: Long, values: FloatArray) {
     markSize = reader.float()
     markY = reader.float()
     mark = String(ByteArray(reader.int()) { reader.int().toByte() }, Charsets.UTF_8)
+    val count = reader.int()
+    gaps = IntArray(count)
+    gapSizes = FloatArray(count)
+    for (index in 0 until count) {
+      gaps[index] = reader.int()
+      gapSizes[index] = reader.float()
+    }
+    strokeWidth = reader.float()
+    strokeColor = reader.color()
   }
 }
 
@@ -68,11 +81,16 @@ internal class TextLayout(
   val wordSpacing: Float,
   val density: Float,
 ) {
+  private var gaps = IntArray(0)
+  private var gapSizes = FloatArray(0)
+
   private fun characters(visit: (Int, Int, Float, Float, TextPaint) -> Unit) =
-    typesetter.characters(text, paint, family, weight, italic, width, rtl, wordSpacing, visit)
+    typesetter.characters(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes, visit)
 
   fun ink(decor: TextDecor): TextInk {
     val d = density
+    gaps = decor.gaps
+    gapSizes = FloatArray(decor.gapSizes.size) { decor.gapSizes[it] * d }
     val lines = decor.lines.map { InkLine(linePath(it), it.color, it.overText) }
     var marks = FloatArray(0)
     var markPaint: TextPaint? = null
@@ -86,7 +104,7 @@ internal class TextLayout(
     }
     if (decor.mark.isNotEmpty() && decor.markSize > 0f) {
       val chosen = typesetter.paint(family, decor.markSize, weight, italic, 0f)
-      val measured = FloatArray(10)
+      val measured = FloatArray(11)
       typesetter.measure(decor.mark, family, decor.markSize, weight, italic, 0f, 0, "", measured)
       markWidth = measured[0] * d
       val centers = ArrayList<Float>()
@@ -100,6 +118,7 @@ internal class TextLayout(
       val metrics = chosen.fontMetrics
       for (x in marks) bounds.union(x, markBaseline + metrics.ascent, x + markWidth, markBaseline + metrics.descent)
     }
+    if (decor.strokeWidth > 0f) bounds.inset(-decor.strokeWidth * d / 2f, -decor.strokeWidth * d / 2f)
     var reach = edge(bounds)
     for (shadow in decor.shadows) {
       if (shadow.color ushr 24 == 0) continue

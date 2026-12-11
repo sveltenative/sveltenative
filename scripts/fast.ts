@@ -65,6 +65,7 @@ function cargoSummary(output: string): string {
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), "sveltenative-generated-"));
 const generated = path.join(scratch, "sveltenative.h");
+const generatedCrypto = path.join(scratch, "sveltenative_crypto.h");
 const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const results = await Promise.all([
@@ -91,6 +92,30 @@ const results = await Promise.all([
         "--exit-code",
         "crates/core/include/sveltenative.h",
         generated,
+      ],
+    },
+    {
+      name: "crypto header",
+      command: "cbindgen",
+      args: [
+        "--config",
+        "crates/crypto/cbindgen.toml",
+        "--crate",
+        "sveltenative-crypto",
+        "--output",
+        generatedCrypto,
+        "crates/crypto",
+      ],
+    },
+    {
+      name: "crypto header matches",
+      command: "git",
+      args: [
+        "diff",
+        "--no-index",
+        "--exit-code",
+        "crates/core/include/sveltenative_crypto.h",
+        generatedCrypto,
       ],
     },
   ]),

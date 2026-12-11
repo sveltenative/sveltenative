@@ -7,7 +7,13 @@ import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
 import { CAPABILITIES_FILE } from "@sveltenative/core/internal/specs";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -127,14 +133,20 @@ export function compile(bundle: string): void {
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
-  if (!existsSync(manifest)) return;
-  const workers = JSON.parse(readFileSync(manifest, "utf8")) as Array<string>;
+  const workers = existsSync(manifest)
+    ? (JSON.parse(readFileSync(manifest, "utf8")) as Array<string>)
+    : [];
+  rmSync(manifest, { force: true });
   for (const worker of workers) {
     const source = path.join(bundle, worker);
     compileFile(source, ["-emit-async-break-check"]);
     rmSync(source);
   }
-  rmSync(manifest);
+  const internal = path.join(bundle, path.dirname(WORKERS));
+  if (!existsSync(internal)) return;
+  for (const file of readdirSync(internal))
+    if (file.endsWith(".js"))
+      compileFile(path.join(internal, file), ["-emit-async-break-check"]);
 }
 
 async function pluginApi(plugins: PluginOption): Promise<NativeApi | null> {
@@ -162,22 +174,31 @@ export async function loadConfig(root: string): Promise<AppConfig> {
   return api?.config ?? {};
 }
 
+export function devAppId(
+  root: string,
+  platform: NativePlatform,
+  linked: Linked = link(root),
+): string {
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  ) as { name?: string };
+  const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
+  return own !== "" && hasNativeCode(linked)
+    ? `${DEV_APP}.${idSegment(own)}`
+    : DEV_APP;
+}
+
 export async function devShell(
   root: string,
   platform: NativePlatform,
 ): Promise<Shell> {
   const config = await loadConfig(root);
   const linked = link(root, { config });
-  const manifest = JSON.parse(
-    readFileSync(path.join(root, "package.json"), "utf8"),
-  ) as { name?: string };
-  const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
-  const hasNative = hasNativeCode(linked) && own !== "";
   return {
     root,
     name: "Svelte Native",
     product: "DevApp",
-    id: hasNative ? `${DEV_APP}.${idSegment(own)}` : DEV_APP,
+    id: devAppId(root, platform, linked),
     version: "1.0",
     build: 1,
     icon: ICON,

@@ -1264,7 +1264,8 @@ final class TextLayer: CALayer {
 
   @MainActor
   func show(_ node: Node, engine: TextEngine, color: SnColor, paint: TextPaint?, in content: CGRect) {
-    let string = engine.attributed(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl)
+    let string = engine.attributed(
+      node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl, gaps: paint?.gaps ?? [])
     let line = CTLineCreateWithAttributedString(string)
     self.line = line
     characters = string.string as NSString
@@ -1356,10 +1357,19 @@ final class TextLayer: CALayer {
     context.saveGState()
     context.textMatrix = .identity
     context.setFillColor(color)
+    context.setStrokeColor(color)
     context.translateBy(x: start, y: baseline)
     context.scaleBy(x: 1, y: -1)
     context.textPosition = .zero
     CTLineDraw(line, context)
+    if let paint, paint.strokeWidth > 0, let stroke = tint ?? paint.strokeColor.cgColor {
+      context.setTextDrawingMode(.stroke)
+      context.setLineWidth(paint.strokeWidth)
+      context.setLineJoin(.miter)
+      context.setStrokeColor(stroke)
+      context.textPosition = .zero
+      CTLineDraw(line, context)
+    }
     context.restoreGState()
     for decoration in lines where decoration.overText {
       draw(decoration, in: context, tint: tint)

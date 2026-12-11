@@ -26,6 +26,7 @@ use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
 use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
+use crate::variant::{self, Variant};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Env {
@@ -470,6 +471,7 @@ pub enum WordBreak {
     BreakAll,
     KeepAll,
     BreakWord,
+    AutoPhrase,
 }
 
 pub mod numeric {
@@ -478,12 +480,25 @@ pub mod numeric {
     pub const PROPORTIONAL: u8 = 4;
     pub const TABULAR: u8 = 8;
     pub const SLASHED_ZERO: u8 = 16;
-    pub const KEYWORDS: [(&str, u8); 5] = [
+    pub const DIAGONAL: u8 = 32;
+    pub const STACKED: u8 = 64;
+    pub const ORDINAL: u8 = 128;
+    pub const KEYWORDS: [(&str, u8); 8] = [
         ("lining-nums", LINING),
         ("oldstyle-nums", OLDSTYLE),
         ("proportional-nums", PROPORTIONAL),
         ("tabular-nums", TABULAR),
+        ("diagonal-fractions", DIAGONAL),
+        ("stacked-fractions", STACKED),
+        ("ordinal", ORDINAL),
         ("slashed-zero", SLASHED_ZERO),
+    ];
+    pub const GROUPS: [u8; 5] = [
+        LINING | OLDSTYLE,
+        PROPORTIONAL | TABULAR,
+        DIAGONAL | STACKED,
+        ORDINAL,
+        SLASHED_ZERO,
     ];
 }
 
@@ -600,10 +615,15 @@ pub struct ComputedStyle {
     pub unicode_bidi: UnicodeBidi,
     pub vertical_align: VerticalAlign,
     pub text_indent: Len,
+    pub text_indent_hanging: bool,
+    pub text_indent_each_line: bool,
     pub word_spacing: f32,
     pub overflow_wrap: OverflowWrap,
     pub word_break: WordBreak,
     pub ellipsis: bool,
+    pub text_box_trim: [bool; 2],
+    pub text_box_edge: Option<[u8; 2]>,
+    pub overflow_anchor: bool,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
     pub numeric: u8,
@@ -612,6 +632,8 @@ pub struct ComputedStyle {
     pub font_stretch: f32,
     pub optical_sizing: bool,
     pub font_settings: Rc<str>,
+    pub language: Rc<str>,
+    pub variant: Variant,
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
@@ -848,10 +870,15 @@ impl ComputedStyle {
             unicode_bidi: UnicodeBidi::Normal,
             vertical_align: VerticalAlign::Baseline,
             text_indent: Len::ZERO,
+            text_indent_hanging: false,
+            text_indent_each_line: false,
             word_spacing: 0.0,
             overflow_wrap: OverflowWrap::Normal,
             word_break: WordBreak::Normal,
             ellipsis: false,
+            text_box_trim: [false; 2],
+            text_box_edge: None,
+            overflow_anchor: true,
             line_clamp: None,
             box_orient_vertical: false,
             numeric: 0,
@@ -859,7 +886,9 @@ impl ComputedStyle {
             font_variations: Rc::from(""),
             font_stretch: 100.0,
             optical_sizing: true,
-            font_settings: Rc::from(""),
+            font_settings: Rc::from("chws=1"),
+            language: Rc::from(""),
+            variant: Variant::default(),
             appearance: false,
             accent_color: None,
             caret_color: None,
@@ -929,6 +958,8 @@ impl ComputedStyle {
             text_transform: parent.text_transform,
             rtl: parent.rtl,
             text_indent: parent.text_indent,
+            text_indent_hanging: parent.text_indent_hanging,
+            text_indent_each_line: parent.text_indent_each_line,
             word_spacing: parent.word_spacing,
             overflow_wrap: parent.overflow_wrap,
             word_break: parent.word_break,
@@ -938,6 +969,8 @@ impl ComputedStyle {
             font_stretch: parent.font_stretch,
             optical_sizing: parent.optical_sizing,
             font_settings: parent.font_settings.clone(),
+            language: parent.language.clone(),
+            variant: parent.variant.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
             decoration: parent.used_decoration(),
@@ -1486,9 +1519,60 @@ fn white_space(name: &str, value: &str, keyword: bool) -> Vec<(String, String)> 
     longhands(mode.unwrap_or("wrap"), other.unwrap_or(initial))
 }
 
+pub(crate) fn numeric_bits(value: &str) -> Option<u8> {
+    if value.trim().eq_ignore_ascii_case("normal") {
+        return Some(0);
+    }
+    let mut bits = 0;
+    for part in value.split_ascii_whitespace() {
+        let (_, bit) = numeric::KEYWORDS
+            .iter()
+            .find(|(keyword, _)| keyword.eq_ignore_ascii_case(part))?;
+        let group = numeric::GROUPS.iter().find(|group| *group & bit != 0)?;
+        if bits & group != 0 {
+            return None;
+        }
+        bits |= bit;
+    }
+    Some(bits)
+}
+
+fn text_box_edge(value: &str) -> Option<Option<[u8; 2]>> {
+    let parts: Vec<String> = value
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let over = |part: &str| ["text", "cap", "ex"].iter().position(|name| *name == part);
+    let under = |part: &str| ["text", "alphabetic"].iter().position(|name| *name == part);
+    match &parts[..] {
+        [only] if only == "auto" => Some(None),
+        [only] if only == "text" => Some(Some([0, 0])),
+        [first, second] => Some(Some([over(first)? as u8, under(second)? as u8])),
+        _ => None,
+    }
+}
+
+pub(crate) fn serialize_text_box_edge(edge: Option<[u8; 2]>) -> String {
+    match edge {
+        None => "auto".to_owned(),
+        Some([0, 0]) => "text".to_owned(),
+        Some([over, under]) => format!(
+            "{} {}",
+            ["text", "cap", "ex"][usize::from(over)],
+            ["text", "alphabetic"][usize::from(under)]
+        ),
+    }
+}
+
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(target) = alias(name) {
         return expand(target, value);
+    }
+    if let Some(longhands) = variant::expand(name, value) {
+        return longhands;
+    }
+    if matches!(name, "font-variant" | "font-synthesis") {
+        return Vec::new();
     }
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
@@ -1608,6 +1692,85 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-style".to_owned(), style.to_owned()),
                 ("text-decoration-color".to_owned(), color),
                 ("text-decoration-thickness".to_owned(), thickness.to_owned()),
+            ]
+        }
+        "text-box" => {
+            if keyword {
+                return ["trim", "edge"]
+                    .iter()
+                    .map(|part| (format!("text-box-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let lower: Vec<String> = parts.iter().map(|part| part.to_ascii_lowercase()).collect();
+            if lower.len() == 1 && lower[0] == "normal" {
+                return vec![
+                    ("text-box-trim".to_owned(), "none".to_owned()),
+                    ("text-box-edge".to_owned(), "auto".to_owned()),
+                ];
+            }
+            let trims = ["none", "trim-start", "trim-end", "trim-both"];
+            let mut trim = None;
+            let mut edge: Vec<&str> = Vec::new();
+            for (index, part) in lower.iter().enumerate() {
+                if trims.contains(&part.as_str()) {
+                    if trim.is_some() || (!edge.is_empty() && index != lower.len() - 1) {
+                        return Vec::new();
+                    }
+                    trim = Some(part.as_str());
+                } else {
+                    edge.push(part.as_str());
+                }
+            }
+            let edge = if edge.is_empty() {
+                "auto".to_owned()
+            } else {
+                edge.join(" ")
+            };
+            if text_box_edge(&edge).is_none() {
+                return Vec::new();
+            }
+            vec![
+                (
+                    "text-box-trim".to_owned(),
+                    trim.unwrap_or("trim-both").to_owned(),
+                ),
+                ("text-box-edge".to_owned(), edge),
+            ]
+        }
+        "-webkit-text-stroke" => {
+            if keyword {
+                return ["width", "color"]
+                    .iter()
+                    .map(|part| (format!("-webkit-text-stroke-{part}"), value.to_owned()))
+                    .collect();
+            }
+            if parts.len() > 2 {
+                return Vec::new();
+            }
+            let mut width = None;
+            let mut color = None;
+            for part in &parts {
+                let is_width = matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                ) || values::length(part, &NO_UNITS).is_some();
+                if is_width && width.is_none() {
+                    width = Some(*part);
+                } else if !is_width && color.is_none() {
+                    color = Some(*part);
+                } else {
+                    return Vec::new();
+                }
+            }
+            vec![
+                (
+                    "-webkit-text-stroke-width".to_owned(),
+                    width.unwrap_or("0px").to_owned(),
+                ),
+                (
+                    "-webkit-text-stroke-color".to_owned(),
+                    color.unwrap_or("currentcolor").to_owned(),
+                ),
             ]
         }
         "text-emphasis" => {
@@ -1813,28 +1976,47 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "font" => {
+            const RESET: [(&str, &str); 14] = [
+                ("font-variation-settings", "normal"),
+                ("font-optical-sizing", "auto"),
+                ("font-feature-settings", "normal"),
+                ("font-kerning", "auto"),
+                ("font-variant-ligatures", "normal"),
+                ("font-variant-numeric", "normal"),
+                ("font-variant-east-asian", "normal"),
+                ("font-variant-position", "normal"),
+                ("font-variant-alternates", "normal"),
+                ("font-variant-emoji", "normal"),
+                ("font-size-adjust", "none"),
+                ("font-language-override", "normal"),
+                ("font-variant-caps", "normal"),
+                ("font-family", ""),
+            ];
             if keyword {
                 return [
                     "font-size",
                     "font-weight",
                     "font-style",
-                    "font-family",
                     "line-height",
                     "font-stretch",
-                    "font-variation-settings",
-                    "font-optical-sizing",
                 ]
+                .into_iter()
+                .chain(RESET.iter().map(|(name, _)| *name))
                 .map(|k| (k.to_owned(), value.to_owned()))
-                .to_vec();
+                .collect();
             }
             let mut out = vec![
                 ("font-style".to_owned(), "normal".to_owned()),
                 ("font-weight".to_owned(), "normal".to_owned()),
                 ("line-height".to_owned(), "normal".to_owned()),
                 ("font-stretch".to_owned(), "normal".to_owned()),
-                ("font-variation-settings".to_owned(), "normal".to_owned()),
-                ("font-optical-sizing".to_owned(), "auto".to_owned()),
             ];
+            out.extend(
+                RESET[..13]
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            );
+            let caps = out.len() - 1;
             let mut index = 0;
             while index < parts.len() {
                 let part = parts[index];
@@ -1845,7 +2027,8 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     _ if crate::font::STRETCHES.iter().any(|(name, _)| *name == part) => {
                         out[3].1 = part.to_owned();
                     }
-                    "normal" | "small-caps" => {}
+                    "small-caps" => out[caps].1 = part.to_owned(),
+                    "normal" => {}
                     _ => break,
                 }
                 index += 1;
@@ -2231,16 +2414,46 @@ impl ComputedStyle {
                 axes.push((tag, value.to_owned()));
             }
         }
-        let mut settings: Vec<String> = self
-            .font_features
-            .split(',')
-            .filter(|feature| !feature.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let mut settings = Vec::new();
+        self.variant
+            .features(self.letter_spacing != 0.0, &mut settings);
+        settings.extend(
+            self.font_features
+                .split(',')
+                .filter(|feature| !feature.is_empty())
+                .map(str::to_owned),
+        );
+        if self.text.keyword("text-spacing-trim") != "space-all"
+            && !settings.iter().any(|entry| {
+                entry.split_once('=').is_some_and(|(tag, value)| {
+                    tag == "chws" || (matches!(tag, "halt" | "palt") && value != "0")
+                })
+            })
+        {
+            settings.push("chws=1".to_owned());
+        }
+        if let Some(tag) = self.variant.position() {
+            settings.push(format!("{tag}=1"));
+        }
+        if let Some(presentation) = self.variant.presentation() {
+            settings.push(format!("%{presentation}"));
+        }
+        settings.extend(self.variant.caps_directive());
+        settings.extend(self.variant.adjust_directive());
+        settings.extend(self.variant.synthesis_directive());
+        if !self.variant.family_features.is_empty() {
+            settings.push(self.variant.family_features.to_string());
+        }
+        if let Some(language) = self.variant.shaping_language() {
+            settings.push(format!("&{language}"));
+        }
         settings.extend(
             axes.into_iter()
                 .map(|(tag, value)| format!("{tag}:{value}")),
         );
+        if !self.language.is_empty() {
+            settings.push(format!("#{}", self.language));
+        }
         let settings = settings.join(",");
         if *self.font_settings != *settings {
             self.font_settings = Rc::from(settings);
@@ -2382,16 +2595,26 @@ impl ComputedStyle {
             "text-wrap-mode" => self.white_space.wrap = from.white_space.wrap,
             "text-wrap-style" => self.text_wrap_style = from.text_wrap_style,
             "line-break" => self.line_break = from.line_break,
-            "letter-spacing" => self.letter_spacing = from.letter_spacing,
+            "letter-spacing" => {
+                self.letter_spacing = from.letter_spacing;
+                self.settle_font();
+            }
             "text-transform" => self.text_transform = from.text_transform,
             "direction" => self.rtl = from.rtl,
             "unicode-bidi" => self.unicode_bidi = from.unicode_bidi,
             "vertical-align" => self.vertical_align = from.vertical_align,
-            "text-indent" => self.text_indent = from.text_indent,
+            "text-indent" => {
+                self.text_indent = from.text_indent;
+                self.text_indent_hanging = from.text_indent_hanging;
+                self.text_indent_each_line = from.text_indent_each_line;
+            }
             "word-spacing" => self.word_spacing = from.word_spacing,
             "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
             "word-break" => self.word_break = from.word_break,
             "text-overflow" => self.ellipsis = from.ellipsis,
+            "text-box-trim" => self.text_box_trim = from.text_box_trim,
+            "text-box-edge" => self.text_box_edge = from.text_box_edge,
+            "overflow-anchor" => self.overflow_anchor = from.overflow_anchor,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
             "font-variant-numeric" => self.numeric = from.numeric,
@@ -2446,6 +2669,13 @@ impl ComputedStyle {
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
             _ if typography::is_longhand(name) => {
                 typography::copy(Rc::make_mut(&mut self.text), name, &from.text);
+                if name == "text-spacing-trim" {
+                    self.settle_font();
+                }
+            }
+            _ if variant::is_longhand(name) => {
+                variant::copy(&mut self.variant, name, &from.variant);
+                self.settle_font();
             }
             _ if generated::is_longhand(name) => {
                 generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
@@ -2484,8 +2714,24 @@ impl ComputedStyle {
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
         }
+        if name == "math-depth" {
+            return typography::math_depth(value, &parent.text, units)
+                .map(|depth| Rc::make_mut(&mut self.text).math_depth = depth)
+                .is_some();
+        }
         if typography::is_longhand(name) {
-            return typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            let set = typography::set(Rc::make_mut(&mut self.text), name, value, units, self.dark);
+            if set && name == "text-spacing-trim" {
+                self.settle_font();
+            }
+            return set;
+        }
+        if variant::is_longhand(name) {
+            if !variant::set(&mut self.variant, name, value) {
+                return false;
+            }
+            self.settle_font();
+            return true;
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -2856,6 +3102,10 @@ impl ComputedStyle {
                 .or(match value {
                     "smaller" => Some(parent_size / 1.2),
                     "larger" => Some(parent_size * 1.2),
+                    "math" => Some(
+                        parent_size
+                            * typography::math_scale(parent.text.math_depth, self.text.math_depth),
+                    ),
                     _ => None,
                 })
                 .or_else(|| {
@@ -3065,15 +3315,18 @@ impl ComputedStyle {
                 self.line_break = line_break;
                 true
             }
-            "letter-spacing" => match value {
-                "normal" => {
-                    self.letter_spacing = 0.0;
-                    true
-                }
-                _ => len(value)
-                    .map(|l| self.letter_spacing = l.resolve(self.font_size))
-                    .is_some(),
-            },
+            "letter-spacing" => {
+                let spacing = match value {
+                    "normal" => Some(0.0),
+                    _ => len(value).map(|l| l.resolve(self.font_size)),
+                };
+                let Some(spacing) = spacing else {
+                    return false;
+                };
+                self.letter_spacing = spacing;
+                self.settle_font();
+                true
+            }
             "direction" => {
                 self.rtl = match value {
                     "ltr" => false,
@@ -3102,7 +3355,42 @@ impl ComputedStyle {
                 })
                 .map(|align| self.vertical_align = align)
                 .is_some(),
-            "text-indent" => len(value).map(|l| self.text_indent = l).is_some(),
+            "text-indent" => {
+                let mut rest = value.trim();
+                let mut flags = [false; 2];
+                'strip: loop {
+                    for (index, keyword) in ["hanging", "each-line"].into_iter().enumerate() {
+                        if flags[index] {
+                            continue;
+                        }
+                        let tail = rest.len().checked_sub(keyword.len()).filter(|&at| {
+                            rest.is_char_boundary(at)
+                                && rest[at..].eq_ignore_ascii_case(keyword)
+                                && (at == 0 || rest[..at].ends_with(char::is_whitespace))
+                        });
+                        let head = rest.get(..keyword.len()).filter(|head| {
+                            head.eq_ignore_ascii_case(keyword)
+                                && rest[keyword.len()..].starts_with(char::is_whitespace)
+                        });
+                        if let Some(at) = tail {
+                            rest = rest[..at].trim_end();
+                        } else if head.is_some() {
+                            rest = rest[keyword.len()..].trim_start();
+                        } else {
+                            continue;
+                        }
+                        flags[index] = true;
+                        continue 'strip;
+                    }
+                    break;
+                }
+                let Some(length) = len(rest) else {
+                    return false;
+                };
+                self.text_indent = length;
+                [self.text_indent_hanging, self.text_indent_each_line] = flags;
+                true
+            }
             "word-spacing" => match value {
                 "normal" => {
                     self.word_spacing = 0.0;
@@ -3128,8 +3416,34 @@ impl ComputedStyle {
                     "break-all" => WordBreak::BreakAll,
                     "keep-all" => WordBreak::KeepAll,
                     "break-word" => WordBreak::BreakWord,
+                    "auto-phrase" => WordBreak::AutoPhrase,
                     _ => return false,
                 };
+                true
+            }
+            "text-box-trim" => {
+                self.text_box_trim = match value {
+                    "none" => [false, false],
+                    "trim-start" => [true, false],
+                    "trim-end" => [false, true],
+                    "trim-both" => [true, true],
+                    _ => return false,
+                };
+                true
+            }
+            "overflow-anchor" => {
+                self.overflow_anchor = match value {
+                    "auto" => true,
+                    "none" => false,
+                    _ => return false,
+                };
+                true
+            }
+            "text-box-edge" => {
+                let Some(edge) = text_box_edge(value) else {
+                    return false;
+                };
+                self.text_box_edge = edge;
                 true
             }
             "text-overflow" => {
@@ -3159,23 +3473,9 @@ impl ComputedStyle {
                 };
                 true
             }
-            "font-variant-numeric" => {
-                let mut bits = 0;
-                for part in value.split_whitespace() {
-                    if part == "normal" {
-                        continue;
-                    }
-                    match numeric::KEYWORDS
-                        .iter()
-                        .find(|(keyword, _)| *keyword == part)
-                    {
-                        Some((_, bit)) => bits |= bit,
-                        None => return false,
-                    }
-                }
-                self.numeric = bits;
-                true
-            }
+            "font-variant-numeric" => numeric_bits(value)
+                .map(|bits| self.numeric = bits)
+                .is_some(),
             "font-feature-settings" => {
                 if value == "normal" {
                     self.font_features = Rc::from("");
@@ -3555,9 +3855,27 @@ impl ComputedStyle {
                     .find(|(_, candidate)| *candidate == align)
                     .map(|(keyword, _)| (*keyword).to_owned())?,
             },
-            "text-indent" => len(self.text_indent),
+            "text-indent" => {
+                let mut value = len(self.text_indent);
+                if self.text_indent_hanging {
+                    value.push_str(" hanging");
+                }
+                if self.text_indent_each_line {
+                    value.push_str(" each-line");
+                }
+                value
+            }
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "text-box-trim" => match self.text_box_trim {
+                [false, false] => "none",
+                [true, false] => "trim-start",
+                [false, true] => "trim-end",
+                [true, true] => "trim-both",
+            }
+            .to_owned(),
+            "text-box-edge" => serialize_text_box_edge(self.text_box_edge),
+            "overflow-anchor" => if self.overflow_anchor { "auto" } else { "none" }.to_owned(),
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
@@ -3593,6 +3911,7 @@ impl ComputedStyle {
             _ if typography::is_longhand(name) => {
                 typography::css_value(&self.text, name, self.color)?
             }
+            _ if variant::is_longhand(name) => variant::css_value(&self.variant, name, None)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
@@ -4288,6 +4607,7 @@ fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Di
 struct Shared {
     declarations: Vec<(usize, u32)>,
     is_root: bool,
+    language: Option<Box<str>>,
     env: Env,
     rem: f32,
     rlh: f32,
@@ -4327,6 +4647,28 @@ pub struct Styler {
     starting: bool,
     highlights: bool,
     font_generation: u32,
+    feature_values: variant::FeatureValues,
+    palettes: crate::palette::Rules,
+}
+
+fn register_feature_values(
+    into: &mut variant::FeatureValues,
+    palettes: &mut crate::palette::Rules,
+    sheet: &Sheet,
+) {
+    for (name, families, values) in &sheet.palette_values {
+        for family in families {
+            palettes.insert((name.clone(), family.clone()), values.clone());
+        }
+    }
+    for rule in &sheet.feature_values {
+        for family in &rule.families {
+            let defined = into.entry(family.clone()).or_default();
+            for (kind, name, numbers) in &rule.values {
+                defined.insert((*kind, name.clone()), numbers.clone());
+            }
+        }
+    }
 }
 
 const UA: &str = include_str!("ua.css");
@@ -4728,6 +5070,8 @@ impl Styler {
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
+            feature_values: variant::FeatureValues::default(),
+            palettes: crate::palette::Rules::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
@@ -4759,6 +5103,9 @@ impl Styler {
         }
         for (name, registration) in &sheet.properties {
             self.registered.insert(name.clone(), registration.clone());
+        }
+        if scope.is_none() {
+            register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
         }
         let ranks = sheet
             .rules
@@ -4818,7 +5165,12 @@ impl Styler {
     fn rank_entries(&mut self) {
         self.layers = Layers::default();
         self.registered.clear();
+        self.feature_values.clear();
+        self.palettes.clear();
         for entry in &mut self.entries {
+            if entry.scope.is_none() {
+                register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
+            }
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -5276,6 +5628,10 @@ impl Styler {
                 .map(|m| (std::ptr::from_ref(m.declaration) as usize, m.context))
                 .collect(),
             is_root: id == crate::tree::HTML,
+            language: tree
+                .element(id)
+                .and_then(|element| element.attr("lang"))
+                .map(Box::from),
             env: *env,
             rem: lookup.rem,
             rlh: lookup.rlh,
@@ -5674,6 +6030,7 @@ impl Styler {
             }
         }
         let mut declared: Vec<(String, String)> = Vec::new();
+        let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
         let mut all: Option<String> = None;
         for m in matched
@@ -5684,6 +6041,7 @@ impl Styler {
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
             if m.declaration.name == "all" {
                 declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                earlier.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 all = Some(value.trim().to_owned());
                 continue;
@@ -5700,6 +6058,12 @@ impl Styler {
                     important.push(longhand.clone());
                 }
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
+                    if m.declaration.value.contains("var(") {
+                        earlier.retain(|(name, _)| *name != longhand);
+                    } else {
+                        earlier.push((longhand.clone(), std::mem::replace(&mut slot.1, v)));
+                        continue;
+                    }
                     slot.1 = v;
                 } else {
                     declared.push((longhand, v));
@@ -5721,11 +6085,25 @@ impl Styler {
             _ => ComputedStyle::inheriting(parent, initial),
         };
         style.vars = vars;
+        let language = (!is_pseudo)
+            .then(|| {
+                lookup
+                    .tree
+                    .element(id)
+                    .and_then(|element| element.attr("lang"))
+            })
+            .flatten()
+            .map_or_else(|| parent.language.clone(), Rc::from);
+        if style.language != language {
+            style.language = language;
+            style.settle_font();
+        }
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())
                 && !svg::INHERITED.contains(&name.as_str())
                 && !typography::INHERITED.contains(&name.as_str())
+                && !variant::LONGHANDS.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
         style.author_box = matched.iter().any(|m| {
@@ -5764,28 +6142,43 @@ impl Styler {
             },
             rlh: lookup.rlh,
         };
-        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
-        {
-            "inherit" => style.copy(name, parent),
-            "initial" => style.copy(name, initial),
-            "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name)
-                    || svg::INHERITED.contains(&name)
-                    || typography::INHERITED.contains(&name)
-                    || generated::INHERITED.contains(&name)
-                {
-                    style.copy(name, parent);
-                } else {
-                    style.copy(name, initial);
+        let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| {
+            let fallbacks = earlier
+                .iter()
+                .rev()
+                .filter(|(earlier, _)| earlier == name)
+                .map(|(_, value)| value.as_str());
+            for value in std::iter::once(value).chain(fallbacks) {
+                match value {
+                    "inherit" => style.copy(name, parent),
+                    "initial" => style.copy(name, initial),
+                    "unset" | "revert" | "revert-layer" => {
+                        if INHERITED.contains(&name)
+                            || svg::INHERITED.contains(&name)
+                            || typography::INHERITED.contains(&name)
+                            || variant::LONGHANDS.contains(&name)
+                            || generated::INHERITED.contains(&name)
+                        {
+                            style.copy(name, parent);
+                        } else {
+                            style.copy(name, initial);
+                        }
+                    }
+                    _ => {
+                        if !style.set(name, value, parent, units) {
+                            continue;
+                        }
+                    }
                 }
-            }
-            _ => {
-                style.set(name, value, parent, units);
+                return;
             }
         };
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
+        }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
+            apply(&mut style, "math-depth", value, &units);
         }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-size") {
             apply(&mut style, "font-size", value, &units);
@@ -5809,18 +6202,30 @@ impl Styler {
         for (name, value) in &declared {
             if !matches!(
                 name.as_str(),
-                "font-size" | "line-height" | "color" | "color-scheme"
+                "font-size" | "line-height" | "color" | "color-scheme" | "math-depth"
             ) {
                 apply(&mut style, name, value, &units);
             }
         }
         style.rtl = rtl;
-        if !self.registered.is_empty() {
+        let family_features = style.variant.family_directives(
+            &style.font_family,
+            &self.feature_values,
+            &self.palettes,
+        );
+        if *style.variant.family_features != *family_features {
+            style.variant.family_features = Rc::from(family_features);
+            style.settle_font();
+        }
+        if !self.registered.is_empty() && !Rc::ptr_eq(&style.vars, &parent.vars) {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
             for (name, registration) in &self.registered {
                 let Some(text) = style.vars.get(name) else {
                     continue;
                 };
+                if parent.vars.get(name) == Some(text) {
+                    continue;
+                }
                 let value = registered_value(&registration.syntax, text, &units, style.color)
                     .or_else(|| registration.initial.clone());
                 if value.as_ref() != Some(text) {

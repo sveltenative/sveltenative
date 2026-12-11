@@ -17,9 +17,10 @@ import type { Shell } from "./build.ts";
 import type { NativeDevice, Platform } from "./devices.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
-import { build, devShell } from "./build.ts";
+import { build, devAppId, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
 import {
+  client,
   isPlatform,
   launches,
   nativeDevices,
@@ -28,7 +29,7 @@ import {
 } from "./devices.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
-import { hasNativeCode } from "./link.ts";
+import { hasNativeCode, link } from "./link.ts";
 import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { screenshot, verify } from "./verify.ts";
@@ -60,6 +61,15 @@ async function resolveTargets(
 
 function print(text: string): void {
   process.stdout.write(`${text}\n`);
+}
+
+function projectApps(root: string): Array<string> {
+  try {
+    const linked = link(root);
+    return NATIVE.map((platform) => devAppId(root, platform, linked));
+  } catch {
+    return [];
+  }
 }
 
 function server(port: string | undefined): { root: string; url: string } {
@@ -282,9 +292,11 @@ async function drive(
   if (!isOp(op))
     throw new Error(`unknown operation ${op}; one of: ${OPS.join(", ")}`);
   if (on.length > 1) throw new Error("drive takes one --on");
-  const controller = await Controller.connect(server(port).url);
+  const { root, url } = server(port);
+  const controller = await Controller.connect(url);
   try {
-    const [target] = await resolveTargets(controller, on);
+    const [named] = await resolveTargets(controller, on);
+    const target = client(await controller.devices(), named, projectApps(root));
     if (op === "screenshot") {
       const file = path.resolve(out);
       writeFileSync(file, await screenshot(controller, target, args));
@@ -363,6 +375,7 @@ async function main(): Promise<number> {
         controller,
         root,
         await resolveTargets(controller, values.on ?? []),
+        projectApps(root),
       );
       controller.close();
       return problems === 0 ? 0 : 1;

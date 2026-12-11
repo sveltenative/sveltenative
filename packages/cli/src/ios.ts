@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { escapeXml, host, run, stage, write } from "./hosts.ts";
+import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 
 async function prepare(ios: Host): Promise<void> {
@@ -500,6 +500,18 @@ function exportOptions(team: string): string {
 
 export async function buildIos(
   app: App,
+  options: { simulator: boolean; team: string | undefined },
+): Promise<Array<string>> {
+  const release = lockHost("ios");
+  try {
+    return await buildIosApp(app, options);
+  } finally {
+    release();
+  }
+}
+
+async function buildIosApp(
+  app: App,
   { simulator, team }: { simulator: boolean; team: string | undefined },
 ): Promise<Array<string>> {
   const ios = host("ios");
@@ -572,6 +584,15 @@ export async function buildIos(
 }
 
 export async function buildIosDevApp(shell: Shell): Promise<string> {
+  const release = lockHost("ios");
+  try {
+    return await buildIosDevShell(shell);
+  } finally {
+    release();
+  }
+}
+
+async function buildIosDevShell(shell: Shell): Promise<string> {
   const ios = host("ios");
   await prepare(ios);
   const project = path.join(shell.root, ".sveltenative", "dev-ios");

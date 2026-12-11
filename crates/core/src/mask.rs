@@ -331,132 +331,80 @@ pub fn render(
     };
     let cycle = |count: usize, at: usize| at % count.max(1);
     let area_of = |reference: u8| &areas[[0, 1, 2, 2, 0, 0, 0][usize::from(reference)]];
+    let size = [width, height];
     let mut result: Option<Vec<u8>> = None;
     for (at, source) in sources.into_iter().enumerate().rev() {
-        let mut layer = Pixmap::new(width, height)?;
         let clip = mask.clips[cycle(mask.clips.len(), at)];
+        let clip = (clip != NO_CLIP)
+            .then(|| area_of(clip))
+            .filter(|(rect, radii)| !grid.covers(*rect, radii));
         let mode = mask.modes[cycle(mask.modes.len(), at)];
-        let mut kind = MaskType::Alpha;
+        let forced = match mode {
+            1 => Some(MaskType::Alpha),
+            2 => Some(MaskType::Luminance),
+            _ => None,
+        };
         let image = &mask.images[at];
-        match (source, image) {
-            (Source::Content(content, default), _) => {
-                kind = default;
-                layer = content;
-            }
+        let blank = || Pixmap::new(width, height);
+        let (layer, default) = match (source, image) {
+            (Source::Content(content, default), _) => (Layer::Pixels(content), default),
             (Source::Image(picture), _) => {
-                let natural = picture.natural();
-                for (rect, target) in tiles(mask, at, areas, &grid, Some(natural)).rects {
-                    let fit = Transform::from_row(
-                        rect[2] / natural[0],
-                        0.0,
-                        0.0,
-                        rect[3] / natural[1],
-                        rect[0],
-                        rect[1],
-                    );
-                    match picture {
-                        Picture::Vector(tree) if target == rect => {
-                            resvg::render(tree, placement.pre_concat(fit), &mut layer.as_mut());
-                        }
-                        Picture::Vector(tree) => {
-                            let Some(mut tile) = Pixmap::new(width, height) else {
-                                continue;
-                            };
-                            resvg::render(tree, placement.pre_concat(fit), &mut tile.as_mut());
-                            let Some(target) =
-                                Rect::from_xywh(target[0], target[1], target[2], target[3])
-                            else {
-                                continue;
-                            };
-                            let paint = Paint {
-                                shader: Pattern::new(
-                                    tile.as_ref(),
-                                    SpreadMode::Pad,
-                                    FilterQuality::Nearest,
-                                    1.0,
-                                    placement.invert().unwrap_or_default(),
-                                ),
-                                ..Paint::default()
-                            };
-                            layer.fill_rect(target, &paint, placement, None);
-                        }
-                        Picture::Raster(pixmap) => {
-                            let Some(target) =
-                                Rect::from_xywh(target[0], target[1], target[2], target[3])
-                            else {
-                                continue;
-                            };
-                            let paint = Paint {
-                                shader: Pattern::new(
-                                    pixmap.as_ref(),
-                                    SpreadMode::Pad,
-                                    FilterQuality::Bilinear,
-                                    1.0,
-                                    fit,
-                                ),
-                                ..Paint::default()
-                            };
-                            layer.fill_rect(target, &paint, placement, None);
-                        }
-                    }
-                }
+                let mut layer = blank()?;
+                draw_picture(&mut layer, picture, mask, at, areas, &grid, placement);
+                (Layer::Pixels(layer), MaskType::Alpha)
             }
             (Source::None, Image::Gradient(gradient)) => {
                 let tiling = tiles(mask, at, areas, &grid, None);
-                if tiling.rects.len() > 1 {
+                let layer = if tiling.rects.len() > 1 {
+                    let mut layer = blank()?;
                     repeat(&mut layer, gradient, &tiling, &grid, placement, current);
-                } else if let Some(&(rect, target)) = tiling.rects.first()
-                    && let Some(target) =
-                        Rect::from_xywh(target[0], target[1], target[2], target[3])
-                    && let Some(shader) = shader(
-                        &paint::place_gradient(gradient, [rect[2], rect[3]], current),
-                        Transform::from_translate(rect[0], rect[1]),
-                    )
-                {
-                    let paint = Paint {
-                        shader,
-                        ..Paint::default()
-                    };
-                    layer.fill_rect(target, &paint, placement, None);
-                }
+                    Layer::Pixels(layer)
+                } else if let Some(&(rect, target)) = tiling.rects.first() {
+                    let placed = paint::place_gradient(gradient, [rect[2], rect[3]], current);
+                    match gradient_strip(size, &placed, rect, target, bounds, placement) {
+                        Some((axis, line)) if clip.is_none() => Layer::Line(axis, line),
+                        Some((axis, line)) => {
+                            let mut layer = blank()?;
+                            stretch(&mut layer, axis, &line);
+                            Layer::Pixels(layer)
+                        }
+                        None => {
+                            let mut layer = blank()?;
+                            fill_gradient(&mut layer, &placed, rect, target, placement);
+                            Layer::Pixels(layer)
+                        }
+                    }
+                } else {
+                    Layer::Pixels(blank()?)
+                };
+                (layer, MaskType::Alpha)
             }
-            (Source::None, _) => {}
-        }
-        if clip != NO_CLIP {
-            let (rect, radii) = area_of(clip);
-            let mut coverage = Coverage::new(width, height)?;
-            if let Some(path) =
-                crate::reference::rounded(grid.snap(*rect), radii.as_flattened().try_into().ok()?)
-            {
-                coverage.fill_path(&path, FillRule::Winding, true, placement);
-            }
-            layer.apply_mask(&coverage);
-        }
-        kind = match mode {
-            1 => MaskType::Alpha,
-            2 => MaskType::Luminance,
-            _ => kind,
+            (Source::None, _) => (Layer::Pixels(blank()?), MaskType::Alpha),
         };
-        let source = Coverage::from_pixmap(layer.as_ref(), kind).take();
+        let kind = forced.unwrap_or(default);
+        let alpha = match layer {
+            Layer::Line(axis, line) => {
+                Alpha::Line(axis, Coverage::from_pixmap(line.as_ref(), kind).take())
+            }
+            Layer::Pixels(mut layer) => {
+                if let Some((rect, radii)) = clip {
+                    let mut coverage = Coverage::new(width, height)?;
+                    if let Some(path) = crate::reference::rounded(
+                        grid.snap(*rect),
+                        radii.as_flattened().try_into().ok()?,
+                    ) {
+                        coverage.fill_path(&path, FillRule::Winding, true, placement);
+                    }
+                    layer.apply_mask(&coverage);
+                }
+                Alpha::Full(Coverage::from_pixmap(layer.as_ref(), kind).take())
+            }
+        };
         let composite = mask.composites[cycle(mask.composites.len(), at)];
         result = Some(match result {
-            None => source,
+            None => alpha.into_full(width as usize, height as usize),
             Some(mut below) => {
-                for (d, &s) in below.iter_mut().zip(&source) {
-                    let (s, dv) = (u32::from(s), u32::from(*d));
-                    let value = match composite {
-                        4 => 0,
-                        5 | 13 => s * 255,
-                        1 | 8 => s * (255 - dv),
-                        2 | 7 | 11 => s * dv,
-                        9 => dv * 255,
-                        12 => dv * (255 - s),
-                        3 | 14 => s * (255 - dv) + dv * (255 - s),
-                        15 => (s + dv) * 255,
-                        _ => s * 255 + dv * (255 - s),
-                    };
-                    *d = ((value + 127) / 255).min(255) as u8;
-                }
+                alpha.composite(&mut below, width as usize, composite);
                 below
             }
         });
@@ -467,6 +415,206 @@ pub fn render(
         height,
         alpha: result?,
     })
+}
+
+enum Layer {
+    Pixels(Pixmap),
+    Line(usize, Pixmap),
+}
+
+enum Alpha {
+    Full(Vec<u8>),
+    Line(usize, Vec<u8>),
+}
+
+impl Alpha {
+    fn into_full(self, width: usize, height: usize) -> Vec<u8> {
+        match self {
+            Self::Full(alpha) => alpha,
+            Self::Line(axis, line) => {
+                let mut alpha = vec![0; width * height];
+                for (y, row) in alpha.chunks_exact_mut(width).enumerate() {
+                    if axis == 0 {
+                        row.fill(line[y]);
+                    } else {
+                        row.copy_from_slice(&line);
+                    }
+                }
+                alpha
+            }
+        }
+    }
+
+    fn composite(&self, below: &mut [u8], width: usize, composite: u8) {
+        let scaled = |value: u32| ((value + 127) / 255).min(255) as u8;
+        match composite {
+            4 => below.fill(0),
+            5 | 13 => self.each(below, width, |s, _| scaled(s * 255)),
+            1 | 8 => self.each(below, width, |s, d| scaled(s * (255 - d))),
+            2 | 7 | 11 => self.each(below, width, |s, d| scaled(s * d)),
+            9 => {}
+            12 => self.each(below, width, |s, d| scaled(d * (255 - s))),
+            3 | 14 => self.each(below, width, |s, d| scaled(s * (255 - d) + d * (255 - s))),
+            15 => self.each(below, width, |s, d| scaled((s + d) * 255)),
+            _ => self.each(below, width, |s, d| scaled(s * 255 + d * (255 - s))),
+        }
+    }
+
+    fn each(&self, below: &mut [u8], width: usize, blend: impl Fn(u32, u32) -> u8) {
+        for (y, row) in below.chunks_exact_mut(width).enumerate() {
+            match self {
+                Self::Full(alpha) => {
+                    for (d, &s) in row.iter_mut().zip(&alpha[y * width..]) {
+                        *d = blend(u32::from(s), u32::from(*d));
+                    }
+                }
+                Self::Line(0, line) => {
+                    let s = u32::from(line[y]);
+                    for d in row {
+                        *d = blend(s, u32::from(*d));
+                    }
+                }
+                Self::Line(_, line) => {
+                    for (d, &s) in row.iter_mut().zip(line) {
+                        *d = blend(u32::from(s), u32::from(*d));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_picture(
+    layer: &mut Pixmap,
+    picture: &Picture,
+    mask: &Mask,
+    at: usize,
+    areas: &[Area; 3],
+    grid: &Grid,
+    placement: Transform,
+) {
+    let (width, height) = (layer.width(), layer.height());
+    let natural = picture.natural();
+    for (rect, target) in tiles(mask, at, areas, grid, Some(natural)).rects {
+        let fit = Transform::from_row(
+            rect[2] / natural[0],
+            0.0,
+            0.0,
+            rect[3] / natural[1],
+            rect[0],
+            rect[1],
+        );
+        match picture {
+            Picture::Vector(tree) if target == rect => {
+                resvg::render(tree, placement.pre_concat(fit), &mut layer.as_mut());
+            }
+            Picture::Vector(tree) => {
+                let Some(mut tile) = Pixmap::new(width, height) else {
+                    continue;
+                };
+                resvg::render(tree, placement.pre_concat(fit), &mut tile.as_mut());
+                let Some(target) = Rect::from_xywh(target[0], target[1], target[2], target[3])
+                else {
+                    continue;
+                };
+                let paint = Paint {
+                    shader: Pattern::new(
+                        tile.as_ref(),
+                        SpreadMode::Pad,
+                        FilterQuality::Nearest,
+                        1.0,
+                        placement.invert().unwrap_or_default(),
+                    ),
+                    ..Paint::default()
+                };
+                layer.fill_rect(target, &paint, placement, None);
+            }
+            Picture::Raster(pixmap) => {
+                let Some(target) = Rect::from_xywh(target[0], target[1], target[2], target[3])
+                else {
+                    continue;
+                };
+                let paint = Paint {
+                    shader: Pattern::new(
+                        pixmap.as_ref(),
+                        SpreadMode::Pad,
+                        FilterQuality::Bilinear,
+                        1.0,
+                        fit,
+                    ),
+                    ..Paint::default()
+                };
+                layer.fill_rect(target, &paint, placement, None);
+            }
+        }
+    }
+}
+
+fn gradient_paint(placed: &paint::Placed, rect: [f32; 4]) -> Option<Paint<'static>> {
+    Some(Paint {
+        shader: shader(placed, Transform::from_translate(rect[0], rect[1]))?,
+        ..Paint::default()
+    })
+}
+
+fn fill_gradient(
+    layer: &mut Pixmap,
+    placed: &paint::Placed,
+    rect: [f32; 4],
+    target: [f32; 4],
+    placement: Transform,
+) -> Option<()> {
+    let target = Rect::from_xywh(target[0], target[1], target[2], target[3])?;
+    layer.fill_rect(target, &gradient_paint(placed, rect)?, placement, None);
+    Some(())
+}
+
+fn gradient_strip(
+    size: [u32; 2],
+    placed: &paint::Placed,
+    rect: [f32; 4],
+    target: [f32; 4],
+    bounds: [f32; 4],
+    placement: Transform,
+) -> Option<(usize, Pixmap)> {
+    let spans = |axis: usize| {
+        target[axis] <= bounds[axis]
+            && target[axis] + target[axis + 2] >= bounds[axis] + bounds[axis + 2]
+    };
+    let axis = if placed.kind != 2 {
+        None
+    } else if placed.start[0] == placed.end[0] && spans(0) {
+        Some(0)
+    } else if placed.start[1] == placed.end[1] && spans(1) {
+        Some(1)
+    } else {
+        None
+    }?;
+    let target = Rect::from_xywh(target[0], target[1], target[2], target[3])?;
+    let mut strip_size = size;
+    strip_size[axis] = 1;
+    let mut strip = Pixmap::new(strip_size[0], strip_size[1])?;
+    let mut offset = [0.0; 2];
+    offset[axis] = -((size[axis] / 2) as f32);
+    strip.fill_rect(
+        target,
+        &gradient_paint(placed, rect)?,
+        placement.post_translate(offset[0], offset[1]),
+        None,
+    );
+    Some((axis, strip))
+}
+
+fn stretch(layer: &mut Pixmap, axis: usize, strip: &Pixmap) {
+    let width = layer.width() as usize;
+    let values = strip.pixels();
+    for (index, row) in layer.pixels_mut().chunks_exact_mut(width).enumerate() {
+        if axis == 0 {
+            row.fill(values[index]);
+        } else {
+            row.copy_from_slice(values);
+        }
+    }
 }
 
 struct Grid {
@@ -493,6 +641,17 @@ impl Grid {
 
     fn length(&self, axis: usize, value: f32) -> f32 {
         (value * self.scale[axis]).round() / self.scale[axis]
+    }
+
+    fn covers(&self, rect: [f32; 4], radii: &[[f32; 2]; 4]) -> bool {
+        let snapped = self.snap(rect);
+        let slack = |axis: usize| 1e-3 / self.scale[axis];
+        radii.iter().flatten().all(|&radius| radius <= 0.0)
+            && (0..2).all(|axis| {
+                snapped[axis] <= self.bounds[axis] + slack(axis)
+                    && snapped[axis] + snapped[axis + 2]
+                        >= self.bounds[axis] + self.bounds[axis + 2] - slack(axis)
+            })
     }
 }
 
@@ -630,7 +789,7 @@ fn tiles(
         }
         let (low, high) = (bounds[axis], bounds[axis] + bounds[axis + 2]);
         let first = origin - ((origin - low) / step).ceil() * step;
-        let count = (((high - first) / step).floor() as usize + 1).min(MAX_TILES);
+        let count = (((high - first) / step - 1e-3).ceil().max(1.0) as usize).min(MAX_TILES);
         (0..count)
             .map(|index| first + index as f32 * step)
             .collect()
@@ -726,5 +885,93 @@ pub(crate) fn shader(
             transform.pre_concat(Transform::from_rotate_at(placed.angle - 90.0, cx, cy)),
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn black(a: f32) -> Rgba {
+        Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a,
+            modern: None,
+        }
+    }
+
+    fn placed(start: [f32; 2], end: [f32; 2]) -> paint::Placed {
+        paint::Placed {
+            kind: 2,
+            start,
+            end,
+            center: [0.0; 2],
+            radius: [0.0; 2],
+            angle: 0.0,
+            stops: vec![(black(1.0), 0.0), (black(1.0), 0.9), (black(0.0), 1.0)],
+        }
+    }
+
+    #[test]
+    fn a_repeating_image_that_fills_its_area_is_one_tile() {
+        let bounds = [0.0, 0.0, 374.0, 844.0];
+        let (width, height, _) = pixels(bounds, 3.0);
+        let grid = Grid {
+            bounds,
+            scale: [width as f32 / bounds[2], height as f32 / bounds[3]],
+        };
+        let areas = [(bounds, [[0.0; 2]; 4]); 3];
+        let tiling = tiles(&Mask::default(), 0, &areas, &grid, None);
+        assert_eq!(tiling.rects.len(), 1);
+    }
+
+    #[test]
+    fn axis_aligned_gradients_fill_as_a_stretched_strip() {
+        let bounds = [-0.0, 0.083, 130.0, 212.6];
+        let (width, height, placement) = pixels(bounds, 3.0);
+        let cases = [
+            (
+                [0.0, 0.0, 130.0, 212.7],
+                [0.0, 0.0, 130.0, 212.7],
+                placed([65.0, 212.7], [65.0, 0.0]),
+            ),
+            (
+                [0.0, 0.0, 130.0, 212.7],
+                [0.0, 0.0, 130.0, 212.7],
+                placed([130.0, 100.0], [0.0, 100.0]),
+            ),
+            (
+                [0.0, 20.0, 130.0, 80.5],
+                [-5.0, 20.0, 140.0, 80.5],
+                placed([65.0, 0.0], [65.0, 80.5]),
+            ),
+        ];
+        for (rect, target, placed) in cases {
+            let mut strip = Pixmap::new(width, height).expect("pixmap");
+            let (axis, line) =
+                gradient_strip([width, height], &placed, rect, target, bounds, placement)
+                    .expect("strip");
+            stretch(&mut strip, axis, &line);
+            let mut full = Pixmap::new(width, height).expect("pixmap");
+            full.fill_rect(
+                Rect::from_xywh(target[0], target[1], target[2], target[3]).expect("rect"),
+                &Paint {
+                    shader: shader(&placed, Transform::from_translate(rect[0], rect[1]))
+                        .expect("shader"),
+                    ..Paint::default()
+                },
+                placement,
+                None,
+            );
+            let largest = strip
+                .data()
+                .iter()
+                .zip(full.data())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(largest <= Some(1), "{largest:?}");
+        }
     }
 }

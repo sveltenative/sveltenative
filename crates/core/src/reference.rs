@@ -733,12 +733,38 @@ impl Painter<'_> {
             }
         }
         let glyph_paint = shadow.clone().unwrap_or(color);
-        self.glyphs(
-            request,
-            matrix.pre_translate(0.0, baseline),
-            Some(glyph_paint),
-            None,
-        );
+        let stroke = decorated
+            .filter(|paint| paint.stroke_width > 0.0)
+            .map(|paint| (pick(paint.stroke_color), paint.stroke_width));
+        let gaps = decorated.map_or(&[][..], |paint| &paint.gaps[..]);
+        let advance = |text: &str| {
+            glyphs::source()
+                .run(&TextRequest { text, ..*request })
+                .advance
+        };
+        let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
+        let mut x = 0.0;
+        let mut from = 0;
+        for (end, gap) in gaps
+            .iter()
+            .map(|&(at, gap)| (at as usize, gap))
+            .chain(std::iter::once((request.text.len(), 0.0)))
+        {
+            let part = TextRequest {
+                text: &request.text[from..end],
+                ..*request
+            };
+            let width = advance(part.text);
+            let left = if request.rtl { total - x - width } else { x };
+            self.glyphs(
+                &part,
+                matrix.pre_translate(left, baseline),
+                Some(glyph_paint.clone()),
+                stroke.clone(),
+            );
+            x += width + gap;
+            from = end;
+        }
         let Some(paint) = decorated else {
             return;
         };
@@ -767,7 +793,12 @@ impl Painter<'_> {
             if ch.is_whitespace() || ch.is_control() || is_punctuation(ch) {
                 continue;
             }
-            let start = width(&request.text[..at], request.font);
+            let start = width(&request.text[..at], request.font)
+                + gaps
+                    .iter()
+                    .filter(|&&(gap_at, _)| gap_at as usize <= at)
+                    .map(|&(_, gap)| gap)
+                    .sum::<f32>();
             let advance = width(&request.text[at..at + ch.len_utf8()], request.font);
             let x = start + (advance - request.letter_spacing - mark_width) / 2.0;
             self.glyphs(
@@ -1287,9 +1318,33 @@ fn font_spec(font: &SnFont) -> FontSpec {
     FontSpec {
         family: String::from_utf8_lossy(unsafe { slice(font.family.ptr, font.family.len) })
             .into_owned(),
-        size: font.size,
+        size: crate::variant::adjusted_size(
+            font.size,
+            &String::from_utf8_lossy(unsafe { slice(font.features.ptr, font.features.len) }),
+            &crate::variant::AHEM_ASPECTS,
+        ),
         weight: font.weight,
         italic: font.italic,
+        ..caps_spec(unsafe { slice(font.features.ptr, font.features.len) })
+    }
+}
+
+fn caps_spec(features: &[u8]) -> FontSpec {
+    let features = String::from_utf8_lossy(features);
+    let synthesis = features
+        .split(',')
+        .find_map(|part| part.strip_prefix('~')?.parse().ok())
+        .unwrap_or(0);
+    let directive = features
+        .split(',')
+        .find_map(|part| part.strip_prefix('^').map(str::to_owned));
+    let caps = directive
+        .as_deref()
+        .map_or(0, |text| text.trim_end_matches('!').parse().unwrap_or(0));
+    FontSpec {
+        caps,
+        caps_synthesis: !directive.is_some_and(|text| text.ends_with('!')),
+        synthesis,
         ..FontSpec::default()
     }
 }

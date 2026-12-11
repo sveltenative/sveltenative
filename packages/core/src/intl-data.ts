@@ -150,14 +150,51 @@ export function pluralData(tables: Tables, tag: string): unknown {
   return lookup(tables.plurals(), tag) ?? null;
 }
 
+const WITHOUT_BROWSER_RULES = new Set([
+  "cv",
+  "ie",
+  "kok",
+  "kok-Latn",
+  "sgs",
+  "tg",
+  "und",
+]);
+
+function rulesFor(
+  plurals: Lookup<unknown>,
+  tag: string,
+): LocaleEntry | undefined {
+  for (const candidate of chain(tag)) {
+    const index = plurals.locales[candidate];
+    if (index != null && !WITHOUT_BROWSER_RULES.has(candidate))
+      return { data: plurals.entries[index], locale: candidate };
+  }
+  return undefined;
+}
+
 export function pluralEntry(
   tables: Tables,
   tag: string,
+  hostLocales?: Set<string>,
 ): LocaleEntry | undefined {
-  const found = find(tables.plurals(), tag);
-  if (found == null) return undefined;
-  const isPrefix = `${tag}-`.startsWith(`${found.locale}-`);
-  return { data: found.data, locale: isPrefix ? found.locale : tag };
+  const plurals = tables.plurals();
+  if (hostLocales == null) {
+    const found = rulesFor(plurals, tag);
+    return found != null && `${tag}-`.startsWith(`${found.locale}-`)
+      ? found
+      : undefined;
+  }
+  let locale = tag;
+  while (!hostLocales.has(locale)) {
+    const cut = locale.lastIndexOf("-");
+    if (cut === -1) return undefined;
+    locale = locale.slice(0, cut);
+  }
+  const root = plurals.locales.und;
+  const data =
+    rulesFor(plurals, locale)?.data ??
+    (root == null ? undefined : plurals.entries[root]);
+  return data == null ? undefined : { data, locale };
 }
 
 function dayPeriodRules(tables: Tables, tag: string): Array<DayPeriodRule> {

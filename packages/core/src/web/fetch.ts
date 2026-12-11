@@ -1,7 +1,10 @@
-import type { ReadableStreamDefaultController } from "web-streams-polyfill";
-import { ReadableStream, TransformStream } from "web-streams-polyfill";
+import type {
+  ReadableStream,
+  ReadableStreamDefaultController,
+} from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
+import type { ResourceRecord } from "./performance.ts";
 import { resolveBlobURL } from "./blob-url.ts";
 import {
   Blob,
@@ -13,6 +16,13 @@ import {
   join,
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { isPartLoaded, part } from "./parts.ts";
+import {
+  currentTime,
+  finishResource,
+  respondResource,
+  startResource,
+} from "./performance.ts";
 import Uploads from "./uploads.native.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
@@ -48,6 +58,12 @@ export type SyncFetch = {
 };
 
 const sync: { fetch: SyncFetch | null } = { fetch: null };
+
+const initiators = new WeakMap<Request, string>();
+
+export function setInitiator(request: Request, type: string): void {
+  initiators.set(request, type);
+}
 
 export function synchronousFetch(): SyncFetch | null {
   return sync.fetch;
@@ -204,8 +220,14 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
   return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
 }
 
+function isStream(value: unknown): value is ReadableStream<Uint8Array> {
+  return (
+    isPartLoaded("streams") && value instanceof part("streams").ReadableStream
+  );
+}
+
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
-  return new ReadableStream({
+  return new (part("streams").ReadableStream)({
     start(controller) {
       if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
       controller.close();
@@ -408,7 +430,7 @@ export class Request {
     let stream: ReadableStream<Uint8Array> | null = null;
     let payload: Uint8Array<ArrayBuffer> | null = null;
     let type: string | null = null;
-    if (init.body instanceof ReadableStream) {
+    if (isStream(init.body)) {
       if (init.duplex !== "half")
         throw new TypeError(
           `${CONSTRUCT_REQUEST}The \`duplex\` member must be specified for a request with a streaming body`,
@@ -422,7 +444,7 @@ export class Request {
         throw new TypeError(
           `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
         );
-      stream = from.stream.pipeThrough(new TransformStream());
+      stream = from.stream.pipeThrough(new (part("streams").TransformStream)());
       payload = payloads.get(input as Request) ?? null;
     }
     const headers = new Headers(init.headers ?? from?.headers);
@@ -586,7 +608,7 @@ export class Response {
   constructor(body?: BodyInit, init: ResponseInit = {}) {
     let stream: ReadableStream<Uint8Array> | null = null;
     let type: string | null = null;
-    if (body instanceof ReadableStream) stream = body;
+    if (isStream(body)) stream = body;
     else if (body != null) {
       const extracted = bytesOf(body);
       type = extracted.type;
@@ -1277,6 +1299,7 @@ type Pending = {
   resolve: (wire: Wire) => void;
   reject: (error: unknown) => void;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
+  resource: ResourceRecord;
 };
 
 export function createFetch(
@@ -1302,9 +1325,10 @@ export function createFetch(
   native.responded = (id, status, statusText, url, headers) => {
     const entry = pending.get(id);
     if (entry == null) return;
+    respondResource(entry.resource, status, url, headers);
     const body = NULL_BODY_STATUS.has(status)
       ? null
-      : new ReadableStream<Uint8Array>({
+      : new (part("streams").ReadableStream)<Uint8Array>({
           start(controller) {
             entry.controller = controller;
           },
@@ -1324,13 +1348,17 @@ export function createFetch(
     });
   };
   native.received = (id, chunk) => {
-    pending.get(id)?.controller?.enqueue(new Uint8Array(chunk));
+    const entry = pending.get(id);
+    if (entry == null) return;
+    entry.resource.size += chunk.byteLength;
+    entry.controller?.enqueue(new Uint8Array(chunk));
   };
   native.completed = (id, error) => {
     const entry = pending.get(id);
     if (entry == null) return;
     pending.delete(id);
     if (error == null) {
+      finishResource(entry.resource);
       entry.controller?.close();
       return;
     }
@@ -1389,6 +1417,10 @@ export function createFetch(
           (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
     const current = { id: 0 };
+    const resource = startResource(
+      request.url,
+      (input instanceof Request ? initiators.get(input) : null) ?? "fetch",
+    );
     signal?.addEventListener(
       "abort",
       () => {
@@ -1407,7 +1439,8 @@ export function createFetch(
       current.id = id;
       const headers = outgoing(hop.headers);
       return new Promise<Wire>((resolve, reject) => {
-        pending.set(id, { resolve, reject, controller: null });
+        resource.requestStart = currentTime();
+        pending.set(id, { resolve, reject, controller: null, resource });
         if (hop.stream != null) {
           upload(id, hop, headers, hop.stream);
           return;

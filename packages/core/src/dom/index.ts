@@ -42,8 +42,12 @@ native.dispatch = (id, type, x, y) => {
   settle();
   return event != null && !event.defaultPrevented;
 };
-native.input = (id, value) => {
-  hostInput(id, value);
+native.input = (id, value, start, end) => {
+  hostInput(
+    id,
+    value,
+    start == null || end == null || start < 0 ? null : [start, end],
+  );
   settle();
   return elementById(id)?.value ?? value;
 };
@@ -57,8 +61,8 @@ native.action = (id, action, value) => {
   settle();
   return isDone;
 };
-native.hardwareKey = (key, isDown, isShift, isRepeat) => {
-  const isDone = didHostKey(key, isDown, isShift, isRepeat);
+native.hardwareKey = (code, key, isDown, modifiers, isRepeat) => {
+  const isDone = didHostKey(code, key, isDown, modifiers, isRepeat);
   settle();
   return isDone;
 };

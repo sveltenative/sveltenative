@@ -7,6 +7,7 @@ export interface ShareHost {
     url: string,
     files: Array<File>,
   ): Promise<boolean>;
+  dismiss(): void;
 }
 
 export default defineModule<ShareHost>("sn.share", {});

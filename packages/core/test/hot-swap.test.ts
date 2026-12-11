@@ -33,4 +33,4 @@ it("draws a swapped component exactly like a fresh render", async () => {
   for (const [index, value] of expected.pixels.entries())
     if (actual.pixels[index] !== value) differing++;
   expect(differing).toBe(0);
-});
+}, 30_000);

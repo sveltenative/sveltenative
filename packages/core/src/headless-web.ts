@@ -415,6 +415,9 @@ export class HeadlessWeb {
             });
             this.sharing.push(resolve);
           }),
+        dismiss: () => {
+          this.finishShare(false);
+        },
       },
       "sn.forms": {
         select: (

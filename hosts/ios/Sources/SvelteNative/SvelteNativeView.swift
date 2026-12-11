@@ -136,6 +136,24 @@ private let measure: SnMeasure = { context, text, font in
     center.addObserver(
       self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification,
       object: nil)
+    center.addObserver(self, selector: #selector(willUndo(_:)), name: .NSUndoManagerWillUndoChange, object: nil)
+    center.addObserver(self, selector: #selector(willRedo(_:)), name: .NSUndoManagerWillRedoChange, object: nil)
+    center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
+    center.addObserver(self, selector: #selector(didChangeHistory(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
+  }
+
+  @objc private func didChangeHistory(_ notification: Notification) {
+    DispatchQueue.main.async { self.willChangeHistory(notification, "") }
+  }
+
+  @objc private func willUndo(_ notification: Notification) { willChangeHistory(notification, "undo") }
+
+  @objc private func willRedo(_ notification: Notification) { willChangeHistory(notification, "redo") }
+
+  private func willChangeHistory(_ notification: Notification, _ kind: String) {
+    guard let control = focusedControl, let manager = notification.object as? UndoManager, manager === control.undoManager
+    else { return }
+    _ = engine?.action(control.nodeID, name: "history", value: kind)
   }
 
   @objc private func reduceMotionChanged() {
@@ -678,7 +696,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func textControlDidChange(_ control: any TextControl) {
-    guard let result = engine?.input(control.nodeID, value: control.value) else { return }
+    guard let result = engine?.input(control.nodeID, value: control.value, marked: control.marked) else { return }
     control.show(result)
   }
 
@@ -915,49 +933,65 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   @objc private func tabKey(_ command: UIKeyCommand) {
-    enginePress("Tab", shift: command.modifierFlags.contains(.shift))
+    let modifiers: Int32 = command.modifierFlags.contains(.shift) ? 1 : 0
+    _ = engine?.hardwareKey("Tab", key: "Tab", down: true, modifiers: modifiers, repeat: false)
+    _ = engine?.hardwareKey("Tab", key: "Tab", down: false, modifiers: modifiers, repeat: false)
+    if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
-  public func enginePress(_ key: String, shift: Bool) {
-    let handled = engine?.hardwareKey(key, down: true, shift: shift, repeat: false) ?? false
-    _ = engine?.hardwareKey(key, down: false, shift: shift, repeat: false)
-    if !handled, let control = focusedControl {
-      if key == "Enter" { control.pressReturn() } else if key == " " { control.insert(" ") }
+  private var isCapsLocked = false
+
+  public func enginePress(_ keys: String, held: Bool) {
+    let codes = keys.split(separator: "+").map(String.init)
+    guard let main = codes.last else { return }
+    let modifierCodes = codes.dropLast()
+    if main == "CapsLock" { isCapsLocked.toggle() }
+    var modifiers: Int32 = isCapsLocked ? 16 : 0
+    func send(_ code: String, down: Bool, repeat isRepeat: Bool = false) {
+      let isUpper = modifiers & 1 != 0 || (code.hasPrefix("Key") && modifiers & 16 != 0)
+      let key = HardwareKeys.typedKey(code, isShift: isUpper)
+      _ = engine?.hardwareKey(code, key: key, down: down, modifiers: modifiers, repeat: isRepeat)
+    }
+    for code in modifierCodes {
+      modifiers |= HardwareKeys.held[code] ?? 0
+      send(code, down: true)
+    }
+    send(main, down: true)
+    if held { send(main, down: true, repeat: true) }
+    send(main, down: false)
+    for code in modifierCodes.reversed() {
+      modifiers &= ~(HardwareKeys.held[code] ?? 0)
+      send(code, down: false)
     }
     if focusedControl == nil, !contentEditor.isEditing, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
-  private func hardwareKey(_ press: UIPress, down: Bool) -> Bool {
-    guard let key = press.key, key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]) else { return false }
-    let name: String
-    switch key.keyCode {
-    case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
-    case .keyboardSpacebar: name = " "
-    case .keyboardLeftArrow: name = "ArrowLeft"
-    case .keyboardRightArrow: name = "ArrowRight"
-    case .keyboardUpArrow: name = "ArrowUp"
-    case .keyboardDownArrow: name = "ArrowDown"
-    case .keyboardPageUp: name = "PageUp"
-    case .keyboardPageDown: name = "PageDown"
-    case .keyboardHome: name = "Home"
-    case .keyboardEnd: name = "End"
-    default: return false
+  private var routedPresses = Set<ObjectIdentifier>()
+
+  func routeKey(_ press: UIPress, down: Bool) -> Bool {
+    guard let key = press.key else { return false }
+    let id = ObjectIdentifier(press)
+    if down {
+      guard routedPresses.insert(id).inserted else { return false }
+    } else {
+      guard routedPresses.remove(id) != nil else { return false }
     }
-    return engine?.hardwareKey(name, down: down, shift: key.modifierFlags.contains(.shift), repeat: false) ?? false
+    let (code, name, modifiers) = HardwareKeys.event(key)
+    return engine?.hardwareKey(code, key: name, down: down, modifiers: modifiers, repeat: false) ?? false
   }
 
   override public func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: true) }
+    let rest = presses.filter { !routeKey($0, down: true) }
     if !rest.isEmpty { super.pressesBegan(rest, with: event) }
   }
 
   override public func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: false) }
+    let rest = presses.filter { !routeKey($0, down: false) }
     if !rest.isEmpty { super.pressesEnded(rest, with: event) }
   }
 
   override public func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { !hardwareKey($0, down: false) }
+    let rest = presses.filter { !routeKey($0, down: false) }
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
@@ -1125,13 +1159,17 @@ private let measure: SnMeasure = { context, text, font in
     engine?.scrolledNow(target, x: position.x, y: position.y)
   }
 
-  public func engineType(_ target: UInt32, text: String) {
+  public func engineType(_ target: UInt32, text: String, marked: Array<String>) {
     if let frame = renderer.view(target)?.embedded as? SnFrameView {
       frame.insert(text)
       return
     }
     guard let control = renderer.view(target)?.control, control.isUsable else { return }
     if !control.isFirstResponder { _ = control.becomeFirstResponder() }
+    if !marked.isEmpty {
+      control.compose(text, marked: marked)
+      return
+    }
     for (index, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       if index > 0 { control.pressReturn() }
       if !part.isEmpty { control.insert(String(part)) }

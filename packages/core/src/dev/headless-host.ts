@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -13,6 +12,7 @@ import { loadFontFace } from "#headless-fonts";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
+import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
@@ -200,7 +200,7 @@ export class HeadlessHost {
     };
     const web = new HeadlessWeb(this.session, this.data);
     const natives = new HeadlessNatives(core, () => this.env, {
-      modules: { ...web.stubs(), "sn.share": { share: async () => true } },
+      modules: web.stubs(),
     });
     web.scale = this.env.scale ?? 3;
     this.web = web;
@@ -330,13 +330,8 @@ export class HeadlessHost {
       },
       storage: this.storage,
       cache: this.cache,
-      randomBytes: (length) => {
-        const bytes = randomBytes(length);
-        return bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        );
-      },
+      randomBytes: randomBuffer,
+      subtle,
       scrollTo: (id, x, y) => {
         const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
           core.scroll(id) ?? []

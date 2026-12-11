@@ -431,6 +431,9 @@ enum SnEditorObservable: Sendable {
   case unmark
   case history
   case undo
+  case copy
+  case cut
+  case paste
   case redo
   case region
   case key
@@ -459,7 +462,7 @@ protocol SnEditorSpec: NativeModule {
 extension SnEditorSpec {
   static var nativeName: String { "sn.editor" }
 
-  static var nativeHash: String { "ee400462cd6723b6" }
+  static var nativeHash: String { "a889f9afccbaa79a" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -498,6 +501,9 @@ extension SnEditorSpec {
     .event { active, _ in self.observe(.unmark, active: active) },
     .event { active, _ in self.observe(.history, active: active) },
     .event { active, _ in self.observe(.undo, active: active) },
+    .event { active, _ in self.observe(.copy, active: active) },
+    .event { active, _ in self.observe(.cut, active: active) },
+    .event { active, _ in self.observe(.paste, active: active) },
     .event { active, _ in self.observe(.redo, active: active) },
     .event { active, _ in self.observe(.region, active: active) },
     .event { active, _ in self.observe(.key, active: active) },
@@ -556,8 +562,25 @@ extension SnEditorSpec {
   }
 
   @discardableResult
-  func emitRedo() -> EditorState?? {
+  func emitCopy() -> EditorState?? {
     return nativeAnswer(nativeEmit(11, nil)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+  }
+
+  @discardableResult
+  func emitCut() -> EditorState?? {
+    return nativeAnswer(nativeEmit(12, nil)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+  }
+
+  @discardableResult
+  func emitPaste(_ detail: String) -> EditorState?? {
+    var w = nativeWriter()
+    w.string(detail)
+    return nativeAnswer(nativeEmit(13, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+  }
+
+  @discardableResult
+  func emitRedo() -> EditorState?? {
+    return nativeAnswer(nativeEmit(14, nil)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -569,7 +592,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(12, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+    return nativeAnswer(nativeEmit(15, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -581,7 +604,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(13, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+    return nativeAnswer(nativeEmit(16, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -593,7 +616,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(14, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+    return nativeAnswer(nativeEmit(17, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -605,7 +628,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(15, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+    return nativeAnswer(nativeEmit(18, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -617,7 +640,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(16, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
+    return nativeAnswer(nativeEmit(19, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try EditorState(reading: &r) } }
   }
 
   @discardableResult
@@ -629,14 +652,14 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(17, w)) { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
+    return nativeAnswer(nativeEmit(20, w)) { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
   }
 
   @discardableResult
   func emitCaret(_ detail: Double) -> [Double]?? {
     var w = nativeWriter()
     w.f64(detail)
-    return nativeAnswer(nativeEmit(18, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
+    return nativeAnswer(nativeEmit(21, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try r.array { (r: inout NativeReader) throws in try r.f64() } } }
   }
 
   @discardableResult
@@ -648,7 +671,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(19, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try r.f64() } }
+    return nativeAnswer(nativeEmit(22, w)) { (r: inout NativeReader) throws in try r.optional { (r: inout NativeReader) throws in try r.f64() } }
   }
 
   @discardableResult
@@ -660,7 +683,7 @@ extension SnEditorSpec {
       nativeFailed(error)
       return nil
     }
-    return nativeAnswer(nativeEmit(20, w)) { (r: inout NativeReader) throws in try r.bool() }
+    return nativeAnswer(nativeEmit(23, w)) { (r: inout NativeReader) throws in try r.bool() }
   }
 
   func emitDrag(_ detail: HandleDrag) {
@@ -671,16 +694,16 @@ extension SnEditorSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(21, w)
+    nativeEmit(24, w)
   }
 
   func emitAction(_ detail: String) {
     var w = nativeWriter()
     w.string(detail)
-    nativeEmit(22, w)
+    nativeEmit(25, w)
   }
 
   func emitDismiss() {
-    nativeEmit(23, nil)
+    nativeEmit(26, nil)
   }
 }

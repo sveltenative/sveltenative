@@ -17,7 +17,7 @@ import java.nio.ByteBuffer
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(10)
+  private val measured = FloatArray(11)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)
@@ -78,6 +78,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun workerScript(url: String): ByteArray? = view.workerScript(url)
 
+  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
+
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
   fun receive(text: String) = nativeReceive(handle, text)
@@ -120,6 +122,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
 
+  fun fontPalette(program: String, table: ByteArray): IntArray? = nativeFontPalette(program, table)
+
   fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
 
   fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
@@ -153,7 +157,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
-  fun input(id: Int, value: String): String? = if (handle == 0L) null else nativeInput(handle, id, value)
+  fun input(id: Int, value: String, start: Int, end: Int): String? =
+    if (handle == 0L) null else nativeInput(handle, id, value, start, end)
 
   fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
 
@@ -167,16 +172,18 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
 
-  fun hardwareKey(key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean =
-    handle != 0L && nativeHardwareKey(handle, key, down, shift, repeat)
+  fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean =
+    handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
 
   fun reader(): String = view.accessibility.readerJSON()
 
   fun dateFormats(): String = DateFormats.json(view.context)
 
   fun intlData(kind: String, tag: String, request: String): String =
-    if (kind == "gap") IntlData.gap(view.appFiles, tag)
-    else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+    synchronized(IntlData) {
+      if (kind == "gap") IntlData.gap(view.appFiles, tag)
+      else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+    }
 
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
@@ -270,7 +277,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)
 
-  fun press(key: String, shift: Boolean) = view.press(key, shift)
+  fun press(spec: String, isHeld: Boolean) = view.press(spec, isHeld)
 
   fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) =
     view.drag(x, y, toX, toY, duration, surface)
@@ -345,7 +352,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrollBy(id: Int, dx: Float, dy: Float) = view.scrollBy(id, dx, dy)
 
-  fun type(id: Int, text: String) = view.type(id, text)
+  fun type(id: Int, text: String, marked: Array<String>) = view.type(id, text, marked)
 
   fun requestFrame() = view.requestFrame()
 
@@ -407,6 +414,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
+
+  private external fun nativeFontPalette(program: String, table: ByteArray): IntArray?
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
@@ -435,7 +444,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
-  private external fun nativeInput(handle: Long, id: Int, value: String): String?
+  private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
@@ -443,7 +452,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
-  private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
+  private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 

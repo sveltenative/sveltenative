@@ -111,6 +111,9 @@ export interface EditorHost {
   unmark: Event<void, EditorState | null>;
   history: Event<void, EditHistory>;
   undo: Event<void, EditorState | null>;
+  copy: Event<void, EditorState | null>;
+  cut: Event<void, EditorState | null>;
+  paste: Event<string, EditorState | null>;
   redo: Event<void, EditorState | null>;
   region: Event<TextRange, EditorState | null>;
   key: Event<KeyPress, EditorState | null>;

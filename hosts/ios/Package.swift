@@ -14,12 +14,13 @@ let package = Package(
   targets: [
     .binaryTarget(name: "SvelteNativeCore", path: "Frameworks/SvelteNativeCore.xcframework"),
     .binaryTarget(name: "hermesvm", path: "Frameworks/hermesvm.xcframework"),
+    .target(name: "SvelteNativeCrypto"),
     .target(
       name: "SvelteNativeEngine",
-      dependencies: ["SvelteNativeCore", "hermesvm"],
+      dependencies: ["SvelteNativeCore", "SvelteNativeCrypto", "hermesvm"],
       cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
       cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
-      linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression")]
+      linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(
       name: "SvelteNative",

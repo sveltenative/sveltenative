@@ -3218,6 +3218,101 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  scrollAnchoring() {
+    const scroller = (): HTMLDivElement => {
+      const box = document.createElement("div");
+      box.style.cssText = "height: 100px; width: 100px; overflow: auto";
+      box.innerHTML = Array.from(
+        { length: 10 },
+        (_, index) => `<p style="height: 50px; margin: 0">${index}</p>`,
+      ).join("");
+      document.body.append(box);
+      return box;
+    };
+    const block = (height: number): HTMLDivElement => {
+      const element = document.createElement("div");
+      element.style.height = `${height}px`;
+      return element;
+    };
+    const out: Array<unknown> = [];
+    const box = scroller();
+    box.scrollTop = 120;
+    box.prepend(block(30));
+    out.push(box.scrollTop);
+    box.firstElementChild?.remove();
+    out.push(box.scrollTop);
+    box.append(block(40));
+    out.push(box.scrollTop);
+    const third = box.children[2] as HTMLElement;
+    third.style.height = "80px";
+    out.push(box.scrollTop);
+    box.style.paddingTop = "10px";
+    out.push(box.scrollTop);
+    box.remove();
+    const top = scroller();
+    top.prepend(block(30));
+    out.push(top.scrollTop);
+    top.remove();
+    const none = scroller();
+    none.style.overflowAnchor = "none";
+    none.scrollTop = 120;
+    none.prepend(block(30));
+    out.push(none.scrollTop);
+    none.remove();
+    const skipped = scroller();
+    skipped.scrollTop = 120;
+    (skipped.children[2] as HTMLElement).style.overflowAnchor = "none";
+    skipped.prepend(block(20));
+    out.push(skipped.scrollTop);
+    skipped.remove();
+    const wrapped = document.createElement("div");
+    wrapped.style.cssText = "height: 100px; width: 100px; overflow: auto";
+    wrapped.innerHTML =
+      '<div><div style="height: 200px"></div><p style="height: 50px; margin: 0">a</p><p style="height: 300px; margin: 0">b</p></div>';
+    document.body.append(wrapped);
+    wrapped.scrollTop = 210;
+    const inner = wrapped.firstElementChild as HTMLElement;
+    inner.style.paddingTop = "15px";
+    out.push(wrapped.scrollTop);
+    wrapped.scrollTop = 210;
+    (inner.firstElementChild as HTMLElement).style.height = "230px";
+    out.push(wrapped.scrollTop);
+    wrapped.remove();
+    const tall = block(3000);
+    document.body.append(tall);
+    window.scrollTo(0, 500);
+    document.body.prepend(block(100));
+    out.push(window.scrollY);
+    document.body.firstElementChild?.remove();
+    out.push(window.scrollY);
+    tall.remove();
+    window.scrollTo(0, 0);
+    return out;
+  },
+
+  inlineRects() {
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position: absolute; left: 10px; top: 20px; width: 50px; font-size: 0";
+    box.innerHTML =
+      '<span><i style="display: inline-block; width: 30px; height: 10px"></i><i style="display: inline-block; width: 30px; height: 12px"></i><i style="display: inline-block; width: 15px; height: 4px"></i></span><b style="display: none"></b>';
+    document.body.append(box);
+    const describe = (element: Element | null): Array<Array<number>> =>
+      [...(element?.getClientRects() ?? [])].map((rect) => [
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+      ]);
+    const out = [
+      describe(box.querySelector("span")),
+      describe(box.querySelector("b")),
+      describe(box),
+    ];
+    box.remove();
+    return out;
+  },
+
   selectElement() {
     const box = document.createElement("div");
     document.body.append(box);

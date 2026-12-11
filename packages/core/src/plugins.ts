@@ -4,7 +4,7 @@ import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
 import MagicString from "magic-string";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -22,6 +22,7 @@ import {
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
 import type { AppConfig } from "./native/config.ts";
+import type { Attributes } from "./template.ts";
 import type { IntlOptions } from "./vite-intl.ts";
 import type { WorkerFiles } from "./vite-workers.ts";
 import type { Unsupported } from "./web-support.ts";
@@ -41,7 +42,9 @@ import {
   NO_NATIVE_EFFECT,
   TRANSITION_MARKER,
 } from "./special.ts";
+import { templateOf } from "./template.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
+import { lazyParts } from "./vite-parts.ts";
 import {
   emitWorkers,
   serveWorkers,
@@ -75,7 +78,9 @@ type Compiled = {
 type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
-export const TARGET = "es2017";
+export const TARGET = "es2024";
+const ASYNC_GENERATOR_TARGET = "es2017";
+const ASYNC_GENERATOR = /\basync\s*(?:function\s*)?\*/;
 const EXT = path.extname(import.meta.filename);
 const RENDERER = normalizePath(
   fileURLToPath(new URL(`renderer${EXT}`, import.meta.url)),
@@ -377,6 +382,38 @@ function webViewScripts(): Plugin {
   };
 }
 
+function hasAsyncGenerator(code: string, id: string): boolean {
+  if (!ASYNC_GENERATOR.test(code)) return false;
+  let isFound = false;
+  const visit = (node: { async: boolean; generator: boolean }): void => {
+    if (node.async && node.generator) isFound = true;
+  };
+  new Visitor({ FunctionDeclaration: visit, FunctionExpression: visit }).visit(
+    parseSync(id, code).program,
+  );
+  return isFound;
+}
+
+export function lowerAsyncGenerators(): Plugin {
+  return {
+    name: "sveltenative:async-generators",
+    enforce: "post",
+    async transform(code, id) {
+      if (!SCRIPT.test(id)) return null;
+      const file = `${id.split("?", 1)[0] ?? id}.js`;
+      if (!hasAsyncGenerator(code, file)) return null;
+      const result = await transformWithOxc(code, file, {
+        target: ASYNC_GENERATOR_TARGET,
+        lang: "js",
+        sourcemap: true,
+      });
+      return result.map == null
+        ? { code: result.code }
+        : { code: result.code, map: result.map };
+    },
+  };
+}
+
 function lowerSyntax(): Plugin {
   return {
     name: "sveltenative:lower",
@@ -438,15 +475,16 @@ function prepended(
   code: string,
   id: string,
   modules: Array<string>,
+  statements = "",
 ): { code: string; map: SourceMap } {
-  const out = new MagicString(code).prepend(imports(modules));
+  const out = new MagicString(code).prepend(imports(modules) + statements);
   return {
     code: out.toString(),
     map: out.generateMap({ hires: true, source: id }),
   };
 }
 
-const RUNTIME_SHIMS: Array<[string, string, string]> = [
+const RUNTIME_SHIMS: Array<[string, string | RegExp, string]> = [
   [
     "/svelte/src/internal/client/dom/operations.js",
     "current_renderer.createElement(tag)",
@@ -457,10 +495,57 @@ const RUNTIME_SHIMS: Array<[string, string, string]> = [
     "node_name(element) === 'foreignObject'",
     "name === 'foreignObject'",
   ],
+  [
+    "/entities/dist/decode.js",
+    "const htmlDecode = /* #__PURE__ */ initDecodeData(htmlDecodeData);",
+    `let htmlDecode, htmlKeys, htmlBuckets, htmlSlotMidOff, htmlLengthBits, htmlMiddles, htmlSlotValue, htmlValues;
+function loadHtmlDecode() {
+  if (htmlDecode !== undefined) return;
+  htmlDecode = initDecodeData(htmlDecodeData);
+  ({ keys: htmlKeys, buckets: htmlBuckets, slotMidOff: htmlSlotMidOff, lengthBits: htmlLengthBits, middles: htmlMiddles, slotValue: htmlSlotValue, values: htmlValues } = htmlDecode);
+}`,
+  ],
+  [
+    "/entities/dist/decode.js",
+    "function decodeHtmlText(input, mode) {",
+    "function decodeHtmlText(input, mode) {\n    loadHtmlDecode();",
+  ],
+  [
+    "/entities/dist/decode.js",
+    "nameBuffer = new Uint8Array(32);",
+    "nameBuffer = (loadHtmlDecode(), new Uint8Array(32));",
+  ],
+  [
+    "/entities/dist/decode.js",
+    /^const html(?:Keys|Buckets|SlotMidOff|LengthBits|Middles|SlotValue|Values) = .*$/gm,
+    "",
+  ],
 ];
+
+export function shimRuntime(file: string, code: string): string {
+  let out = code;
+  for (const [suffix, from, to] of RUNTIME_SHIMS)
+    if (file.endsWith(suffix)) out = out.replace(from, () => to);
+  return out;
+}
+
+function documentAttributes(file: string): string {
+  if (!existsSync(file)) return "";
+  const { html, body } = templateOf(readFileSync(file, "utf8"));
+  const set = (element: string, attributes: Attributes): string =>
+    Object.keys(attributes).length === 0
+      ? ""
+      : `for (const [name, value] of Object.entries(${JSON.stringify(attributes)})) ${element}.setAttribute(name, value);\n`;
+  const statements =
+    set("__sveltenative_html", html) + set("__sveltenative_body", body);
+  return statements === ""
+    ? ""
+    : `import { html as __sveltenative_html, body as __sveltenative_body } from ${JSON.stringify(RENDERER)};\n${statements}`;
+}
 
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
+  let page = "";
   let isBuild = false;
   let hasDriver = false;
   return {
@@ -468,27 +553,32 @@ function nativeSource(entry: string): Plugin {
     enforce: "pre",
     configResolved(config) {
       entryFile = normalizePath(path.join(config.root, entry));
+      page = path.join(config.root, "index.html");
       isBuild = config.command === "build";
       hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
     },
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
-      const shim = RUNTIME_SHIMS.find(
-        ([suffix, from]) => file.endsWith(suffix) && code.includes(from),
-      );
-      if (shim != null)
-        return { code: code.replace(shim[1], () => shim[2]), map: null };
+      const shimmed = shimRuntime(file, code);
+      if (shimmed !== code) return { code: shimmed, map: null };
       if (hasDriver && id === `\0${entry}`)
         return prepended(code, id, [REMOTE]);
-      if (file === entryFile)
-        return prepended(code, id, [
-          ELEMENT_BASE,
-          ...(isBuild ? [GLOBALS] : []),
-          ...(hasDriver ? [REMOTE] : []),
-          INTL_MODULE,
-          DOM,
-        ]);
+      if (file === entryFile) {
+        if (existsSync(page)) this.addWatchFile(page);
+        return prepended(
+          code,
+          id,
+          [
+            ELEMENT_BASE,
+            ...(isBuild ? [GLOBALS] : []),
+            ...(hasDriver ? [REMOTE] : []),
+            INTL_MODULE,
+            DOM,
+          ],
+          documentAttributes(page),
+        );
+      }
       return null;
     },
   };
@@ -682,6 +772,7 @@ async function buildDevClient(): Promise<string> {
   const output = await build({
     configFile: false,
     logLevel: "silent",
+    plugins: [lowerAsyncGenerators()],
     build: {
       write: false,
       target: TARGET,
@@ -826,7 +917,10 @@ function native(
           ...(kit == null && { client: { build: { outDir: "dist/web" } } }),
           [NATIVE]: {
             consumer: kit == null ? "server" : "client",
-            resolve: { conditions: NATIVE_CONDITIONS, noExternal: true },
+            resolve: {
+              conditions: NATIVE_CONDITIONS,
+              ...(kit == null && { noExternal: true }),
+            },
             optimizeDeps:
               env.command === "serve"
                 ? {
@@ -851,6 +945,13 @@ function native(
                             id === ABSENT_CSSSTYLE
                               ? "module.exports = {};"
                               : null,
+                        },
+                        {
+                          name: "sveltenative:runtime-shims",
+                          transform: (code, id) => {
+                            const shimmed = shimRuntime(id, code);
+                            return shimmed === code ? null : shimmed;
+                          },
                         },
                       ],
                     },
@@ -985,12 +1086,14 @@ export function nativePlugins({
       [
         ...(ui ? [uiAliases()] : []),
         intlPolyfills(intl, TARGET),
+        lazyParts(TARGET, [lowerAsyncGenerators()]),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
         ...workerPlugins(workers),
         inlineCss(),
         unicodeSets(),
+        lowerAsyncGenerators(),
         lowerSyntax(),
         capabilities.plugin,
       ],

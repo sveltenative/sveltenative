@@ -117,6 +117,7 @@ async function sweepInPage([selector, dy, milliseconds]: readonly [
     longFrames: long,
     droppedFrames: dropped,
     longestFrameMilliseconds: sorted.at(-1) ?? 0,
+    p50FrameMilliseconds: sorted[Math.floor(sorted.length / 2)] ?? 0,
     p95FrameMilliseconds:
       sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
       0,
@@ -366,6 +367,24 @@ async function accessibilityTree(cdp: CDPSession): Promise<AXNode | null> {
   return root ?? null;
 }
 
+async function traverse(page: Page, op: "back" | "forward"): Promise<void> {
+  const isBack = op === "back";
+  const canGo = await page.evaluate(
+    (back) => (back ? navigation.canGoBack : navigation.canGoForward),
+    isBack,
+  );
+  if (!canGo) throw new Error(`there is no page to go ${op} to`);
+  try {
+    const isSameDocument = await page.evaluate(async (back) => {
+      const entry = await (back ? navigation.back() : navigation.forward())
+        .committed;
+      return entry?.sameDocument === true;
+    }, isBack);
+    if (isSameDocument) return;
+  } catch {}
+  await page.waitForLoadState("load");
+}
+
 async function navigate(
   page: Page,
   op: "goto" | "back" | "forward" | "url",
@@ -379,16 +398,9 @@ async function navigate(
 
       break;
     }
-    case "back": {
-      if ((await page.goBack({ waitUntil: "commit" })) == null)
-        throw new Error("there is no page to go back to");
-
-      break;
-    }
+    case "back":
     case "forward": {
-      if ((await page.goForward({ waitUntil: "commit" })) == null)
-        throw new Error("there is no page to go forward to");
-
+      await traverse(page, op);
       break;
     }
     case "url": {

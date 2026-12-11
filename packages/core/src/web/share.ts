@@ -90,13 +90,29 @@ function shared(data: ShareData | undefined, base: string): Shared | null {
   return { title: title ?? "", text: text ?? "", url: href, files };
 }
 
+const state: { pending: Shared | null } = { pending: null };
+
+export function pendingShares(): Array<{
+  title: string;
+  text: string;
+  url: string;
+}> {
+  const { pending } = state;
+  return pending == null
+    ? []
+    : [{ title: pending.title, text: pending.text, url: pending.url }];
+}
+
+export function dismissShare(): void {
+  Share.dismiss();
+}
+
 export function installSharing(base: () => string): Record<string, unknown> {
   if (!Share.supported) return {};
-  const state = { isSharing: false };
   return {
     canShare: (data?: ShareData) => shared(data, base()) != null,
     share: async (data?: ShareData) => {
-      if (state.isSharing)
+      if (state.pending != null)
         throw new DOMException(
           "An earlier share has not yet completed.",
           "InvalidStateError",
@@ -108,7 +124,7 @@ export function installSharing(base: () => string): Record<string, unknown> {
         );
       if (!isAllowed(valid.files))
         throw new DOMException("Permission denied", "NotAllowedError");
-      state.isSharing = true;
+      state.pending = valid;
       try {
         const isDone = await Share.share(
           valid.title,
@@ -118,7 +134,7 @@ export function installSharing(base: () => string): Record<string, unknown> {
         );
         if (!isDone) throw new DOMException("Share canceled", "AbortError");
       } finally {
-        state.isSharing = false;
+        state.pending = null;
       }
     },
   };

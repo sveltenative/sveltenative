@@ -1,18 +1,14 @@
 import type { FormPost, SNElement } from "#renderer";
+import type { Attributes, Template } from "#template";
 import { body, document, handleFormPosts, html } from "#renderer";
 import { cacheData } from "./data.ts";
 
-type Attributes = Record<string, string>;
 type Payload = {
   base: string;
   assets?: string;
   version: string;
   appDir: string;
-  template: {
-    html: Attributes;
-    body: Attributes;
-    target: { tag: string; attributes: Attributes } | null;
-  };
+  template: Template;
 };
 type Env = Record<string, string>;
 type ActionResult =

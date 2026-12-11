@@ -832,6 +832,19 @@ fn space_named(name: &str) -> Option<ColorSpace> {
     SPACES.iter().find(|space| space.0 == name).copied()
 }
 
+pub fn is_interpolation_space(name: &str) -> bool {
+    space_named(name).is_some()
+}
+
+pub fn is_polar_space(name: &str) -> bool {
+    space_named(name).is_some_and(|space| {
+        matches!(
+            space.2,
+            ColorSpaceTag::Hsl | ColorSpaceTag::Hwb | ColorSpaceTag::Lch | ColorSpaceTag::Oklch
+        )
+    })
+}
+
 fn is_linear_p3(space: ColorSpace) -> bool {
     space.0 == "display-p3-linear"
 }

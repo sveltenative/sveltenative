@@ -4,24 +4,18 @@ import "core-js/modules/es.array.to-sorted.js";
 import "core-js/modules/es.typed-array.to-reversed.js";
 import "core-js/modules/es.typed-array.to-sorted.js";
 import "core-js/modules/es.typed-array.with.js";
-import { EventSource } from "eventsource";
-import {
-  ByteLengthQueuingStrategy,
-  CountQueuingStrategy,
-  ReadableByteStreamController,
-  ReadableStream,
-  ReadableStreamDefaultReader,
-  TransformStream,
-  WritableStream,
-} from "web-streams-polyfill";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { markPlatform, structuredClone } from "./clone.ts";
-import { createCrypto } from "./crypto.ts";
+import { installTransfer, structuredClone } from "./clone.ts";
+import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
+import { define, defineFrom } from "./define.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
+import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
+import { registerLazyHostType } from "./host-types.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
+import { installPerformance } from "./performance.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
@@ -35,48 +29,48 @@ export const native = (
   globalThis as typeof globalThis & { __sveltenative?: Host }
 ).__sveltenative;
 
-export function define(name: string, value: unknown): void {
-  markPlatform(name, value);
-  if (Reflect.has(globalThis, name)) return;
-  Object.defineProperty(globalThis, name, {
-    value,
-    writable: true,
-    configurable: true,
-  });
-}
+installTransfer();
+installPerformance();
 
 const randomBytes = native?.randomBytes;
-if (randomBytes != null)
+if (randomBytes != null) {
   define(
     "crypto",
-    createCrypto((length) => randomBytes(length)),
+    createCrypto((length) => randomBytes(length), native?.subtle),
   );
+  define("Crypto", Crypto);
+  defineFrom("subtle", ["SubtleCrypto", "CryptoKey"]);
+  registerLazyHostType("CryptoKey", subtlePart);
+}
 
-installObjectURLs(URL);
 define("URL", URL);
+installObjectURLs(URL);
+if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
 define("Response", Response);
-Reflect.deleteProperty(ReadableStream, "from");
-define("ReadableStream", ReadableStream);
-define("ReadableStreamDefaultReader", ReadableStreamDefaultReader);
-define("ReadableByteStreamController", ReadableByteStreamController);
-define("WritableStream", WritableStream);
-define("TransformStream", TransformStream);
-define("ByteLengthQueuingStrategy", ByteLengthQueuingStrategy);
-define("CountQueuingStrategy", CountQueuingStrategy);
+defineFrom("streams", [
+  "ReadableStream",
+  "ReadableStreamDefaultReader",
+  "ReadableByteStreamController",
+  "WritableStream",
+  "TransformStream",
+  "ByteLengthQueuingStrategy",
+  "CountQueuingStrategy",
+]);
 define("TextDecoderStream", TextDecoderStream);
 define("TextEncoderStream", TextEncoderStream);
 define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);
+define("FileReader", FileReader);
 for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));
-  define("EventSource", EventSource);
+  defineFrom("eventsource", ["EventSource"]);
   define("XMLHttpRequestEventTarget", XMLHttpRequestEventTarget);
   define("XMLHttpRequestUpload", XMLHttpRequestUpload);
   define("XMLHttpRequest", XMLHttpRequest);

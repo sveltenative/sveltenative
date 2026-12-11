@@ -1,4 +1,4 @@
-import { registerHostType } from "./clone.ts";
+import { registerHostType } from "./host-types.ts";
 import { idl, slotted } from "./idl.ts";
 
 type Matrix = [

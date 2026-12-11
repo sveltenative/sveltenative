@@ -171,6 +171,36 @@ export function launches(
   );
 }
 
+type Client = { name: string; platform: string; app?: string; id?: string };
+
+export function client(
+  connected: ReadonlyArray<Client>,
+  target: string | undefined,
+  apps: ReadonlyArray<string>,
+): string | undefined {
+  const named = connected.filter((device) => device.name === target);
+  const candidates =
+    named.length > 0
+      ? named
+      : connected.filter(
+          (device) => target == null || device.platform === target,
+        );
+  const [first] = candidates;
+  if (
+    first == null ||
+    candidates.length === 1 ||
+    candidates.some(
+      (device) =>
+        device.name !== first.name || device.platform !== first.platform,
+    )
+  )
+    return target;
+  const own = candidates.filter(
+    (device) => device.app != null && apps.includes(device.app),
+  );
+  return (own.length > 0 ? own : candidates).at(-1)?.id ?? target;
+}
+
 export async function targets(
   on: ReadonlyArray<string>,
   connected: ReadonlyArray<{ name: string; platform: string }>,
@@ -187,13 +217,16 @@ export async function targets(
 
 export async function screen(
   target: string | undefined,
-  connected: ReadonlyArray<{ name: string; platform: string }>,
+  connected: ReadonlyArray<Client>,
   run: Run,
   capture: (command: string, args: Array<string>) => Promise<Buffer>,
 ): Promise<Buffer | null> {
   const named = connected.filter(
     (device) =>
-      target == null || device.name === target || device.platform === target,
+      target == null ||
+      device.id === target ||
+      device.name === target ||
+      device.platform === target,
   );
   const [device] = named;
   if (device == null || named.length > 1) return null;

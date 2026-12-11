@@ -1,12 +1,12 @@
-import type { ConfigPluginContext, Plugin } from "vite";
+import type { ConfigPluginContext, Plugin, UserConfig } from "vite";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import type { WorkerFiles } from "#vite-workers";
-import { templateOf } from "#kit/vite";
-import { lowerUnicodeSets, scoped } from "#plugins";
+import { lowerAsyncGenerators, lowerUnicodeSets, scoped } from "#plugins";
+import { templateOf } from "#template";
 import { sveltenative } from "#vite";
-import { emitWorkers, workerPlugins } from "#vite-workers";
+import { emitWorkers, workerPlugins, workerRuntime } from "#vite-workers";
 
 it.each([
   [
@@ -124,6 +124,56 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
   }
 });
 
+it("stubs Node built-ins in a Kit app's native build, as the web client build does", async () => {
+  const cwd = process.cwd();
+  const root = fileURLToPath(new URL("../../../apps/kit", import.meta.url));
+  process.chdir(root);
+  try {
+    const plugins = await sveltenative({ kit: {} });
+    const native = plugins.find(
+      (plugin) => plugin.name === "sveltenative:native",
+    );
+    const hook = native?.config;
+    if (typeof hook !== "function") throw new TypeError("no config hook");
+    const config = (await Reflect.apply(hook, {}, [
+      { root },
+      { command: "build", mode: "production" },
+    ])) as UserConfig | null;
+    const environment = config?.environments?.native;
+    const entry = "\0builtin-entry";
+    const builder = await createBuilder({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        {
+          name: "builtin-entry",
+          resolveId: (id) => (id === "builtin-entry" ? entry : null),
+          load: (id) =>
+            id === entry
+              ? 'import { lookup } from "node:dns/promises";\nexport const kind = typeof lookup;'
+              : null,
+        },
+      ],
+      environments: {
+        native: {
+          ...(environment?.consumer != null && {
+            consumer: environment.consumer,
+          }),
+          ...(environment?.resolve != null && { resolve: environment.resolve }),
+          build: { write: false, rolldownOptions: { input: "builtin-entry" } },
+        },
+      },
+    });
+    const target = builder.environments.native;
+    if (target == null) throw new Error("no native environment");
+    const output = JSON.stringify(await builder.build(target));
+    expect(output).toContain('"__vite-browser-external:node:dns/promises"');
+  } finally {
+    process.chdir(cwd);
+  }
+}, 60_000);
+
 it("reads the document attributes and the mount target from the app template", () => {
   expect(
     templateOf(`<!doctype html>
@@ -176,6 +226,42 @@ async function shippedFiles(id: string, code: string): Promise<Array<string>> {
   return files;
 }
 
+it("gives the native document the html and body attributes of index.html", async () => {
+  const root = fileURLToPath(new URL("fixtures/document", import.meta.url));
+  const plugin = sveltenative().find(
+    (candidate) => candidate.name === "sveltenative:native-source",
+  );
+  const { configResolved, transform } = plugin ?? {};
+  if (typeof configResolved !== "function" || typeof transform !== "function")
+    throw new TypeError("no native source hooks");
+  await Reflect.apply(configResolved, {}, [{ root, command: "serve" }]);
+  const result = (await Reflect.apply(transform, { addWatchFile: () => {} }, [
+    "export const isReady = true;",
+    `${root}/src/main.ts`,
+  ])) as { code: string } | null;
+  const set: Array<[string, string, string]> = [];
+  const element = (tag: string) => ({
+    setAttribute: (name: string, value: string): void => {
+      set.push([tag, name, value]);
+    },
+  });
+  const statements = (result?.code ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("for "))
+    .join("\n");
+  const run = Reflect.apply(Function, null, [
+    "__sveltenative_html",
+    "__sveltenative_body",
+    statements,
+  ]) as (html: object, body: object) => void;
+  run(element("html"), element("body"));
+  expect(set).toEqual([
+    ["html", "lang", "tr"],
+    ["html", "dir", "ltr"],
+    ["body", "class", "app"],
+  ]);
+});
+
 it("ships the worker runtime only when app code refers to Worker", async () => {
   const app = fileURLToPath(
     new URL("../../../apps/counter/src/main.ts", import.meta.url),
@@ -199,3 +285,27 @@ it("ships the worker runtime only when app code refers to Worker", async () => {
     "__sveltenative/worker-runtime.js",
   );
 }, 60_000);
+
+it("keeps class fields and private members native for Hermes V1", async () => {
+  const code = await workerRuntime();
+  expect(code).toMatch(/this\.#\w+/);
+  expect(code).not.toContain("classPrivateFieldInitSpec");
+}, 60_000);
+
+it("lowers only the modules that hold async generators, which Hermes V1 lacks", async () => {
+  const transform = Reflect.get(lowerAsyncGenerators(), "transform") as (
+    code: string,
+    id: string,
+  ) => Promise<{ code: string } | null>;
+  const lowered = await transform(
+    "export class Feed { #items = [1]; async *[Symbol.asyncIterator]() { yield* this.#items; } }",
+    "/feed.js",
+  );
+  expect(lowered?.code).not.toMatch(/async\s*\*/);
+  expect(
+    await transform(
+      "export async function load() { for await (const x of []) return x; }",
+      "/load.js",
+    ),
+  ).toBeNull();
+});

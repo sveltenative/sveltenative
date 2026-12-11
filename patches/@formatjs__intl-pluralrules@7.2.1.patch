@@ -1,7 +1,55 @@
+diff --git a/index.js b/index.js
+index 9dbca38dd8d244366786268aec155a49b4136515..5dcbc430a84258ea8105607f3e29eedecc0b738d 100755
+--- a/index.js
++++ b/index.js
+@@ -894,14 +894,14 @@ Valid values are ${validRoundingIncrementList}.`);
+ 	}
+ }
+ // packages/ecma402-abstract/PluralRules/InitializePluralRules.js
+-function InitializePluralRules(pl, locales, options, { availableLocales, relevantExtensionKeys, localeData, getDefaultLocale, getInternalSlots }) {
++function InitializePluralRules(pl, locales, options, { availableLocales, relevantExtensionKeys, localeData, getDefaultLocale, getInternalSlots, isHostDefault = true }) {
+ 	const requestedLocales = CanonicalizeLocaleList(locales);
+ 	const opt = { __proto__: null };
+ 	const opts = CoerceOptionsToObject(options);
+ 	const internalSlots = getInternalSlots(pl);
+ 	internalSlots.initializedPluralRules = true;
+ 	opt.localeMatcher = GetOption(opts, "localeMatcher", "string", ["best fit", "lookup"], "best fit");
+-	const r = ResolveLocale(availableLocales, requestedLocales, opt, relevantExtensionKeys, localeData, getDefaultLocale, "hostDefaultWithLocaleData");
++	const r = ResolveLocale(availableLocales, requestedLocales, opt, relevantExtensionKeys, localeData, getDefaultLocale, isHostDefault ? "hostDefaultWithLocaleData" : "localeData");
+ 	internalSlots.locale = r.locale;
+ 	internalSlots.localeData = r.localeData;
+ 	internalSlots.type = GetOption(opts, "type", "string", ["cardinal", "ordinal"], "cardinal");
+@@ -1339,7 +1339,8 @@ var PluralRules = class PluralRules extends null {
+ 			relevantExtensionKeys,
+ 			localeData: PluralRules.localeData,
+ 			getDefaultLocale,
+-			getInternalSlots
++			getInternalSlots,
++			isHostDefault: PluralRules.__hostDefault !== false
+ 		});
+ 	}
+ 	resolvedOptions() {
 diff --git a/polyfill-force.js b/polyfill-force.js
-index f879be11dfbede2dce6544f2f3be3ce682a0d508..f776409b784623737355f362ea1327fe514b2178 100755
+index f879be11dfbede2dce6544f2f3be3ce682a0d508..839af339120611c776d54abbb4c5c17aca6d35ae 100755
 --- a/polyfill-force.js
 +++ b/polyfill-force.js
+@@ -936,14 +936,14 @@ Valid values are ${validRoundingIncrementList}.`);
+ 	}
+ }
+ // packages/ecma402-abstract/PluralRules/InitializePluralRules.js
+-function InitializePluralRules(pl, locales, options, { availableLocales, relevantExtensionKeys, localeData, getDefaultLocale, getInternalSlots }) {
++function InitializePluralRules(pl, locales, options, { availableLocales, relevantExtensionKeys, localeData, getDefaultLocale, getInternalSlots, isHostDefault = true }) {
+ 	const requestedLocales = CanonicalizeLocaleList(locales);
+ 	const opt = { __proto__: null };
+ 	const opts = CoerceOptionsToObject(options);
+ 	const internalSlots = getInternalSlots(pl);
+ 	internalSlots.initializedPluralRules = true;
+ 	opt.localeMatcher = GetOption(opts, "localeMatcher", "string", ["best fit", "lookup"], "best fit");
+-	const r = ResolveLocale(availableLocales, requestedLocales, opt, relevantExtensionKeys, localeData, getDefaultLocale, "hostDefaultWithLocaleData");
++	const r = ResolveLocale(availableLocales, requestedLocales, opt, relevantExtensionKeys, localeData, getDefaultLocale, isHostDefault ? "hostDefaultWithLocaleData" : "localeData");
+ 	internalSlots.locale = r.locale;
+ 	internalSlots.localeData = r.localeData;
+ 	internalSlots.type = GetOption(opts, "type", "string", ["cardinal", "ordinal"], "cardinal");
 @@ -1335,7 +1335,6 @@ function ResolvePluralRange(pluralRules, x, y, { getInternalSlots, PluralRuleSel
  		getInternalSlots,
  		PluralRuleSelect
@@ -19,3 +67,13 @@ index f879be11dfbede2dce6544f2f3be3ce682a0d508..f776409b784623737355f362ea1327fe
  }
  let defaultLocale = "";
  function getDefaultLocale() {
+@@ -1381,7 +1380,8 @@ var PluralRules = class PluralRules extends null {
+ 			relevantExtensionKeys,
+ 			localeData: PluralRules.localeData,
+ 			getDefaultLocale,
+-			getInternalSlots
++			getInternalSlots,
++			isHostDefault: PluralRules.__hostDefault !== false
+ 		});
+ 	}
+ 	resolvedOptions() {

@@ -30,15 +30,27 @@ export type HostStorage = {
   clear: () => void;
 };
 
+export type KeyHandle = { readonly __brand?: "KeyHandle" };
+
+export type SubtleArgument = ArrayBuffer | string | number | KeyHandle;
+
+export type SubtleBackend = (
+  op: string,
+  args: Array<SubtleArgument>,
+  outputs?: Array<number>,
+) => Array<ArrayBuffer | KeyHandle>;
+
 export type Host = Backend & {
   platform?: string;
   profile?: "android" | "ios";
   name?: string;
+  app?: string;
   reload?: (url?: string) => void;
   url?: string;
   languages?: Array<string>;
   dateFormats?: () => string;
   intlData?: (kind: string, locale: string, request: string) => string;
+  intl?: boolean;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
@@ -49,6 +61,7 @@ export type Host = Backend & {
   storage?: HostStorage;
   cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
+  subtle?: SubtleBackend;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -58,10 +71,10 @@ export type Host = Backend & {
   focus?: (id: number) => void;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;
-  type?: (id: number, text: string) => void;
+  type?: (id: number, text: string, marked?: Array<string>) => void;
   scrollBy?: (id: number, dx: number, dy: number) => void;
   dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
-  input?: (id: number, value: string) => string;
+  input?: (id: number, value: string, start?: number, end?: number) => string;
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
   action?: (id: number, action: string, value?: string) => boolean;
@@ -69,9 +82,10 @@ export type Host = Backend & {
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
   hardwareKey?: (
+    code: string,
     key: string,
     isDown: boolean,
-    isShift: boolean,
+    modifiers: number,
     isRepeat: boolean,
   ) => boolean;
   reader?: () => string;
@@ -138,7 +152,7 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
-  press?: (key: string, isShift: boolean) => void;
+  press?: (keys: string, isHeld: boolean) => void;
   drag?: (
     x: number,
     y: number,
@@ -215,6 +229,7 @@ export type Host = Backend & {
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string) => boolean;
+  scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   scriptTools?: ScriptTools;

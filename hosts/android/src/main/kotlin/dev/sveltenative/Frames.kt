@@ -3,6 +3,7 @@ package dev.sveltenative
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -104,6 +105,10 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
       resultMsg.sendToTarget()
       return true
     }
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (width > 0 && height > 0) super.draw(canvas)
   }
 
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

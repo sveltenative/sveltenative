@@ -1,4 +1,5 @@
 import type { Subscriber } from "observable-polyfill/fn";
+import "#web/early-globals";
 import * as observables from "observable-polyfill/fn";
 import { EventTarget } from "#web/events";
 import { method } from "./node-members.ts";

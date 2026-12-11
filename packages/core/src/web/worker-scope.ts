@@ -1,6 +1,7 @@
 import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
-import { define } from "./common.ts";
+import "./common.ts";
+import { define } from "./define.ts";
 import {
   dispatch,
   DOMException,
@@ -8,6 +9,7 @@ import {
   EventTarget,
   uncaughtEvent,
 } from "./events.ts";
+import { FileReaderSync } from "./file-reader.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
   deliver,
@@ -173,6 +175,7 @@ Object.assign(globalThis, {
   reportError,
 });
 for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
+define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
 define(

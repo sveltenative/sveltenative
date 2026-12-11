@@ -35,7 +35,7 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineScreenshot;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
-- (void)enginePress:(NSString *)key shift:(BOOL)shift NS_SWIFT_NAME(enginePress(_:shift:));
+- (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));
 - (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
                 surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
 - (NSString *)engineNative:(double)handle
@@ -53,7 +53,8 @@ NS_SWIFT_UI_ACTOR
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));
-- (void)engineType:(uint32_t)target text:(NSString *)text NS_SWIFT_NAME(engineType(_:text:));
+- (void)engineType:(uint32_t)target text:(NSString *)text marked:(NSArray<NSString *> *)marked
+    NS_SWIFT_NAME(engineType(_:text:marked:));
 - (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
@@ -108,11 +109,12 @@ NS_SWIFT_UI_ACTOR
                          length:(size_t)length NS_SWIFT_NAME(emitNative(_:object:bytes:length:));
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
-- (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
+- (nullable NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked
+    NS_SWIFT_NAME(input(_:value:marked:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
-- (BOOL)hardwareKey:(NSString *)key down:(BOOL)down shift:(BOOL)shift repeat:(BOOL)repeat
-    NS_SWIFT_NAME(hardwareKey(_:down:shift:repeat:));
+- (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat
+    NS_SWIFT_NAME(hardwareKey(_:key:down:modifiers:repeat:));
 - (void)focused:(int32_t)target;
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;

@@ -1,0 +1,78 @@
+diff --git a/index.js b/index.js
+index e8fb90951c9ef78ed966bad06866cea9ccb1efc8..2594384b0a5fb43c9d077155ef4c7f221eb0b6f0 100755
+--- a/index.js
++++ b/index.js
+@@ -2947,10 +2947,15 @@ const RELEVANT_EXTENSION_KEYS = [
+ 	"nu",
+ 	"fw"
+ ];
++const canonicalProviderKey = Symbol.for("@formatjs/intlCanonicalizeLocaleList");
++function canonicalLocaleList(locales) {
++	const provider = typeof Intl === "undefined" ? void 0 : Object.getOwnPropertyDescriptor(Intl, canonicalProviderKey)?.value;
++	return typeof provider === "function" && provider !== getCanonicalLocales ? provider(locales) : getCanonicalLocales(locales);
++}
+ function applyOptionsToTag(tag, options) {
+ 	invariant(typeof tag === "string", "language tag must be a string");
+ 	invariant(isStructurallyValidLanguageTag(tag), "malformed language tag", RangeErrorConstructor);
+-	tag = getCanonicalLocales(tag)[0];
++	tag = canonicalLocaleList(tag)[0];
+ 	const language = GetOption(options, "language", "string", void 0, void 0);
+ 	if (language !== void 0) invariant(isUnicodeLanguageSubtag(language), "Malformed unicode_language_subtag", RangeErrorConstructor);
+ 	const script = GetOption(options, "script", "string", void 0, void 0);
+@@ -2975,7 +2980,7 @@ function applyOptionsToTag(tag, options) {
+ 	if (language !== void 0) languageId.lang = language;
+ 	if (script !== void 0) languageId.script = script;
+ 	if (region !== void 0) languageId.region = region;
+-	return getCanonicalLocales(emitUnicodeLocaleId({
++	return canonicalLocaleList(emitUnicodeLocaleId({
+ 		...parseUnicodeLocaleId(tag),
+ 		lang: languageId
+ 	}))[0];
+@@ -3009,7 +3014,7 @@ function applyUnicodeExtensionToTag(tag, options) {
+ 		ast.extensions = extensions;
+ 	}
+ 	const result = createObject(null);
+-	result.locale = getCanonicalLocales(emitUnicodeLocaleId(ast))[0];
++	result.locale = canonicalLocaleList(emitUnicodeLocaleId(ast))[0];
+ 	const canonical = findUnicodeExtension(parseUnicodeLocaleId(result.locale).extensions)?.keywords;
+ 	for (let index = 0; canonical && index < canonical.length; index++) {
+ 		const keyword = canonical[index];
+diff --git a/polyfill-force.js b/polyfill-force.js
+index e5cacad9c0139c5ebfe6e96d19a4dd7fbf3a0eab..f69ebb31318c65b18dca553b2b124ccf4419221e 100755
+--- a/polyfill-force.js
++++ b/polyfill-force.js
+@@ -2974,10 +2974,15 @@ const RELEVANT_EXTENSION_KEYS = [
+ 	"nu",
+ 	"fw"
+ ];
++const canonicalProviderKey = Symbol.for("@formatjs/intlCanonicalizeLocaleList");
++function canonicalLocaleList(locales) {
++	const provider = typeof Intl === "undefined" ? void 0 : Object.getOwnPropertyDescriptor(Intl, canonicalProviderKey)?.value;
++	return typeof provider === "function" && provider !== getCanonicalLocales ? provider(locales) : getCanonicalLocales(locales);
++}
+ function applyOptionsToTag(tag, options) {
+ 	invariant(typeof tag === "string", "language tag must be a string");
+ 	invariant(isStructurallyValidLanguageTag(tag), "malformed language tag", RangeErrorConstructor);
+-	tag = getCanonicalLocales(tag)[0];
++	tag = canonicalLocaleList(tag)[0];
+ 	const language = GetOption(options, "language", "string", void 0, void 0);
+ 	if (language !== void 0) invariant(isUnicodeLanguageSubtag(language), "Malformed unicode_language_subtag", RangeErrorConstructor);
+ 	const script = GetOption(options, "script", "string", void 0, void 0);
+@@ -3002,7 +3007,7 @@ function applyOptionsToTag(tag, options) {
+ 	if (language !== void 0) languageId.lang = language;
+ 	if (script !== void 0) languageId.script = script;
+ 	if (region !== void 0) languageId.region = region;
+-	return getCanonicalLocales(emitUnicodeLocaleId({
++	return canonicalLocaleList(emitUnicodeLocaleId({
+ 		...parseUnicodeLocaleId(tag),
+ 		lang: languageId
+ 	}))[0];
+@@ -3036,7 +3041,7 @@ function applyUnicodeExtensionToTag(tag, options) {
+ 		ast.extensions = extensions;
+ 	}
+ 	const result = createObject(null);
+-	result.locale = getCanonicalLocales(emitUnicodeLocaleId(ast))[0];
++	result.locale = canonicalLocaleList(emitUnicodeLocaleId(ast))[0];
+ 	const canonical = findUnicodeExtension(parseUnicodeLocaleId(result.locale).extensions)?.keywords;
+ 	for (let index = 0; canonical && index < canonical.length; index++) {
+ 		const keyword = canonical[index];

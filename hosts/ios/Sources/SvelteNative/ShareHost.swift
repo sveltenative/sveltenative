@@ -1,6 +1,8 @@
 import UIKit
 
 final class ShareHost: SnShareSpec {
+  private var active: (controller: UIActivityViewController, finish: (Bool) -> Void)?
+
   @MainActor func share(title: String, text: String, url: String, files: [BlobRef]) async throws -> Bool {
     guard let view = nativeView, let presenter = view.presenter() else { return false }
     var items: [Any] = []
@@ -21,11 +23,20 @@ final class ShareHost: SnShareSpec {
     controller.popoverPresentationController?.sourceRect = CGRect(
       x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
     return await withCheckedContinuation { continuation in
-      controller.completionWithItemsHandler = { [weak controller] _, completed, _, _ in
+      let finish: (Bool) -> Void = { [weak self, weak controller] completed in
+        guard let self, let active = self.active, active.controller === controller else { return }
+        self.active = nil
         controller?.completionWithItemsHandler = nil
         continuation.resume(returning: completed)
       }
+      controller.completionWithItemsHandler = { _, completed, _, _ in finish(completed) }
+      active = (controller, finish)
       presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
     }
+  }
+
+  @MainActor func dismiss() throws {
+    guard let (controller, finish) = active else { return }
+    controller.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { finish(false) }
   }
 }

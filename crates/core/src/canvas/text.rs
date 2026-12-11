@@ -1,5 +1,5 @@
 use std::sync::{Arc, RwLock};
-use tiny_skia::{Path, PathBuilder, Rect};
+use tiny_skia::{Path, PathBuilder};
 
 use crate::values::{self, Units};
 
@@ -10,7 +10,9 @@ pub struct FontSpec {
     pub weight: u16,
     pub italic: bool,
     pub oblique: bool,
-    pub small_caps: bool,
+    pub caps: u8,
+    pub caps_synthesis: bool,
+    pub synthesis: u8,
     pub stretch: f32,
 }
 
@@ -22,7 +24,9 @@ impl Default for FontSpec {
             weight: 400,
             italic: false,
             oblique: false,
-            small_caps: false,
+            caps: 0,
+            caps_synthesis: true,
+            synthesis: 0,
             stretch: 100.0,
         }
     }
@@ -110,7 +114,7 @@ pub fn parse_font(value: &str, base: f32) -> Option<FontSpec> {
             "normal" => {}
             "italic" => font.italic = true,
             "oblique" => font.oblique = true,
-            "small-caps" => font.small_caps = true,
+            "small-caps" => font.caps = 1,
             "bold" | "bolder" => font.weight = 700,
             "lighter" => font.weight = 100,
             _ if word
@@ -186,7 +190,7 @@ pub fn serialize_font(font: &FontSpec) -> String {
     } else if font.oblique {
         out.push("oblique".to_owned());
     }
-    if font.small_caps {
+    if font.caps == 1 {
         out.push("small-caps".to_owned());
     }
     match font.weight {
@@ -248,21 +252,41 @@ impl GlyphSource for AhemGlyphs {
         let size = request.font.size;
         let mut builder = PathBuilder::new();
         let mut x = 0.0;
-        for c in request
-            .text
-            .chars()
-            .filter(|&c| !crate::text::is_invisible(c))
-        {
-            if c != ' '
-                && c != '\u{a0}'
-                && !c.is_control()
-                && let Some(rect) = Rect::from_xywh(x, -size * 0.8, size, size)
-            {
-                builder.push_rect(rect);
-            }
-            x += size + request.letter_spacing;
-            if c == ' ' {
-                x += request.word_spacing;
+        let parts = crate::variant::synthesize(
+            request.text,
+            request.font.caps,
+            request.font.caps_synthesis,
+            0,
+        );
+        let skew =
+            if (request.font.italic || request.font.oblique) && request.font.synthesis & 2 == 0 {
+                0.25
+            } else {
+                0.0
+            };
+        let bold = request.font.weight >= 600 && request.font.synthesis & 1 == 0;
+        for (part, synthetic) in &parts {
+            let size = if *synthetic {
+                crate::variant::small_caps_size(size)
+            } else {
+                size
+            };
+            let outset = if bold { embolden(size) / 2.0 } else { 0.0 };
+            let side = outset * (1.0f32 + skew * skew).sqrt();
+            for c in part.chars().filter(|&c| !crate::text::is_invisible(c)) {
+                if c != ' ' && c != '\u{a0}' && !c.is_control() {
+                    let (top, bottom) = (-size * 0.8 - outset, size * 0.2 + outset);
+                    let (left, right) = (x - side, x + size + side);
+                    builder.move_to(left - skew * top, top);
+                    builder.line_to(right - skew * top, top);
+                    builder.line_to(right - skew * bottom, bottom);
+                    builder.line_to(left - skew * bottom, bottom);
+                    builder.close();
+                }
+                x += size + request.letter_spacing;
+                if c == ' ' {
+                    x += request.word_spacing;
+                }
             }
         }
         GlyphRun {
@@ -272,6 +296,19 @@ impl GlyphSource for AhemGlyphs {
             descent: size * 0.2,
         }
     }
+}
+
+fn embolden(size: f32) -> f32 {
+    let scale = crate::device::scale();
+    let device = size * scale;
+    let ratio = if device <= 9.0 {
+        1.0 / 24.0
+    } else if device >= 36.0 {
+        1.0 / 32.0
+    } else {
+        1.0 / 24.0 + (device - 9.0) / 27.0 * (1.0 / 32.0 - 1.0 / 24.0)
+    };
+    device * ratio / scale
 }
 
 static SOURCE: RwLock<Option<Arc<dyn GlyphSource>>> = RwLock::new(None);
