@@ -7,6 +7,7 @@ import type { File as WebFile } from "./web/form-data.ts";
 import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
+import { HeadlessContacts } from "./headless-contacts.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -113,6 +114,7 @@ export class HeadlessWeb {
   readonly geolocation = new HeadlessGeolocation((event, detail) =>
     this.emit("sn.geolocation", event, detail),
   );
+  readonly contacts = new HeadlessContacts();
 
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
@@ -418,6 +420,7 @@ export class HeadlessWeb {
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
+      "sn.contacts": this.contacts.stubs(),
       "sn.share": {
         share: async (
           title: string,

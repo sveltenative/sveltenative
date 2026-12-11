@@ -283,7 +283,27 @@
         "permissions": {
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "maxSdkVersion": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "maxSdkVersion"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "features": {

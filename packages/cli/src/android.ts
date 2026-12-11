@@ -155,13 +155,23 @@ export function manifestOverlay(
   { manifest }: AndroidProject,
 ): string {
   const blocked = new Set(shell.linked.android.blockedPermissions);
+  const requested = new Map<string, number | undefined>();
+  const declared = manifest.permissions ?? [];
+  for (const permission of declared) {
+    const { name, maxSdkVersion } =
+      typeof permission === "string" ? { name: permission } : permission;
+    if (blocked.has(name)) continue;
+    const known = requested.get(name);
+    if (!requested.has(name)) requested.set(name, maxSdkVersion);
+    else if (known != null && maxSdkVersion != null)
+      requested.set(name, Math.max(known, maxSdkVersion));
+    else requested.set(name, undefined);
+  }
   const permissions = [
-    ...(manifest.permissions ?? [])
-      .filter((name) => !blocked.has(name))
-      .map(
-        (name) =>
-          `  <uses-permission${attributes({ "android:name": name })} />\n`,
-      ),
+    ...[...requested].map(
+      ([name, maxSdkVersion]) =>
+        `  <uses-permission${attributes({ "android:name": name, "android:maxSdkVersion": maxSdkVersion?.toString() })} />\n`,
+    ),
     ...[...blocked].map(
       (name) =>
         `  <uses-permission${attributes({ "android:name": name, "tools:node": "remove" })} />\n`,
@@ -241,7 +251,7 @@ function appBuild(
     .join("");
   const release = isDev
     ? ""
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/*.hbc"); exclude("**/worker-runtime.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");

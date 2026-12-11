@@ -26,6 +26,7 @@ import {
   SNElement,
   SNText,
 } from "#renderer";
+import Contacts from "#web/contacts.native";
 import Editor from "#web/editor.native";
 import Files from "#web/files.native";
 import Forms from "#web/forms.native";
@@ -561,6 +562,31 @@ function fromBase64(text: string): Uint8Array {
   return out;
 }
 
+function hasCompletedContacts(value: string): boolean {
+  if (!Contacts.supported || !value.startsWith("[")) return false;
+  const chosen = JSON.parse(value) as Array<{
+    name?: string;
+    email?: Array<string>;
+    tel?: Array<string>;
+  }>;
+  return Contacts.complete(
+    chosen.map((contact) => ({
+      name: contact.name == null ? [] : [contact.name],
+      email: contact.email ?? [],
+      tel: contact.tel ?? [],
+      address: [],
+      icon: [],
+    })),
+  );
+}
+
+function choose(value: string): { chose: string } {
+  if (!Forms.completePicker(value) && !hasCompletedContacts(value))
+    throw new Error("no picker is open");
+  settle();
+  return { chose: value };
+}
+
 function pick(args: Array<string>): unknown {
   const files = args.map(
     (arg) => JSON.parse(arg) as { name: string; data: string },
@@ -758,10 +784,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return pick(args);
     }
     case "choose": {
-      const value = args.join(" ");
-      if (!Forms.completePicker(value)) throw new Error("no picker is open");
-      settle();
-      return { chose: value };
+      return choose(args.join(" "));
     }
     case "eval": {
       return serializable(

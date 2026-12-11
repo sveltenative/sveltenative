@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import vm from "node:vm";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
@@ -316,6 +317,7 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly contacts: HeadlessContacts;
 
   constructor(
     component: Component,
@@ -436,6 +438,7 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.contacts = web.contacts;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -1100,6 +1103,7 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,

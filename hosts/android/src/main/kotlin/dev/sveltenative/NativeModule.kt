@@ -488,6 +488,7 @@ internal class NativeModules(
         "sn.uploads" to ::UploadsHost,
         "sn.files" to ::FilesHost,
         "sn.share" to ::ShareHost,
+        "sn.contacts" to ::ContactsHost,
         "sn.device" to ::DeviceHost,
         "sn.sensors" to ::SensorsHost,
         "sn.geolocation" to ::GeolocationHost,

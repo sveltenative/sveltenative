@@ -234,6 +234,7 @@ export default antfu(
   },
   {
     files: [
+      "packages/core/test/*-chromium.test.ts",
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",

@@ -35,6 +35,21 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "contacts",
+    globals: ["navigator.contacts", "ContactsManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            { name: "android.permission.READ_CONTACTS", maxSdkVersion: 36 },
+          ],
+        },
+      },
+    },
+  },
+  {
     name: "media-capture",
     globals: [
       "navigator.mediaDevices.getUserMedia",

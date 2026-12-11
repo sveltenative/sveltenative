@@ -2,11 +2,10 @@ import type { ConfigPluginContext, Plugin, UserConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
-import type { WorkerFiles } from "#vite-workers";
 import { lowerAsyncGenerators, lowerUnicodeSets, scoped } from "#plugins";
 import { templateOf } from "#template";
 import { sveltenative } from "#vite";
-import { emitWorkers, workerPlugins, workerRuntime } from "#vite-workers";
+import { emitWorkers, workerRuntime } from "#vite-workers";
 
 it.each([
   [
@@ -203,29 +202,6 @@ it("reads the document attributes and the mount target from the app template", (
   ).toEqual({ html: {}, body: {}, target: null });
 });
 
-async function shippedFiles(id: string, code: string): Promise<Array<string>> {
-  const context: WorkerFiles = {
-    assets: new Map(),
-    workers: new Set(),
-    isRuntimeNeeded: false,
-    serve: (file) => file,
-  };
-  const transform = workerPlugins(context)[1]?.transform;
-  if (typeof transform !== "function") throw new TypeError("no transform hook");
-  await Reflect.apply(transform, {}, [code, id]);
-  const files: Array<string> = [];
-  await emitWorkers(
-    {
-      emitFile: (file) => {
-        files.push(file.fileName);
-        return file.fileName;
-      },
-    },
-    context,
-  );
-  return files;
-}
-
 it("gives the native document the html and body attributes of index.html", async () => {
   const root = fileURLToPath(new URL("fixtures/document", import.meta.url));
   const plugin = sveltenative().find(
@@ -262,31 +238,24 @@ it("gives the native document the html and body attributes of index.html", async
   ]);
 });
 
-it("ships the worker runtime only when app code refers to Worker", async () => {
-  const app = fileURLToPath(
-    new URL("../../../apps/counter/src/main.ts", import.meta.url),
+it("ships the worker runtime in every release build", async () => {
+  const files: Array<string> = [];
+  await emitWorkers(
+    {
+      emitFile: (file) => {
+        files.push(file.fileName);
+        return file.fileName;
+      },
+    },
+    { assets: new Map(), workers: new Set(), serve: (file) => file },
   );
-  const core = fileURLToPath(
-    new URL("../src/web/messaging.ts", import.meta.url),
-  );
-  const blob = "const url = URL.createObjectURL(blob);\nnew Worker(url);";
-  expect(await shippedFiles(app, blob)).toContain(
-    "__sveltenative/worker-runtime.js",
-  );
-  expect(
-    await shippedFiles(app, 'const W = globalThis["Worker"];\nnew W(url);'),
-  ).toContain("__sveltenative/worker-runtime.js");
-  expect(await shippedFiles(app, "void Worker;")).toContain(
-    "__sveltenative/worker-runtime.js",
-  );
-  expect(await shippedFiles(app, "export const ServiceWorkers = 1;")).toEqual([
+  expect(files).toEqual([
     "__sveltenative/script-parser.js",
     "__sveltenative/script-parser.js.map",
+    "__sveltenative/worker-runtime.js",
+    "__sveltenative/worker-runtime.js.map",
     "__sveltenative/workers.json",
   ]);
-  expect(await shippedFiles(core, blob)).not.toContain(
-    "__sveltenative/worker-runtime.js",
-  );
 }, 60_000);
 
 it("keeps class fields and private members native for Hermes V1", async () => {
