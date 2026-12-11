@@ -95,6 +95,11 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { FileList } from "#web/form-data";
+import {
+  geolocationInterfaces,
+  geolocationVisibility,
+  installGeolocation,
+} from "#web/geolocation";
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
@@ -1143,10 +1148,10 @@ export function installWindow(): void {
     ...installStorageManager(),
     ...installPermissions(),
   });
-  Object.defineProperties(
-    fields,
-    Object.getOwnPropertyDescriptors(installDevice()),
-  );
+  Object.defineProperties(fields, {
+    ...Object.getOwnPropertyDescriptors(installDevice()),
+    ...Object.getOwnPropertyDescriptors(installGeolocation()),
+  });
   define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
@@ -1290,6 +1295,7 @@ export function installWindow(): void {
     ...installSvg(),
     ...deviceInterfaces(),
     ...installSensors(windowTarget, watchWindowListeners),
+    ...geolocationInterfaces(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1305,6 +1311,7 @@ export function installWindow(): void {
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
     sensorsVisibility(isHidden);
+    geolocationVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";

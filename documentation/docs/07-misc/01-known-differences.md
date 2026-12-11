@@ -29,6 +29,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - on iOS, `navigator.setAppBadge()` with no number clears the badge, as it does in Safari, because an app icon can only show a count. A badge shows only if the user allows notifications for the app
 - on Android, `navigator.setAppBadge()` and `navigator.clearAppBadge()` resolve but change nothing, because Android launchers draw badges from the app's notifications
 - the `timestamp` of a sensor reading is the time the reading reached the app, where Chromium reports the time the hardware took it
+- when the platform can't find a position, the `POSITION_UNAVAILABLE` error's `message` is always `Position update is unavailable`, while Chrome on Android passes on the location provider's own message
+- on Android, `navigator.geolocation` reads the platform's `LocationManager` and picks its provider the way Chrome does without Google Play services, so a first position can take longer and be less accurate than in Chrome
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 
 ## Intl

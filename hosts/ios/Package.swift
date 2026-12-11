@@ -6,7 +6,8 @@ let package = Package(
   name: "SvelteNative",
   platforms: [.iOS(.v26)],
   products: [
-    .library(name: "SvelteNative", targets: ["SvelteNative"])
+    .library(name: "SvelteNative", targets: ["SvelteNative"]),
+    .library(name: "SvelteNativeGeolocation", targets: ["SvelteNativeGeolocation"]),
   ],
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
@@ -27,6 +28,12 @@ let package = Package(
       dependencies: ["SvelteNativeEngine", "SvelteNativeCore", .product(name: "Nuke", package: "Nuke")],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
+    ),
+    .target(
+      name: "SvelteNativeGeolocation",
+      dependencies: ["SvelteNative"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("CoreLocation")]
     ),
   ],
   cxxLanguageStandard: .cxx20

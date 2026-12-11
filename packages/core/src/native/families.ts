@@ -21,6 +21,7 @@ export const FAMILIES: Array<Family> = [
     purposes: [
       { permission: "geolocation", key: "NSLocationWhenInUseUsageDescription" },
     ],
+    units: { ios: "SvelteNativeGeolocation" },
     native: {
       android: {
         manifest: {

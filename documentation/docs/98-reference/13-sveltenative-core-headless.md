@@ -69,6 +69,7 @@ export interface Headless {
   readonly permissions: HeadlessPermissions;
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
+  readonly geolocation: HeadlessGeolocation;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
   settle(): void;
@@ -414,6 +415,25 @@ export type HeadlessFrame = {
 
 <!-- end generated -->
 
+### HeadlessGeolocation
+
+`app.geolocation` stands in for the device's location in a headless test. Once the app starts watching, it reports `position` to the app, and `move(position)` changes the position and reports it again. `fail(message)` sends a `POSITION_UNAVAILABLE` error. `isRunning` and `isHighAccuracy` tell whether the app is watching and whether it asked for high accuracy. The app gets a position only after the `geolocation` permission is granted through `app.permissions`.
+
+<!-- generated: headless-HeadlessGeolocation -->
+
+```ts
+export interface HeadlessGeolocation {
+  position: HeadlessPosition | null;
+  isRunning;
+  isHighAccuracy;
+  move(position: HeadlessPosition): void;
+  fail(message: string, isDenied?: boolean): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessMenuEntry
 
 An entry of a native menu, as `surfaces()` reports it in `items`.
@@ -534,6 +554,27 @@ export interface HeadlessPermissions {
   ): "granted" | "denied" | "prompt";
   openSettings(): void;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessPosition
+
+The position that `app.geolocation` reports, with values in degrees, meters, and meters per second. If you don't set them, `accuracy` is 20 and `timestamp` is the time of the report.
+
+<!-- generated: headless-HeadlessPosition -->
+
+```ts
+export type HeadlessPosition = {
+  latitude: number;
+  longitude: number;
+  altitude?: number | null;
+  accuracy?: number;
+  altitudeAccuracy?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+  timestamp?: number;
+};
 ```
 
 <!-- end generated -->
