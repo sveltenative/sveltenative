@@ -48,6 +48,7 @@ import {
   nodeList,
   optionsCollection,
   treeChanged,
+  treeHooks,
 } from "./dom/lists.ts";
 import {
   keepObserving,
@@ -6586,6 +6587,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
+  treeHooks.detaching?.(node);
   journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
@@ -6619,6 +6621,7 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
     next: anchor,
     isInsert: true,
   });
+  treeHooks.attached?.(node);
 }
 
 export const moving = { isActive: false };
