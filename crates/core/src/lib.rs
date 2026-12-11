@@ -571,8 +571,6 @@ impl Core {
         let mut moved = std::mem::take(&mut self.timelines_moved);
         self.animation.observe(now);
         self.timing.stamp(self.animation.time());
-        self.observe_timing();
-        self.timing.stamp_paint(self.animation.time());
         moved |= self.spin();
         if self
             .font_due
@@ -618,6 +616,7 @@ impl Core {
 
     pub fn animating(&self) -> bool {
         self.timing.pending()
+            || self.timing.waiting()
             || self.timing.is_stale()
             || self.font_due.is_some()
             || !self.spinners.is_empty()
@@ -702,8 +701,11 @@ impl Core {
                 self.animation.freeze(Some(time), 0.0);
                 let mut flags = self.tick(time);
                 self.update();
-                self.observe_timing();
-                self.timing.stamp_paint(self.animation.time());
+                if self.timing.observed_at != Some(time) {
+                    self.timing.observed_at = Some(time);
+                    self.observe_timing();
+                    self.timing.stamp_paint(self.animation.time());
+                }
                 if self.timing.pending() {
                     flags |= ffi::SN_TICK_EVENTS;
                 }

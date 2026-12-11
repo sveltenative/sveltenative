@@ -120,6 +120,7 @@ pub struct Timing {
     stale: bool,
     settled: f64,
     stamped: f64,
+    pub observed_at: Option<f64>,
     anchored: HashMap<NodeId, f32>,
     records: Vec<Value>,
 }
@@ -201,7 +202,9 @@ fn json_rect(rect: Rect) -> Value {
 
 impl Timing {
     pub fn pending(&self) -> bool {
-        !self.records.is_empty()
+        self.records
+            .iter()
+            .any(|record| !record.get("time").is_some_and(Value::is_null))
     }
 
     pub fn waiting(&self) -> bool {
@@ -522,8 +525,11 @@ impl Timing {
         for item in placed.iter().filter(|item| fresh.contains(&item.node)) {
             let rect = visible(item);
             if item.kind == Kind::Box {
-                if self.painted.insert(item.node) && self.wants(item.node, item.node, is_timed) {
-                    let (url, natural) = &self.images[&item.node];
+                if let Some((url, natural)) = self.images.get(&item.node)
+                    && !self.painted.contains(&item.node)
+                    && self.wants(item.node, item.node, is_timed)
+                {
+                    self.painted.insert(item.node);
                     self.records.push(json!({
                         "type": "paint",
                         "kind": "image",
