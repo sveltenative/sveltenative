@@ -512,7 +512,14 @@ public class SvelteNativeView @JvmOverloads public constructor(
     return isLastHandled
   }
 
-  override fun dispatchKeyEvent(event: KeyEvent): Boolean = hardwareKey(event) || super.dispatchKeyEvent(event)
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean = Gamepads.dispatchKeyEvent(event) || hardwareKey(event) || super.dispatchKeyEvent(event)
+
+  override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = Gamepads.dispatchMotionEvent(event) || super.dispatchGenericMotionEvent(event)
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    Gamepads.focusChanged(hasWindowFocus)
+  }
 
   private val downFocus = HashMap<Int, View?>()
 

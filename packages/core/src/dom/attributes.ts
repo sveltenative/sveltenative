@@ -1,6 +1,6 @@
 import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
-import { treeChanged } from "./lists.ts";
+import { treeChanged, treeHooks } from "./lists.ts";
 
 type Owner = {
   setAttribute: (name: string, value: string) => void;
@@ -166,9 +166,12 @@ export class AttributeMap {
   }
 
   set(name: string, value: string): this {
-    const isNew = !this.names.has(name);
+    const previous = this.names.get(name);
     this.names.set(name, value);
     treeChanged();
+    if (name === "id" || name === "name")
+      treeHooks.attribute?.(this.owner, name, previous);
+    const isNew = previous == null;
     if (isNew && this.facade != null) index(this.facade, this);
     this.watchers?.get(name)?.();
     return this;
@@ -183,6 +186,8 @@ export class AttributeMap {
     this.names.delete(name);
     this.namespaces.delete(name);
     treeChanged();
+    if (name === "id" || name === "name")
+      treeHooks.attribute?.(this.owner, name, value);
     this.nodes.delete(name);
     if (this.facade != null) index(this.facade, this, before);
     this.watchers?.get(name)?.();
@@ -193,10 +198,15 @@ export class AttributeMap {
     const before = this.facade == null ? null : [...this.names.keys()];
     for (const [name, node] of this.nodes)
       detach(node, this.names.get(name) ?? "", this);
+    const named = ["id", "name"].map(
+      (name) => [name, this.names.get(name)] as const,
+    );
     this.names.clear();
     this.nodes.clear();
     this.namespaces.clear();
     treeChanged();
+    for (const [name, previous] of named)
+      if (previous != null) treeHooks.attribute?.(this.owner, name, previous);
     if (this.facade != null) index(this.facade, this, before);
     const watchers = this.watchers?.values() ?? [];
     for (const watcher of watchers) watcher();

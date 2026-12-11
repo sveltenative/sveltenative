@@ -20,6 +20,7 @@ import {
 } from "#web/events";
 import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
+import { open as openMessage } from "#web/messaging";
 import type { DOMTokenList } from "./token-list.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
@@ -80,6 +81,45 @@ function targetOriginOf(options: unknown): string {
     );
   }
 }
+
+function transferOf(options: unknown, transfer: unknown): Array<unknown> {
+  return transfer === undefined
+    ? transferList(typeof options === "object" ? options : null, POST_PREFIX)
+    : transferList(transfer, POST_PREFIX);
+}
+
+export const postMessage = Object.defineProperties(
+  (...args: Array<unknown>): void => {
+    if (args.length === 0)
+      throw new TypeError(
+        `${POST_PREFIX}1 argument required, but only 0 present.`,
+      );
+    const [message, options, transfer] = args;
+    const targetOrigin = targetOriginOf(options);
+    const { bytes, ports } = serializeMessage(
+      message,
+      transferOf(options, transfer),
+      POST_PREFIX,
+    );
+    setTimeout(() => {
+      const origin = appOrigin();
+      if (targetOrigin !== "*" && targetOrigin !== origin) return;
+      const opened = openMessage(bytes.buffer, ports);
+      const event =
+        opened == null
+          ? new MessageEvent("messageerror", { origin, source: globalThis })
+          : new MessageEvent("message", {
+              data: opened.data,
+              origin,
+              ports: opened.ports,
+              source: globalThis,
+            });
+      trust(event);
+      dispatch(windowTarget, event);
+    }, 0);
+  },
+  { length: { value: 1 }, name: { value: "postMessage" } },
+);
 
 function isLocal(attributes: Map<string, string>): boolean {
   if (attributes.has("srcdoc")) return true;
@@ -189,14 +229,11 @@ class Frame {
 
   private post(message: unknown, options: unknown, transfer: unknown): void {
     const targetOrigin = targetOriginOf(options);
-    const list =
-      transfer === undefined
-        ? transferList(
-            typeof options === "object" ? options : null,
-            POST_PREFIX,
-          )
-        : transferList(transfer, POST_PREFIX);
-    const cloned = serializeMessage(message, list, POST_PREFIX);
+    const cloned = serializeMessage(
+      message,
+      transferOf(options, transfer),
+      POST_PREFIX,
+    );
     if (cloned.ports.length > 0)
       throw new DOMException(
         `${POST_PREFIX}A MessagePort cannot be transferred to a frame on this platform.`,

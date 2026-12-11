@@ -6,6 +6,7 @@ import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
+import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
 import type {
@@ -318,6 +319,7 @@ class Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly contacts: HeadlessContacts;
+  readonly gamepads: HeadlessGamepads;
 
   constructor(
     component: Component,
@@ -439,6 +441,7 @@ class Headless {
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
     this.contacts = web.contacts;
+    this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
@@ -1111,6 +1114,7 @@ export type {
   HeadlessNetwork,
 } from "./headless-device.ts";
 export type { HeadlessFrame } from "./headless-frames.ts";
+export type { HeadlessGamepad, HeadlessGamepads } from "./headless-gamepad.ts";
 export type {
   HeadlessGeolocation,
   HeadlessPosition,

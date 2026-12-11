@@ -15,4 +15,6 @@ it("canonicalizes patterns and inputs like Chromium", () => {
     new URLPattern({ pathname: "/:\u{20000}" }).exec({ pathname: "/foo" })
       ?.pathname.groups,
   ).toEqual({ "\u{20000}": "foo" });
+  expect(new URLPattern({ protocol: "wss", port: "443" }).port).toBe("");
+  expect(new URLPattern("wss://h:443/").port).toBe("");
 });

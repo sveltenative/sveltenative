@@ -29,9 +29,9 @@ void installContext(jsi::Runtime &rt, jsi::Object &target) {
     sn_gl_destroy(number<uint32_t>(rt, args, count, 0));
     return jsi::Value::undefined();
   });
-  define(rt, target, "resize", 3, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+  define(rt, target, "resize", 4, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     return static_cast<double>(sn_gl_resize(number<uint32_t>(rt, args, count, 0), number<int32_t>(rt, args, count, 1),
-                                            number<int32_t>(rt, args, count, 2)));
+                                            number<int32_t>(rt, args, count, 2), number<uint32_t>(rt, args, count, 3)));
   });
   define(rt, target, "resolve", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     return static_cast<double>(sn_gl_resolve(number<uint32_t>(rt, args, count, 0)));

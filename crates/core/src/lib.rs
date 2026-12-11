@@ -1943,7 +1943,7 @@ impl Core {
                         if !is_resample || self.animation.inherits(id) {
                             if !self.children_inherit(previous, &style, &initial) {
                                 reset_children = true;
-                            } else if force_children || self.styler.has_highlights() {
+                            } else if force_children {
                                 force_children = true;
                             } else {
                                 match style::VarsChange::between(
@@ -1954,6 +1954,11 @@ impl Core {
                                 ) {
                                     style::VarsChange::Full => force_children = true,
                                     style::VarsChange::Unchanged => reset_children = true,
+                                    style::VarsChange::Changed(change)
+                                        if change.reads(self.styler.highlight_refs()) =>
+                                    {
+                                        force_children = true;
+                                    }
                                     style::VarsChange::Changed(change) => {
                                         reset_children = change.resets();
                                         changed_vars = Some(change);

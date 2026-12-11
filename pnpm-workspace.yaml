@@ -29,7 +29,6 @@ patchedDependencies:
   "@formatjs/intl-locale@5.5.3": patches/@formatjs__intl-locale@5.5.3.patch
   "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
   "@formatjs/intl-pluralrules@7.2.1": patches/@formatjs__intl-pluralrules@7.2.1.patch
-  urlpattern-polyfill@10.1.0: patches/urlpattern-polyfill@10.1.0.patch
 allowBuilds:
   core-js: false
   esbuild: true

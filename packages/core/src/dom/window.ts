@@ -99,6 +99,11 @@ import {
 } from "#web/events";
 import { FileList } from "#web/form-data";
 import {
+  gamepadVisibility,
+  installGamepad,
+  navigatorGamepad,
+} from "#web/gamepad";
+import {
   geolocationInterfaces,
   geolocationVisibility,
   installGeolocation,
@@ -136,9 +141,10 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
-import { installFrames } from "./frame.ts";
+import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
+import { installNamedProperties } from "./named-properties.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
@@ -1095,6 +1101,7 @@ export function installWindow(): void {
   const host = nativeHost();
   session.load(initialURL());
   installFrames();
+  installNamedProperties();
   installCanvas();
   installMedia();
   installScripts();
@@ -1167,6 +1174,7 @@ export function installWindow(): void {
       })),
     ...installStorageManager(),
     ...installPermissions(),
+    ...navigatorGamepad(),
   });
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
@@ -1241,6 +1249,7 @@ export function installWindow(): void {
     },
   );
   define("reportError", reportError);
+  define("postMessage", postMessage);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -1319,6 +1328,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
@@ -1334,6 +1344,7 @@ export function installWindow(): void {
   setPermissionControls(host.permissions ?? null);
   host.visibility = (isHidden) => {
     sensorsVisibility(isHidden);
+    gamepadVisibility(isHidden);
     geolocationVisibility(isHidden);
     if (isHidden) releaseWakeLocks();
     else permissionsChanged(null);
