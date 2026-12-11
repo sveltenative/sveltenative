@@ -430,6 +430,7 @@ pub struct Core {
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
     image_generation: u64,
+    drawing_generation: u64,
     images_changed: bool,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
@@ -500,6 +501,7 @@ impl Core {
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
             image_generation: 0,
+            drawing_generation: 0,
             images_changed: false,
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
@@ -777,6 +779,7 @@ impl Core {
         device::set_scale(env.scale);
         if old.scale != env.scale {
             self.drawings.clear();
+            self.drawing_generation += 1;
             self.layout.reset(false);
         }
         let resized = Env {
@@ -2195,6 +2198,7 @@ impl Core {
                 .collect();
             for id in stale {
                 self.drawings.remove(&id);
+                self.drawing_generation += 1;
                 self.changes.styles.push(id);
             }
             roots.extend(
@@ -2314,6 +2318,7 @@ impl Core {
                 _ => (Vec::new(), rustc_hash::FxHashMap::default()),
             };
             self.restructure |= !members.is_empty();
+            self.drawing_generation += 1;
             self.drawings.insert(
                 id,
                 Drawing {
@@ -3016,6 +3021,11 @@ impl Core {
 
     pub fn drawing_key(&self, id: NodeId) -> u64 {
         self.drawings.get(&id).map_or(0, |drawing| drawing.key)
+    }
+
+    pub fn svg_generation(&mut self) -> u64 {
+        self.update();
+        self.drawing_generation
     }
 
     pub fn svg_chars(&mut self, id: NodeId) -> Vec<Option<[f32; 11]>> {
