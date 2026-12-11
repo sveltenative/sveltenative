@@ -318,3 +318,16 @@ it("asks for contacts before counting them and follows the answer", async () => 
   expect(app.permissions.settingsOpened).toBe(1);
   await app.destroy();
 });
+
+it("runs a worker-enabled spec in a worker and refuses one that isn't", async () => {
+  const app = render(App);
+  app.tap(app.byText("Hash"));
+  for (let tries = 0; tries < 100; tries += 1) {
+    await settled(app, 50);
+    if (app.text(byClass(app, "hashed")) !== "Hashed hashing") break;
+  }
+  expect(app.text(byClass(app, "hashed"))).toBe(
+    "Hashed main | worker 242 cfd26861 progress 2 lab NotSupportedError",
+  );
+  await app.destroy();
+});

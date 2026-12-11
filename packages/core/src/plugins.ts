@@ -592,7 +592,7 @@ function nativeSpecs(): Plugin {
     enforce: "pre",
     config(_, env) {
       isTest = env.mode === "test";
-      isDev = env.command === "serve" || isTest;
+      isDev = env.command === "serve" || isTest || env.mode === "development";
     },
     async resolveId(id, importer, options) {
       if (!id.endsWith(`.native.ts${VIEW_SUFFIX}`)) return null;

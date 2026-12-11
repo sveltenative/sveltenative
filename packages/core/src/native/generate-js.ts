@@ -409,7 +409,7 @@ export function descriptor(
         })}`;
   return {
     prelude: types(spec).join("\n"),
-    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}, types: ${table}${define}${external}${view}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
+    value: `{ name: ${JSON.stringify(spec.name)}, hash: ${JSON.stringify(spec.hash)}, isDev: ${isDev}, permissions: ${JSON.stringify(spec.permissions)}${spec.workers ? ", workers: true" : ""}, types: ${table}${define}${external}${view}, slots: [\n  ${slots.join(",\n  ")}\n] }`,
   };
 }
 

@@ -782,7 +782,7 @@ export function generateKotlin(
   ];
   if (module.observable != null) parts.push(module.observable);
   parts.push(
-    `${comment(spec.doc)}abstract class ${type}Spec : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}) {\n${body.join("\n\n")}\n}`,
+    `${comment(spec.doc)}abstract class ${type}Spec : NativeModule(${JSON.stringify(spec.name)}, ${JSON.stringify(spec.hash)}${spec.workers ? ", workers = true" : ""}) {\n${body.join("\n\n")}\n}`,
   );
   for (const owner of spec.classes) {
     const declared = declarations(
