@@ -1163,6 +1163,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
 - Runtime error messages come from Hermes (`Property 'b' doesn't exist` where V8 says `b is not defined`), and Hermes accepts `({ ...a, } = b)`, which V8 rejects.
+- On Android, `Intl.NumberFormat` with `currencyDisplay: "name"` in `tr` prints `2,00 Euro`, while Chrome prints `€2,00 Euro`. Chrome's ICU4C fills in the currency pattern's symbol for the long-name format, while Android's ICU4J throws an `AssertionError` on that same format, so the host falls back to the plain `{0} {1}` pattern.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
@@ -1186,7 +1187,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - SvelteKit's router handling of GET forms is untested on native.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
-- In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Android ticks every animation on the main thread, because it has no public RenderThread animator for a view's transform or opacity.
