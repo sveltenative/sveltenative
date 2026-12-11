@@ -1562,10 +1562,20 @@ impl Core {
             nodes.retain(|&node| self.tree.get(node).is_some());
             self.tree.assign(slot, nodes);
         }
+        let mut unlinked = Vec::new();
         for id in self.tree.take_reflow() {
+            unlinked.extend(self.tree.children(id));
             let touched = self.tree.reflat(id);
             for changed in std::iter::once(id).chain(touched) {
                 self.flat_changed(changed);
+            }
+        }
+        unlinked.retain(|&id| self.tree.get(id).is_some_and(|node| node.parent.is_none()));
+        while let Some(id) = unlinked.pop() {
+            if let Some(style) = self.styles.get_mut(id)
+                && style.take().is_some()
+            {
+                unlinked.extend(self.tree.children(id));
             }
         }
     }
