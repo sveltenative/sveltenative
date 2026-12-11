@@ -26,8 +26,10 @@ import {
   tagOf,
 } from "./edit-tree.ts";
 import {
+  cssColor,
   FORMATTING,
   hasTyping,
+  isValidValue,
   moveTyping,
   typingPoint,
 } from "./formatting.ts";
@@ -487,22 +489,28 @@ function insertElement(range: Range, host: Element, element: Element): void {
   if (parent != null) collapse(parent, indexOf(element) + 1);
 }
 
+function canTranspose(range: Range): boolean {
+  const { startContainer: node, startOffset: offset } = range;
+  return offset > 0 && range.collapsed && isText(node) && node.data.length >= 2;
+}
+
 function didTranspose(range: Range, host: Element): boolean {
   const { startContainer: node, startOffset: offset } = range;
-  if (offset === 0 || !range.collapsed || !isText(node) || node.data.length < 2)
-    return false;
+  if (!canTranspose(range) || !isText(node)) return false;
   const at = Math.min(offset, node.data.length - 1);
   const pair = `${node.data[at] ?? ""}${node.data[at - 1] ?? ""}`;
-  const before = new InputEvent("beforeinput", {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    inputType: "insertTranspose",
-    data: pair,
-  });
-  trust(before);
-  if (editing.target != null) dispatch(editing.target, before);
-  if (before.defaultPrevented) return true;
+  if (profile() !== "ios") {
+    const before = new InputEvent("beforeinput", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      inputType: "insertTranspose",
+      data: pair,
+    });
+    trust(before);
+    if (editing.target != null) dispatch(editing.target, before);
+    if (before.defaultPrevented) return true;
+  }
   node.replaceData(at - 1, 2, pair);
   collapse(node, at + 1);
   fireInput(host, "insertTranspose");
@@ -521,6 +529,8 @@ function didCreateLink(range: Range, host: Element, value: string): boolean {
     const element = link(value);
     element.textContent = value;
     insertElement(range, host, element);
+    const text = element.firstChild;
+    if (text != null) selected().setBaseAndExtent(text, 0, text, value.length);
   } else {
     const texts = selectedTexts(range, host);
     for (const text of texts) {
@@ -535,8 +545,8 @@ function didCreateLink(range: Range, host: Element, value: string): boolean {
   return true;
 }
 
-function unlink(range: Range, host: Element): void {
-  if (range.collapsed) return;
+function didUnlink(range: Range, host: Element): boolean {
+  if (range.collapsed) return false;
   const texts = selectedTexts(range, host);
   for (const text of texts) {
     const element = styledBy(text, ["a"], host);
@@ -544,6 +554,7 @@ function unlink(range: Range, host: Element): void {
   }
   selectTexts(texts);
   fireInput(host, "");
+  return true;
 }
 
 function edited(
@@ -593,13 +604,7 @@ const COMMANDS = new Map<string, Command>([
     },
   ],
   ["createlink", didCreateLink],
-  [
-    "unlink",
-    (range, host) => {
-      unlink(range, host);
-      return true;
-    },
-  ],
+  ["unlink", didUnlink],
   ["transpose", didTranspose],
   [
     "selectall",
@@ -638,18 +643,62 @@ const SAFARI_INPUT = new Map<string, string>([
   ["indent", "formatIndent"],
   ["outdent", "formatOutdent"],
   ["createlink", "insertLink"],
-  ["transpose", "insertTranspose"],
+  ["transpose", "insertText"],
+  ["insertimage", "insertText"],
+  ["inserthorizontalrule", "insertText"],
 ]);
-const SAFARI_DATA = new Set(["inserttext", "forecolor", "createlink"]);
+const SAFARI_DATA = new Set(["inserttext", "createlink"]);
 
 function safariInput(
   command: string,
   value: string,
 ): { inputType: string; data: string | null } {
+  const data = SAFARI_DATA.has(command) ? value : null;
   return {
     inputType: SAFARI_INPUT.get(command) ?? "",
-    data: SAFARI_DATA.has(command) ? value : null,
+    data: command === "forecolor" ? cssColor(value) : data,
   };
+}
+
+function hasContentToward(
+  range: Range,
+  host: Element,
+  isBackward: boolean,
+): boolean {
+  const span = page().createRange();
+  span.selectNodeContents(host);
+  if (isBackward) span.setEnd(range.startContainer, range.startOffset);
+  else span.setStart(range.endContainer, range.endOffset);
+  return hasContent(span.cloneContents());
+}
+
+function isEffective(
+  command: string,
+  range: Range,
+  host: Element,
+  value: string,
+): boolean {
+  switch (command) {
+    case "unselect": {
+      return false;
+    }
+    case "transpose": {
+      return canTranspose(range);
+    }
+    case "removeformat":
+    case "unlink": {
+      return !range.collapsed;
+    }
+    case "delete":
+    case "forwarddelete": {
+      return (
+        !range.collapsed || hasContentToward(range, host, command === "delete")
+      );
+    }
+    default: {
+      return command !== "fontsize" || isValidValue(command, value);
+    }
+  }
 }
 
 export function editContent(
@@ -674,7 +723,7 @@ export function editContent(
   }
   const run = COMMANDS.get(command);
   if (run == null) return null;
-  if (command === "transpose" || profile() !== "ios")
+  if (profile() !== "ios" || !isEffective(command, range, host, value))
     return run(range, host, value);
   const input = safariInput(command, value);
   const before = new InputEvent("beforeinput", {

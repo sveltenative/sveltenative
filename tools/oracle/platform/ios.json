@@ -1070,252 +1070,1490 @@
           ["input", "deleteContentBackward", null, false, false]
         ]
       },
-      "commands": [
-        [
-          "insertParagraph",
-          true,
-          "foo<div><br></div>",
-          [
-            ["beforeinput", "insertParagraph", null, false, true],
-            ["input", "insertParagraph", null, false, false]
-          ],
-          false,
-          "div"
-        ],
-        [
-          "insertParagraph",
-          true,
-          "<p>foo</p><p>bar</p>",
-          [
-            ["beforeinput", "insertParagraph", null, false, true],
-            ["input", "insertParagraph", null, false, false]
-          ],
-          false,
-          "p"
-        ],
-        [
-          "insertLineBreak",
-          true,
-          "foo<br><br>",
-          [
-            ["beforeinput", "insertLineBreak", null, false, true],
-            ["input", "insertLineBreak", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "bold",
-          true,
-          "f<b>o</b>o",
-          [
-            ["beforeinput", "formatBold", null, false, true],
-            ["input", "formatBold", null, false, false]
-          ],
-          true,
-          ""
-        ],
-        [
-          "italic",
-          true,
-          "f<i>o</i>o",
-          [
-            ["beforeinput", "formatItalic", null, false, true],
-            ["input", "formatItalic", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "underline",
-          true,
-          "f<u>o</u>o",
-          [
-            ["beforeinput", "formatUnderline", null, false, true],
-            ["input", "formatUnderline", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "strikethrough",
-          true,
-          "f<strike>o</strike>o",
-          [
-            ["beforeinput", "formatStrikeThrough", null, false, true],
-            ["input", "formatStrikeThrough", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "foreColor",
-          true,
-          "f<font color=\"#ff0000\">o</font>o",
-          [
-            ["beforeinput", "formatFontColor", "red", false, true],
-            ["input", "formatFontColor", "red", false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "backColor",
-          true,
-          "f<span style=\"background-color: red;\">o</span>o",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "fontName",
-          true,
-          "f<font face=\"serif\">o</font>o",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "fontSize",
-          true,
-          "f<font size=\"5\">o</font>o",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "removeFormat",
-          true,
-          "<b>f</b>o<b>o</b>",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "formatBlock",
-          true,
-          "<h1>foo</h1>",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          true,
-          "h1"
-        ],
-        [
-          "insertUnorderedList",
-          true,
-          "<ul><li>foo<br></li></ul>",
-          [
-            ["beforeinput", "insertUnorderedList", null, false, true],
-            ["input", "insertUnorderedList", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "insertOrderedList",
-          true,
-          "<ol><li>foo<br></li></ol>",
-          [
-            ["beforeinput", "insertOrderedList", null, false, true],
-            ["input", "insertOrderedList", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "indent",
-          true,
-          "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo</blockquote>",
-          [
-            ["beforeinput", "formatIndent", null, false, true],
-            ["input", "formatIndent", null, false, false]
-          ],
-          false,
-          "blockquote"
-        ],
-        [
-          "outdent",
-          true,
-          "foo",
-          [
-            ["beforeinput", "formatOutdent", null, false, true],
-            ["input", "formatOutdent", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "justifyCenter",
-          true,
-          "<div style=\"text-align: center;\">foo</div>",
-          [
-            ["beforeinput", "", null, false, true],
-            ["input", "", null, false, false]
-          ],
-          false,
-          "div"
-        ],
-        [
-          "createLink",
-          true,
-          "f<a href=\"http://a.test/\">o</a>o",
-          [
-            ["beforeinput", "insertLink", "http://a.test/", false, true],
-            ["input", "insertLink", "http://a.test/", false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "insertHTML",
-          true,
-          "fooxbar<br>",
-          [
-            ["beforeinput", "insertText", null, false, true],
-            ["input", "insertText", null, false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "insertText",
-          true,
-          "foox",
-          [
-            ["beforeinput", "insertText", "x", false, true],
-            ["input", "insertText", "x", false, false]
-          ],
-          false,
-          ""
-        ],
-        [
-          "delete",
-          true,
-          "fo",
-          [
-            ["beforeinput", "deleteContentBackward", null, false, true],
-            ["input", "deleteContentBackward", null, false, false]
-          ],
-          false,
-          ""
-        ]
-      ],
       "design": { "mode": "on", "body": true, "editor": true }
     },
+    "editingCommands": [
+      [
+        "insertText",
+        "xy",
+        "hel[]lo",
+        true,
+        "helxylo",
+        [
+          ["beforeinput", "insertText", "xy", true],
+          ["input", "insertText", "xy", false]
+        ]
+      ],
+      [
+        "insertText",
+        "xy",
+        "he[llo w]orld",
+        true,
+        "hexyorld",
+        [
+          ["beforeinput", "insertText", "xy", true],
+          ["input", "insertText", "xy", false]
+        ]
+      ],
+      [
+        "insertText",
+        " ",
+        "foo[]",
+        true,
+        "foo&nbsp;",
+        [
+          ["beforeinput", "insertText", " ", true],
+          ["input", "insertText", " ", false]
+        ]
+      ],
+      [
+        "insertText",
+        "x",
+        "foo[bar<b>baz]qux</b>",
+        true,
+        "foox<b>qux</b>",
+        [
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "delete",
+        "",
+        "foo[]bar",
+        true,
+        "fobar",
+        [
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ],
+      ["delete", "", "[]foo", true, "foo", []],
+      [
+        "delete",
+        "",
+        "<p>foo</p><p>[]bar</p>",
+        true,
+        "<p>foobar</p>",
+        [
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ],
+      [
+        "delete",
+        "",
+        "foo<br>[]bar",
+        true,
+        "foobar",
+        [
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ],
+      [
+        "delete",
+        "",
+        "fo[o<b>b]ar</b>",
+        true,
+        "fo<b>ar</b>",
+        [
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ],
+      [
+        "forwardDelete",
+        "",
+        "foo[]bar",
+        true,
+        "fooar",
+        [
+          ["beforeinput", "deleteContentForward", null, true],
+          ["input", "deleteContentForward", null, false]
+        ]
+      ],
+      ["forwardDelete", "", "foo[]", true, "foo", []],
+      [
+        "forwardDelete",
+        "",
+        "<p>foo[]</p><p>bar</p>",
+        true,
+        "<p>foobar</p>",
+        [
+          ["beforeinput", "deleteContentForward", null, true],
+          ["input", "deleteContentForward", null, false]
+        ]
+      ],
+      [
+        "insertLineBreak",
+        "",
+        "foo[]",
+        true,
+        "foo<br><br>",
+        [
+          ["beforeinput", "insertLineBreak", null, true],
+          ["input", "insertLineBreak", null, false]
+        ]
+      ],
+      [
+        "insertLineBreak",
+        "",
+        "[]foo",
+        true,
+        "<br>foo",
+        [
+          ["beforeinput", "insertLineBreak", null, true],
+          ["input", "insertLineBreak", null, false]
+        ]
+      ],
+      [
+        "insertLineBreak",
+        "",
+        "<p>foo[]bar</p>",
+        true,
+        "<p>foo<br>bar</p>",
+        [
+          ["beforeinput", "insertLineBreak", null, true],
+          ["input", "insertLineBreak", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "hel[]lo",
+        true,
+        "hel<div>lo</div>",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "foo[]",
+        true,
+        "foo<div><br></div>",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "[]foo",
+        true,
+        "<div><br></div>foo",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "<p>foo[]bar</p>",
+        true,
+        "<p>foo</p><p>bar</p>",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "<p>foo[]</p>",
+        true,
+        "<p>foo</p><p><br></p>",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertParagraph",
+        "",
+        "<div>fo[o</div><div>b]ar</div>",
+        true,
+        "<div>fo</div><div>ar</div>",
+        [
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<i>x</i>",
+        "foo[]bar",
+        true,
+        "foo<i>x</i>bar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "x",
+        "foo[bar]baz",
+        true,
+        "fooxbaz",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<b>bar</b>baz",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "<b>foo[bar]baz</b>",
+        true,
+        "<b>foo</b>bar<b>baz</b>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "<b>[foo]</b>",
+        true,
+        "foo",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "foo[]bar",
+        true,
+        "foobar",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "fo[o<i>b]ar</i>",
+        true,
+        "fo<b>o</b><i><b>b</b>ar</i>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "italic",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<i>bar</i>baz",
+        [
+          ["beforeinput", "formatItalic", null, true],
+          ["input", "formatItalic", null, false]
+        ]
+      ],
+      [
+        "underline",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<u>bar</u>baz",
+        [
+          ["beforeinput", "formatUnderline", null, true],
+          ["input", "formatUnderline", null, false]
+        ]
+      ],
+      [
+        "strikethrough",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<strike>bar</strike>baz",
+        [
+          ["beforeinput", "formatStrikeThrough", null, true],
+          ["input", "formatStrikeThrough", null, false]
+        ]
+      ],
+      [
+        "subscript",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<sub>bar</sub>baz",
+        [
+          ["beforeinput", "formatSubscript", null, true],
+          ["input", "formatSubscript", null, false]
+        ]
+      ],
+      [
+        "superscript",
+        "",
+        "foo[bar]baz",
+        true,
+        "foo<sup>bar</sup>baz",
+        [
+          ["beforeinput", "formatSuperscript", null, true],
+          ["input", "formatSuperscript", null, false]
+        ]
+      ],
+      [
+        "createLink",
+        "http://a.test/",
+        "foo[bar]baz",
+        true,
+        "foo<a href=\"http://a.test/\">bar</a>baz",
+        [
+          ["beforeinput", "insertLink", "http://a.test/", true],
+          ["input", "insertLink", "http://a.test/", false]
+        ]
+      ],
+      [
+        "unlink",
+        "",
+        "<a href=\"x\">foo[bar]baz</a>",
+        true,
+        "<a href=\"x\">foo</a>bar<a href=\"x\">baz</a>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "insertImage",
+        "http://a.test/i.png",
+        "foo[]bar",
+        true,
+        "foo<img src=\"http://a.test/i.png\">bar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHorizontalRule",
+        "",
+        "foo[]bar",
+        true,
+        "foo<hr>bar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "transpose",
+        "",
+        "ab[]cd",
+        true,
+        "acbd",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      ["unselect", "", "foo[]bar", true, "foobar", []],
+      [
+        "formatBlock",
+        "h1",
+        "foo[]bar",
+        true,
+        "<h1>foobar</h1>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "<p>",
+        "foo[]bar",
+        true,
+        "<p>foobar</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "h2",
+        "<p>foo[]</p><p>bar</p>",
+        true,
+        "<h2>foo</h2><p>bar</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "p",
+        "<div>a[b</div><div>c]d</div>",
+        true,
+        "<p>ab<br>cd</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "blockquote",
+        "foo[]",
+        true,
+        "<blockquote>foo</blockquote>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "pre",
+        "<h1>fo[]o</h1>",
+        true,
+        "<pre>foo</pre>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "x",
+        "foo[]",
+        false,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "div",
+        "<h1>fo[]o</h1>",
+        true,
+        "<div>foo</div>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "formatBlock",
+        "h1",
+        "a<br>b[]c<br>d",
+        true,
+        "a<br><h1>bc</h1>d",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "insertOrderedList",
+        "",
+        "foo[]bar",
+        true,
+        "<ol><li>foobar<br></li></ol>",
+        [
+          ["beforeinput", "insertOrderedList", null, true],
+          ["input", "insertOrderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<p>a[b</p><p>c]d</p>",
+        true,
+        "<p><ul><li>ab<br></li><li>cd<br></li></ul></p>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<ul><li>fo[]o</li></ul>",
+        true,
+        "foo<br>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "insertOrderedList",
+        "",
+        "<ul><li>a[]</li></ul>",
+        true,
+        "<ol><li>a<br></li></ol>",
+        [
+          ["beforeinput", "insertOrderedList", null, true],
+          ["input", "insertOrderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "a<br>b[]<br>c",
+        true,
+        "a<br><ul><li>b<br></li></ul>c",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<ul><li>a</li><li>b[]</li><li>c</li></ul>",
+        true,
+        "<ul><li>a</li></ul>b<br><ul><li>c</li></ul>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "indent",
+        "",
+        "foo[]",
+        true,
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo</blockquote>",
+        [
+          ["beforeinput", "formatIndent", null, true],
+          ["input", "formatIndent", null, false]
+        ]
+      ],
+      [
+        "indent",
+        "",
+        "<p>foo[]</p>",
+        true,
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\"><p>foo</p></blockquote>",
+        [
+          ["beforeinput", "formatIndent", null, true],
+          ["input", "formatIndent", null, false]
+        ]
+      ],
+      [
+        "indent",
+        "",
+        "<ul><li>a</li><li>b[]</li></ul>",
+        true,
+        "<ul><li>a</li><ul><li>b</li></ul></ul>",
+        [
+          ["beforeinput", "formatIndent", null, true],
+          ["input", "formatIndent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote>foo[]</blockquote>",
+        true,
+        "foo",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo[]</blockquote>",
+        true,
+        "foo",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<ul><li>a</li><ul><li>b[]</li></ul></ul>",
+        true,
+        "<ul><li>a</li><li>b<br></li></ul>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<ul><li>a[]</li></ul>",
+        true,
+        "a<br>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "foo[]",
+        true,
+        "foo",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "justifyCenter",
+        "",
+        "foo[]",
+        true,
+        "<div style=\"text-align: center;\">foo</div>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "justifyRight",
+        "",
+        "<p>foo[]</p>",
+        true,
+        "<p style=\"text-align: right;\">foo</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "justifyLeft",
+        "",
+        "<div style=\"text-align: center;\">foo[]</div>",
+        true,
+        "<div style=\"text-align: left;\">foo</div>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "justifyFull",
+        "",
+        "<p>a[b</p><p>c]d</p>",
+        true,
+        "<p style=\"text-align: justify;\">ab</p><p style=\"text-align: justify;\">cd</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "justifyCenter",
+        "",
+        "<p style=\"text-align: center;\">foo[]</p>",
+        true,
+        "<p style=\"text-align: center;\">foo</p>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "foreColor",
+        "red",
+        "foo[bar]baz",
+        true,
+        "foo<font color=\"#ff0000\">bar</font>baz",
+        [
+          ["beforeinput", "formatFontColor", "red", true],
+          ["input", "formatFontColor", "red", false]
+        ]
+      ],
+      [
+        "foreColor",
+        "#00ff00",
+        "foo[bar]baz",
+        true,
+        "foo<font color=\"#00ff00\">bar</font>baz",
+        [
+          ["beforeinput", "formatFontColor", "rgb(0, 255, 0)", true],
+          ["input", "formatFontColor", "rgb(0, 255, 0)", false]
+        ]
+      ],
+      [
+        "foreColor",
+        "red",
+        "foo[]baz",
+        true,
+        "foobaz",
+        [
+          ["beforeinput", "formatFontColor", "red", true],
+          ["input", "formatFontColor", "red", false]
+        ]
+      ],
+      [
+        "backColor",
+        "#00f",
+        "foo[bar]baz",
+        true,
+        "foo<span style=\"background-color: rgb(0, 0, 255);\">bar</span>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "hiliteColor",
+        "yellow",
+        "foo[bar]baz",
+        true,
+        "foo<span style=\"background-color: yellow;\">bar</span>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontName",
+        "serif",
+        "foo[bar]baz",
+        true,
+        "foo<font face=\"serif\">bar</font>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontSize",
+        "5",
+        "foo[bar]baz",
+        true,
+        "foo<font size=\"5\">bar</font>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontSize",
+        "7",
+        "foo[bar]baz",
+        true,
+        "foo<font size=\"7\">bar</font>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontSize",
+        "+1",
+        "foo[bar]baz",
+        true,
+        "foo<font size=\"4\">bar</font>baz",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      ["fontSize", "x", "foo[bar]baz", false, "foobarbaz", []],
+      [
+        "removeFormat",
+        "",
+        "<b>fo[o</b><i>ba]r</i>",
+        true,
+        "<b>fo</b>oba<i>r</i>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "removeFormat",
+        "",
+        "<span style=\"color: red\">f[o]o</span>",
+        true,
+        "<span style=\"color: red\">f</span>o<span style=\"color: red\">o</span>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "removeFormat",
+        "",
+        "<font color=\"red\">f[oo</font>]x",
+        true,
+        "<font color=\"red\">f</font>oox",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "removeFormat",
+        "",
+        "f[o]o",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<p>x</p>",
+        "foo[]bar",
+        true,
+        "fooxbar<br>",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<div>a</div><div>b</div>",
+        "<p>foo[]bar</p>",
+        true,
+        "<p>fooa</p><p>bbar</p>",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<h1>x</h1>",
+        "foo[]bar",
+        true,
+        "foo<h1>x</h1>bar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<p>x</p>",
+        "foo[]",
+        true,
+        "foox",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "a<p>b</p>c",
+        "foo[]bar",
+        true,
+        "fooa<p>b</p>cbar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "bold+insertText",
+        "x",
+        "foo[]bar",
+        true,
+        "foo<b>x</b>bar",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "bold+bold+insertText",
+        "x",
+        "foo[]bar",
+        true,
+        "fooxbar",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "italic+bold+insertText",
+        "x",
+        "<b>foo[]</b>",
+        true,
+        "<b>foo</b><i>x</i>",
+        [
+          ["beforeinput", "formatItalic", null, true],
+          ["input", "formatItalic", null, false],
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "foreColor+insertText",
+        "red",
+        "foo[]bar",
+        true,
+        "foo<font color=\"#ff0000\">red</font>bar",
+        [
+          ["beforeinput", "formatFontColor", "red", true],
+          ["input", "formatFontColor", "red", false],
+          ["beforeinput", "insertText", "red", true],
+          ["input", "insertText", "red", false]
+        ]
+      ],
+      [
+        "fontSize+insertText",
+        "5",
+        "foo[]bar",
+        true,
+        "foo<font size=\"5\">5</font>bar",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false],
+          ["beforeinput", "insertText", "5", true],
+          ["input", "insertText", "5", false]
+        ]
+      ],
+      [
+        "bold+insertParagraph",
+        "",
+        "foo[]",
+        true,
+        "foo<div><br></div>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false]
+        ]
+      ],
+      [
+        "bold+insertText+insertText",
+        "x",
+        "foo[]bar",
+        true,
+        "foo<b>xx</b>bar",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "underline+delete",
+        "",
+        "foo[]bar",
+        true,
+        "fobar",
+        [
+          ["beforeinput", "formatUnderline", null, true],
+          ["input", "formatUnderline", null, false],
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ],
+      ["removeFormat", "", "<b>f[]oo</b>", false, "<b>foo</b>", []],
+      [
+        "formatBlock",
+        "h1",
+        "<ul><li>a[]</li></ul>",
+        true,
+        "<h1><ul><li>a</li></ul></h1>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<p>a[]</p>",
+        true,
+        "<p><ul><li>a<br></li></ul></p>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "justifyCenter",
+        "",
+        "<ul><li>a[]</li></ul>",
+        true,
+        "<ul><li style=\"text-align: center;\">a</li></ul>",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "indent",
+        "",
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo[]</blockquote>",
+        true,
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\"><blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\">foo</blockquote></blockquote>",
+        [
+          ["beforeinput", "formatIndent", null, true],
+          ["input", "formatIndent", null, false]
+        ]
+      ],
+      [
+        "foreColor",
+        "blue",
+        "<font color=\"#ff0000\">foo[bar]baz</font>",
+        true,
+        "<font color=\"#ff0000\">foo</font><font color=\"#0000ff\">bar</font><font color=\"#ff0000\">baz</font>",
+        [
+          ["beforeinput", "formatFontColor", "blue", true],
+          ["input", "formatFontColor", "blue", false]
+        ]
+      ],
+      [
+        "backColor",
+        "red",
+        "foo[]bar",
+        true,
+        "foobar",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "bold+insertParagraph+insertText",
+        "x",
+        "foo[]",
+        true,
+        "foo<div><b>x</b></div>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertParagraph", null, true],
+          ["input", "insertParagraph", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "bold+delete+insertText",
+        "x",
+        "foo[]bar",
+        true,
+        "foxbar",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "bold+insertText",
+        "x",
+        "<p>foo[]</p>",
+        true,
+        "<p>foo<b>x</b></p>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false],
+          ["beforeinput", "insertText", "x", true],
+          ["input", "insertText", "x", false]
+        ]
+      ],
+      [
+        "foreColor+insertText",
+        "rgba(255, 0, 0, 0.5)",
+        "foo[]",
+        true,
+        "foo<span style=\"color: rgba(255, 0, 0, 0.5);\">rgba(255, 0, 0, 0.5)</span>",
+        [
+          ["beforeinput", "formatFontColor", "rgba(255, 0, 0, 0.5)", true],
+          ["input", "formatFontColor", "rgba(255, 0, 0, 0.5)", false],
+          ["beforeinput", "insertText", "rgba(255, 0, 0, 0.5)", true],
+          ["input", "insertText", "rgba(255, 0, 0, 0.5)", false]
+        ]
+      ],
+      [
+        "foreColor",
+        "rgba(255, 0, 0, 0.5)",
+        "f[o]o",
+        true,
+        "f<span style=\"color: rgba(255, 0, 0, 0.5);\">o</span>o",
+        [
+          ["beforeinput", "formatFontColor", "rgba(255, 0, 0, 0.5)", true],
+          ["input", "formatFontColor", "rgba(255, 0, 0, 0.5)", false]
+        ]
+      ],
+      [
+        "foreColor",
+        "nope",
+        "f[o]o",
+        true,
+        "foo",
+        [
+          ["beforeinput", "formatFontColor", null, true],
+          ["input", "formatFontColor", null, false]
+        ]
+      ],
+      [
+        "backColor",
+        "nope",
+        "f[o]o",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontSize",
+        "0",
+        "f[o]o",
+        true,
+        "f<font size=\"1\">o</font>o",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontSize",
+        "-5",
+        "f[o]o",
+        true,
+        "f<font size=\"1\">o</font>o",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontName",
+        "",
+        "f[o]o",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "insertOrderedList",
+        "",
+        "<p>a[b</p><p>c]d</p>",
+        true,
+        "<p><ol><li>ab<br></li><li>cd<br></li></ol></p>",
+        [
+          ["beforeinput", "insertOrderedList", null, true],
+          ["input", "insertOrderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<div>a[]</div>",
+        true,
+        "<ul><li>a<br></li></ul>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "indent",
+        "",
+        "<p>a[b</p><p>c]d</p>",
+        true,
+        "<blockquote style=\"margin: 0 0 0 40px; border: none; padding: 0px;\"><p>ab</p><p>cd</p></blockquote>",
+        [
+          ["beforeinput", "formatIndent", null, true],
+          ["input", "formatIndent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote><p>a[]</p><p>b</p></blockquote>",
+        true,
+        "<div>a<br></div><blockquote><p>b</p></blockquote>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<div>a</div><div>b</div>",
+        "foo[]bar",
+        true,
+        "fooa<br>bbar",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "insertHTML",
+        "<p>x</p>",
+        "foo[]bar<br>baz",
+        true,
+        "fooxbar<br>baz",
+        [
+          ["beforeinput", "insertText", null, true],
+          ["input", "insertText", null, false]
+        ]
+      ],
+      [
+        "bold",
+        "",
+        "fo[o<i>b]ar</i>",
+        true,
+        "fo<b>o</b><i><b>b</b>ar</i>",
+        [
+          ["beforeinput", "formatBold", null, true],
+          ["input", "formatBold", null, false]
+        ]
+      ],
+      [
+        "foreColor",
+        "red",
+        "fo[o<i>b]ar</i>",
+        true,
+        "fo<font color=\"#ff0000\">o</font><i><font color=\"#ff0000\">b</font>ar</i>",
+        [
+          ["beforeinput", "formatFontColor", "red", true],
+          ["input", "formatFontColor", "red", false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote><p>a[]</p></blockquote>",
+        true,
+        "<p>a</p>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote><p>a</p><p>b[]</p></blockquote>",
+        true,
+        "<blockquote><p>a</p></blockquote><div>b<br></div>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<blockquote><div>a[]</div><div>b</div></blockquote>",
+        true,
+        "<div>a<br></div><blockquote><div>b</div></blockquote>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<ul><li>a</li><li>b[]</li></ul>",
+        true,
+        "<ul><li>a</li></ul>b<br>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "outdent",
+        "",
+        "<ul><li>a</li><ul><li>b[]</li><li>c</li></ul></ul>",
+        true,
+        "<ul><li>a</li><li>b<br></li><ul><li>c</li></ul></ul>",
+        [
+          ["beforeinput", "formatOutdent", null, true],
+          ["input", "formatOutdent", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<ul><li>a</li><li>b[]</li></ul>",
+        true,
+        "<ul><li>a</li></ul>b<br>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "insertUnorderedList",
+        "",
+        "<ul><li>a[]</li><li>b</li></ul>",
+        true,
+        "a<br><ul><li>b</li></ul>",
+        [
+          ["beforeinput", "insertUnorderedList", null, true],
+          ["input", "insertUnorderedList", null, false]
+        ]
+      ],
+      [
+        "insertOrderedList",
+        "",
+        "<h1>a[]</h1>",
+        true,
+        "<h1><ol><li>a<br></li></ol></h1>",
+        [
+          ["beforeinput", "insertOrderedList", null, true],
+          ["input", "insertOrderedList", null, false]
+        ]
+      ],
+      [
+        "insertOrderedList",
+        "",
+        "<blockquote>a[]</blockquote>",
+        true,
+        "<blockquote><ol><li>a<br></li></ol></blockquote>",
+        [
+          ["beforeinput", "insertOrderedList", null, true],
+          ["input", "insertOrderedList", null, false]
+        ]
+      ],
+      [
+        "foreColor",
+        "hsl(0 100% 50% / 0.5)",
+        "f[o]o",
+        true,
+        "f<span style=\"color: rgba(255, 0, 0, 0.5);\">o</span>o",
+        [
+          ["beforeinput", "formatFontColor", "rgba(255, 0, 0, 0.5)", true],
+          ["input", "formatFontColor", "rgba(255, 0, 0, 0.5)", false]
+        ]
+      ],
+      [
+        "foreColor",
+        "transparent",
+        "f[o]o",
+        true,
+        "f<span style=\"color: transparent;\">o</span>o",
+        [
+          ["beforeinput", "formatFontColor", "transparent", true],
+          ["input", "formatFontColor", "transparent", false]
+        ]
+      ],
+      [
+        "backColor",
+        "nope",
+        "f[]oo",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "fontName",
+        "serif",
+        "f[]oo",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "hiliteColor",
+        "yellow",
+        "f[]oo",
+        true,
+        "foo",
+        [
+          ["beforeinput", "", null, true],
+          ["input", "", null, false]
+        ]
+      ],
+      [
+        "createLink",
+        "http://a.test/",
+        "f[]oo",
+        true,
+        "f<a href=\"http://a.test/\">http://a.test/</a>oo",
+        [
+          ["beforeinput", "insertLink", "http://a.test/", true],
+          ["input", "insertLink", "http://a.test/", false]
+        ]
+      ],
+      [
+        "unlink",
+        "",
+        "<a href=\"x\">f[]oo</a>",
+        false,
+        "<a href=\"x\">foo</a>",
+        []
+      ],
+      ["removeFormat", "", "f[]oo", false, "foo", []],
+      ["delete", "", "<p>[]foo</p>", true, "<p>foo</p>", []],
+      ["forwardDelete", "", "<p>foo[]</p>", true, "<p>foo</p>", []],
+      [
+        "delete",
+        "",
+        "<p>a</p><p>[]b</p>",
+        true,
+        "<p>ab</p>",
+        [
+          ["beforeinput", "deleteContentBackward", null, true],
+          ["input", "deleteContentBackward", null, false]
+        ]
+      ]
+    ],
     "navigatorIdentity": {
       "window": {
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
