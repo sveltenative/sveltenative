@@ -192,6 +192,7 @@ patchedDependencies:
   '@formatjs/intl-locale@5.5.3': ea13dc954a9b763ab9faac794a16d9d5eafa9815a843a0278e115afb8e998b4d
   '@formatjs/intl-numberformat@10.2.1': 036ce95a0fa71ded918afe27acb2da8907d0ba0aee1910af697f0269f7cd09fa
   '@formatjs/intl-pluralrules@7.2.1': 66e855c887a2eb1c10bef7a3919e539a4539c7e751b27e52ab2732c9c062f5e7
+  urlpattern-polyfill@10.1.0: 48bafc5e3bf6302fdd20b59f94eef2dd4a276d38c92f83ecf0bc6c610a6221c9
 
 importers:
 
@@ -526,6 +527,9 @@ importers:
       tough-cookie:
         specifier: 6.1.0
         version: 6.1.0
+      urlpattern-polyfill:
+        specifier: 10.1.0
+        version: 10.1.0(patch_hash=48bafc5e3bf6302fdd20b59f94eef2dd4a276d38c92f83ecf0bc6c610a6221c9)
       vitefu:
         specifier: ^1.1.4
         version: 1.1.4(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
@@ -3529,6 +3533,9 @@ packages:
 
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
+
+  urlpattern-polyfill@10.1.0:
+    resolution: {integrity: sha512-IGjKp/o0NL3Bso1PymYURCJxMPNAf/ILOpendP9f5B6e1rTJgdgiOvgfoT8VxCAdY+Wisb9uhGaJJf3yZ2V9nw==}
 
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
@@ -6602,6 +6609,8 @@ snapshots:
   uri-js@4.4.1:
     dependencies:
       punycode: 2.3.1
+
+  urlpattern-polyfill@10.1.0(patch_hash=48bafc5e3bf6302fdd20b59f94eef2dd4a276d38c92f83ecf0bc6c610a6221c9): {}
 
   util-deprecate@1.0.2: {}
 

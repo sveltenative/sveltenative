@@ -271,6 +271,20 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - We match Chromium's chunks: the header arrives with the first write, the rest when the stream closes, and output larger than 64 KB comes in 64 KB chunks. The formats, the constructor errors, and the `TypeError` messages for invalid, truncated, and trailing data are Chromium's. Chromium's own zlib fork produces different bytes than stock zlib for larger inputs, so only small outputs match Chromium byte for byte.
 - The streams part now also exports `ReadableStreamBYOBReader`, `ReadableStreamBYOBRequest`, `ReadableStreamDefaultController`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, and `TransformStreamDefaultController` from `web-streams-polyfill`.
 
+### 2026-12-11: Prioritized Task Scheduling
+
+- `scheduler.postTask()`, `scheduler.yield()`, `TaskController`, `TaskSignal`, and `TaskPriorityChangeEvent` are built in-house, in `web/scheduling.ts` and `web/events.ts`, for pages and workers. We don't use `scheduler-polyfill`, because it fakes priorities with `MessageChannel` and `setTimeout` and can't order its tasks against the rest of the event loop.
+- One queue holds the scheduler's tasks and the callbacks of `setTimeout` and `setInterval`. Each host turn runs one task from that queue, in Blink's order: user-blocking continuations, user-blocking tasks, user-visible continuations, user-visible tasks and timers in the order they were queued, background continuations, and background tasks. A timer still fires from the host's own timer, but its callback waits while anything ahead of it is queued.
+- `yield()` inherits the priority and signal of the task that called it, across promises. While a scheduler task runs, `Promise.prototype.then` and `queueMicrotask` bind their callbacks to that task, and Hermes resumes an async function through `then`, so an `await` keeps the task's priority. The headless host runs on V8, where an `await` drops the priority because `await` doesn't call `then`.
+- `AbortSignal.any()` now builds dependent signals as the DOM spec does: it links them to their source signals, marks every dependent aborted before any `abort` event fires, and reuses the source's reason. The `abort` event is trusted, as in Chromium.
+- Native bundles now keep their class names (`keepNames`), so that `AbortController.name` is `AbortController` rather than a bundler rename such as `AbortController$2`. The counter's `main.js` grows by 36 KB, about 2 percent.
+- The WPT `scheduler` directory (99 tests, run without the test that replaces `window.scheduler`) matches Chromium on iOS and Android.
+
+### 2026-12-11: URLPattern
+
+- `URLPattern` comes from `urlpattern-polyfill` 10.1.0, which loads on first use as its own part in the main runtime and in workers. Upstream hasn't released since May 2025, so a pnpm patch brings it up to the current spec: names in `:name` groups read whole code points, so names with characters outside the BMP work; a hostname drops tabs and newlines and stops at `/`, `?`, `#`, or `\`; and a port drops tabs and newlines and stops at the first character that isn't a digit.
+- With the patch, the WPT `urlpattern` directory (375 tests) matches Chromium on iOS, Android, and Node in all but 4 tests, which use set notation in a regular expression group and need the `v` flag that Hermes doesn't support. Without the patch, the polyfill passed 353.
+
 ### 2026-12-11: permissions
 
 - One registry in JavaScript (`native/permissions.ts`) holds a source for each permission name. A spec that declares `permissions` registers its names when `defineModule` runs. The source calls the spec's generated `permissionState` and `requestPermission` members, which the parser adds to every spec with permissions, along with the `<Interface>Permission` and `<Interface>PermissionState` enums. The parser rejects `@requires` names that the spec doesn't declare, members with `@requires` that don't return a Promise, and permissions on a view.
