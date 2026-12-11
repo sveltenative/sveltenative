@@ -566,13 +566,24 @@ private func dash(_ context: CGContext, _ kind: UInt8, _ intervals: Array<Float>
   context.setLineDash(phase: 0, lengths: intervals.map { CGFloat($0) })
 }
 
-private func perimeter(_ rect: CGRect, _ radii: Array<CGSize>) -> CGFloat {
-  var length = 2 * (rect.width + rect.height)
-  for radius in radii where radius.width > 0 && radius.height > 0 {
-    let (a, b) = (radius.width, radius.height)
-    length += .pi / 4 * (3 * (a + b) - ((3 * a + b) * (a + 3 * b)).squareRoot()) - a - b
+private func argb(_ color: CGColor?) -> UInt32 {
+  guard let rgb = color?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
+    let parts = rgb.components, parts.count >= 4
+  else { return 0 }
+  let byte = { (value: CGFloat) in UInt32((min(max(value, 0), 1) * 255).rounded()) }
+  return byte(parts[3]) << 24 | byte(parts[0]) << 16 | byte(parts[1]) << 8 | byte(parts[2])
+}
+
+private func dashedSideClips(_ side: Int, _ edges: Edges) -> Bool {
+  let widths = edges.widths.map { Float($0) }
+  let colors = edges.colors.map(argb)
+  return sn_dashed_side_clips(UInt8(side), widths, edges.styles, colors)
+}
+
+private func mitered(_ side: Int, _ edges: Edges) -> Bool {
+  [(side + 1) % 4, (side + 3) % 4].contains { other in
+    edges.widths[other] > 0 && (argb(edges.colors[other]) != argb(edges.colors[side]) || edges.styles[other] != edges.styles[side])
   }
-  return length
 }
 
 func drawTableEdges(_ context: CGContext, _ edges: Array<TableEdge>, bounds: CGRect, holes: Array<CGRect>) {
@@ -633,39 +644,73 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
     guard w[side] > 0, let color = edges.colors[side] else { continue }
     let (a, innerA) = corners[side]
     let (b, innerB) = corners[(side + 1) % 4]
-    context.saveGState()
-    context.addLines(between: [a, b, innerB, innerA])
-    context.closePath()
-    context.clip()
     let width = w[side]
+    let dashed = edges.styles[side] == 1 || edges.styles[side] == 2
+    let curved = radii.contains { $0.width > 0 && $0.height > 0 }
+    context.saveGState()
+    if !dashed || curved || dashedSideClips(side, edges) {
+      context.addLines(between: [a, b, innerB, innerA])
+      context.closePath()
+      if dashed && curved && !mitered(side, edges) {
+        context.setShouldAntialias(false)
+      }
+      context.clip()
+      context.setShouldAntialias(true)
+    }
     switch edges.styles[side] {
     case 1, 2:
       let dotted = edges.styles[side] == 2
-      let (middle, middleRadii) = insetBox(rect, radii, w.map { $0 / 2 })
-      let curved = radii.contains { $0.width > 0 && $0.height > 0 }
-      var intervals: Array<Float> = [0, 0]
       context.setStrokeColor(color)
       if curved {
-        let kind = sn_border_dash(dotted, Float(width), Float(perimeter(middle, middleRadii)), true, &intervals)
+        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 * scale / 2).rounded(.down) / scale })
+        let frame = [middle.minX, middle.minY, middle.width, middle.height].map { Float($0) }
+        let corners = middleRadii.flatMap { [Float($0.width), Float($0.height)] }
+        let dashes = sn_rounded_dashes(dotted, Float(width), frame, corners, Float(scale))
+        let data = dashes.len > 0 ? Array(UnsafeBufferPointer(start: dashes.data, count: dashes.len)) : []
         let widest = max(width, w[(side + 1) % 4], w[(side + 3) % 4])
-        context.addPath(roundedPath(middle, radii: middleRadii))
-        context.setLineWidth(kind == 2 ? width : widest * 2.2)
-        dash(context, kind, intervals)
+        if dashes.kind == 0 {
+          context.addPath(roundedPath(middle, radii: middleRadii))
+        }
+        var index = 0
+        while index < data.count {
+          let count = Int(data[index])
+          let points = (0..<count).map { CGPoint(x: CGFloat(data[index + 1 + $0 * 2]), y: CGFloat(data[index + 2 + $0 * 2])) }
+          index += 1 + count * 2
+          if dashes.kind == 2, let center = points.first {
+            context.addEllipse(in: CGRect(x: center.x - width / 2, y: center.y - width / 2, width: width, height: width))
+          } else {
+            context.addLines(between: points)
+          }
+        }
+        if dashes.kind == 2 {
+          context.setFillColor(color)
+          context.fillPath()
+        } else {
+          context.setLineWidth(widest * 2.2)
+          context.strokePath()
+        }
       } else {
-        let horizontal = side % 2 == 0
-        let length = horizontal ? rect.width : rect.height
-        let kind = sn_border_dash(dotted, Float(width), Float(length), false, &intervals)
-        let inset = kind == 2 ? width / 2 : 0
-        let line = [middle.minY, middle.maxX, middle.maxY, middle.minX][side]
-        let (start, end) =
-          horizontal
-          ? (CGPoint(x: rect.minX + inset, y: line), CGPoint(x: rect.maxX - inset, y: line))
-          : (CGPoint(x: line, y: rect.minY + inset), CGPoint(x: line, y: rect.maxY - inset))
-        context.addLines(between: [start, end])
-        context.setLineWidth(width)
-        dash(context, kind, intervals)
+        let strip = [
+          [rect.minX, rect.minY, rect.maxX, rect.minY + w[0]],
+          [rect.maxX - w[1], rect.minY, rect.maxX, rect.maxY],
+          [rect.minX, rect.maxY - w[2], rect.maxX, rect.maxY],
+          [rect.minX, rect.minY, rect.minX + w[3], rect.maxY],
+        ][side].map { Float($0) }
+        var line = SnBorderLine()
+        if sn_border_line(dotted, strip, side % 2 == 0, Float(scale), &line) {
+          context.setFillColor(color)
+          let dots = [line.dots.0, line.dots.1].prefix(Int(line.dot_count))
+          for dot in dots {
+            context.fill(CGRect(x: CGFloat(dot.0), y: CGFloat(dot.1), width: CGFloat(dot.2), height: CGFloat(dot.3)))
+          }
+          context.addLines(between: [
+            CGPoint(x: CGFloat(line.from.0), y: CGFloat(line.from.1)), CGPoint(x: CGFloat(line.to.0), y: CGFloat(line.to.1)),
+          ])
+          context.setLineWidth(CGFloat(line.width))
+          dash(context, line.kind, [line.intervals.0, line.intervals.1])
+          context.strokePath()
+        }
       }
-      context.strokePath()
     case 3:
       let (outerThird, outerRadii) = insetBox(rect, radii, w.map { ($0 * scale / 3).rounded() / scale })
       let (innerThird, innerThirdRadii) = insetBox(rect, radii, w.map { ($0 * scale * 2 / 3).rounded() / scale })

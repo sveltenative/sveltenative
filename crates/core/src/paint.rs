@@ -2474,6 +2474,15 @@ pub struct Dash {
     pub round: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderLine {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub width: f32,
+    pub dash: Option<Dash>,
+    pub dots: Vec<[f32; 4]>,
+}
+
 fn best_dash_gap(length: f32, dash: f32, gap: f32, closed: bool) -> f32 {
     let available = if closed { length } else { length + gap };
     let fewer = (available / (dash + gap)).floor();
@@ -2488,7 +2497,7 @@ fn best_dash_gap(length: f32, dash: f32, gap: f32, closed: bool) -> f32 {
     }
 }
 
-pub fn border_dash(dotted: bool, thickness: f32, length: f32, closed: bool) -> Option<Dash> {
+fn device_dash(dotted: bool, thickness: f32, length: f32, closed: bool) -> Option<Dash> {
     if !dotted || thickness <= 3.0 {
         let (dash, gap) = match (dotted, thickness >= 3.0) {
             (true, _) => (thickness, thickness),
@@ -2526,5 +2535,261 @@ pub fn border_dash(dotted: bool, thickness: f32, length: f32, closed: bool) -> O
     Some(Dash {
         intervals: [0.0, gap + thickness - 1.0e-2],
         round: true,
+    })
+}
+
+pub fn border_line(
+    dotted: bool,
+    rect: [f32; 4],
+    horizontal: bool,
+    scale: f32,
+) -> Option<BorderLine> {
+    let [x0, y0, x1, y1] = rect.map(|value| (value * scale).round());
+    let (thickness, length, cross, mut start, mut end) = if horizontal {
+        (y1 - y0, x1 - x0, y0, x0, x1)
+    } else {
+        (x1 - x0, y1 - y0, x0, y0, y1)
+    };
+    if thickness <= 0.0 || length <= 0.0 {
+        return None;
+    }
+    let half = (thickness / 2.0).floor();
+    let middle = cross + half;
+    let dash = device_dash(dotted, thickness, length, false);
+    let mut dots = Vec::new();
+    if dotted && thickness <= 3.0 {
+        let (width, length) = (thickness as i32, length as i32);
+        let (by4, by6) = (length % 4, length % 6);
+        let (mut first, mut growth, mut offset, mut last, mut end_growth) =
+            (false, 0.0, 0.0, false, 0.0);
+        if (width == 1 && length % 2 == 0) || (width == 3 && by6 == 0) {
+            (first, growth, offset) = (true, 1.0, 1.0);
+        }
+        if (width == 2 && matches!(by4, 0 | 1)) || (width == 3 && matches!(by6, 1 | 2)) {
+            (first, offset) = (true, -1.0);
+        }
+        if (width == 2 && by4 == 0) || (width == 3 && by6 == 1) {
+            last = true;
+        }
+        if (width == 2 && by4 == 3) || (width == 3 && matches!(by6, 4 | 5)) {
+            (first, offset) = (true, 1.0);
+        }
+        if width == 3 && by6 == 5 {
+            last = true;
+        } else if width == 3 && by6 == 0 {
+            (last, end_growth) = (true, 1.0);
+        }
+        let dot = |from: f32, to: f32| {
+            if horizontal {
+                [from, middle - half, to - from, thickness]
+            } else {
+                [middle - half, from, thickness, to - from]
+            }
+        };
+        if first {
+            dots.push(dot(start, start + thickness + growth));
+            start += 2.0 * thickness + offset;
+        }
+        if last {
+            dots.push(dot(end - thickness - end_growth, end));
+            end -= thickness + end_growth + 1.0;
+        }
+    } else if dotted {
+        start += thickness / 2.0;
+        end -= thickness / 2.0;
+    }
+    let line = middle + if thickness % 2.0 == 1.0 { 0.5 } else { 0.0 };
+    let point = |along: f32| {
+        if horizontal {
+            [along / scale, line / scale]
+        } else {
+            [line / scale, along / scale]
+        }
+    };
+    Some(BorderLine {
+        from: point(start),
+        to: point(end),
+        width: thickness / scale,
+        dash: dash.map(|dash| Dash {
+            intervals: dash.intervals.map(|value| value / scale),
+            ..dash
+        }),
+        dots: dots
+            .into_iter()
+            .map(|dot| dot.map(|value| value / scale))
+            .collect(),
+    })
+}
+
+pub fn dashed_side_clips(side: usize, widths: [f32; 4], styles: [u8; 4], colors: [u32; 4]) -> bool {
+    let alpha = |edge: usize| colors[edge] >> 24;
+    let visible = |edge: usize| widths[edge] > 0.0 && alpha(edge) > 0;
+    let order = |edge: usize| {
+        let style = match styles[edge] {
+            1..=3 => 0,
+            4 => 1,
+            _ => 2,
+        };
+        (alpha(edge), style, [0, 2, 1, 3][edge])
+    };
+    [(side + 1) % 4, (side + 3) % 4]
+        .into_iter()
+        .any(|adjacent| {
+            if widths[adjacent] <= 0.0 {
+                return false;
+            }
+            let completed = !visible(adjacent) || order(adjacent) < order(side);
+            if !completed && !matches!(styles[adjacent], 1..=3) {
+                return false;
+            }
+            colors[adjacent] != colors[side] || styles[adjacent] != styles[side]
+        })
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Piece {
+    Line([f32; 2], [f32; 2]),
+    Conic([f32; 2], [f32; 2], [f32; 2]),
+}
+
+impl Piece {
+    fn at(&self, t: f32) -> [f32; 2] {
+        match *self {
+            Piece::Line(a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+            Piece::Conic(a, b, c) => {
+                let w = std::f32::consts::FRAC_1_SQRT_2;
+                let (s, u) = (1.0 - t, t);
+                let (wa, wb, wc) = (s * s, 2.0 * w * s * u, u * u);
+                let denominator = wa + wb + wc;
+                [
+                    (wa * a[0] + wb * b[0] + wc * c[0]) / denominator,
+                    (wa * a[1] + wb * b[1] + wc * c[1]) / denominator,
+                ]
+            }
+        }
+    }
+}
+
+struct Measured {
+    pieces: Vec<Piece>,
+    spans: Vec<(usize, f32, f32, f32, f32)>,
+    length: f32,
+}
+
+impl Measured {
+    fn new(pieces: Vec<Piece>) -> Self {
+        fn split(
+            piece: &Piece,
+            index: usize,
+            (t0, p0): (f32, [f32; 2]),
+            (t1, p1): (f32, [f32; 2]),
+            spans: &mut Vec<(usize, f32, f32, f32, f32)>,
+            length: &mut f32,
+        ) {
+            let half = (t0 + t1) / 2.0;
+            let middle = piece.at(half);
+            let off = (middle[0] - (p0[0] + p1[0]) / 2.0)
+                .abs()
+                .max((middle[1] - (p0[1] + p1[1]) / 2.0).abs());
+            if t1 - t0 > 1.0 / 1024.0 && off > 0.5 {
+                split(piece, index, (t0, p0), (half, middle), spans, length);
+                split(piece, index, (half, middle), (t1, p1), spans, length);
+                return;
+            }
+            let distance = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+            if distance > 0.0 {
+                spans.push((index, t0, t1, *length, *length + distance));
+                *length += distance;
+            }
+        }
+        let (mut spans, mut length) = (Vec::new(), 0.0);
+        for (index, piece) in pieces.iter().enumerate() {
+            match *piece {
+                Piece::Line(a, b) => {
+                    split(piece, index, (0.0, a), (1.0, b), &mut spans, &mut length)
+                }
+                Piece::Conic(a, _, c) => {
+                    split(piece, index, (0.0, a), (1.0, c), &mut spans, &mut length);
+                }
+            }
+        }
+        Self {
+            pieces,
+            spans,
+            length,
+        }
+    }
+
+    fn at(&self, distance: f32) -> [f32; 2] {
+        let span = self
+            .spans
+            .iter()
+            .find(|span| distance <= span.4)
+            .or(self.spans.last());
+        let Some(&(index, t0, t1, from, to)) = span else {
+            return [0.0, 0.0];
+        };
+        let t = t0 + (t1 - t0) * ((distance - from) / (to - from)).clamp(0.0, 1.0);
+        self.pieces[index].at(t)
+    }
+}
+
+pub struct RoundedDashes {
+    pub round: bool,
+    pub pieces: Vec<Vec<[f32; 2]>>,
+}
+
+pub fn rounded_dashes(
+    dotted: bool,
+    thickness: f32,
+    rect: [f32; 4],
+    radii: [f32; 8],
+    scale: f32,
+) -> Option<RoundedDashes> {
+    let [x, y, width, height] = rect.map(|value| value * scale);
+    let [tlx, tly, trx, try_, brx, bry, blx, bly] = radii.map(|value| value * scale);
+    let (right, bottom) = (x + width, y + height);
+    let measured = Measured::new(vec![
+        Piece::Line([x + tlx, y], [right - trx, y]),
+        Piece::Conic([right - trx, y], [right, y], [right, y + try_]),
+        Piece::Line([right, y + try_], [right, bottom - bry]),
+        Piece::Conic(
+            [right, bottom - bry],
+            [right, bottom],
+            [right - brx, bottom],
+        ),
+        Piece::Line([right - brx, bottom], [x + blx, bottom]),
+        Piece::Conic([x + blx, bottom], [x, bottom], [x, bottom - bly]),
+        Piece::Line([x, bottom - bly], [x, y + tly]),
+        Piece::Conic([x, y + tly], [x, y], [x + tlx, y]),
+    ]);
+    let length = measured.length;
+    let dash = device_dash(dotted, (thickness * scale).round(), length.trunc(), true)?;
+    let [on, off] = dash.intervals;
+    let period = on + off;
+    let mut pieces = Vec::new();
+    let mut distance = 0.0_f64;
+    while distance < f64::from(length) && period > 0.0 {
+        let start = distance as f32;
+        let end = (start + on).min(length);
+        let steps = ((end - start) / 0.5).ceil().max(1.0) as usize;
+        let piece: Vec<[f32; 2]> = if on == 0.0 {
+            vec![measured.at(start)]
+        } else {
+            (0..=steps)
+                .map(|step| measured.at(start + (end - start) * step as f32 / steps as f32))
+                .collect()
+        };
+        pieces.push(
+            piece
+                .into_iter()
+                .map(|point| point.map(|value| value / scale))
+                .collect(),
+        );
+        distance += f64::from(on) + f64::from(off);
+    }
+    Some(RoundedDashes {
+        round: dash.round,
+        pieces,
     })
 }
