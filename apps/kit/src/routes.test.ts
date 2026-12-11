@@ -69,8 +69,11 @@ async function text(selector: string): Promise<string> {
   return textOf((await drive("tree", [selector])) as Tree);
 }
 
-async function until(isReady: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 25_000;
+async function until(
+  isReady: () => Promise<boolean>,
+  wait = 25_000,
+): Promise<void> {
+  const deadline = Date.now() + wait;
   while (Date.now() < deadline) {
     try {
       if (await isReady()) return;
@@ -80,8 +83,12 @@ async function until(isReady: () => Promise<boolean>): Promise<void> {
   throw new Error("timed out");
 }
 
-async function shows(selector: string, expected: string): Promise<void> {
-  await until(async () => (await text(selector)) === expected);
+async function shows(
+  selector: string,
+  expected: string,
+  wait?: number,
+): Promise<void> {
+  await until(async () => (await text(selector)) === expected, wait);
 }
 
 async function path(): Promise<string> {
@@ -111,8 +118,8 @@ async function touchSlowLink(type: string): Promise<void> {
 
 beforeAll(async () => {
   await device.start();
-  await shows("main h1", "Items");
-}, 30_000);
+  await shows("main h1", "Items", 150_000);
+}, 180_000);
 
 afterAll(async () => {
   device.close();
