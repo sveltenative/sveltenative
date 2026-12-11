@@ -1,113 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import type { DateFacts } from "#intl-data";
 import { formatPattern, intervalPattern, SAMPLE_ENDS } from "#intl-data";
 import { intlSource } from "#vite-intl";
-
-type Widths<T> = { narrow: T; short: T; long: T };
-
-type RawDate = {
-  am: string;
-  pm: string;
-  dayPeriods: Widths<Record<string, string>>;
-  month: Widths<Array<string>>;
-  monthStandalone?: Widths<Array<string>>;
-  weekday: Widths<Array<string>>;
-  era: Widths<{ BC: string; AD: string }>;
-  dateFormat: Record<string, string>;
-  timeFormat: Record<string, string>;
-  dateTimeFormat: Record<string, string>;
-  dateTimeFormatAtTime: Record<string, string>;
-  intervalFormats: Record<string, unknown>;
-  hourCycle: string;
-  hourCycle12: string;
-  hourCycle24: string;
-  gmtFormat: string;
-  hourFormat: string;
-  nu: Array<string>;
-  formats: { gregory: Record<string, string> };
-  timeZoneName: Record<string, unknown>;
-};
-
-const require = createRequire(import.meta.url);
-
-function rawDate(locale: string): RawDate {
-  const directory = path.dirname(
-    require.resolve("@formatjs/intl-datetimeformat/polyfill-force.js"),
-  );
-  const added: Array<{ data: RawDate }> = [];
-  runInNewContext(
-    readFileSync(path.join(directory, "locale-data", `${locale}.js`), "utf8"),
-    {
-      Intl: {
-        DateTimeFormat: {
-          __addLocaleData: (entry: { data: RawDate }) => {
-            added.push(entry);
-          },
-        },
-      },
-      globalThis: {},
-      JSON,
-    },
-  );
-  const [entry] = added;
-  if (entry == null) throw new Error(`no data for ${locale}`);
-  return entry.data;
-}
-
-function widths<T>(value: Widths<T>): [T, T, T] {
-  return [value.narrow, value.short, value.long];
-}
-
-function factsFrom(
-  raw: RawDate,
-  requested: { skeletons: Array<string> },
-): DateFacts {
-  const formats: Record<string, string> = {};
-  for (const skeleton of requested.skeletons) {
-    const pattern = raw.formats.gregory[skeleton];
-    if (pattern != null) formats[skeleton] = pattern;
-  }
-  const intervals: Record<string, Record<string, string>> = {};
-  for (const [key, value] of Object.entries(raw.intervalFormats))
-    if (
-      typeof value === "object" &&
-      value != null &&
-      /^[A-Za-z]+$/u.test(key)
-    ) {
-      const { date: _, ...fields } = value as Record<string, string>;
-      intervals[key] = fields;
-    }
-  return {
-    nu: raw.nu[0] ?? "latn",
-    digits: [..."0123456789"],
-    hourCycle: raw.hourCycle,
-    hourCycle12: raw.hourCycle12,
-    hourCycle24: raw.hourCycle24,
-    am: raw.am,
-    pm: raw.pm,
-    periods: widths(raw.dayPeriods),
-    months: widths(raw.month),
-    standaloneMonths: widths(raw.monthStandalone ?? raw.month),
-    weekdays: widths(raw.weekday),
-    standaloneWeekdays: widths(raw.weekday),
-    eras: widths(raw.era).map((era) => [era.BC, era.AD]) as DateFacts["eras"],
-    dateStyles: raw.dateFormat as DateFacts["dateStyles"],
-    timeStyles: raw.timeFormat as DateFacts["timeStyles"],
-    glue: raw.dateTimeFormat as DateFacts["glue"],
-    atTime: raw.dateTimeFormatAtTime as DateFacts["atTime"],
-    formats,
-    intervals,
-    fallback: String(raw.intervalFormats.intervalFormatFallback),
-    gmt: raw.gmtFormat,
-    hourFormat: raw.hourFormat,
-  };
-}
+import { factsFrom, rawDate } from "./intl-host.ts";
 
 const DATE = new Date(Date.UTC(2026, 11, 10, 9, 30, 5));
 
@@ -473,6 +371,27 @@ it("takes time zone offsets from the platform instead of bundled zone data", asy
         zones.flatMap((zone) => times.map((time) => format(zone, time))),
       ).toEqual(expected);
       expect(asked.toSorted(byName)).toEqual(zones.toSorted(byName));
+      for (const zone of [
+        "Asia/Kolkata",
+        "US/Eastern",
+        "Etc/UTC",
+        "europe/kyiv",
+        "Atlantic/Reykjavik",
+      ])
+        expect(
+          new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions()
+            .timeZone,
+        ).toBe(
+          new NativeDateTimeFormat("en-US", {
+            timeZone: zone,
+          }).resolvedOptions().timeZone,
+        );
+      expect(
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: "UTC",
+          timeZoneName: "shortOffset",
+        }).format(0),
+      ).toBe("1/1/1970, GMT");
     },
   );
 }, 60_000);
