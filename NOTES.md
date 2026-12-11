@@ -299,8 +299,9 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-11: URLPattern
 
-- `URLPattern` comes from `urlpattern-polyfill` 10.1.0, which loads on first use as its own part in the main runtime and in workers. Upstream hasn't released since May 2025, so a pnpm patch brings it up to the current spec: names in `:name` groups read whole code points, so names with characters outside the BMP work; a hostname drops tabs and newlines and stops at `/`, `?`, `#`, or `\`; and a port drops tabs and newlines and stops at the first character that isn't a digit.
-- With the patch, the WPT `urlpattern` directory (375 tests) matches Chromium on iOS, Android, and Node in all but 4 tests, which use set notation in a regular expression group and need the `v` flag that Hermes doesn't support. Without the patch, the polyfill passed 353.
+- `URLPattern` runs on an in-repo fork of `urlpattern-polyfill` 10.1.0 in `web/parts/urlpattern/`, which loads on first use as its own part in the main runtime and in workers. Upstream has been dormant since May 2025, with a 2022 pull request still open. A pnpm patch could only rewrite the minified `dist`, where nobody could read or review our fixes. The fork takes the TypeScript sources from upstream commit `f147a0f42a` (the npm release's `gitHead` was never pushed and the repository has no tags). It keeps both MIT licenses beside them and follows our lint and type rules.
+- Each fix is its own commit after the import. Names in `:name` groups read whole code points, so names with characters outside the BMP work. A hostname drops tabs and newlines and stops at `/`, `?`, `#`, or `\`. A port drops tabs and newlines and keeps its leading digits. `wss` drops its default port 443, which an upstream typo (`wws`) broke.
+- The WPT `urlpattern` directory (375 tests) matches Chromium on iOS, Android, and Node in all but 4 tests, which use set notation in a regular expression group and need the `v` flag that Hermes doesn't support yet. The unchanged sources matched 353.
 
 ### 2026-12-11: permissions
 
