@@ -1611,6 +1611,13 @@ static SHORTHANDS: &[Shorthand] = &[
         [0, 1, 2, 3]
     ),
     sh!(
+        "-webkit-text-stroke",
+        Parts,
+        ["-webkit-text-stroke-width", "-webkit-text-stroke-color"],
+        ["initial", "initial"],
+        [0, 1]
+    ),
+    sh!(
         "text-emphasis",
         Parts,
         ["text-emphasis-style", "text-emphasis-color"],

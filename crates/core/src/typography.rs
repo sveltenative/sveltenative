@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 9] = [
+const KEYWORDS: [(&str, &[&str]); 10] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -31,6 +31,10 @@ const KEYWORDS: [(&str, &[&str]); 9] = [
     ),
     ("math-style", &["normal", "compact"]),
     ("math-shift", &["normal", "compact"]),
+    (
+        "-webkit-text-security",
+        &["none", "disc", "circle", "square"],
+    ),
 ];
 
 pub const FROM_FONT: u8 = 1;
@@ -154,6 +158,10 @@ pub struct Typography {
     pub hyphenate_limits: [u8; 3],
     pub math_depth: i32,
     pub text_fit: Option<TextFit>,
+    pub fill_color: ColorValue,
+    pub stroke_color: ColorValue,
+    pub stroke_width: f32,
+    pub stroke_keyword: bool,
 }
 
 impl Default for Typography {
@@ -172,11 +180,15 @@ impl Default for Typography {
             hyphenate_limits: [0; 3],
             math_depth: 0,
             text_fit: None,
+            fill_color: ColorValue::Current,
+            stroke_color: ColorValue::Current,
+            stroke_width: 0.0,
+            stroke_keyword: false,
         }
     }
 }
 
-pub const INHERITED: [&str; 20] = [
+pub const INHERITED: [&str; 24] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -197,6 +209,10 @@ pub const INHERITED: [&str; 20] = [
     "math-shift",
     "math-depth",
     "text-fit",
+    "-webkit-text-fill-color",
+    "-webkit-text-stroke-color",
+    "-webkit-text-stroke-width",
+    "-webkit-text-security",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -208,6 +224,15 @@ impl Typography {
         keyword_slot(name).map_or("", |slot| {
             KEYWORDS[slot].1[usize::from(self.keywords[slot])]
         })
+    }
+
+    pub fn security_mask(&self) -> Option<char> {
+        match self.keyword("-webkit-text-security") {
+            "disc" => Some('\u{2022}'),
+            "circle" => Some('\u{25E6}'),
+            "square" => Some('\u{25A0}'),
+            _ => None,
+        }
     }
 
     pub fn hyphen(&self) -> &str {
@@ -291,6 +316,21 @@ pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: 
             .is_some(),
         "text-emphasis-color" => values::color(value, Rgba::TRANSPARENT, dark)
             .map(|color| text.emphasis_color = color)
+            .is_some(),
+        "-webkit-text-fill-color" => values::color(value, Rgba::TRANSPARENT, dark)
+            .map(|color| text.fill_color = color)
+            .is_some(),
+        "-webkit-text-stroke-color" => values::color(value, Rgba::TRANSPARENT, dark)
+            .map(|color| text.stroke_color = color)
+            .is_some(),
+        "-webkit-text-stroke-width" => stroke_width(value, units)
+            .map(|width| {
+                text.stroke_width = width;
+                text.stroke_keyword = matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                );
+            })
             .is_some(),
         "text-emphasis-position" => {
             let (mut side, mut edge) = (None, None);
@@ -419,6 +459,17 @@ fn emphasis(value: &str) -> Option<Emphasis> {
     (open.is_some() || shape.is_some()).then_some(Emphasis::Mark { open, shape })
 }
 
+fn stroke_width(value: &str, units: &Units) -> Option<f32> {
+    match value.to_ascii_lowercase().as_str() {
+        "thin" => Some(units.em / 48.0),
+        "medium" => Some(units.em * 3.0 / 48.0),
+        "thick" => Some(units.em * 5.0 / 48.0),
+        _ => values::length(value, units)
+            .filter(|len| len.pct == 0.0 && len.expr == 0 && len.px >= 0.0)
+            .map(|len| len.px),
+    }
+}
+
 pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
     if let Some(slot) = keyword_slot(name) {
         text.keywords[slot] = from.keywords[slot];
@@ -440,6 +491,12 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
             "hyphenate-limit-chars" => text.hyphenate_limits = from.hyphenate_limits,
             "math-depth" => text.math_depth = from.math_depth,
             "text-fit" => text.text_fit = from.text_fit,
+            "-webkit-text-fill-color" => text.fill_color = from.fill_color,
+            "-webkit-text-stroke-color" => text.stroke_color = from.stroke_color,
+            "-webkit-text-stroke-width" => {
+                text.stroke_width = from.stroke_width;
+                text.stroke_keyword = from.stroke_keyword;
+            }
             _ => {}
         }
     }
@@ -503,6 +560,9 @@ pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String>
             }
         },
         "text-emphasis-color" => text.emphasis_color.resolve(current).to_css(),
+        "-webkit-text-fill-color" => text.fill_color.resolve(current).to_css(),
+        "-webkit-text-stroke-color" => text.stroke_color.resolve(current).to_css(),
+        "-webkit-text-stroke-width" => format!("{}px", serialize_number(text.stroke_width)),
         "hyphenate-character" => text
             .hyphenate_character
             .as_deref()

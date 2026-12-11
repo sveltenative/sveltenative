@@ -690,6 +690,7 @@ These properties are not supported:
 | `-webkit-font-smoothing`   | Accepted, with no effect |               |
 | `-webkit-line-break`       | `auto`                   |               |
 | `-webkit-text-orientation` | `vertical-right`         |               |
+| `-webkit-text-security`    | `none`                   |               |
 | `-webkit-writing-mode`     | `horizontal-tb`          |               |
 
 These properties are not supported:
@@ -806,7 +807,11 @@ These properties are not supported:
 | `-webkit-perspective`                | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-perspective-origin`         | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-tap-highlight-color`        | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-text-fill-color`            | `<color>`                                                                                                                                                                                                                     |               |
 | `-webkit-text-size-adjust`           | Accepted, with no effect                                                                                                                                                                                                      |               |
+| `-webkit-text-stroke`                | Shorthand for `-webkit-text-stroke-width`, `-webkit-text-stroke-color`                                                                                                                                                        |               |
+| `-webkit-text-stroke-color`          | `<color>`                                                                                                                                                                                                                     |               |
+| `-webkit-text-stroke-width`          | `<line-width>`                                                                                                                                                                                                                |               |
 | `-webkit-transform`                  | `none`                                                                                                                                                                                                                        |               |
 | `-webkit-transform-origin`           | `left`                                                                                                                                                                                                                        |               |
 | `-webkit-transform-style`            | `flat`                                                                                                                                                                                                                        |               |

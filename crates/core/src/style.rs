@@ -1661,6 +1661,42 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("text-decoration-thickness".to_owned(), thickness.to_owned()),
             ]
         }
+        "-webkit-text-stroke" => {
+            if keyword {
+                return ["width", "color"]
+                    .iter()
+                    .map(|part| (format!("-webkit-text-stroke-{part}"), value.to_owned()))
+                    .collect();
+            }
+            if parts.len() > 2 {
+                return Vec::new();
+            }
+            let mut width = None;
+            let mut color = None;
+            for part in &parts {
+                let is_width = matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "thin" | "medium" | "thick"
+                ) || values::length(part, &NO_UNITS).is_some();
+                if is_width && width.is_none() {
+                    width = Some(*part);
+                } else if !is_width && color.is_none() {
+                    color = Some(*part);
+                } else {
+                    return Vec::new();
+                }
+            }
+            vec![
+                (
+                    "-webkit-text-stroke-width".to_owned(),
+                    width.unwrap_or("0px").to_owned(),
+                ),
+                (
+                    "-webkit-text-stroke-color".to_owned(),
+                    color.unwrap_or("currentcolor").to_owned(),
+                ),
+            ]
+        }
         "text-emphasis" => {
             if keyword {
                 return ["style", "color"]

@@ -347,6 +347,8 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   for (size_t byte = 0; byte < paint.mark.len; ++byte) out.push_back(paint.mark.ptr[byte]);
   out.push_back(static_cast<float>(paint.gap_count));
   for (size_t i = 0; i < paint.gap_count; ++i) out.insert(out.end(), {static_cast<float>(paint.gaps[i]), paint.gap_sizes[i]});
+  out.push_back(paint.stroke_width);
+  encodeColor(out, paint.stroke_color);
   return out;
 }
 

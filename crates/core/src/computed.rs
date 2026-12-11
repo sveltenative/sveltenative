@@ -478,6 +478,7 @@ pub fn is_shorthand(name: &str) -> bool {
             name,
             "text-decoration"
                 | "text-emphasis"
+                | "-webkit-text-stroke"
                 | "font"
                 | "font-variant"
                 | "font-synthesis"
@@ -672,6 +673,9 @@ pub fn shorthand(
             Some(read(&["list-style-position", "list-style-image", "list-style-type"])?.join(" "))
         }
         "text-emphasis" => Some(read(&["text-emphasis-style", "text-emphasis-color"])?.join(" ")),
+        "-webkit-text-stroke" => {
+            Some(read(&["-webkit-text-stroke-width", "-webkit-text-stroke-color"])?.join(" "))
+        }
         "text-decoration" => {
             let values = read(&[
                 "text-decoration-line",

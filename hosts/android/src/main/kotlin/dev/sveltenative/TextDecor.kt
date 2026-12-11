@@ -32,6 +32,8 @@ internal class TextDecor(val key: Long, values: FloatArray) {
   val mark: String
   val gaps: IntArray
   val gapSizes: FloatArray
+  val strokeWidth: Float
+  val strokeColor: Int
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -48,6 +50,8 @@ internal class TextDecor(val key: Long, values: FloatArray) {
       gaps[index] = reader.int()
       gapSizes[index] = reader.float()
     }
+    strokeWidth = reader.float()
+    strokeColor = reader.color()
   }
 }
 
@@ -114,6 +118,7 @@ internal class TextLayout(
       val metrics = chosen.fontMetrics
       for (x in marks) bounds.union(x, markBaseline + metrics.ascent, x + markWidth, markBaseline + metrics.descent)
     }
+    if (decor.strokeWidth > 0f) bounds.inset(-decor.strokeWidth * d / 2f, -decor.strokeWidth * d / 2f)
     var reach = edge(bounds)
     for (shadow in decor.shadows) {
       if (shadow.color ushr 24 == 0) continue

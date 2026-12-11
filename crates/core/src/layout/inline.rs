@@ -798,6 +798,27 @@ impl Layout<'_> {
             }
         };
         let mut at = 0u32;
+        if let Some(mask) = style.text.security_mask() {
+            let mut transformed = String::new();
+            for ch in raw.chars() {
+                let offset = at;
+                at += ch.len_utf16() as u32;
+                transformed.clear();
+                transform(
+                    &mut transformed,
+                    ch,
+                    style.text_transform,
+                    &mut builder.word_start,
+                );
+                for _ in transformed.chars() {
+                    buffer.push(mask);
+                }
+                offsets.resize(buffer.len(), offset);
+            }
+            builder.pending = false;
+            flush(builder, &mut buffer, &mut offsets);
+            return;
+        }
         for ch in raw.chars() {
             let offset = at;
             at += ch.len_utf16() as u32;

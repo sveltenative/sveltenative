@@ -208,6 +208,8 @@ pub struct SnTextPaint {
     pub gaps: *const u32,
     pub gap_sizes: *const f32,
     pub gap_count: usize,
+    pub stroke_width: f32,
+    pub stroke_color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -1019,7 +1021,7 @@ fn node_of(
         baseline,
         rtl: rtl || menu && style.rtl,
         word_spacing,
-        color: style.color.into(),
+        color: style.text.fill_color.resolve(style.color).into(),
         font: SnFont {
             size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
@@ -2329,6 +2331,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             mark_size: 0.0,
             mark_y: 0.0,
             gaps: Vec::new(),
+            stroke_width: 0.0,
+            stroke_color: Rgba::TRANSPARENT,
         });
     text.lines = paint
         .lines
@@ -2389,6 +2393,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         gaps: text.gaps.as_ptr(),
         gap_sizes: text.gap_sizes.as_ptr(),
         gap_count: text.gaps.len(),
+        stroke_width: paint.stroke_width,
+        stroke_color: paint.stroke_color.into(),
     }
 }
 
