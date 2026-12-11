@@ -100,6 +100,18 @@
 </div>
 <div data-pixels>
   <span
+    style="text-decoration: underline wavy red 4px; text-decoration-skip-ink: none"
+    >X Xp</span
+  >
+</div>
+<div data-pixels>
+  <span
+    style="text-decoration: underline wavy red 6px; text-decoration-skip-ink: none"
+    >X Xp</span
+  >
+</div>
+<div data-pixels>
+  <span
     style="text-decoration: underline dashed red 4px; text-decoration-skip-ink: none"
     >X Xp</span
   >
