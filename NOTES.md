@@ -4,10 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: ::first-letter
+
+- The core gives each block container that matches a `::first-letter` rule (block, inline-block, table cell, or table caption) a pseudo-element node. The node holds a copy of the first letter and sits just before the text it came from, inside that text's parent, the way Chromium's layout tree does it. In layout, the original text node skips those UTF-16 units. Range rects, carets, and fragments map the first units back to the original node. The accessibility tree and accessible names leave the pseudo-element out.
+- The search follows Chromium. It descends through inline and block children and `::before` content, and skips floats, out-of-flow boxes, and markers. It stops at atomic inlines and flex, grid, and table boxes. The letter takes leading white space and all Unicode punctuation (spaces may follow the leading punctuation), then one grapheme, then any punctuation right after it. A text node that holds only punctuation becomes the first letter by itself when a later text node has the letter. When nested blocks both match, the innermost one wins.
+- The pseudo-element is always `position: static`. It is `display: inline` unless it floats, in which case it's a block. It inherits from the first letter's parent, as in Chromium. `getComputedStyle()` now resolves `::before`, `::after`, `::marker`, `::backdrop`, and `::first-letter` (and the legacy single-colon forms) to the generated node. When no node exists, it still returns the element's style.
+
 ### 2026-12-11: content-visibility
 
 - `hidden` and `auto` add layout, style, and paint containment. A box skips its content when it's `hidden`, or when it's `auto` and isn't relevant to the user. A skipped box also gets size containment, and an `auto` box adds `auto` to its `contain-intrinsic-size` (as Chromium's computed value does).
-- An `auto` box is relevant when its border box comes within 150% of the viewport on each side (Chromium's margin), when it contains the focus, or when it contains a top-layer element. The core checks relevance after every layout and every scroll, and lays out again until the states settle, so that the first frame already shows the settled state.
+- An `auto` box is relevant when it contains the focus, when it contains a top-layer element, or when its border box comes within 150% of the viewport on each side, measured through every clipping ancestor scroller with the same margin (Chromium's rule). After every layout and every scroll, the core checks relevance and lays out again until the states settle, so that the first frame already shows the settled state.
 - The core still lays out skipped content, so geometry queries return what Chromium's forced layout returns, but it doesn't paint or hit-test that content. `contentvisibilityautostatechange` fires on the first check and on every change; it bubbles and is cancelable, as in Chromium.
 
 ### 2026-12-11: WebGL on iOS and Android
