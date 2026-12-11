@@ -70,7 +70,8 @@ async function text(selector: string): Promise<string> {
 }
 
 async function until(isReady: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 250; attempt++) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
     try {
       if (await isReady()) return;
     } catch {}
