@@ -40,6 +40,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `dom/formatting.ts` adds `formatBlock`, `insertOrderedList`, `insertUnorderedList`, `indent`, `outdent`, the `justify*` commands, `foreColor`, `backColor`, `hiliteColor`, `fontName`, `fontSize`, and `removeFormat`, with the markup, selection, return values, and events that phone Chromium produces. The shared tree helpers moved to `dom/edit-tree.ts`.
 - A style command on a collapsed selection sets a typing style, which the next text insertion applies (from `execCommand` or the keyboard). Like Chromium's, a typing style survives Enter and is dropped when the caret moves.
 - `insertHTML` flattens a fragment's leading and trailing `<p>` or `<div>` into the paragraph around the caret, as Chromium does. Headings are inserted as they are.
+- `queryCommandValue` reads `foreColor`, `fontName`, and `fontSize` from the computed style at the start of the selection, as Chromium does. `backColor` walks up from there to the first ancestor with a visible background. A pending typing style comes first, and the answer is its CSS value (`fontSize` gives the legacy size). The core maps `<font>`'s `color`, `face`, and `size` attributes to CSS the way Chromium does, including the legacy color parsing (`chucknorris` is `#c00000`). The `LegacyFont` oracle fixture checks them.
 - `editing.test.ts` compares 80 formatting cases with Chromium, and `editor.test.ts` compares keyboard, IME, and undo sequences.
 
 ### 2026-12-10: execCommand
@@ -903,7 +904,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
-- `queryCommandValue` reads `foreColor`, `backColor`, `fontName`, and `fontSize` from the editing host instead of the caret. Beyond the 22 captured cases, the iOS profile uses Chromium's `execCommand` markup instead of Safari's.
+- Beyond the 22 captured cases, the iOS profile uses Chromium's `execCommand` markup instead of Safari's.
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.

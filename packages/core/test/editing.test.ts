@@ -5,7 +5,11 @@ import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import type { EditCase } from "./fixtures/editing-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
-import { editContent, editControl } from "./fixtures/editing-probes.ts";
+import {
+  editContent,
+  editControl,
+  queryValues,
+} from "./fixtures/editing-probes.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -163,6 +167,26 @@ const FORMATTING: Array<EditCase> = [
   ["foreColor", "red", "fo[o<i>b]ar</i>"],
 ];
 
+const VALUES: Array<EditCase> = [
+  ["", "", "fo[]o"],
+  ["", "", '<font color="red">fo[]o</font>'],
+  ["", "", '<span style="color: rgba(0, 0, 255, 0.5)">f[o]o</span>'],
+  ["", "", '<span style="background-color: yellow">f[o]o</span>'],
+  ["", "", '<p style="background-color: rgb(0, 0, 255)"><b>f[]o</b></p>'],
+  ["", "", '<font face="Georgia">fo[]o</font>'],
+  ["", "", "<font face=\"'Courier New', serif\">fo[]o</font>"],
+  ["", "", '<font size="5">fo[]o</font>'],
+  ["", "", '<span style="font-size: 40px">f[]o</span>'],
+  ["", "", '<span style="font-size: 15px">f[]o</span>'],
+  ["", "", '<font color="red">f[o</font>o]'],
+  ["", "", 'f[o<font color="red">o]</font>'],
+  ["foreColor", "red", "foo[]"],
+  ["backColor", "#00f", "foo[]"],
+  ["fontName", "serif", "foo[]"],
+  ["fontSize", "6", "foo[]"],
+  ["foreColor", "red", "f[o]o"],
+];
+
 const CONTROLS: Array<EditCase> = [];
 for (const tag of ["input", "textarea"])
   for (const text of ["hel[]lo world", "he[llo w]orld", "[]hello", "hello[]"])
@@ -193,6 +217,14 @@ describe("formatting commands in contenteditable match Chromium", () => {
     it(`${sample[0]} ${sample[1]} ${sample[2]}`, async () => {
       const expected = await page.evaluate(editContent, sample);
       expect(editContent(sample)).toEqual(expected);
+    });
+});
+
+describe("queryCommandValue reads the selection like Chromium", () => {
+  for (const sample of VALUES)
+    it(`${sample[0]} ${sample[1]} ${sample[2]}`, async () => {
+      const expected = await page.evaluate(queryValues, sample);
+      expect(queryValues(sample)).toEqual(expected);
     });
 });
 

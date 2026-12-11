@@ -518,7 +518,7 @@ function wrapped(command: string, wrapper: Wrapper): Command {
     const parsed = wrapper.parse(value);
     if (command === "fontsize" && parsed == null) return false;
     if (range.collapsed) {
-      if (parsed != null) setTyping(range, command, parsed);
+      if (parsed != null) setTyping(range, command, value);
       return true;
     }
     if (parsed != null) wrapEach(range, host, wrapper, parsed);
@@ -570,9 +570,8 @@ function styleElement(
   const style = INLINE_STYLES.get(command);
   if (style != null) return state === true ? element(style.tag) : null;
   const wrapper = WRAPPERS.get(command);
-  return wrapper != null && typeof state === "string"
-    ? wrapper.create(state)
-    : null;
+  const parsed = typeof state === "string" ? wrapper?.parse(state) : null;
+  return wrapper != null && parsed != null ? wrapper.create(parsed) : null;
 }
 
 export function typingPoint(point: Point, host: Element): Point {
@@ -676,6 +675,75 @@ export function isCommandOn(command: string, host: Element): boolean {
     default: {
       const tags = STATE_TAGS.get(command);
       return tags != null && isStyledAt(element, tags, host);
+    }
+  }
+}
+
+const LEGACY_SIZES = [10, 13, 16, 18, 24, 32, 48];
+const VALUE_PROPERTIES = new Map([
+  ["forecolor", "color"],
+  ["backcolor", "background-color"],
+  ["fontname", "font-family"],
+]);
+
+function legacySize(pixels: number): string {
+  for (const [index, size] of LEGACY_SIZES.entries()) {
+    const next = LEGACY_SIZES[index + 1];
+    if (next != null && pixels * 2 < size + next) return String(index + 1);
+  }
+  return String(LEGACY_SIZES.length);
+}
+
+function computed(element: Element): CSSStyleDeclaration {
+  const compute: unknown = Reflect.get(globalThis, "getComputedStyle");
+  if (typeof compute !== "function") throw new TypeError("no window");
+  return Reflect.apply(compute, globalThis, [element]) as CSSStyleDeclaration;
+}
+
+function backgroundAt(start: Element): string {
+  for (let at: Element | null = start; at != null; at = at.parentElement) {
+    const color = computed(at).backgroundColor;
+    const parsed = parseColor(color);
+    if (parsed != null && parsed !== "current" && parsed[3] > 0) return color;
+  }
+  return "rgba(0, 0, 0, 0)";
+}
+
+function pendingValue(command: string, host: Element): string | null {
+  const point = {
+    node: selected().focusNode ?? host,
+    offset: selected().focusOffset,
+  };
+  const pending = hasTyping(point) ? typing.styles.get(command) : undefined;
+  if (typeof pending !== "string") return null;
+  if (command === "fontsize") return fontSize(pending);
+  const property = VALUE_PROPERTIES.get(command);
+  if (property == null) return null;
+  const probe = element("span") as HTMLElement;
+  probe.style.setProperty(property, pending);
+  return probe.style.getPropertyValue(property);
+}
+
+export function styleValue(command: string, host: Element): string {
+  const pending = pendingValue(command, host);
+  if (pending != null) return pending;
+  const start = selectionStart(host) ?? host;
+  const style = computed(start);
+  switch (command) {
+    case "backcolor": {
+      return backgroundAt(start);
+    }
+    case "forecolor": {
+      return style.color;
+    }
+    case "fontname": {
+      return style.fontFamily;
+    }
+    case "fontsize": {
+      return legacySize(Number(style.fontSize.replace("px", "")));
+    }
+    default: {
+      return "";
     }
   }
 }

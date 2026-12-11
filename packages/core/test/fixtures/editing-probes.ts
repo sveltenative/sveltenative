@@ -82,3 +82,28 @@ export function editControl([command, value, markup]: EditCase): unknown {
     events,
   ];
 }
+
+export function queryValues([command, value, markup]: EditCase): unknown {
+  const editor = document.createElement("div");
+  editor.setAttribute("contenteditable", "");
+  document.body.replaceChildren(editor);
+  editor.innerHTML = markup;
+  const points: Array<[Node, number]> = [];
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text != null; text = walker.nextNode())
+    for (const mark of ["[", "]"]) {
+      const at = (text as Text).data.indexOf(mark);
+      if (at === -1) continue;
+      (text as Text).deleteData(at, 1);
+      points.push([text, at]);
+    }
+  const [start, end] = points;
+  editor.focus();
+  if (start != null && end != null)
+    getSelection()?.setBaseAndExtent(start[0], start[1], end[0], end[1]);
+  for (const name of command.split("+"))
+    if (name !== "") document.execCommand(name, false, value);
+  return ["foreColor", "backColor", "fontName", "fontSize", "hiliteColor"].map(
+    (name) => [name, document.queryCommandValue(name)],
+  );
+}
