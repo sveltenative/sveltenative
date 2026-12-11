@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 5] = [
+const KEYWORDS: [(&str, &[&str]); 6] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -24,6 +24,7 @@ const KEYWORDS: [(&str, &[&str]); 5] = [
         "text-justify",
         &["auto", "none", "inter-word", "inter-character"],
     ),
+    ("text-autospace", &["no-autospace", "normal"]),
 ];
 
 pub const FROM_FONT: u8 = 1;
@@ -99,7 +100,7 @@ impl Default for Typography {
     }
 }
 
-pub const INHERITED: [&str; 14] = [
+pub const INHERITED: [&str; 15] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -114,6 +115,7 @@ pub const INHERITED: [&str; 14] = [
     "hyphenate-limit-chars",
     "text-align-last",
     "text-justify",
+    "text-autospace",
 ];
 
 pub fn is_longhand(name: &str) -> bool {

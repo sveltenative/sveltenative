@@ -733,12 +733,35 @@ impl Painter<'_> {
             }
         }
         let glyph_paint = shadow.clone().unwrap_or(color);
-        self.glyphs(
-            request,
-            matrix.pre_translate(0.0, baseline),
-            Some(glyph_paint),
-            None,
-        );
+        let (gaps, gap) = decorated.map_or((&[][..], 0.0), |paint| (&paint.gaps[..], paint.gap));
+        let advance = |text: &str| {
+            glyphs::source()
+                .run(&TextRequest { text, ..*request })
+                .advance
+        };
+        let total = advance(request.text) + gap * gaps.len() as f32;
+        let mut x = 0.0;
+        let mut from = 0;
+        for end in gaps
+            .iter()
+            .map(|&at| at as usize)
+            .chain(std::iter::once(request.text.len()))
+        {
+            let part = TextRequest {
+                text: &request.text[from..end],
+                ..*request
+            };
+            let width = advance(part.text);
+            let left = if request.rtl { total - x - width } else { x };
+            self.glyphs(
+                &part,
+                matrix.pre_translate(left, baseline),
+                Some(glyph_paint.clone()),
+                None,
+            );
+            x += width + gap;
+            from = end;
+        }
         let Some(paint) = decorated else {
             return;
         };
@@ -767,7 +790,8 @@ impl Painter<'_> {
             if ch.is_whitespace() || ch.is_control() || is_punctuation(ch) {
                 continue;
             }
-            let start = width(&request.text[..at], request.font);
+            let start = width(&request.text[..at], request.font)
+                + gap * gaps.iter().filter(|&&gap_at| gap_at as usize <= at).count() as f32;
             let advance = width(&request.text[at..at + ch.len_utf8()], request.font);
             let x = start + (advance - request.letter_spacing - mark_width) / 2.0;
             self.glyphs(

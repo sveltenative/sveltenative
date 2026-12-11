@@ -1264,7 +1264,9 @@ final class TextLayer: CALayer {
 
   @MainActor
   func show(_ node: Node, engine: TextEngine, color: SnColor, paint: TextPaint?, in content: CGRect) {
-    let string = engine.attributed(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl)
+    let string = engine.attributed(
+      node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl, gaps: paint?.gaps ?? [],
+      gap: paint?.gap ?? 0)
     let line = CTLineCreateWithAttributedString(string)
     self.line = line
     characters = string.string as NSString

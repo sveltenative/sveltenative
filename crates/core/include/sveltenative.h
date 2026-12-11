@@ -322,6 +322,9 @@ typedef struct {
   SnColor mark_color;
   float mark_size;
   float mark_y;
+  const uint32_t *gaps;
+  size_t gap_count;
+  float gap;
 } SnTextPaint;
 
 typedef struct {

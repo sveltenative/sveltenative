@@ -550,6 +550,7 @@ These properties are not supported:
 | `tab-size`              | `<length>`, `<number>`                                       |               |
 | `text-align`            | Shorthand for `text-align-last`                              |               |
 | `text-align-last`       | `auto`, `center`, `end`, `justify`, `left`, `right`, `start` |               |
+| `text-autospace`        | `no-autospace`, `normal`                                     |               |
 | `text-indent`           | `<length-percentage>`, `each-line`, `hanging`                |               |
 | `text-justify`          | `auto`, `inter-character`, `inter-word`, `none`              |               |
 | `text-wrap`             | Shorthand for `text-wrap-mode`, `text-wrap-style`            |               |
@@ -563,7 +564,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`text-autospace`, `text-fit`, `text-spacing-trim`
+`text-fit`, `text-spacing-trim`
 
 ## CSS Text Decoration
 

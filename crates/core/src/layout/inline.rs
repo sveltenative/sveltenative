@@ -133,6 +133,8 @@ pub(super) struct Inline {
     boxes: Vec<InlineBox>,
     pieces: Vec<Piece>,
     widths: Vec<f32>,
+    spacing: Vec<f32>,
+    gaps: Vec<u32>,
     pub atomics: Vec<usize>,
     pub oofs: Vec<usize>,
     pub floats: Vec<usize>,
@@ -591,6 +593,8 @@ impl Layout<'_> {
             boxes: builder.boxes,
             pieces: Vec::new(),
             widths: Vec::new(),
+            spacing: Vec::new(),
+            gaps: Vec::new(),
             atomics: builder.atomics,
             oofs: builder.oofs,
             floats: builder.floats,
@@ -924,6 +928,33 @@ impl Layout<'_> {
             }
         }
         breaks.extend(hyphens);
+        let autospaced = |this: &Self, item: u32| {
+            let item = inline.items[item as usize];
+            item.kind == ItemKind::Text
+                && this
+                    .style(item.style_of)
+                    .is_some_and(|style| style.text.keyword("text-autospace") == "normal")
+        };
+        let mut gaps = Vec::new();
+        if (0..inline.items.len() as u32).any(|item| autospaced(self, item)) {
+            let chinese = self
+                .tree
+                .language(inline.boxes[0].element)
+                .and_then(|language| language.split(['-', '_']).next())
+                .is_some_and(|primary| primary.eq_ignore_ascii_case("zh"));
+            for offset in super::autospace::offsets(text, chinese) {
+                let before = item_at[text.floor_char_boundary(offset - 1)];
+                let after = item_at[offset];
+                if before == u32::MAX || !autospaced(self, before) || !autospaced(self, after) {
+                    continue;
+                }
+                let size = self
+                    .style(inline.items[before as usize].style_of)
+                    .map_or(0.0, |style| style.font_size);
+                gaps.push((offset, size / 8.0));
+                breaks.push((offset, 0));
+            }
+        }
         breaks.sort_unstable();
         breaks.dedup_by(|next, kept| {
             if next.0 == kept.0 {
@@ -1058,6 +1089,17 @@ impl Layout<'_> {
             };
         }
         inline.widths = vec![f32::NAN; pieces.len()];
+        inline.spacing = vec![0.0; pieces.len()];
+        inline.gaps = gaps.iter().map(|&(offset, _)| offset as u32).collect();
+        for (offset, gap) in gaps {
+            if let Some(k) = pieces.iter().rposition(|piece| {
+                piece.end as usize == offset
+                    && piece.end > piece.start
+                    && inline.items[piece.item as usize].kind == ItemKind::Text
+            }) {
+                inline.spacing[k] = gap;
+            }
+        }
         inline.pieces = pieces;
     }
 }
@@ -1341,11 +1383,19 @@ impl Layout<'_> {
         match item.kind {
             ItemKind::Text if from == piece.start && to == piece.end => {
                 if inline.widths[k].is_nan() {
-                    inline.widths[k] = self.text_width(inline, piece.item, from, to);
+                    inline.widths[k] =
+                        self.text_width(inline, piece.item, from, to) + inline.spacing[k];
                 }
                 inline.widths[k]
             }
-            ItemKind::Text => self.text_width(inline, piece.item, from, to),
+            ItemKind::Text => {
+                self.text_width(inline, piece.item, from, to)
+                    + if to == piece.end {
+                        inline.spacing[k]
+                    } else {
+                        0.0
+                    }
+            }
             ItemKind::Atomic => atomics
                 .get(item.aux as usize)
                 .map_or(0.0, |atomic| atomic.width),
@@ -1802,7 +1852,8 @@ impl Layout<'_> {
                 }
             }
             let segment_width = hanging.unwrap_or(next).total();
-            if segment_content && segment_width > available + EPSILON {
+            let trailing = if intrinsic { 0.0 } else { inline.spacing[last] };
+            if segment_content && segment_width - trailing > available + EPSILON {
                 if let Some((split, split_width)) = self.hyphenate(
                     inline,
                     atomics,
@@ -1845,7 +1896,7 @@ impl Layout<'_> {
                 }
             }
             let hyphen = self.hyphen_at(inline, last);
-            let ended = segment_width + hyphen.unwrap_or(0.0);
+            let ended = segment_width - trailing + hyphen.unwrap_or(0.0);
             if segment_content {
                 fit.need = fit.need.max(ended);
             }
@@ -2706,6 +2757,7 @@ impl Layout<'_> {
             run.fixed(indent);
         }
         let mut after_tab = false;
+        let mut trimmed = None;
         for k in start..stop {
             let piece = inline.pieces[k];
             let from = if k == start {
@@ -2736,6 +2788,9 @@ impl Layout<'_> {
                 let is_tab = piece.flags & TAB != 0;
                 let width = if is_tab {
                     self.tab_width(inline, piece.item, run.total())
+                } else if k + 1 == stop && stop < count && to == piece.end {
+                    trimmed = Some(to);
+                    self.slice_width(inline, k, from, to, atomics, width) - inline.spacing[k]
                 } else {
                     self.slice_width(inline, k, from, to, atomics, width)
                 };
@@ -3265,7 +3320,18 @@ impl Layout<'_> {
                             Kind::Text(raw) => raw.encode_utf16().count() as u32,
                             _ => 0,
                         };
+                        let gap = style.font_size / 8.0;
                         let mut push = |end: u32, unit_width: f32, x: f32, hidden: bool| {
+                            let gaps: Rc<[u32]> = inline
+                                .gaps
+                                .iter()
+                                .filter(|&&at| {
+                                    at > unit.start
+                                        && (at < end || (at == end && end == unit.end))
+                                        && Some(at) != trimmed
+                                })
+                                .map(|&at| at - unit.start)
+                                .collect();
                             let source = source_of(
                                 &inline.text,
                                 &inline.source,
@@ -3288,6 +3354,8 @@ impl Layout<'_> {
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
                                     letter_spacing: spread,
+                                    gaps,
+                                    gap,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
                                             && style
@@ -3349,6 +3417,8 @@ impl Layout<'_> {
                                     rtl: unit_rtl,
                                     word_spacing: 0.0,
                                     letter_spacing: 0.0,
+                                    gaps: Rc::from([]),
+                                    gap: 0.0,
                                     opacity: owner_box.opacity,
                                     line: [owner_box.ascent - base_of(owner), height],
                                 },
@@ -3388,6 +3458,8 @@ impl Layout<'_> {
                                 rtl: false,
                                 word_spacing: 0.0,
                                 letter_spacing: 0.0,
+                                gaps: Rc::from([]),
+                                gap: 0.0,
                                 opacity: 0.0,
                                 line: [owner_box.ascent - base_of(owner), height],
                             },
@@ -3493,6 +3565,8 @@ impl Layout<'_> {
                         rtl,
                         word_spacing: 0.0,
                         letter_spacing: 0.0,
+                        gaps: Rc::from([]),
+                        gap: 0.0,
                         opacity: 1.0,
                         line: [root_box.ascent - baseline, height],
                     },

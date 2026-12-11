@@ -1,3 +1,4 @@
+mod autospace;
 mod breaks;
 mod exclusion;
 mod fieldset;
@@ -66,6 +67,8 @@ pub enum Paint {
         rtl: bool,
         word_spacing: f32,
         letter_spacing: f32,
+        gaps: Rc<[u32]>,
+        gap: f32,
         opacity: f32,
         line: [f32; 2],
     },
