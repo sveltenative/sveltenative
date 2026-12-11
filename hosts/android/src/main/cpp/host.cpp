@@ -2191,10 +2191,10 @@ struct Host {
     }));
     global.setProperty(rt, "performance", performance);
 
-    global.setProperty(rt, "setTimeout", function("setTimeout", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    global.setProperty(rt, "setTimeout", function("setTimeout", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return jsi::Value(addTimer(rt, args, count, false));
     }));
-    global.setProperty(rt, "setInterval", function("setInterval", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    global.setProperty(rt, "setInterval", function("setInterval", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return jsi::Value(addTimer(rt, args, count, true));
     }));
     auto clear = [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {

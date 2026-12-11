@@ -205,6 +205,19 @@ it("gives the app the same web classes that the globals use", async () => {
   ).toEqual([true, true, true, true, true, true]);
 });
 
+it("passes a timer's extra arguments to its callback", async () => {
+  await drive("eval", [
+    "globalThis.timed = []; setTimeout((...args) => timed.push(args), 0, 'a', 2); const id = setInterval((...args) => { clearInterval(id); timed.push(args); }, 0, 'b'); 0",
+  ]);
+  await until(
+    async () => ((await drive("eval", ["timed.length"])) as number) === 2,
+  );
+  expect(await drive("eval", ["timed"])).toEqual([["a", 2], ["b"]]);
+  expect(
+    await drive("eval", ["[setTimeout.length, setInterval.length]"]),
+  ).toEqual([1, 1]);
+});
+
 it("drags a finger through the host's touch handling", async () => {
   await drive("eval", [
     "globalThis.dragged = []; for (const type of ['pointerdown', 'pointermove', 'pointerup']) document.body.addEventListener(type, (event) => dragged.push(event.type + ' ' + Math.round(event.clientX))); 0",
