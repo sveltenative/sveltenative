@@ -27,7 +27,7 @@ export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
     (Reflect.get(globalThis, "location") as { href: string } | undefined)?.href;
   const url = new URL(`${PARTS_PATH}${name}.js`, base).href;
   const exports = host?.load?.(url) === true ? loaded()[name] : null;
-  if (exports == null) throw new Error(`Svelte Native could not load ${url}`);
+  if (exports == null) throw new Error(`could not load ${url}`);
   const callbacks = listeners.get(name) ?? [];
   listeners.delete(name);
   for (const callback of callbacks) callback();
