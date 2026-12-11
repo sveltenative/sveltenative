@@ -307,6 +307,7 @@ std::vector<float> encodePaint(const SnPaint& paint) {
     out.insert(out.end(), layer.position, layer.position + 4);
     out.push_back(layer.size_mode);
     out.insert(out.end(), layer.size, layer.size + 2);
+    out.push_back(layer.resolution);
     out.push_back(static_cast<float>(layer.url.len));
     for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
   }
@@ -1054,6 +1055,7 @@ struct Host {
   bool frameRequested = false;
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
   int depth = 0;
+  int taskDepth = 0;
   float viewportWidth = 0;
   float viewportHeight = 0;
   bool hasEnv = false;
@@ -1418,6 +1420,7 @@ struct Host {
       deliver();
     } while (again || pending);
     syncing = false;
+    wake();
   }
 
   void deliver() {
@@ -1586,6 +1589,8 @@ struct Host {
 
   template <typename Body>
   void enter(Body&& body) {
+    bool isTask = depth == 0 && taskDepth == 0;
+    double start = isTask ? now() : 0;
     ++depth;
     attempt(body);
     if (depth > 1) {
@@ -1596,6 +1601,10 @@ struct Host {
     while (!isDrained && attempt([&] { isDrained = runtime->drainMicrotasks(); })) {
     }
     --depth;
+    if (isTask && core != nullptr) {
+      sn_core_task(core, start, now(), !frames.empty());
+      wake();
+    }
   }
 
   void check(jsi::Runtime& rt, JNIEnv* e) {
@@ -2233,6 +2242,15 @@ struct Host {
   }
 
   void animate(int64_t nanos) {
+    double started = now();
+    ++taskDepth;
+    animateFrame(nanos);
+    --taskDepth;
+    if (sn_core_frame(core, started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    wake();
+  }
+
+  void animateFrame(int64_t nanos) {
     frameRequested = false;
     running.swap(frames);
     double timestamp = sinceOrigin(nanos);
@@ -2902,8 +2920,8 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeTextPaint(J
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
                                                                                 jfloat width, jfloat height,
                                                                                 jfloat ratio) {
-  float values[13];
-  env->GetFloatArrayRegion(raw, 0, 13, values);
+  float values[14];
+  env->GetFloatArrayRegion(raw, 0, 14, values);
   SnLayer layer{};
   std::copy(values, values + 4, layer.origin);
   std::copy(values + 4, values + 8, layer.position);
@@ -2912,6 +2930,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(J
   layer.size[1] = values[10];
   layer.repeat[0] = static_cast<uint8_t>(values[11]);
   layer.repeat[1] = static_cast<uint8_t>(values[12]);
+  layer.resolution = values[13];
   float tile[6];
   sn_layer_tile(&layer, width, height, ratio, tile);
   jfloatArray out = env->NewFloatArray(6);
@@ -2973,6 +2992,17 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JN
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
                                                                          jint status) {
   sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeBackground(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                        jstring url, jfloat width, jfloat height) {
+  Host* host = from(handle);
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string source(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  sn_core_background(host->core, static_cast<uint32_t>(id),
+                     {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, width, height, now());
+  host->wake();
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,

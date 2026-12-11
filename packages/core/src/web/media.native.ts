@@ -46,6 +46,11 @@ export interface MediaFrame {
   height: Int;
 }
 
+export interface MediaPoster {
+  width: number;
+  height: number;
+}
+
 export interface Media {
   props: {
     kind: string;
@@ -74,6 +79,7 @@ export interface Media {
     volume: Event<MediaVolume>;
     seek: Event<MediaTime>;
     fullscreen: Event<MediaFullscreen>;
+    poster: Event<MediaPoster>;
   };
   methods: {
     seek(time: number): void;

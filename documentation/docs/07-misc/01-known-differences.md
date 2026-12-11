@@ -22,9 +22,11 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
 - in an import cycle, an export declared with `let`, `const`, or `class` reads as `undefined` until its module runs, while Chromium throws a `ReferenceError`
 - `HTMLScriptElement.supports("speculationrules")` returns `false`, because speculation rules don't run
-- `PerformanceObserver` reports marks, measures, navigation, resources, paints, events, the first input, and visibility changes, but no `largest-contentful-paint`, `layout-shift`, `longtask`, `long-animation-frame`, `element`, or `soft-navigation` entries. `PerformanceObserver.supportedEntryTypes` leaves those types out, so check it before you observe one
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - an error thrown by a call reports the column of the call's opening parenthesis in `colno` and `error.stack`, where Chromium reports the column of the function name or of `new`
+- `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
+- on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
+- `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 
 ## Intl
 

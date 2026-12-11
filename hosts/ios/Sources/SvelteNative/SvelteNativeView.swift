@@ -450,6 +450,17 @@ private let measure: SnMeasure = { context, text, font in
     }
     if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
+    if sn_core_animating(core) { engine?.wake() }
+  }
+
+  func backgroundPainted(_ id: UInt32, _ source: String, _ natural: CGSize) {
+    var source = source
+    source.withUTF8 { url in
+      sn_core_background(
+        core, id, SnStr(ptr: url.baseAddress, len: url.count), Float(natural.width), Float(natural.height),
+        CACurrentMediaTime() * 1000)
+    }
+    if sn_core_animating(core) { engine?.wake() }
   }
 
   func scheduleRender() {

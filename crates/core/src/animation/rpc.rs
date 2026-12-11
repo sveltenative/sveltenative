@@ -443,7 +443,12 @@ impl Engine {
                 );
                 json!({"now": self.time()})
             }
-            "time" => json!({"now": self.time()}),
+            "time" => {
+                if let Some(raw) = request.get("raw").and_then(read_number) {
+                    self.catch_up(raw);
+                }
+                json!({"now": self.time()})
+            }
             "validate" => match parse_timing(&request["timing"], Timing::default())
                 .and_then(|_| parse_frames(&request["frames"]))
             {

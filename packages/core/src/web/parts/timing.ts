@@ -26,6 +26,18 @@ export {
   PerformanceObserver,
   PerformanceObserverEntryList,
 } from "./timing/observer.ts";
+export {
+  InteractionContentfulPaint,
+  LargestContentfulPaint,
+  LayoutShift,
+  LayoutShiftAttribution,
+  PerformanceElementTiming,
+  PerformanceLongAnimationFrameTiming,
+  PerformanceLongTaskTiming,
+  PerformanceScriptTiming,
+  PerformanceSoftNavigation,
+  TaskAttributionTiming,
+} from "./timing/rendering.ts";
 export { entries, mark, measure } from "./timing/user-timing.ts";
 
 export function windowJSON(json: {

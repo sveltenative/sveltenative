@@ -231,7 +231,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       item = AVPlayerItem(asset: asset)
     } else {
       blobLoader = nil
-      item = AVPlayerItem(url: url)
+      item = AVPlayerItem(url: resolved(url))
     }
     let video = AVPlayerItemVideoOutput(pixelBufferAttributes: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -409,17 +409,35 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     posterView.image = nil
     posterView.isHidden = true
     guard !poster.isEmpty, let url = URL(string: poster) else { return }
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      guard let data, let image = UIImage(data: data) else { return }
+    let scale = traitCollection.displayScale
+    let task = URLSession.shared.dataTask(with: resolved(url)) { [weak self] data, _, _ in
+      guard let data, let picture = Self.picture(data, scale: scale) else { return }
       Task { @MainActor in
         guard let self, self.poster == url.absoluteString else { return }
-        self.posterView.image = image
+        self.posterView.image = picture.image
         self.posterView.isHidden = !self.showsPoster
+        self.events.poster(MediaPoster(width: picture.natural.width, height: picture.natural.height))
       }
     }
     posterTask = task
     task.resume()
   }
+
+  private func resolved(_ url: URL) -> URL {
+    events.instance?.nativeView?.bundled(url) ?? url
+  }
+
+  private nonisolated static func picture(_ data: Data, scale: CGFloat) -> (image: UIImage, natural: CGSize)? {
+    if let image = UIImage(data: data) {
+      return (image, CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
+    }
+    guard let vector = Vector(data),
+      let image = vector.render(
+        vector.natural, pixels: CGSize(width: vector.natural.width * scale, height: vector.natural.height * scale))
+    else { return nil }
+    return (UIImage(cgImage: image, scale: scale, orientation: .up), vector.natural)
+  }
+
 
   private func togglePressed() {
     wantsPlaying.toggle()
