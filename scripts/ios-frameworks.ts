@@ -10,6 +10,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { dawnCache, fetchDawn, iosDawn } from "./gpu/dawn.ts";
 import { installHermes } from "./hermes.ts";
 
 const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
@@ -30,7 +31,6 @@ const GL_SLICES = [
   },
 ];
 const ANGLE = path.join(homedir(), ".cache", "sveltenative", "gpu");
-const DAWN = path.join(homedir(), ".cache", "sveltenative", "gpu-dawn");
 
 const root = path.resolve(import.meta.dirname, "..");
 const frameworks = path.join(root, "hosts", "ios", "Frameworks");
@@ -234,19 +234,10 @@ function buildGL(): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-function buildGPU(): void {
-  const output = path.join(frameworks, "SvelteNativeGPU.xcframework");
-  if (
-    GL_SLICES.some(
-      (slice) => !existsSync(path.join(DAWN, slice.angle, "libwebgpu_dawn.a")),
-    )
-  ) {
-    rmSync(output, { recursive: true, force: true });
-    console.warn(
-      "Dawn isn't downloaded, so navigator.gpu is missing on iOS; run pnpm gpu:dawn devices",
-    );
-    return;
-  }
+async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
+  const dawn = iosDawn(units);
+  if (dawn.length === 0) return;
+  await fetchDawn(dawn);
   const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-gpu-"));
   const built = GL_SLICES.map((slice) => {
     run("cargo", [
@@ -288,7 +279,7 @@ function buildGPU(): void {
       "hermesvm",
       path.join(root, "crates", "gpu", "cpp", "sveltenative_gpu_unit.cpp"),
       path.join(root, "target", slice.rust, "release", "libsveltenative_gpu.a"),
-      path.join(DAWN, slice.angle, "libwebgpu_dawn.a"),
+      path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
       "-framework",
       "Metal",
       "-framework",
@@ -322,10 +313,12 @@ function buildGPU(): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-export async function prepareFrameworks(): Promise<void> {
+export async function prepareFrameworks(
+  units: ReadonlyArray<string>,
+): Promise<void> {
   mkdirSync(frameworks, { recursive: true });
   installHermes();
   buildCore();
   buildGL();
-  buildGPU();
+  await buildGPU(units);
 }

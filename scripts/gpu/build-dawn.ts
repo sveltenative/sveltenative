@@ -12,9 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
+import { DAWN_REVISION } from "./dawn.ts";
 
-export const DAWN_REVISION = "012d339b80be5c3eed5222a915f866ab0c15958f";
-const DAWN_RELEASE = "v20261210.185708";
 const CACHE = path.join(os.homedir(), ".cache", "sveltenative");
 const SOURCE = path.join(CACHE, "gpu-src");
 const DAWN = path.join(SOURCE, "dawn");
@@ -44,18 +43,6 @@ const TARGETS: Record<
 > = {
   "darwin-arm64": { os: "mac", cpu: "arm64", suffix: ".dylib" },
   "linux-x64-gnu": { os: "linux", cpu: "x64", suffix: ".so" },
-};
-
-const PREBUILT: Record<string, { archive: string; slice: string }> = {
-  "ios-arm64": { archive: "apple", slice: "ios-arm64" },
-  "iossim-arm64": { archive: "apple", slice: "ios-arm64_x86_64-simulator" },
-  "android-arm64-v8a": { archive: "android", slice: "arm64-v8a" },
-  "android-x86_64": { archive: "android", slice: "x86_64" },
-};
-
-const ARCHIVES: Record<string, string> = {
-  apple: `dawn-apple-${DAWN_REVISION}.xcframework`,
-  android: `dawn-android-${DAWN_REVISION}`,
 };
 
 const OUTPUTS = [
@@ -142,47 +129,9 @@ function build(name: string): void {
   writeFileSync(path.join(destination, "REVISION"), `${DAWN_REVISION}\n`);
 }
 
-async function download(names: Array<string>): Promise<void> {
-  const scratch = path.join(CACHE, "gpu-downloads", `dawn-${DAWN_RELEASE}`);
-  mkdirSync(scratch, { recursive: true });
-  const archives = new Set(names.map((name) => PREBUILT[name]!.archive));
-  for (const archive of archives) {
-    const stem = ARCHIVES[archive]!;
-    const file = path.join(scratch, `${stem}.tar.gz`);
-    if (!existsSync(file)) {
-      const response = await fetch(
-        `https://github.com/google/dawn/releases/download/${DAWN_RELEASE}/${stem}.tar.gz`,
-      );
-      if (!response.ok)
-        throw new Error(`downloading ${stem} failed with ${response.status}`);
-      writeFileSync(file, new Uint8Array(await response.arrayBuffer()));
-    }
-    const unpacked = path.join(scratch, archive);
-    rmSync(unpacked, { recursive: true, force: true });
-    mkdirSync(unpacked, { recursive: true });
-    run("tar", ["-xzf", file, "-C", unpacked], scratch);
-    for (const name of names) {
-      const { slice } = PREBUILT[name]!;
-      if (PREBUILT[name]!.archive !== archive) continue;
-      const destination = path.join(CACHE, "gpu-dawn", name);
-      rmSync(destination, { recursive: true, force: true });
-      mkdirSync(destination, { recursive: true });
-      cpSync(
-        path.join(unpacked, stem, slice, "libwebgpu_dawn.a"),
-        path.join(destination, "libwebgpu_dawn.a"),
-      );
-      writeFileSync(path.join(destination, "REVISION"), `${DAWN_REVISION}\n`);
-    }
-    rmSync(unpacked, { recursive: true, force: true });
-  }
-}
-
 const requested = process.argv.slice(2);
-if (requested.includes("devices")) await download(Object.keys(PREBUILT));
-else {
-  const names = requested.length > 0 ? requested : [platform];
-  for (const name of names)
-    if (TARGETS[name] == null) throw new Error(`no Dawn target named ${name}`);
-  checkout([...new Set(names.map((name) => TARGETS[name]!.os))]);
-  for (const name of names) build(name);
-}
+const names = requested.length > 0 ? requested : [platform];
+for (const name of names)
+  if (TARGETS[name] == null) throw new Error(`no Dawn target named ${name}`);
+checkout([...new Set(names.map((name) => TARGETS[name]!.os))]);
+for (const name of names) build(name);

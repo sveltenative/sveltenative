@@ -74,14 +74,12 @@ val buildGPU = tasks.register<Exec>("buildSvelteNativeGPU") {
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 
-val checkDawn = tasks.register("checkDawn") {
-  doLast {
-    for (abi in abis)
-      if (!dawnDir.resolve("android-$abi/libwebgpu_dawn.a").exists())
-        throw GradleException("Dawn isn't downloaded for $abi; run pnpm gpu:dawn devices")
-  }
+val fetchDawn = tasks.register<Exec>("fetchDawn") {
+  workingDir = repoRoot
+  executable = "node"
+  args("scripts/gpu/dawn.ts", *abis.map { "android-$it" }.toTypedArray())
 }
 
 tasks.configureEach {
-  if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(buildGPU, checkDawn)
+  if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(buildGPU, fetchDawn)
 }
