@@ -349,10 +349,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val width = header[0].toInt()
     val height = header[1].toInt()
     if (width == 0 || height == 0) return null
-    val colors = IntArray(width * height) { (bytes[24 + it].toInt() and 0xff) shl 24 }
+    val colors = IntArray((width + 2) * (height + 2))
+    for (row in 0 until height) {
+      for (column in 0 until width) colors[(row + 1) * (width + 2) + column + 1] = (bytes[24 + row * width + column].toInt() and 0xff) shl 24
+    }
     val d = root.density
     val rect = RectF(header[2] * d, header[3] * d, (header[2] + header[4]) * d, (header[3] + header[5]) * d)
-    return NodeMask(Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888), rect)
+    return NodeMask(Bitmap.createBitmap(colors, width + 2, height + 2, Bitmap.Config.ARGB_8888), rect)
   }
 
   private fun readPieces(values: FloatArray): List<PlanePiece> {

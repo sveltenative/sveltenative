@@ -43,7 +43,7 @@ internal class UploadsHost : SnUploadsSpec() {
     val sink = uploads[id] ?: return
     val bytes = ByteArray(data.remaining()).also { data.get(it) }
     writer.execute {
-      runCatching {
+      val _ = runCatching {
         sink.write(bytes)
         sink.flush()
       }
@@ -52,11 +52,11 @@ internal class UploadsHost : SnUploadsSpec() {
 
   override fun end(id: Double) {
     val sink = uploads.remove(id) ?: return
-    writer.execute { runCatching { sink.close() } }
+    writer.execute { val _ = runCatching { sink.close() } }
   }
 
   override fun detach() {
-    for (sink in uploads.values) writer.execute { runCatching { sink.close() } }
+    for (sink in uploads.values) writer.execute { val _ = runCatching { sink.close() } }
     uploads.clear()
     writer.shutdown()
   }

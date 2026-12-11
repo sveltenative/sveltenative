@@ -489,6 +489,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private var lastKey: KeyEvent? = null
   private var isLastHandled = false
 
+  @Suppress("DEPRECATION")
   private fun hardwareKey(event: KeyEvent): Boolean {
     if (event === lastKey) return isLastHandled
     if (event.action == KeyEvent.ACTION_MULTIPLE || event.isSystem || event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return false
@@ -962,6 +963,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     }
   }
 
+  @Suppress("DEPRECATION")
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)

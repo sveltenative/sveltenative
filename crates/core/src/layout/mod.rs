@@ -892,6 +892,7 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.position != b.position
         || a.font_size != b.font_size
         || a.font_weight != b.font_weight
+        || a.language != b.language
         || a.italic != b.italic
         || a.font_family != b.font_family
         || a.line_height != b.line_height
@@ -925,6 +926,9 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.container_type != b.container_type
         || a.contain != b.contain
         || a.contain_intrinsic != b.contain_intrinsic
+        || a.shape_outside != b.shape_outside
+        || a.shape_margin != b.shape_margin
+        || a.shape_image_threshold != b.shape_image_threshold
         || taffy_style(a) != taffy_style(b)
         || holds_fixed(a) != holds_fixed(b)
 }

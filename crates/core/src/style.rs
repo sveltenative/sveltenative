@@ -665,7 +665,160 @@ pub struct ComputedStyle {
     pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
+    pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VarRefs(u128);
+
+impl PartialEq for VarRefs {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl VarRefs {
+    fn add(&mut self, name: &str) {
+        use std::hash::{Hash, Hasher};
+        if name.is_empty() {
+            return;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        name.hash(&mut hasher);
+        let hash = hasher.finish();
+        self.0 |= (1 << (hash & 127)) | (1 << ((hash >> 7) & 127));
+    }
+
+    fn scan(&mut self, value: &str, registered: &HashMap<String, Registration>) {
+        let mut rest = value;
+        while let Some(at) = rest.find("var(") {
+            rest = rest[at + 4..].trim_start();
+            let end = rest
+                .find(|c: char| c == ',' || c == ')' || c.is_whitespace())
+                .unwrap_or(rest.len());
+            if !registered.contains_key(&rest[..end]) {
+                self.add(&rest[..end]);
+            }
+            rest = &rest[end..];
+        }
+    }
+
+    fn meets(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+pub enum VarsChange {
+    Unchanged,
+    Changed(Rc<ChangedVars>),
+    Full,
+}
+
+pub struct ChangedVars {
+    resets: bool,
+    shares: bool,
+    names: Rc<[String]>,
+    refs: VarRefs,
+    before: Rc<HashMap<String, String>>,
+    after: Rc<HashMap<String, String>>,
+}
+
+impl VarsChange {
+    pub fn between(
+        previous: &ComputedStyle,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+        registered: &HashMap<String, Registration>,
+    ) -> Self {
+        if previous.display != style.display
+            || previous.container_type != style.container_type
+            || previous.container_name != style.container_name
+        {
+            return Self::Full;
+        }
+        let mut inherited = ComputedStyle::inheriting(previous, initial);
+        inherited.vars = style.vars.clone();
+        if inherited != ComputedStyle::inheriting(style, initial) {
+            return Self::Full;
+        }
+        if Rc::ptr_eq(&previous.vars, &style.vars) {
+            return Self::Unchanged;
+        }
+        let mut names = Vec::new();
+        for (name, value) in previous.vars.iter() {
+            if style.vars.get(name) != Some(value) {
+                names.push(name.clone());
+            }
+        }
+        for name in style.vars.keys() {
+            if !previous.vars.contains_key(name) {
+                names.push(name.clone());
+            }
+        }
+        let mut refs = VarRefs::default();
+        let mut inheriting = Vec::new();
+        let mut shares = true;
+        for name in names {
+            match registered.get(&name) {
+                Some(registration) if !registration.inherits => shares = false,
+                Some(_) => return Self::Full,
+                None => {
+                    refs.add(&name);
+                    inheriting.push(name);
+                }
+            }
+        }
+        if inheriting.is_empty() {
+            return Self::Unchanged;
+        }
+        let mut unchanged = previous.clone();
+        unchanged.vars = style.vars.clone();
+        Self::Changed(Rc::new(ChangedVars {
+            resets: unchanged != *style,
+            shares,
+            names: Rc::from(inheriting),
+            refs,
+            before: previous.vars.clone(),
+            after: style.vars.clone(),
+        }))
+    }
+}
+
+impl ChangedVars {
+    pub fn resets(&self) -> bool {
+        self.resets
+    }
+
+    pub fn inherit(&self, style: &mut ComputedStyle) -> Option<Option<Rc<Self>>> {
+        if (self.resets && style.explicit_inherit) || style.var_refs.meets(self.refs) {
+            return None;
+        }
+        let vars = if self.shares && Rc::ptr_eq(&style.vars, &self.before) {
+            self.after.clone()
+        } else {
+            let mut vars = (*style.vars).clone();
+            for name in self.names.iter() {
+                match self.after.get(name) {
+                    Some(value) => vars.insert(name.clone(), value.clone()),
+                    None => vars.remove(name),
+                };
+            }
+            Rc::new(vars)
+        };
+        if vars == style.vars {
+            return Some(None);
+        }
+        let before = std::mem::replace(&mut style.vars, vars);
+        Some(Some(Rc::new(Self {
+            resets: false,
+            shares: true,
+            names: self.names.clone(),
+            refs: self.refs,
+            before,
+            after: style.vars.clone(),
+        })))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -893,6 +1046,7 @@ impl ComputedStyle {
             accent_color: None,
             caret_color: None,
             explicit_inherit: false,
+            var_refs: VarRefs::default(),
             author_box: false,
             color_scheme: 0,
             dark: false,
@@ -4208,107 +4362,276 @@ fn substitute_env(value: &str, env: &Env) -> String {
     out
 }
 
-fn media_resolution(token: &Token) -> Option<f32> {
-    let Token::Dimension { value, unit, .. } = token else {
-        return None;
-    };
-    match unit.to_ascii_lowercase().as_str() {
-        "dppx" | "x" => Some(*value),
-        "dpi" => Some(value / 96.0),
-        "dpcm" => Some(value * 2.54 / 96.0),
-        _ => None,
-    }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MediaValue {
+    Length(f32),
+    Ratio(f32),
+    Number(f32),
+    Resolution(f32),
+    Ident(&'static str),
 }
 
-fn media_value(token: &Token, env: &Env) -> Option<(f32, bool)> {
-    media_resolution(token)
-        .map(|value| (value, true))
-        .or_else(|| media_length(token, env).map(|value| (value, false)))
-}
-
-fn media_length(token: &Token, env: &Env) -> Option<f32> {
+fn media_value(input: &mut Parser, env: &Env, ratio: bool) -> Option<MediaValue> {
+    let token = input.next().ok()?.clone();
     match token {
-        Token::Dimension { value, unit, .. } => {
-            let units = Units::viewport([env.width, env.height], env.medium());
-            values::length(&format!("{value}{unit}"), &units).map(|l| l.px)
+        Token::Ident(ident) => Some(MediaValue::Ident(
+            match ident.to_ascii_lowercase().as_str() {
+                "portrait" => "portrait",
+                "landscape" => "landscape",
+                "dark" => "dark",
+                "light" => "light",
+                "reduce" => "reduce",
+                "no-preference" => "no-preference",
+                "enabled" => "enabled",
+                "initial-only" => "initial-only",
+                "none" => "none",
+                "active" => "active",
+                "hover" => "hover",
+                "coarse" => "coarse",
+                "fine" => "fine",
+                "srgb" => "srgb",
+                "p3" => "p3",
+                "rec2020" => "rec2020",
+                "standard" => "standard",
+                "high" => "high",
+                "more" => "more",
+                "less" => "less",
+                "custom" => "custom",
+                "progressive" => "progressive",
+                "interlace" => "interlace",
+                "fast" => "fast",
+                "slow" => "slow",
+                "scroll" => "scroll",
+                "paged" => "paged",
+                "optional-paged" => "optional-paged",
+                "browser" => "browser",
+                "minimal-ui" => "minimal-ui",
+                "standalone" => "standalone",
+                "fullscreen" => "fullscreen",
+                "window-controls-overlay" => "window-controls-overlay",
+                "picture-in-picture" => "picture-in-picture",
+                "android" => "android",
+                "ios" => "ios",
+                _ => "",
+            },
+        )),
+        Token::Number { value, .. } if ratio => {
+            let state = input.state();
+            if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+                if let Ok(Token::Number { value: below, .. }) = input.next().cloned() {
+                    return (value >= 0.0 && below >= 0.0).then(|| {
+                        MediaValue::Ratio(if below == 0.0 {
+                            f32::INFINITY
+                        } else {
+                            value / below
+                        })
+                    });
+                }
+                return None;
+            }
+            input.reset(&state);
+            (value >= 0.0).then_some(MediaValue::Ratio(value))
         }
-        Token::Number { value, .. } if *value == 0.0 => Some(0.0),
+        Token::Number { value, .. } => Some(MediaValue::Number(value)),
+        Token::Dimension {
+            value, ref unit, ..
+        } => match unit.to_ascii_lowercase().as_str() {
+            "dppx" | "x" => Some(MediaValue::Resolution(value)),
+            "dpi" => Some(MediaValue::Resolution(value / 96.0)),
+            "dpcm" => Some(MediaValue::Resolution(value * 2.54 / 96.0)),
+            _ => {
+                let units = Units::viewport([env.width, env.height], env.medium());
+                values::length(&format!("{value}{unit}"), &units).map(|l| MediaValue::Length(l.px))
+            }
+        },
         _ => None,
     }
 }
 
-fn media_feature(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+fn media_feature(
+    input: &mut Parser,
+    env: &Env,
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     let state = input.state();
     if let Ok(name) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
         if !agent && name.starts_with("-internal-") {
             return Err(input.new_error_for_next_token());
         }
+        let (bound, base) = if let Some(base) = name.strip_prefix("-webkit-min-") {
+            (Some(">="), format!("-webkit-{base}"))
+        } else if let Some(base) = name.strip_prefix("-webkit-max-") {
+            (Some("<="), format!("-webkit-{base}"))
+        } else if let Some(base) = name.strip_prefix("min-") {
+            (Some(">="), base.to_owned())
+        } else if let Some(base) = name.strip_prefix("max-") {
+            (Some("<="), base.to_owned())
+        } else {
+            (None, name.clone())
+        };
+        let Some((actual, ranged)) = media_feature_value(&base, env) else {
+            while input.next().is_ok() {}
+            return Ok(None);
+        };
+        if bound.is_some() && !ranged {
+            while input.next().is_ok() {}
+            return Ok(None);
+        }
+        let ratio = matches!(actual, MediaValue::Ratio(_));
         if input.is_exhausted() {
-            return Ok(match name.as_str() {
-                "hover" | "any-hover" => env.hover,
-                "color" | "pointer" | "any-pointer" | "scripting" => true,
-                "forced-colors" => false,
-                _ => false,
+            return Ok(if bound.is_some() {
+                None
+            } else {
+                Some(media_truthy(actual))
             });
         }
         if input.try_parse(Parser::expect_colon).is_ok() {
-            let token = input.next()?.clone();
-            let ident = match &token {
-                Token::Ident(ident) => ident.to_ascii_lowercase(),
-                _ => String::new(),
-            };
-            let length = media_length(&token, env);
-            let resolution = media_resolution(&token);
-            let ratio = match token {
-                Token::Number { value, .. } => Some(value),
-                _ => None,
-            };
-            return Ok(match name.as_str() {
-                "min-resolution" => resolution.is_some_and(|r| env.scale >= r - 0.001),
-                "max-resolution" => resolution.is_some_and(|r| env.scale <= r + 0.001),
-                "resolution" => resolution.is_some_and(|r| (env.scale - r).abs() < 0.001),
-                "-webkit-min-device-pixel-ratio" => ratio.is_some_and(|r| env.scale >= r - 0.001),
-                "-webkit-max-device-pixel-ratio" => ratio.is_some_and(|r| env.scale <= r + 0.001),
-                "-webkit-device-pixel-ratio" => {
-                    ratio.is_some_and(|r| (env.scale - r).abs() < 0.001)
-                }
-                "min-width" => length.is_some_and(|l| env.width >= l),
-                "max-width" => length.is_some_and(|l| env.width <= l),
-                "min-height" => length.is_some_and(|l| env.height >= l),
-                "max-height" => length.is_some_and(|l| env.height <= l),
-                "width" => length.is_some_and(|l| (env.width - l).abs() < 0.01),
-                "height" => length.is_some_and(|l| (env.height - l).abs() < 0.01),
-                "orientation" => (ident == "portrait") == (env.height >= env.width),
-                "prefers-color-scheme" => (ident == "dark") == env.dark,
-                "prefers-reduced-motion" => (ident == "reduce") == env.reduced_motion,
-                "scripting" => ident == "enabled",
-                "forced-colors" => ident == "none",
-                "-internal-profile" => ident == env.profile.name(),
-                "hover" | "any-hover" => (ident == "hover") == env.hover,
-                "pointer" | "any-pointer" => match ident.as_str() {
-                    "coarse" => env.coarse_pointer,
-                    "fine" => !env.coarse_pointer,
-                    _ => false,
-                },
-                _ => false,
-            });
+            let value = media_value(input, env, ratio);
+            if !input.is_exhausted() {
+                return Ok(None);
+            }
+            return Ok(
+                value.and_then(|value| media_compare(actual, bound.unwrap_or("="), value, &base))
+            );
+        }
+        if bound.is_some() || !ranged {
+            return Ok(None);
         }
         let op = media_op(input)?;
-        let length =
-            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
-        return Ok(compare_feature(&name, op, length, env, false));
+        let value = media_value(input, env, ratio);
+        return Ok(value.and_then(|value| media_compare(actual, op, value, &base)));
     }
     input.reset(&state);
-    let length = media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+    let probe = input.state();
+    let _ = input.next();
     let op = media_op(input)?;
     let name = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = compare_feature(&name, op, length, env, true);
+    let after = input.state();
+    let Some((actual, true)) = media_feature_value(&name, env) else {
+        while input.next().is_ok() {}
+        return Ok(None);
+    };
+    input.reset(&probe);
+    let ratio = matches!(actual, MediaValue::Ratio(_));
+    let low = media_value(input, env, ratio);
+    input.reset(&after);
+    let flipped = match op {
+        "<" => ">",
+        "<=" => ">=",
+        ">" => "<",
+        ">=" => "<=",
+        _ => "=",
+    };
+    let mut result = low.and_then(|low| media_compare(actual, flipped, low, &name));
     if let Ok(second) = input.try_parse(media_op) {
-        let other =
-            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
-        result = result && compare_feature(&name, second, other, env, false);
+        let high = media_value(input, env, ratio);
+        let other = high.and_then(|high| media_compare(actual, second, high, &name));
+        result = match (result, other) {
+            (Some(a), Some(b)) => Some(a && b),
+            _ => None,
+        };
     }
     Ok(result)
+}
+
+fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
+    let pointer = if env.coarse_pointer { "coarse" } else { "fine" };
+    let mut ratio = env.width / env.height;
+    if !ratio.is_finite() {
+        ratio = f32::INFINITY;
+    }
+    Some(match name {
+        "width" | "device-width" => (MediaValue::Length(env.width), true),
+        "height" | "device-height" => (MediaValue::Length(env.height), true),
+        "aspect-ratio" | "device-aspect-ratio" => (MediaValue::Ratio(ratio), true),
+        "resolution" => (MediaValue::Resolution(env.scale), true),
+        "-webkit-device-pixel-ratio" => (MediaValue::Number(env.scale), true),
+        "color" => (MediaValue::Number(8.0), true),
+        "color-index" | "monochrome" => (MediaValue::Number(0.0), true),
+        "grid" => (MediaValue::Number(0.0), false),
+        "-webkit-transform-3d" => (MediaValue::Number(1.0), false),
+        "horizontal-viewport-segments" | "vertical-viewport-segments" => {
+            (MediaValue::Number(1.0), true)
+        }
+        "orientation" => (
+            MediaValue::Ident(if env.height >= env.width {
+                "portrait"
+            } else {
+                "landscape"
+            }),
+            false,
+        ),
+        "prefers-color-scheme" => (
+            MediaValue::Ident(if env.dark { "dark" } else { "light" }),
+            false,
+        ),
+        "prefers-reduced-motion" => (
+            MediaValue::Ident(if env.reduced_motion {
+                "reduce"
+            } else {
+                "no-preference"
+            }),
+            false,
+        ),
+        "prefers-contrast" | "prefers-reduced-transparency" => {
+            (MediaValue::Ident("no-preference"), false)
+        }
+        "scripting" => (MediaValue::Ident("enabled"), false),
+        "forced-colors" => (MediaValue::Ident("none"), false),
+        "hover" | "any-hover" => (
+            MediaValue::Ident(if env.hover { "hover" } else { "none" }),
+            false,
+        ),
+        "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
+        "color-gamut" => (MediaValue::Ident("srgb"), false),
+        "dynamic-range" => (MediaValue::Ident("standard"), false),
+        "update" => (MediaValue::Ident("fast"), false),
+        "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
+        "display-mode" => (MediaValue::Ident("standalone"), false),
+        "scan" => (MediaValue::Ident(""), false),
+        "-internal-profile" => (MediaValue::Ident(env.profile.name()), false),
+        _ => return None,
+    })
+}
+
+fn media_truthy(value: MediaValue) -> bool {
+    match value {
+        MediaValue::Ident(ident) => !matches!(ident, "" | "none" | "no-preference"),
+        MediaValue::Length(number)
+        | MediaValue::Ratio(number)
+        | MediaValue::Number(number)
+        | MediaValue::Resolution(number) => number != 0.0,
+    }
+}
+
+fn media_compare(actual: MediaValue, op: &str, value: MediaValue, name: &str) -> Option<bool> {
+    let (a, b) = match (actual, value) {
+        (MediaValue::Ident(a), MediaValue::Ident(b)) => {
+            return (!b.is_empty()).then_some(op == "=" && !a.is_empty() && a == b);
+        }
+        (MediaValue::Length(a), MediaValue::Length(b))
+        | (MediaValue::Ratio(a), MediaValue::Ratio(b))
+        | (MediaValue::Resolution(a), MediaValue::Resolution(b))
+        | (MediaValue::Number(a), MediaValue::Number(b)) => (a, b),
+        (MediaValue::Length(a), MediaValue::Number(b)) if b == 0.0 => (a, b),
+        _ => return None,
+    };
+    if matches!(name, "grid" | "-webkit-transform-3d") && b != 0.0 && b != 1.0 {
+        return None;
+    }
+    let tolerance = match actual {
+        MediaValue::Length(_) => 0.01,
+        MediaValue::Ratio(_) => 0.000_001,
+        _ => 0.001,
+    };
+    let close = a == b || (a - b).abs() < tolerance;
+    Some(match op {
+        "<" => a < b && !close,
+        "<=" => a <= b || close,
+        ">" => a > b && !close,
+        ">=" => a >= b || close,
+        _ => close,
+    })
 }
 
 fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
@@ -4326,50 +4649,34 @@ fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
     Ok(first)
 }
 
-fn compare_feature(
-    name: &str,
-    op: &str,
-    (length, is_resolution): (f32, bool),
+fn media_condition(
+    input: &mut Parser,
     env: &Env,
-    reversed: bool,
-) -> bool {
-    let actual = match (name, is_resolution) {
-        ("width", false) => env.width,
-        ("height", false) => env.height,
-        ("resolution", true) => env.scale,
-        _ => return false,
-    };
-    let (a, b) = if reversed {
-        (length, actual)
-    } else {
-        (actual, length)
-    };
-    match op {
-        "<" => a < b,
-        "<=" => a <= b,
-        ">" => a > b,
-        ">=" => a >= b,
-        _ => (a - b).abs() < 0.01,
-    }
-}
-
-fn media_condition(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     if input.try_parse(|i| i.expect_ident_matching("not")).is_ok() {
-        return media_in_parens(input, env, agent).map(|v| !v);
+        return media_in_parens(input, env, agent).map(|v| v.map(|v| !v));
     }
     let mut result = media_in_parens(input, env, agent)?;
     while let Ok(op) = input.try_parse(|i| i.expect_ident().map(|n| n.to_ascii_lowercase())) {
         let next = media_in_parens(input, env, agent)?;
-        result = if op == "and" {
-            result && next
-        } else {
-            result || next
+        result = match (op.as_str(), result, next) {
+            ("and", Some(false), _) | ("and", _, Some(false)) => Some(false),
+            ("and", Some(true), Some(true)) => Some(true),
+            ("or", Some(true), _) | ("or", _, Some(true)) => Some(true),
+            ("or", Some(false), Some(false)) => Some(false),
+            ("and" | "or", _, _) => None,
+            _ => return Err(ParseError::custom(())),
         };
     }
     Ok(result)
 }
 
-fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
+fn media_in_parens(
+    input: &mut Parser,
+    env: &Env,
+    agent: bool,
+) -> Result<Option<bool>, ParseError<()>> {
     input.expect_parenthesis_block()?;
     input.parse_nested_block(|inner| {
         if let Ok(result) = inner.try_parse(|i| {
@@ -4378,22 +4685,33 @@ fn media_in_parens(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, P
         }) {
             return Ok(result);
         }
-        media_condition(inner, env, agent)
+        if let Ok(result) = inner.try_parse(|i| {
+            media_condition(i, env, agent)
+                .and_then(|r| i.expect_exhausted().map(|()| r).map_err(Into::into))
+        }) {
+            return Ok(result);
+        }
+        while inner.next().is_ok() {}
+        Ok(None)
     })
 }
 
 fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, ParseError<()>> {
     if let Ok(result) = input.try_parse(|i| media_condition(i, env, agent)) {
-        return Ok(result);
+        return Ok(result == Some(true));
     }
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
     let _ = input.try_parse(|i| i.expect_ident_matching("only"));
     let media_type = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = matches!(media_type.as_str(), "all" | "screen");
+    let mut result = Some(matches!(media_type.as_str(), "all" | "screen"));
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
-        result = media_in_parens(input, env, agent)? && result;
+        result = match (media_in_parens(input, env, agent)?, result) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        };
     }
-    Ok(result != negate)
+    Ok(result.is_some_and(|result| result != negate))
 }
 
 pub fn uses_viewport(value: &str) -> bool {
@@ -4584,6 +4902,7 @@ pub struct Dependencies {
     pub ancestor_states: bool,
     pub focus_within: bool,
     pub containers: bool,
+    pub query_units: bool,
 }
 
 fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
@@ -5217,11 +5536,12 @@ impl Styler {
                 for selector in &rule.selectors {
                     invalidation.add(selector);
                 }
-                dependencies.containers |= !rule.containers.is_empty()
-                    || rule
-                        .declarations
-                        .iter()
-                        .any(|declaration| uses_query_units(&declaration.value));
+                let query_units = rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| uses_query_units(&declaration.value));
+                dependencies.query_units |= query_units;
+                dependencies.containers |= query_units || !rule.containers.is_empty();
                 for selector in &rule.selectors {
                     let text = selector.to_css_string();
                     let found = |markers: &[&str]| -> Option<bool> {
@@ -5607,7 +5927,6 @@ impl Styler {
             || !overrides.is_empty()
             || !hints.is_empty()
             || !inline.is_empty()
-            || self.dependencies().containers
             || parent.display == Display::Contents
         {
             return Some(self.resolve(
@@ -5644,12 +5963,17 @@ impl Styler {
             };
             style.is_some_and(|style| std::ptr::eq(style, parent) || style == parent)
         };
+        let query_units = self.dependencies().query_units;
         let mut shared = self.shared.borrow_mut();
         let entries = shared.entry(key.hash()).or_default();
-        if let Some(entry) = entries
-            .iter()
-            .find(|entry| entry.key == key && is_parent(entry.parent))
-        {
+        if let Some(entry) = entries.iter().find(|entry| {
+            entry.key == key
+                && if query_units {
+                    entry.parent == parent_id
+                } else {
+                    is_parent(entry.parent)
+                }
+        }) {
             return Some(entry.result.clone());
         }
         let result = self.resolve(lookup, id, false, matched, parent, initial, env, overrides);
@@ -5982,20 +6306,18 @@ impl Styler {
                 None => raw.remove(*name),
             };
         }
-        let mut resolved = raw.clone();
-        for (name, value) in &overrides {
-            if value.as_ref().is_some_and(|value| value.contains("var(")) {
-                match substitute(&raw[*name], &raw, 0) {
-                    Some(value) => resolved.insert((*name).to_owned(), value),
-                    None => resolved.remove(*name),
-                };
-            }
+        let substituted: Vec<(&str, Option<String>)> = overrides
+            .iter()
+            .filter(|(_, value)| value.as_ref().is_some_and(|value| value.contains("var(")))
+            .map(|(name, _)| (*name, substitute(&raw[*name], &raw, 0)))
+            .collect();
+        for (name, value) in substituted {
+            match value {
+                Some(value) => raw.insert(name.to_owned(), value),
+                None => raw.remove(name),
+            };
         }
-        if resolved == *parent.vars {
-            parent.vars.clone()
-        } else {
-            Rc::new(resolved)
-        }
+        Rc::new(raw)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6013,6 +6335,15 @@ impl Styler {
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
         matched.sort_by(compare);
+        let mut var_refs = VarRefs::default();
+        for m in &matched {
+            if m.declaration.name.starts_with("--")
+                && !self.registered.contains_key(&m.declaration.name)
+            {
+                var_refs.add(&m.declaration.name);
+            }
+            var_refs.scan(&m.declaration.value, &self.registered);
+        }
 
         let vars = self.custom_properties(&matched, parent, overrides);
 
@@ -6085,6 +6416,7 @@ impl Styler {
             _ => ComputedStyle::inheriting(parent, initial),
         };
         style.vars = vars;
+        style.var_refs = var_refs;
         let language = (!is_pseudo)
             .then(|| {
                 lookup
@@ -6241,6 +6573,9 @@ impl Styler {
                     };
                 }
             }
+        }
+        if style.vars == parent.vars {
+            style.vars = parent.vars.clone();
         }
         if !is_pseudo
             && lookup

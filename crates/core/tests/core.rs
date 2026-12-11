@@ -2860,6 +2860,46 @@ fn lines_fit_within_one_device_layout_unit_like_blink() {
 }
 
 #[test]
+fn the_root_language_reaches_hyphenation_and_line_breaking() {
+    let layout = |root: Option<&str>, own: Option<&str>, style: &str, text: &str| {
+        let mut b = Builder::new();
+        if let Some(language) = root {
+            let (name, value) = (b.string("lang"), b.string(language));
+            b.words.extend([op::SET_ATTR, 0, name, value]);
+        }
+        let mut attrs = vec![("style", style)];
+        attrs.extend(own.map(|language| ("lang", language)));
+        let div = b.element(BODY, "div", &attrs);
+        let node = b.text(div, text);
+        let mut core = b.core();
+        core.update();
+        fragments(&mut core, node)
+    };
+    for (language, style, text) in [
+        (
+            "en",
+            "width: 200px; hyphens: auto",
+            "internationalization hyphenation",
+        ),
+        ("ja", "width: 48px; line-break: normal", "あ〜あ〜あ〜あ〜"),
+    ] {
+        let rooted = layout(Some(language), None, style, text);
+        assert_eq!(rooted, layout(None, Some(language), style, text));
+        assert_ne!(rooted, layout(None, None, style, text));
+        let mut b = Builder::new();
+        let div = b.element(BODY, "div", &[("style", style)]);
+        let node = b.text(div, text);
+        let mut core = b.core();
+        core.update();
+        let (name, value) = (b.string("lang"), b.string(language));
+        core.apply(&[op::SET_ATTR, 0, name, value], &b.strings)
+            .expect("ops apply");
+        core.update();
+        assert_eq!(rooted, fragments(&mut core, node));
+    }
+}
+
+#[test]
 fn auto_phrase_breaks_where_chromium_does() {
     let expected = [
         "今日は|天気です。|あなたに|寄り添う|最先端の|テクノロジー。",

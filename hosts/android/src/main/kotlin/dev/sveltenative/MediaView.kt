@@ -60,6 +60,7 @@ internal class SnMediaView(
   context: Context,
   private val events: SnMediaEvents,
 ) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
+  @Suppress("DEPRECATION")
   private val player =
     ExoPlayer.Builder(
       context,
@@ -178,6 +179,7 @@ internal class SnMediaView(
     controls.player = player
     controls.showTimeoutMs = 3000
     controls.visibility = GONE
+    @Suppress("DEPRECATION")
     controls.setOnFullScreenModeChangedListener { isFull -> fullscreen(isFull) }
     addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     setOnClickListener { if (showsControls) controls.show() }

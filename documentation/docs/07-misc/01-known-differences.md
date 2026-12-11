@@ -37,7 +37,3 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 - spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
 - locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
 - CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
-
-## Text
-
-- the document ignores the `lang` attribute on `<html>`, so `hyphens: auto` and the language-dependent `line-break` rules only apply inside an element that sets `lang` itself (set `lang` on your root element)

@@ -311,3 +311,58 @@ fn scroll_driven_animations_follow_the_scroll_as_time_passes() {
         assert_eq!(core.css_value(4, "transform").as_deref(), Some(expected));
     }
 }
+
+#[test]
+fn a_scroll_driven_animation_past_its_range_restyles_nothing_as_the_scroll_moves() {
+    let css = ".s { height: 160px; overflow-y: auto; } .a { height: 800px; animation: c linear both; animation-timeline: scroll(); animation-range: 0 100px; } @keyframes c { to { opacity: 0 } }";
+    let strings: Vec<String> = ["div", "class", "s", "a", css].map(str::to_owned).to_vec();
+    let words = [
+        op::ADD_SHEET,
+        1,
+        4,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        3,
+        0,
+        op::SET_ATTR,
+        3,
+        1,
+        3,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+    ];
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    core.tick(100.0);
+    core.set_scroll(2, 0.0, 50.0);
+    core.tick(200.0);
+    assert_eq!(core.css_value(3, "opacity").as_deref(), Some("0.5"));
+    core.set_scroll(2, 0.0, 200.0);
+    core.tick(300.0);
+    assert_eq!(core.css_value(3, "opacity").as_deref(), Some("0"));
+    core.take_stats();
+    for (time, offset) in [(400.0, 300.0), (500.0, 400.0), (600.0, 500.0)] {
+        core.set_scroll(2, 0.0, offset);
+        core.tick(time);
+        assert_eq!(core.css_value(3, "opacity").as_deref(), Some("0"));
+    }
+    assert_eq!(core.take_stats().restyled, 0);
+}

@@ -283,7 +283,7 @@ final class Images {
       finish(id, nil, vector: nil)
       return
     }
-    source.load = Task { [weak self, pipeline] in
+    source.load = Task { [weak self] in
       let measured: (size: CGSize, vector: Vector?)?
       do {
         let data = try await Downloads.shared.data(url)

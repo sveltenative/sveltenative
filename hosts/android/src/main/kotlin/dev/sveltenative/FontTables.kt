@@ -81,7 +81,7 @@ internal object FontTables {
     for (path in listOf("/system/etc/fonts.xml", "/system/etc/font_fallback.xml")) {
       val file = File(path)
       if (!file.canRead()) continue
-      runCatching {
+      val _ = runCatching {
         file.inputStream().use { stream ->
           val parser = Xml.newPullParser()
           parser.setInput(stream, null)

@@ -406,6 +406,8 @@ pub struct Core {
     anchors: rustc_hash::FxHashMap<NodeId, anchor::Anchor>,
     anchor_disabled: rustc_hash::FxHashSet<NodeId>,
     anchored: Vec<(NodeId, f32, f32)>,
+    shape_access: rustc_hash::FxHashMap<Rc<str>, Option<bool>>,
+    shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
     changes: Changes,
     render: Vec<RenderNode>,
@@ -478,6 +480,8 @@ impl Core {
             anchors: rustc_hash::FxHashMap::default(),
             anchor_disabled: rustc_hash::FxHashSet::default(),
             anchored: Vec::new(),
+            shape_access: rustc_hash::FxHashMap::default(),
+            shape_asks: Vec::new(),
             layout: LayoutState::default(),
             changes: Changes {
                 layout: true,
@@ -653,13 +657,23 @@ impl Core {
                 results.push(self.snap_request(kind, op));
                 continue;
             }
-            if op.get("op").and_then(serde_json::Value::as_str) == Some("anchored") {
-                results.push(serde_json::json!(
-                    self.take_anchored()
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("settled") {
+                results.push(serde_json::json!({
+                    "anchored": self.take_anchored()
                         .into_iter()
                         .map(|(id, x, y)| serde_json::json!({"id": id, "x": x, "y": y}))
-                        .collect::<Vec<_>>()
-                ));
+                        .collect::<Vec<_>>(),
+                    "shapes": std::mem::take(&mut self.shape_asks).iter().map(|url| &**url).collect::<Vec<_>>(),
+                }));
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("shapeAccess") {
+                if let Some(url) = op.get("url").and_then(serde_json::Value::as_str) {
+                    let allowed =
+                        op.get("allowed").and_then(serde_json::Value::as_bool) == Some(true);
+                    self.set_shape_access(url, allowed);
+                }
+                results.push(serde_json::Value::Null);
                 continue;
             }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
@@ -1650,8 +1664,15 @@ impl Core {
         let initial_line = self.initial_line();
         let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
-        let mut stack = vec![(HTML, full, false, false, op::NONE)];
-        while let Some((id, forced, reset, parent_hidden, surface)) = stack.pop() {
+        let mut stack = vec![(
+            HTML,
+            full,
+            false,
+            false,
+            op::NONE,
+            None::<Rc<style::ChangedVars>>,
+        )];
+        while let Some((id, forced, reset, parent_hidden, surface, inherited)) = stack.pop() {
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -1660,11 +1681,24 @@ impl Core {
             let flags = std::mem::take(&mut self.restyle[id]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             let mut reset_children = false;
-            let needs_compute = force_children
+            let mut changed_vars: Option<Rc<style::ChangedVars>> = None;
+            let mut needs_compute = force_children
                 || flags & RESTYLE_SELF != 0
+                || (reset && self.animation.has_base(id))
                 || self.styles[id]
                     .as_ref()
                     .is_none_or(|style| reset && style.explicit_inherit);
+            if let Some(inherited) = inherited.as_ref().filter(|_| !needs_compute) {
+                match self.inherit_vars(id, inherited) {
+                    Some(change) => {
+                        changed_vars = change;
+                        if changed_vars.is_some() {
+                            self.generate(id, rem, &initial);
+                        }
+                    }
+                    None => needs_compute = true,
+                }
+            }
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 self.layout.stats.restyled += 1;
                 let parent = self.tree.node(id).parent.filter(|_| id != HTML);
@@ -1812,10 +1846,24 @@ impl Core {
                 if let Some(previous) = &self.styles[id] {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
-                            if self.children_inherit(previous, &style, &initial) {
+                            if !self.children_inherit(previous, &style, &initial) {
+                                reset_children = true;
+                            } else if force_children || self.styler.has_highlights() {
                                 force_children = true;
                             } else {
-                                reset_children = true;
+                                match style::VarsChange::between(
+                                    previous,
+                                    &style,
+                                    &initial,
+                                    self.styler.registered(),
+                                ) {
+                                    style::VarsChange::Full => force_children = true,
+                                    style::VarsChange::Unchanged => reset_children = true,
+                                    style::VarsChange::Changed(change) => {
+                                        reset_children = change.resets();
+                                        changed_vars = Some(change);
+                                    }
+                                }
                             }
                         }
                         self.changes.styles.push(id);
@@ -1880,6 +1928,11 @@ impl Core {
                 } else {
                     self.snap_containers.remove(&id);
                 }
+                if let Some(previous) = &self.styles[id]
+                    && previous.vars == style.vars
+                {
+                    style.vars = previous.vars.clone();
+                }
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
                     self.generate(id, rem, &initial);
@@ -1889,15 +1942,40 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
-            if force_children || reset_children || flags & RESTYLE_DESCENDANTS != 0 {
-                stack.extend(
-                    self.tree
-                        .element_children(id)
-                        .map(|child| (child, force_children, reset_children, hidden, surface)),
-                );
+            if force_children
+                || reset_children
+                || changed_vars.is_some()
+                || flags & RESTYLE_DESCENDANTS != 0
+            {
+                stack.extend(self.tree.element_children(id).map(|child| {
+                    (
+                        child,
+                        force_children,
+                        reset_children,
+                        hidden,
+                        surface,
+                        changed_vars.clone(),
+                    )
+                }));
             }
         }
         self.number();
+    }
+
+    fn inherit_vars(
+        &mut self,
+        id: NodeId,
+        inherited: &style::ChangedVars,
+    ) -> Option<Option<Rc<style::ChangedVars>>> {
+        if self.animation.has_base(id)
+            || self
+                .tree
+                .element(id)
+                .is_none_or(|element| matches!(&*element.tag, "input" | "textarea"))
+        {
+            return None;
+        }
+        inherited.inherit(self.styles[id].as_mut()?)
     }
 
     fn children_inherit(
@@ -1973,6 +2051,9 @@ impl Core {
                     }
                 }
                 for url in self.layout.wanted_shape_images() {
+                    if !self.shape_allowed(&url, true) {
+                        continue;
+                    }
                     if let Some(picture) = self.image(&url) {
                         for id in self.layout.shape_image(&url, Some(picture)) {
                             self.layout.invalidate(&self.tree, id);
@@ -2778,8 +2859,11 @@ impl Core {
             return;
         };
         *slot = picture.map(Rc::new);
-        for id in self.layout.shape_image(url, slot.clone()) {
-            self.layout.invalidate(&self.tree, id);
+        let picture = slot.clone();
+        if self.shape_allowed(&Rc::from(url), false) {
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
         }
         self.images_changed = true;
         self.dirty = true;
@@ -2800,6 +2884,39 @@ impl Core {
             if let Some(picture) = self.image(&Rc::from(href.as_str())) {
                 markup.sources.insert(&href, &picture);
             }
+        }
+    }
+
+    fn shape_allowed(&mut self, url: &Rc<str>, ask: bool) -> bool {
+        if url
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        {
+            return true;
+        }
+        match self.shape_access.get(url) {
+            Some(access) => *access == Some(true),
+            None => {
+                if ask {
+                    self.shape_access.insert(url.clone(), None);
+                    self.shape_asks.push(url.clone());
+                }
+                false
+            }
+        }
+    }
+
+    pub fn set_shape_access(&mut self, url: &str, allowed: bool) {
+        let Some(access) = self.shape_access.get_mut(url) else {
+            return;
+        };
+        *access = Some(allowed);
+        if allowed {
+            let picture = self.images.get(url).cloned().flatten();
+            for id in self.layout.shape_image(url, picture) {
+                self.layout.invalidate(&self.tree, id);
+            }
+            self.dirty = true;
         }
     }
 

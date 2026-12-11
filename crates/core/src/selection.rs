@@ -112,9 +112,20 @@ impl Core {
         end: u32,
     ) -> Vec<(Frame, usize, usize, usize)> {
         self.update();
-        let runs = self.runs_of(node);
+        let Some(&begin) = self.render_index.get(&node) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
-        for run in &runs {
+        let mut reaches = None;
+        for index in begin..begin + self.fragments(node).len() {
+            let Some(run) = self.run(index) else {
+                if reaches.take() == Some(index)
+                    && let Some(hyphen) = self.hyphen_frame(index)
+                {
+                    out.push((hyphen, index, 0, 0));
+                }
+                continue;
+            };
             let count = run.source.len() - 1;
             let first = run.source[0];
             let last = run.source[count];
@@ -128,11 +139,23 @@ impl Core {
             }
             let from = run.source[..count].iter().filter(|&&at| at < start).count();
             let to = run.source[..count].iter().filter(|&&at| at < end).count();
-            if let Some(frame) = self.part(run, self.edge(run, from), self.edge(run, to)) {
+            if let Some(frame) = self.part(&run, self.edge(&run, from), self.edge(&run, to)) {
                 out.push((frame, run.index, from, to));
+                reaches = (to == count && end > last).then_some(index + 1);
             }
         }
         out
+    }
+
+    fn hyphen_frame(&self, index: usize) -> Option<Frame> {
+        let node = &self.render[index];
+        let Paint::Text { text, source, .. } = &node.paint else {
+            return None;
+        };
+        let style = self.style(node.style_of)?;
+        (source.is_empty() && !node.hidden && **text == *style.text.hyphen())
+            .then(|| self.absolute(index, true))
+            .flatten()
     }
 
     pub fn text_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Frame> {

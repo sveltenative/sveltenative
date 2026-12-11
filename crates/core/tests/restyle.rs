@@ -5,6 +5,7 @@ use sveltenative_core::tree::BODY;
 use sveltenative_core::{Core, op};
 
 const TAILWIND: &str = include_str!("fixtures/tailwind.css");
+const CONTAINERS: &str = "@container (min-width: 10px) { .never { color: red } }";
 
 struct Page {
     words: Vec<u32>,
@@ -44,13 +45,17 @@ impl Page {
 }
 
 fn page() -> (Core, Vec<u32>, u32) {
+    page_with("")
+}
+
+fn page_with(extra: &str) -> (Core, Vec<u32>, u32) {
     let mut page = Page {
         words: Vec::new(),
         strings: Vec::new(),
         next: 2,
         nodes: 0,
     };
-    let css = page.string(TAILWIND);
+    let css = page.string(&format!("{TAILWIND}{extra}"));
     page.words.extend([op::ADD_SHEET, 1, css]);
     let main = page.element(BODY, "main", "mx-auto flex max-w-lg flex-col gap-6 p-4");
     let mut paragraphs = Vec::new();
@@ -219,6 +224,38 @@ fn children_that_inherit_a_reset_property_follow_their_parent() {
 }
 
 #[test]
+fn a_custom_property_change_recascades_only_the_elements_that_read_it() {
+    let (mut core, [first, target, child, grandchild, next, _]) = family(
+        "@property --size { syntax: '<length>'; inherits: false; initial-value: 0px } \
+         body > div:first-child { width: var(--w, 1px) } \
+         div { --size: 3px; text-decoration: inherit } \
+         p { --w: 2px; --size: 3px } \
+         span { display: block; width: var(--w); --size: 3px }",
+    );
+    set_attribute(
+        &mut core,
+        sveltenative_core::tree::HTML,
+        "style",
+        "--w: 7px",
+    );
+    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
+    assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(2.0));
+    assert_eq!(core.css_value(next, "--w").as_deref(), Some("7px"));
+    assert_eq!(core.css_value(target, "--w").as_deref(), Some("7px"));
+    assert_eq!(core.css_value(child, "--w").as_deref(), Some("2px"));
+    assert_eq!(core.css_value(next, "--size").as_deref(), Some("3px"));
+    set_attribute(&mut core, target, "style", "--size: 5px");
+    assert_eq!(restyled(&mut core), 1);
+    assert_eq!(core.css_value(target, "--size").as_deref(), Some("5px"));
+    assert_eq!(core.css_value(child, "--size").as_deref(), Some("3px"));
+    set_attribute(&mut core, child, "style", "--size: 4px; --v: 1px");
+    assert_eq!(restyled(&mut core), 1);
+    assert_eq!(core.css_value(grandchild, "--v").as_deref(), Some("1px"));
+    assert_eq!(core.css_value(grandchild, "--size").as_deref(), Some("3px"));
+}
+
+#[test]
 fn removing_a_sheet_drops_its_registered_properties_and_layer_order() {
     let (mut core, [_, target, ..]) = family(
         "@layer a, b; @property --size { syntax: '<length>'; inherits: false; initial-value: 0px }",
@@ -272,4 +309,37 @@ fn class_toggle_benchmark() {
     }
     let elapsed = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
     println!("{elapsed:.3} ms per attribute change");
+}
+
+#[test]
+#[ignore = "benchmark: cargo test --release --test restyle -- --ignored --nocapture"]
+fn root_custom_property_benchmark() {
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(200);
+    let start = Instant::now();
+    for _ in 0..runs / 10 {
+        page_with(CONTAINERS);
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 10_000.0 / runs as f64;
+    let (mut core, _, nodes) = page_with(CONTAINERS);
+    println!("{nodes} nodes with container queries: {elapsed:.3} ms to style and lay out");
+    let mut restyled = 0;
+    let start = Instant::now();
+    for run in 0..runs {
+        set_attribute(
+            &mut core,
+            sveltenative_core::tree::HTML,
+            "style",
+            &format!("--header-height: {run}px"),
+        );
+        core.update();
+        restyled += core.take_stats().restyled;
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+    println!(
+        "{elapsed:.3} ms per root custom property change, {} restyled",
+        restyled as f64 / runs as f64
+    );
 }

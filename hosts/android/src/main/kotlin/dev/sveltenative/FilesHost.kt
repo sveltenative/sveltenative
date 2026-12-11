@@ -95,7 +95,7 @@ internal class FilesHost : SnFilesSpec() {
     launcher =
       activity.activityResultRegistry.register("sveltenative.download.${count++}", ActivityResultContracts.CreateDocument(type)) { uri ->
         launcher?.unregister()
-        if (uri != null) writer.execute { runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(file.data) } } }
+        if (uri != null) writer.execute { val _ = runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(file.data) } } }
       }
     launcher.launch(file.name?.ifEmpty { null } ?: "download")
   }

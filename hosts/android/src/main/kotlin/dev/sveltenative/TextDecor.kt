@@ -84,7 +84,7 @@ internal class TextLayout(
   private var gaps = IntArray(0)
   private var gapSizes = FloatArray(0)
 
-  private fun characters(visit: (Int, Int, Float, Float, TextPaint) -> Unit) =
+  private fun characters(visit: (Int, Int, Float, Float, Float, TextPaint) -> Unit) =
     typesetter.characters(text, paint, family, weight, italic, width, rtl, wordSpacing, gaps, gapSizes, visit)
 
   fun ink(decor: TextDecor): TextInk {
@@ -108,10 +108,11 @@ internal class TextLayout(
       typesetter.measure(decor.mark, family, decor.markSize, weight, italic, 0f, 0, "", measured)
       markWidth = measured[0] * d
       val centers = ArrayList<Float>()
-      characters { start, _, x, advance, piece ->
+      characters { start, _, x, advance, gap, piece ->
         val point = text.codePointAt(start)
         if (!marked(point)) return@characters
-        centers += x + (advance - piece.letterSpacing * piece.textSize - markWidth) / 2f
+        val left = if (rtl) x - gap else x
+        centers += left + (advance + gap - piece.letterSpacing * piece.textSize - markWidth) / 2f
       }
       marks = centers.toFloatArray()
       markPaint = chosen
@@ -192,7 +193,7 @@ internal class TextLayout(
     val glyph = Path()
     val bounds = RectF()
     val area = Path()
-    characters { start, end, x, _, piece ->
+    characters { start, end, x, _, _, piece ->
       val point = text.codePointAt(start)
       if (Character.isWhitespace(point) || Character.isISOControl(point)) return@characters
       if (!all && Character.isIdeographic(point)) return@characters
