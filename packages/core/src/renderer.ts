@@ -126,10 +126,12 @@ import {
   EventTarget,
   FocusEvent,
   FormDataEvent,
+  handlerAccessor,
   InputEvent,
   KeyboardEvent,
   LISTENER_CHANGED,
   MouseEvent,
+  operations,
   PointerEvent,
   resetActivation,
   scroll,
@@ -140,7 +142,6 @@ import {
   TouchEvent,
   trust,
   userActivation,
-  withEventHandlers,
 } from "./web/events.ts";
 import {
   File,
@@ -349,6 +350,8 @@ export function scriptContext(): string {
   return insertion.context;
 }
 
+operations.during = during;
+
 export function during<T>(context: string, run: () => T): T {
   if (context !== "" && insertion.context !== "") return run();
   const previous = insertion.context;
@@ -383,6 +386,19 @@ export function reacting<T>(run: () => T): T {
   }
 }
 const sheetOwners = { changed: (_owner: SNElement): void => {} };
+const handlerAttributes = {
+  changed: (
+    _element: SNElement,
+    _name: string,
+    _text: string | null,
+  ): void => {},
+};
+
+export function watchHandlerAttributes(
+  changed: (element: SNElement, name: string, text: string | null) => void,
+): void {
+  handlerAttributes.changed = changed;
+}
 
 export function beforeFlush(listener: () => void): void {
   flushStarting.add(listener);
@@ -778,6 +794,13 @@ export function insertChecked(
 ): void {
   assertInsertable(parent, items, context);
   during(context, () => insertNodes(parent, items, anchor));
+}
+
+function elementInterface(element: SNElement): string {
+  if (element.namespaceURI === SVG_NAMESPACE) return "SVGElement";
+  return element.namespaceURI === MATHML_NAMESPACE
+    ? "MathMLElement"
+    : "HTMLElement";
 }
 
 function setting(property: string, owner: string): string {
@@ -2253,7 +2276,9 @@ export class SNElement extends SNNode {
       submitter,
       "Failed to execute 'requestSubmit' on 'HTMLFormElement':",
     );
-    submit(this, submitter);
+    during(executing("requestSubmit", "HTMLFormElement"), () => {
+      submit(this, submitter);
+    });
   }
 
   reset(): void {
@@ -2922,16 +2947,23 @@ export class SNElement extends SNNode {
       return;
     const target = isDelegating ? focusDelegate(this) : this;
     if (target == null || focus.element === target) return;
-    focusElement(target, false);
+    during(executing("focus", elementInterface(this)), () => {
+      focusElement(target, false);
+    });
     if (!preventScroll && focus.element === target) scrollToFocus(target);
   }
 
   blur(): void {
-    if (focus.element === this) focusElement(null, false);
+    if (focus.element === this)
+      during(executing("blur", elementInterface(this)), () => {
+        focusElement(null, false);
+      });
   }
 
   click(): void {
-    click(this, false);
+    during(executing("click", "HTMLElement"), () => {
+      click(this, false);
+    });
   }
 
   animate(keyframes: unknown, options?: unknown): object {
@@ -3929,29 +3961,18 @@ for (const prototype of [
       Object.defineProperty(prototype, member, { enumerable: true });
 }
 
-const eventHandlers = new WeakMap<object, Map<string, unknown>>();
-
-export function handlerDescriptors(events: string): PropertyDescriptorMap {
+export function handlerDescriptors(
+  events: string,
+  owner = "",
+): PropertyDescriptorMap {
   const descriptors: PropertyDescriptorMap = {};
   for (const event of events.split(" "))
-    descriptors[`on${event}`] = {
-      configurable: true,
-      enumerable: true,
-      get(this: object): unknown {
-        return eventHandlers.get(this)?.get(event) ?? null;
-      },
-      set(this: object, value: unknown) {
-        const handlers = eventHandlers.get(this) ?? new Map<string, unknown>();
-        eventHandlers.set(this, handlers);
-        handlers.set(
-          event,
-          typeof value === "function" ||
-            (typeof value === "object" && value != null)
-            ? value
-            : null,
-        );
-      },
-    };
+    descriptors[`on${event}`] = handlerAccessor(
+      `on${event}`,
+      owner === ""
+        ? ""
+        : `Failed to read the 'on${event}' property from '${owner}': `,
+    );
   return descriptors;
 }
 
@@ -3966,7 +3987,7 @@ Object.defineProperties(
 for (const name of ["HTMLElement", "SVGElement", "MathMLElement"])
   Object.defineProperties(
     interfaces.named(name).prototype,
-    handlerDescriptors(GLOBAL_EVENTS),
+    handlerDescriptors(GLOBAL_EVENTS, name),
   );
 
 function newElement(
@@ -4913,9 +4934,6 @@ function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
     );
 }
 
-withEventHandlers(SNNode);
-withEventHandlers(SNDocument);
-
 Object.setPrototypeOf(SNDocument.prototype, SNNode.prototype);
 Object.defineProperty(SNDocument, "name", { value: "Document" });
 Object.defineProperty(SNDocument.prototype, Symbol.toStringTag, {
@@ -4951,6 +4969,25 @@ export const document = Reflect.construct<[], SNDocument>(
   HTMLDocument,
 );
 attachRangeDocument(document);
+
+for (const [prototype, names] of [
+  [
+    SNElement.prototype,
+    "after append before prepend remove replaceChildren replaceWith slot",
+  ],
+  [SNDocument.prototype, "append fullscreen prepend replaceChildren"],
+  [SNFragment.prototype, "append prepend replaceChildren"],
+  [SNCharacterData.prototype, "after before remove replaceWith"],
+  [SNDocumentType.prototype, "after before remove replaceWith"],
+] as const) {
+  const unscopables = Object.create(null) as Record<string, boolean>;
+  for (const name of names.split(" ")) unscopables[name] = true;
+  Object.defineProperty(prototype, Symbol.unscopables, {
+    value: unscopables,
+    configurable: true,
+  });
+}
+
 const doctype = new SNDocumentType("html", "", "");
 slots(document).first = linked(doctype);
 slots(document).last = html;
@@ -5964,6 +6001,18 @@ export function writeAttribute(
     });
 }
 
+function handlerAttributeChanged(
+  element: SNElement,
+  name: string,
+  text: string | null,
+): void {
+  if (
+    name.startsWith("on") &&
+    (text != null || slots(element).attributes.has(name))
+  )
+    handlerAttributes.changed(element, name, text);
+}
+
 function writeRawAttribute(
   element: SNElement,
   name: string,
@@ -5975,6 +6024,7 @@ function writeRawAttribute(
     queueAttribute(element, name, old);
   if (old !== text)
     journal.log?.push({ kind: "attribute", element, name, old, value: text });
+  handlerAttributeChanged(element, name, text);
   if (text == null) {
     if (!slots(element).attributes.has(name)) return;
     slots(element).attributes.delete(name);

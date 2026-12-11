@@ -740,7 +740,7 @@ class IDBTransaction extends EventTarget {
     return "IDBTransaction";
   }
 }
-withEventHandlers(IDBTransaction);
+withEventHandlers(IDBTransaction, ["abort", "complete", "error"]);
 
 function finished(
   core: TransactionCore,
