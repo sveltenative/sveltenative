@@ -3,14 +3,19 @@ import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { internals, nodeIdOf, own } from "@sveltenative/core/internal/headless";
 import { Buffer } from "node:buffer";
+import path from "node:path";
 import { afterAll, expect } from "vitest";
 import type { Image } from "#pixels";
 import { fixtureNames } from "#fixtures";
 import { mismatch } from "#pixels";
-import { SVG_PIXEL_SKIPPED } from "#properties";
+import { SVG_PIXEL_DIFFERENCES } from "#properties";
 import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
-const SCALE = 3;
+const SCALE = Number(
+  /^svg-(\d+(?:\.\d+)?)\.\d+\.test\.ts$/.exec(
+    path.basename(expect.getState().testPath ?? ""),
+  )?.[1] ?? 3,
+);
 const HTML_PIXELS = new Set([
   "BrokenImages",
   "ClipPathHtml",
@@ -18,7 +23,7 @@ const HTML_PIXELS = new Set([
   "MaskHtml",
 ]);
 const oracle = await startOracle({ scale: SCALE });
-const { group, test } = sharded();
+const { fails, group, test } = sharded();
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
@@ -51,17 +56,16 @@ function paintRoot(element: SNElement): number {
   return nodeIdOf(root);
 }
 
+function snap(value: number): number {
+  return Math.round(Math.round(value * 64) / 64);
+}
+
 function cropOf(rect: Array<number>): Array<number> {
   const [x = 0, y = 0, width = 0, height = 0] = rect.map(
     (value) => value * SCALE,
   );
-  const [left, top] = [Math.floor(x + 1e-3), Math.floor(y + 1e-3)];
-  return [
-    left,
-    top,
-    Math.ceil(x + width - 1e-3) - left,
-    Math.ceil(y + height - 1e-3) - top,
-  ];
+  const [left, top] = [snap(x), snap(y)];
+  return [left, top, snap(x + width) - left, snap(y + height) - top];
 }
 
 async function chromium(
@@ -120,14 +124,13 @@ function overWhite(premultiplied: Uint8Array): Array<number> {
 }
 
 const names = [...fixtureNames].filter(
-  (name) =>
-    (name.startsWith("Svg") || HTML_PIXELS.has(name)) &&
-    SVG_PIXEL_SKIPPED[name] == null,
+  (name) => name.startsWith("Svg") || HTML_PIXELS.has(name),
 );
 
 group("svg pixels against Chromium", () => {
   for (const name of names) {
-    test(name, async () => {
+    const check = SVG_PIXEL_DIFFERENCES[name]?.includes(SCALE) ? fails : test;
+    check(name, async () => {
       const component = await isolatedFixture(name);
       const app = render(component, { viewport: oracle.viewport });
       const { core } = internals(app);
