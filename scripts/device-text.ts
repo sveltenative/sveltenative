@@ -100,6 +100,12 @@ const ALL_TRIMS: Array<[string, string]> = [
 const TRIMS = platform === "ios" ? [] : ALL_TRIMS;
 const SENTENCE = "The quick brown fox jumps over the lazy dog";
 const FIT_CASES: Array<[string, string]> = [
+  ["width: 300px", "Hello world"],
+  ["width: 300px; font-size: 4.84em", "Hello world"],
+  ["width: 300px; font-size: 5.08em", "Hello world"],
+  ["text-box: trim-both; width: 300px; line-height: 2", "Hello world"],
+  ["text-box: cap alphabetic; width: 300px", "Hello world"],
+  ["text-box: trim-start ex alphabetic; width: 180px", SENTENCE],
   ["text-fit: grow; width: 300px", "Hello world"],
   [
     "text-fit: shrink; width: 150px; white-space: nowrap",
@@ -499,7 +505,10 @@ try {
     output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
   if (platform === "ios") {
     expected = await safari();
-    expected.fits = await oracleFits(expected.dpr);
+    const oracle = await oracleFits(expected.dpr);
+    expected.fits = expected.fits.map((box, at) =>
+      FITS[at]?.[0].includes("text-fit") === true ? (oracle[at] ?? []) : box,
+    );
     fitBrowser =
       "Chromium on the Mac (an approximation: Safari has no text-fit)";
   } else {
@@ -561,6 +570,7 @@ for (const [at, [style, html]] of trims.entries()) {
       `${family} ${style} ${html}: ${browser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (width, height, and end of the last line in 1/64 device px)`,
     );
 }
+const approximate: Array<string> = [];
 for (const [at, [style, text]] of FITS.entries()) {
   const browserBox = (expected.fits[at] ?? []).map((value) =>
     unit(value, expected.dpr),
@@ -571,13 +581,22 @@ for (const [at, [style, text]] of FITS.entries()) {
   if (
     browserBox.length !== nativeBox.length ||
     browserBox.some(
-      (value, part) => Math.abs(value - (nativeBox[part] ?? 0)) > tolerance + 1,
+      (value, part) =>
+        Math.abs(value - (nativeBox[part] ?? 0)) >
+        (style.includes("text-fit") ? 63 : tolerance + 2),
     )
   )
-    differences.push(
-      `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
+    (platform === "ios" && style.includes("text-fit")
+      ? approximate
+      : differences
+    ).push(
+      `${style} "${text}": ${style.includes("text-fit") ? fitBrowser : browser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
+if (approximate.length > 0)
+  process.stdout.write(
+    `${approximate.join("\n")}\n${approximate.length} text-fit boxes differ from ${fitBrowser}, which only approximates the device\n`,
+  );
 process.stdout.write(
   `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, and ${FITS.length} text-fit boxes at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
 );

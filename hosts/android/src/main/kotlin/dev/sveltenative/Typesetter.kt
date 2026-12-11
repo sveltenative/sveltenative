@@ -41,6 +41,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private val metrics = Paint.FontMetrics()
   private val bounds = Rect()
+  private val capPath = Path()
+  private val capBounds = RectF()
 
   fun reset() {
     paints.clear()
@@ -159,6 +161,13 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
+  private fun outlineHeight(paint: TextPaint, glyph: String): Float {
+    capPath.reset()
+    paint.getTextPath(glyph, 0, 1, 0f, 0f, capPath)
+    capPath.computeBounds(capBounds, true)
+    return -capBounds.top
+  }
+
   fun measure(
     text: String,
     family: String,
@@ -178,23 +187,27 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       return
     }
     paint.getFontMetrics(metrics)
-    val ascent = (-metrics.ascent).roundToInt() / density
-    val descent = metrics.descent.roundToInt() / density
-    paint.getTextBounds("x", 0, 1, bounds)
+    var ascentPixels = (-metrics.ascent).roundToInt()
+    var descentPixels = metrics.descent.roundToInt()
+    if (descentPixels < metrics.descent && ascentPixels >= 1) {
+      descentPixels += 1
+      ascentPixels -= 1
+    }
+    val ascent = ascentPixels / density
+    val descent = descentPixels / density
     out[0] = 0f
     out[1] = ascent
     out[2] = descent
     out[3] = ascent + descent + metrics.leading.roundToInt() / density
-    out[4] = -bounds.top / density
     val widths = widths(family, weight, italic, keys[paint])
+    out[4] = widths?.getOrNull(2)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "x") / density)
     out[5] = (widths?.get(0) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
     out[6] = (widths?.get(1) ?: 0f).let { (it * paint.textSize).roundToInt() / density }
     out[7] = -metrics.ascent / density
     val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     out[8] = if (modern) paint.underlinePosition / density else 0f
     out[9] = if (modern) paint.underlineThickness / density else 0f
-    paint.getTextBounds("H", 0, 1, bounds)
-    out[10] = -bounds.top / density
+    out[10] = widths?.getOrNull(3)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "H") / density)
   }
 
   fun draw(

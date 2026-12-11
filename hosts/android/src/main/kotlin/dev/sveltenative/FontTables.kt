@@ -56,7 +56,13 @@ internal object FontTables {
       val units = u16(head + 18).toFloat()
       if (units <= 0f) return@use null
       val average = if (os2 >= 0) s16(os2 + 2) / units else 0f
-      floatArrayOf(average, (s16(head + 40) - s16(head + 36)) / units)
+      val heights = os2 >= 0 && u16(os2) in 2..0xfffe
+      floatArrayOf(
+        average,
+        (s16(head + 40) - s16(head + 36)) / units,
+        if (heights) s16(os2 + 86) / units else 0f,
+        if (heights) s16(os2 + 88) / units else 0f,
+      )
     }
 
   private fun locate(): Map<String, File> {
