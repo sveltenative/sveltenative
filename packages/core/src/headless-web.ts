@@ -9,6 +9,7 @@ import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -105,6 +106,10 @@ export class HeadlessWeb {
       return [width, height];
     },
   );
+  readonly sensors = new HeadlessSensors((event, detail) =>
+    this.emit("sn.sensors", event, detail),
+  );
+
   readonly data: HeadlessData;
   readonly cookies = new CookieJar();
   readonly selections = new Map<
@@ -407,6 +412,7 @@ export class HeadlessWeb {
         },
       },
       "sn.device": this.device.stubs(),
+      "sn.sensors": this.sensors.stubs(),
       "sn.share": {
         share: async (
           title: string,
