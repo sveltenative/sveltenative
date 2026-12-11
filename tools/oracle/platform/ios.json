@@ -1,0 +1,333 @@
+{
+  "browser": "Safari 26.0",
+  "os": "iOS 26.0",
+  "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+  "probes": {
+    "selectionDirection": [
+      [
+        "text",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      [
+        "search",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      [
+        "url",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      [
+        "tel",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      [
+        "password",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      [
+        "textarea",
+        "none",
+        "none",
+        "none",
+        "backward",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+        "none"
+      ],
+      ["number", "null"]
+    ],
+    "validationMessages": [
+      ["text", "{\"required\":\"\"}", null, "Fill out this field"],
+      ["textarea", "{\"required\":\"\"}", null, "Fill out this field"],
+      ["checkbox", "{\"required\":\"\"}", null, "Select this checkbox"],
+      [
+        "radio",
+        "{\"required\":\"\",\"name\":\"r\"}",
+        null,
+        "Select one of these options"
+      ],
+      ["select", "{\"required\":\"\"}", null, "Select an item in the list"],
+      ["file", "{\"required\":\"\"}", null, "Select a file"],
+      ["email", "{\"required\":\"\"}", null, "Fill out this field"],
+      ["number", "{\"required\":\"\"}", null, "Fill out this field"],
+      ["date", "{\"required\":\"\"}", null, "Fill out this field"],
+      ["email", "{}", "nope", "Enter an email address"],
+      ["email", "{}", "a@", "Enter an email address"],
+      ["email", "{}", "a@b@c", "Enter an email address"],
+      ["email", "{\"multiple\":\"\"}", "a@b.c,x", "Enter an email address"],
+      ["url", "{}", "nope", "Enter a URL"],
+      ["text", "{\"pattern\":\"[0-9]+\"}", "abc", "Match the requested format"],
+      [
+        "text",
+        "{\"pattern\":\"[0-9]+\",\"title\":\"Digits only\"}",
+        "abc",
+        "Match the requested format: Digits only"
+      ],
+      [
+        "text",
+        "{\"pattern\":\"[0-9]+\",\"title\":\"\"}",
+        "abc",
+        "Match the requested format"
+      ],
+      ["url", "{}", "http//x", "Enter a URL"],
+      ["email", "{\"multiple\":\"\"}", "a@b.c,,x", "Enter an email address"],
+      ["email", "{}", "a b@c.d", "Enter an email address"],
+      [
+        "number",
+        "{\"min\":\"5\"}",
+        "3",
+        "Value must be greater than or equal to 5"
+      ],
+      [
+        "number",
+        "{\"min\":\"5.0\"}",
+        "3",
+        "Value must be greater than or equal to 5"
+      ],
+      [
+        "number",
+        "{\"min\":\"1e1\"}",
+        "3",
+        "Value must be greater than or equal to 1e+1"
+      ],
+      [
+        "number",
+        "{\"min\":\"5\",\"max\":\"9\"}",
+        "3",
+        "Value must be greater than or equal to 5"
+      ],
+      [
+        "number",
+        "{\"max\":\"0.50\"}",
+        "3",
+        "Value must be less than or equal to 0.5"
+      ],
+      [
+        "number",
+        "{\"min\":\"5\",\"max\":\"1\"}",
+        "3",
+        "Value must be greater than or equal to 5"
+      ],
+      [
+        "number",
+        "{\"min\":\".5e-7\"}",
+        "-3",
+        "Value must be greater than or equal to 5e-8"
+      ],
+      [
+        "number",
+        "{\"max\":\"5\"}",
+        "7",
+        "Value must be less than or equal to 5"
+      ],
+      ["number", "{\"step\":\"2\"}", "3", "Enter a valid value"],
+      [
+        "number",
+        "{\"step\":\"0.5\",\"min\":\"0.25\"}",
+        "1",
+        "Enter a valid value"
+      ],
+      ["range", "{\"min\":\"0\",\"max\":\"10\",\"step\":\"3\"}", "4", ""],
+      [
+        "number",
+        "{\"min\":\"0\",\"max\":\"10\",\"step\":\"3\"}",
+        "10",
+        "Enter a valid value"
+      ],
+      [
+        "date",
+        "{\"min\":\"2020-01-05\",\"max\":\"2020-01-01\"}",
+        "2020-01-04",
+        "Value must be greater than or equal to 2020-01-05"
+      ],
+      [
+        "month",
+        "{\"min\":\"2020-05\",\"max\":\"2020-01\"}",
+        "2020-04",
+        "Value must be greater than or equal to 2020-05"
+      ],
+      [
+        "month",
+        "{\"min\":\"2020-01\",\"step\":\"2\"}",
+        "2020-04",
+        "Enter a valid value"
+      ],
+      ["week", "{\"step\":\"2\"}", "2020-W04", ""],
+      [
+        "time",
+        "{\"min\":\"22:00\",\"max\":\"02:00\"}",
+        "12:00",
+        "Value must be greater than or equal to 22:00"
+      ],
+      ["time", "{\"step\":\"0.25\"}", "10:00:00.1", "Enter a valid value"],
+      [
+        "datetime-local",
+        "{\"step\":\"10\"}",
+        "2020-01-01T10:00:05",
+        "Enter a valid value"
+      ],
+      [
+        "date",
+        "{\"min\":\"2020-01-10\"}",
+        "2020-01-05",
+        "Value must be greater than or equal to 2020-01-10"
+      ],
+      [
+        "date",
+        "{\"max\":\"2020-01-10\"}",
+        "2020-01-15",
+        "Value must be less than or equal to 2020-01-10"
+      ],
+      ["date", "{\"step\":\"7\"}", "2020-01-04", "Enter a valid value"],
+      [
+        "date",
+        "{\"min\":\"2020-01-10\",\"max\":\"2020-01-20\"}",
+        "2020-01-05",
+        "Value must be greater than or equal to 2020-01-10"
+      ],
+      [
+        "date",
+        "{\"min\":\"2020-01-10\",\"max\":\"2020-01-20\"}",
+        "2020-01-25",
+        "Value must be less than or equal to 2020-01-20"
+      ],
+      [
+        "month",
+        "{\"min\":\"2020-05\"}",
+        "2020-03",
+        "Value must be greater than or equal to 2020-05"
+      ],
+      [
+        "week",
+        "{\"max\":\"2020-W10\"}",
+        "2020-W15",
+        "Value must be less than or equal to 2020-W10"
+      ],
+      [
+        "time",
+        "{\"min\":\"10:00\"}",
+        "09:00",
+        "Value must be greater than or equal to 10:00"
+      ],
+      [
+        "time",
+        "{\"max\":\"10:00\"}",
+        "11:00",
+        "Value must be less than or equal to 10:00"
+      ],
+      ["time", "{}", "10:00:30", "Enter a valid value"],
+      [
+        "time",
+        "{\"min\":\"10:00:00.500\"}",
+        "09:00",
+        "Value must be greater than or equal to 10:00:00.5"
+      ],
+      ["time", "{\"step\":\"900\"}", "10:20", "Enter a valid value"],
+      [
+        "datetime-local",
+        "{\"min\":\"2020-01-01T10:00\"}",
+        "2020-01-01T09:00",
+        "Value must be greater than or equal to 2020-01-01T10:00"
+      ],
+      ["datetime-local", "{}", "2020-01-01T10:00:30", "Enter a valid value"],
+      ["custom", "{}", null, "Custom"]
+    ],
+    "editedValidity": [
+      [
+        "text",
+        "{\"maxlength\":\"3\"}",
+        "abcde",
+        true,
+        false,
+        false,
+        "Use no more than 3 characters"
+      ],
+      [
+        "textarea",
+        "{\"maxlength\":\"3\"}",
+        "abcde",
+        true,
+        false,
+        false,
+        "Use no more than 3 characters"
+      ],
+      [
+        "text",
+        "{\"maxlength\":\"1\"}",
+        "ab",
+        true,
+        false,
+        false,
+        "Use no more than one character"
+      ],
+      [
+        "text",
+        "{\"minlength\":\"5\"}",
+        "abc",
+        false,
+        true,
+        false,
+        "Use at least 5 characters"
+      ],
+      [
+        "textarea",
+        "{\"minlength\":\"5\"}",
+        "abc",
+        false,
+        true,
+        false,
+        "Use at least 5 characters"
+      ],
+      ["number", "{}", "", false, false, true, "Enter a number"],
+      ["number", "{}", "", false, false, true, "Enter a number"]
+    ]
+  }
+}
