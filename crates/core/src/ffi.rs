@@ -1909,9 +1909,13 @@ pub unsafe extern "C" fn sn_core_background(
 /// # Safety
 /// `core` must be live. Times are in the host's clock, in milliseconds.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) {
+pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) -> u32 {
     let core = unsafe { &mut *core };
-    core.core.frame_timed(start, end);
+    if core.core.frame_timed(start, end) {
+        SN_TICK_EVENTS
+    } else {
+        0
+    }
 }
 
 /// # Safety

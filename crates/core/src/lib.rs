@@ -5437,13 +5437,14 @@ impl Core {
             .watch_background(id, url, natural, time + offset);
     }
 
-    pub fn frame_timed(&mut self, start: f64, end: f64) {
+    pub fn frame_timed(&mut self, start: f64, end: f64) -> bool {
         let offset = self.animation.clock_offset();
         self.update();
         self.observe_timing();
         self.timing.task(start + offset, end + offset, true);
         self.timing.stamp_shifts(end + offset);
         self.timing.frame(start + offset, end + offset);
+        self.timing.pending()
     }
 
     fn timing_places(&self) -> Vec<timing::Placed> {

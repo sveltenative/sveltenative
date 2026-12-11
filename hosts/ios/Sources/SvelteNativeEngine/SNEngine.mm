@@ -1033,7 +1033,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _taskDepth++;
   [self frame:link];
   _taskDepth--;
-  sn_core_frame(_core, started, CACurrentMediaTime() * 1000);
+  if (sn_core_frame(_core, started, CACurrentMediaTime() * 1000) & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
   if (sn_core_animating(_core)) _link.paused = NO;
 }
 

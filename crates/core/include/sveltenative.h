@@ -497,7 +497,7 @@ void sn_core_background(SnCore *core,
                         float height,
                         double time);
 
-void sn_core_frame(SnCore *core, double start, double end);
+uint32_t sn_core_frame(SnCore *core, double start, double end);
 
 bool sn_core_animating(SnCore *core);
 

@@ -1927,7 +1927,7 @@ struct Host {
     ++taskDepth;
     animateFrame(nanos);
     --taskDepth;
-    sn_core_frame(core, started, now());
+    if (sn_core_frame(core, started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     wake();
   }
 
