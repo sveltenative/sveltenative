@@ -208,6 +208,7 @@ pub fn inherited(name: &str) -> bool {
             | "display"
     ) || crate::svg::INHERITED.contains(&name)
         || crate::typography::INHERITED.contains(&name)
+        || crate::variant::LONGHANDS.contains(&name)
         || name.starts_with("--")
 }
 

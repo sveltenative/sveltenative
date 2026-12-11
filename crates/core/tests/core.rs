@@ -2887,3 +2887,49 @@ fn content_language_reaches_the_host_font() {
     assert_eq!(settings(inner), "liga=0,#zh-Hant");
     assert_eq!(settings(unknown), "liga=0");
 }
+
+#[test]
+fn font_variants_reach_the_host_as_features_and_directives() {
+    let mut b = Builder::new();
+    let caps = b.element(
+        BODY,
+        "p",
+        &[(
+            "style",
+            "font-variant: small-caps no-common-ligatures super emoji; font-kerning: none",
+        )],
+    );
+    let spaced = b.element(
+        BODY,
+        "p",
+        &[("style", "font-variant-caps: all-petite-caps; font-synthesis: none; letter-spacing: 1px; font-size-adjust: cap-height 0.7")],
+    );
+    let mut core = b.core();
+    core.update();
+    let settings = |id| core.style(id).unwrap().font_settings.to_string();
+    assert_eq!(settings(caps), "kern=0,liga=0,clig=0,sups=1,%emoji,^1");
+    assert_eq!(settings(spaced), "liga=0,clig=0,calt=0,^4!,@1:0.7");
+}
+
+#[test]
+fn small_caps_synthesis_follows_blink() {
+    use sveltenative_core::variant::{SMCP, synthesize};
+    let parts = |text, caps, allowed, support| synthesize(text, caps, allowed, support);
+    assert_eq!(
+        parts("aB c", 1, true, 0),
+        vec![("A".into(), true), ("B ".into(), false), ("C".into(), true)]
+    );
+    assert_eq!(parts("aB", 1, true, SMCP), vec![("aB".into(), false)]);
+    assert_eq!(
+        parts("aB", 2, true, 0),
+        vec![("A".into(), true), ("B".into(), true)]
+    );
+    assert_eq!(
+        parts("aB", 5, true, SMCP),
+        vec![("a".into(), false), ("b".into(), false)]
+    );
+    assert_eq!(
+        parts("aB", 1, false, 0),
+        vec![("a".into(), false), ("B".into(), false)]
+    );
+}

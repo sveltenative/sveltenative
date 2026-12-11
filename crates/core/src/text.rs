@@ -122,11 +122,26 @@ impl Ahem {
 
 impl TextMeasurer for Ahem {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
-        let size = style.font_size;
+        let size = crate::variant::adjusted_size(
+            style.font_size,
+            &style.font_settings,
+            &crate::variant::AHEM_ASPECTS,
+        );
         let (ascent, descent) = Self::ascent_descent(size);
-        let count = text.chars().filter(|&ch| !is_invisible(ch)).count() as f64;
+        let mut width = 0.0;
+        for (part, synthetic) in
+            crate::variant::synthesize(text, style.variant.caps, style.variant.synthesizes(4), 0)
+        {
+            let count = part.chars().filter(|&ch| !is_invisible(ch)).count() as f64;
+            let size = if synthetic {
+                crate::variant::small_caps_size(size)
+            } else {
+                size
+            };
+            width += count * Self::advance(size, style.letter_spacing);
+        }
         Measured {
-            width: (count * Self::advance(size, style.letter_spacing)) as f32,
+            width: width as f32,
             ascent,
             descent,
             line_height: ascent + descent,

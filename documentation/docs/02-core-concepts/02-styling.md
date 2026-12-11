@@ -110,7 +110,9 @@ Soft hyphens (`&shy;`) break with a hyphen unless `hyphens` is `none`; `hyphenat
 
 ## Fonts
 
-Characters that the font doesn't have fall back to a system font, as Chrome does. The system font is chosen by script and by content language (taken from the nearest `lang` attribute) so that Han characters take the Japanese, Chinese, or Korean forms that match the language.
+Characters the font lacks fall back to a system font, as they do in Chrome. The system font is chosen by script and by content language (taken from the nearest `lang` attribute), so that Han characters take the Japanese, Chinese, or Korean forms that match that language.
+
+`font-variant` and its longhands, `font-kerning`, and `letter-spacing` turn OpenType features on and off the way Chrome does. `font-size-adjust` scales the font by the metric you name. If the font has no small capitals, `font-variant-caps` draws scaled-down capitals instead, unless `font-synthesis-small-caps` is `none`.
 
 ## Unsupported CSS
 

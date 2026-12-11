@@ -10,7 +10,8 @@ pub struct FontSpec {
     pub weight: u16,
     pub italic: bool,
     pub oblique: bool,
-    pub small_caps: bool,
+    pub caps: u8,
+    pub caps_synthesis: bool,
     pub stretch: f32,
 }
 
@@ -22,7 +23,8 @@ impl Default for FontSpec {
             weight: 400,
             italic: false,
             oblique: false,
-            small_caps: false,
+            caps: 0,
+            caps_synthesis: true,
             stretch: 100.0,
         }
     }
@@ -110,7 +112,7 @@ pub fn parse_font(value: &str, base: f32) -> Option<FontSpec> {
             "normal" => {}
             "italic" => font.italic = true,
             "oblique" => font.oblique = true,
-            "small-caps" => font.small_caps = true,
+            "small-caps" => font.caps = 1,
             "bold" | "bolder" => font.weight = 700,
             "lighter" => font.weight = 100,
             _ if word
@@ -186,7 +188,7 @@ pub fn serialize_font(font: &FontSpec) -> String {
     } else if font.oblique {
         out.push("oblique".to_owned());
     }
-    if font.small_caps {
+    if font.caps == 1 {
         out.push("small-caps".to_owned());
     }
     match font.weight {
@@ -248,21 +250,30 @@ impl GlyphSource for AhemGlyphs {
         let size = request.font.size;
         let mut builder = PathBuilder::new();
         let mut x = 0.0;
-        for c in request
-            .text
-            .chars()
-            .filter(|&c| !crate::text::is_invisible(c))
-        {
-            if c != ' '
-                && c != '\u{a0}'
-                && !c.is_control()
-                && let Some(rect) = Rect::from_xywh(x, -size * 0.8, size, size)
-            {
-                builder.push_rect(rect);
-            }
-            x += size + request.letter_spacing;
-            if c == ' ' {
-                x += request.word_spacing;
+        let parts = crate::variant::synthesize(
+            request.text,
+            request.font.caps,
+            request.font.caps_synthesis,
+            0,
+        );
+        for (part, synthetic) in &parts {
+            let size = if *synthetic {
+                crate::variant::small_caps_size(size)
+            } else {
+                size
+            };
+            for c in part.chars().filter(|&c| !crate::text::is_invisible(c)) {
+                if c != ' '
+                    && c != '\u{a0}'
+                    && !c.is_control()
+                    && let Some(rect) = Rect::from_xywh(x, -size * 0.8, size, size)
+                {
+                    builder.push_rect(rect);
+                }
+                x += size + request.letter_spacing;
+                if c == ' ' {
+                    x += request.word_spacing;
+                }
             }
         }
         GlyphRun {

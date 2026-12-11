@@ -11,6 +11,10 @@ struct TextStyle: Hashable {
   var numeric: UInt8
   var features: String
   var language: String
+  var presentation: String
+  var caps: UInt8
+  var capsSynthesis: Bool
+  var adjust: String
 
   init(_ font: SnFont) {
     family = String(font.family)
@@ -21,7 +25,19 @@ struct TextStyle: Hashable {
     numeric = font.numeric
     features = String(font.features)
     language = features.split(separator: ",").first { $0.hasPrefix("#") }.map { String($0.dropFirst()) } ?? ""
+    presentation = features.split(separator: ",").first { $0.hasPrefix("%") }.map { String($0.dropFirst()) } ?? ""
+    let directive = features.split(separator: ",").first { $0.hasPrefix("^") }
+    caps = directive.flatMap { UInt8($0.dropFirst().filter(\.isNumber)) } ?? 0
+    capsSynthesis = directive?.hasSuffix("!") != true
+    adjust = features.split(separator: ",").first { $0.hasPrefix("@") }.map { String($0.dropFirst()) } ?? ""
   }
+}
+
+private struct CapsRun {
+  var upper: Bool
+  var lower: Bool
+  var synthetic: Bool
+  var caps: UInt8
 }
 
 private struct Substitute: Hashable {
@@ -45,6 +61,7 @@ final class TextEngine {
   private var faces: Dictionary<String, Array<WebFace>> = [:]
   private var substitutes: Dictionary<Substitute, CTFont?> = [:]
   private var stubs: Dictionary<String, Bool> = [:]
+  private var capsSupport: Dictionary<String, UInt8> = [:]
   private(set) var all: Array<WebFace> = []
   private(set) var generation = 0
 
@@ -102,15 +119,118 @@ final class TextEngine {
   }
 
   private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {
-    let width = advanceOfX(font) ?? fallback
+    let width = advance(font, of: 0x78) ?? fallback
     return max(width, width.rounded())
   }
 
-  private func advanceOfX(_ font: CTFont) -> CGFloat? {
-    var character = UniChar(0x78)
+  private func advance(_ font: CTFont, of unit: UniChar, _ orientation: CTFontOrientation = .horizontal) -> CGFloat? {
+    var character = unit
     var glyph = CGGlyph(0)
     guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1), glyph != 0 else { return nil }
-    return CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
+    return CTFontGetAdvancesForGlyphs(font, orientation, &glyph, nil, 1)
+  }
+
+  private func settled(_ style: TextStyle) -> TextStyle {
+    guard !style.adjust.isEmpty else { return style }
+    var plain = style
+    plain.adjust = ""
+    let parts = style.adjust.split(separator: ":")
+    guard parts.count == 2, let metric = Int(parts[0]), let number = Double(parts[1]) else { return plain }
+    let font = font(for: plain)
+    let size = CTFontGetSize(font)
+    guard size > 0 else { return plain }
+    let measure: CGFloat =
+      switch metric {
+      case 0: CTFontGetXHeight(font)
+      case 1: CTFontGetCapHeight(font)
+      case 2: advance(font, of: 0x30) ?? size / 2
+      case 3: advance(font, of: 0x6C34) ?? size
+      default: advance(font, of: 0x6C34, .vertical) ?? size
+      }
+    if measure > 0 { plain.size = style.size * CGFloat(number) * size / measure }
+    return plain
+  }
+
+  private func support(_ font: CTFont) -> UInt8 {
+    let name = CTFontCopyPostScriptName(font) as String
+    if let known = capsSupport[name] { return known }
+    var bits: UInt8 = 0
+    let tags = ["smcp", "c2sc", "pcap", "c2pc", "unic", "titl"]
+    if let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableGSUB), []) as Data?, table.count >= 10 {
+      let bytes = Array(table)
+      let u16 = { (at: Int) in at + 1 < bytes.count ? Int(bytes[at]) << 8 | Int(bytes[at + 1]) : 0 }
+      let list = u16(6)
+      for index in 0..<u16(list) {
+        let at = list + 2 + index * 6
+        guard at + 4 <= bytes.count else { break }
+        if let found = tags.firstIndex(of: String(decoding: bytes[at..<at + 4], as: UTF8.self)) { bits |= 1 << found }
+      }
+    } else {
+      for feature in CTFontCopyFeatures(font) as? Array<Dictionary<String, Any>> ?? [] {
+        let type = feature[kCTFontFeatureTypeIdentifierKey as String] as? Int
+        let selectors = feature[kCTFontFeatureTypeSelectorsKey as String] as? Array<Dictionary<String, Any>> ?? []
+        guard selectors.contains(where: { $0[kCTFontFeatureSelectorIdentifierKey as String] as? Int == 1 }) else { continue }
+        if type == 37 { bits |= 1 }
+        if type == 38 { bits |= 2 }
+      }
+    }
+    capsSupport[name] = bits
+    return bits
+  }
+
+  private static func plan(_ caps: UInt8, _ allowed: Bool, _ support: UInt8) -> (CapsRun, CapsRun)? {
+    let has = { (bits: UInt8) in support & bits == bits }
+    let full: Bool
+    let fallback: Bool
+    let lowerTo: Bool
+    let upperTo: Bool
+    switch caps {
+    case 1: (full, fallback, lowerTo, upperTo) = (has(1), false, true, false)
+    case 2: (full, fallback, lowerTo, upperTo) = (has(3), false, true, true)
+    case 3: (full, fallback, lowerTo, upperTo) = (has(4), has(1), true, false)
+    case 4: (full, fallback, lowerTo, upperTo) = (has(12), has(3), true, true)
+    case 5: (full, fallback, lowerTo, upperTo) = (has(16), has(1), false, true)
+    default: return nil
+    }
+    if full { return nil }
+    let run = { (same: Bool) in
+      CapsRun(
+        upper: allowed && !same && !fallback && lowerTo, lower: allowed && same && fallback && caps == 5,
+        synthetic: allowed && !fallback && (same ? upperTo : lowerTo),
+        caps: !fallback ? 0 : caps == 4 ? 2 : caps == 3 || (caps == 5 && same) ? 1 : 0)
+    }
+    return (run(false), run(true))
+  }
+
+  private func synthesizeCaps(_ string: NSMutableAttributedString, style: TextStyle) {
+    guard let plan = Self.plan(style.caps, style.capsSynthesis, support(font(for: style))) else { return }
+    var runs: Array<(NSRange, Bool)> = []
+    var offset = 0
+    var same: Bool?
+    for scalar in string.string.unicodeScalars {
+      if scalar.properties.canonicalCombiningClass == .notReordered || same == nil {
+        same = !scalar.properties.changesWhenUppercased
+      }
+      let length = scalar.utf16.count
+      if let last = runs.last, last.1 == same {
+        runs[runs.count - 1].0.length += length
+      } else {
+        runs.append((NSRange(location: offset, length: length), same ?? true))
+      }
+      offset += length
+    }
+    for (range, same) in runs {
+      let run = same ? plan.1 : plan.0
+      var derived = style
+      derived.caps = run.caps
+      derived.capsSynthesis = false
+      if run.synthetic { derived.size = (style.size * scale * 0.7).rounded() / scale }
+      string.addAttribute(.font, value: font(for: derived), range: range)
+      guard run.upper || run.lower else { continue }
+      let part = (string.string as NSString).substring(with: range)
+      let mapped = run.upper ? part.uppercased() : part.lowercased()
+      if mapped.utf16.count == range.length { string.replaceCharacters(in: range, with: mapped) }
+    }
   }
 
   func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {
@@ -118,17 +238,19 @@ final class TextEngine {
   }
 
   func attributed(
-    _ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<Int> = [], gap: CGFloat = 0
+    _ text: String, style raw: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false, gaps: Array<Int> = [], gap: CGFloat = 0
   ) -> NSAttributedString {
+    let style = settled(raw)
     var attributes: Dictionary<NSAttributedString.Key, Any> = [
       .font: font(for: style),
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
     ]
     if style.letterSpacing != 0 { attributes[.kern] = style.letterSpacing }
     if !style.language.isEmpty { attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = style.language }
-    let presented = textPresentation(text)
+    let presented = textPresentation(text, style.presentation)
     let string = NSMutableAttributedString(
       string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
+    if style.caps != 0, style.caps != 6 { synthesizeCaps(string, style: style) }
     if !faces.isEmpty { fallBack(string, style: style) }
     if presented.utf8.contains(where: { $0 >= 0x80 }) { repair(string, style: style) }
     if wordSpacing != 0 {
@@ -150,25 +272,30 @@ final class TextEngine {
     return string
   }
 
-  private func textPresentation(_ text: String) -> String {
-    guard text.unicodeScalars.contains(where: { $0.properties.isEmoji && !$0.properties.isEmojiPresentation && !$0.isASCII })
-    else { return text }
+  private func textPresentation(_ text: String, _ presentation: String) -> String {
+    let forced = presentation == "text"
+    let selector: Unicode.Scalar = presentation == "emoji" ? "\u{FE0F}" : "\u{FE0E}"
+    let wants = { (scalar: Unicode.Scalar) in
+      scalar.properties.isEmoji && !scalar.isASCII && (forced || !scalar.properties.isEmojiPresentation)
+    }
+    guard text.unicodeScalars.contains(where: wants) else { return text }
     var scalars = String.UnicodeScalarView()
     let source = Array(text.unicodeScalars)
     for (index, scalar) in source.enumerated() {
       scalars.append(scalar)
       let next = index + 1 < source.count ? source[index + 1].value : 0
       let previous = index > 0 ? source[index - 1].value : 0
-      if scalar.properties.isEmoji, previous != 0x200D, !scalar.properties.isEmojiPresentation, !scalar.isASCII,
-        next != 0xFE0E, next != 0xFE0F, next != 0x20E3, !(0x1F3FB...0x1F3FF).contains(next), next != 0x200D
+      if wants(scalar), previous != 0x200D, next != 0xFE0E, next != 0xFE0F, next != 0x20E3,
+        !(0x1F3FB...0x1F3FF).contains(next), next != 0x200D
       {
-        scalars.append("\u{FE0E}")
+        scalars.append(selector)
       }
     }
     return String(scalars)
   }
 
   func font(for style: TextStyle) -> CTFont {
+    if !style.adjust.isEmpty { return font(for: settled(style)) }
     var key = style
     key.letterSpacing = 0
     if let font = fonts[key] { return font }
@@ -425,8 +552,8 @@ final class TextEngine {
   }
 
   private static func features(_ style: TextStyle) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
-    var settings: Array<(String, Int)> = []
-    for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero")] where style.numeric & UInt8(bit) != 0 {
+    var settings: Array<(String, Int)> = Self.capsFeatures(style.caps).map { ($0, 1) }
+    for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero"), (32, "frac"), (64, "afrc"), (128, "ordn")] where style.numeric & UInt8(bit) != 0 {
       settings.append((tag, 1))
     }
     for feature in style.features.split(separator: ",") {
@@ -439,6 +566,18 @@ final class TextEngine {
         UIFontDescriptor.FeatureKey(kCTFontOpenTypeFeatureTag as String): tag,
         UIFontDescriptor.FeatureKey(kCTFontOpenTypeFeatureValue as String): value,
       ]
+    }
+  }
+
+  private static func capsFeatures(_ caps: UInt8) -> Array<String> {
+    switch caps {
+    case 1: ["smcp"]
+    case 2: ["c2sc", "smcp"]
+    case 3: ["pcap"]
+    case 4: ["c2pc", "pcap"]
+    case 5: ["unic"]
+    case 6: ["titl"]
+    default: []
     }
   }
 
