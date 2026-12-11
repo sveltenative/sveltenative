@@ -2369,7 +2369,11 @@ export class SNElement extends SNNode {
       }
       case "button": {
         const lower = type.toLowerCase();
-        return lower === "reset" || lower === "button" ? lower : "submit";
+        if (["reset", "button", "submit"].includes(lower)) return lower;
+        const { attributes } = slots(this);
+        return attributes.has("command") || attributes.has("commandfor")
+          ? "button"
+          : "submit";
       }
       case "select": {
         return slots(this).attributes.has("multiple")
