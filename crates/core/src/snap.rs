@@ -307,7 +307,6 @@ pub enum Strategy {
 
 const PAGE_FRACTION: f32 = 0.875;
 const PAGE_SNAP_FRACTION: f32 = 0.4;
-const PAGE_OVERLAP: f32 = 40.0;
 
 impl Strategy {
     pub fn end(current: [f32; 2], scrolled: [bool; 2]) -> Self {
@@ -354,10 +353,7 @@ impl Strategy {
         let length = |size: f32| size.trunc().max(0.0);
         let step = |size: f32| {
             let size = length(size);
-            (size * PAGE_FRACTION)
-                .trunc()
-                .max(size - PAGE_OVERLAP)
-                .max(1.0)
+            (size * PAGE_FRACTION).trunc().max(1.0)
         };
         let least = |size: f32| (length(size) * PAGE_SNAP_FRACTION).trunc().max(1.0);
         let most = |size: f32| length(size).max(1.0);

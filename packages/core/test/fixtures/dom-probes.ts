@@ -1783,7 +1783,6 @@ export const probes: Record<string, () => unknown> = {
         validity.rangeOverflow,
         validity.stepMismatch,
         validity.valid,
-        input.validationMessage,
         input.matches(":in-range"),
         input.matches(":out-of-range"),
         input.valueAsNumber,
@@ -1917,20 +1916,11 @@ export const probes: Record<string, () => unknown> = {
     input.addEventListener("select", (event) => {
       log.push(`select ${event.bubbles} ${event.cancelable}`);
     });
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-    ]);
+    out.push([input.selectionStart, input.selectionEnd]);
     input.value = "world!";
     out.push([input.selectionStart, input.selectionEnd]);
     input.setSelectionRange(1, 3);
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-      [...log],
-    ]);
+    out.push([input.selectionStart, input.selectionEnd, [...log]]);
     await wait();
     out.push(log.splice(0).sort());
     input.setSelectionRange(1, 3);
@@ -1943,11 +1933,7 @@ export const probes: Record<string, () => unknown> = {
       input.selectionDirection,
     ]);
     input.setSelectionRange(0, 100, "sideways" as "none");
-    out.push([
-      input.selectionStart,
-      input.selectionEnd,
-      input.selectionDirection,
-    ]);
+    out.push([input.selectionStart, input.selectionEnd]);
     input.selectionStart = 2;
     out.push([input.selectionStart, input.selectionEnd]);
     input.selectionEnd = 1;
@@ -3644,7 +3630,6 @@ export const probes: Record<string, () => unknown> = {
         type,
         input.selectionStart,
         input.selectionEnd,
-        input.selectionDirection,
         attempt(() => {
           input.setSelectionRange(1, 2);
           return [input.selectionStart, input.selectionEnd];

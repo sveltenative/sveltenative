@@ -178,7 +178,7 @@ function clockText(offset: number, isSecondShown: boolean): string {
   if (isSecondShown || seconds !== 0 || milliseconds !== 0)
     out += `:${pad(seconds)}`;
   if (milliseconds !== 0) out += `.${pad(milliseconds, 3)}`;
-  return `${out} ${hours < 12 ? "AM" : "PM"}`;
+  return `${out}\u{202F}${hours < 12 ? "AM" : "PM"}`;
 }
 
 function dayText(time: number): string {

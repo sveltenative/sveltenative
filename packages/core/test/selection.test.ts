@@ -42,6 +42,8 @@ it("keeps a text field's selection in sync with the native field both ways", asy
     name.selectionDirection,
   ]).toEqual([1, 4, "backward"]);
   internals(app).web.selectRange(nodeIdOf(name), 3, 3);
+  expect(name.selectionDirection).toBe("forward");
+  app.profile = "ios";
   expect(name.selectionDirection).toBe("none");
   internals(app).web.selectRange(nodeIdOf(name), 2, 2);
   app.type(name, "!");

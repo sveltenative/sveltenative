@@ -175,6 +175,7 @@ export function cssPlan(): CssPlan {
       rule.name,
       PRELUDES.flatMap((prelude) => [
         `${rule.name}${prelude} {}`,
+        `${rule.name}${prelude} { syntax: "*"; inherits: false; }`,
         `${rule.name}${prelude};`,
       ]),
     ]),
