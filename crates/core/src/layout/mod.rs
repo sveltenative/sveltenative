@@ -1044,6 +1044,21 @@ impl<'a> Layout<'a> {
         node.item.as_deref().unwrap_or(&node.style)
     }
 
+    fn outer_edges(&self, id: NodeId, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let Some(style) = self.physical(id) else {
+            return ([0.0; 4], [0.0; 4], [0.0; 4]);
+        };
+        let mode = self.outer_mode(id);
+        let (padding, border) = edges(style, basis);
+        (
+            mode.logical(std::array::from_fn(|side| {
+                style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
+            })),
+            mode.logical(padding),
+            mode.logical(border),
+        )
+    }
+
     fn outer_mode(&self, id: NodeId) -> writing::Mode {
         let mut parent = self.tree.node(id).parent;
         while let Some(node) = parent {
@@ -2066,10 +2081,13 @@ impl<'a> Layout<'a> {
         basis: f32,
         order: u32,
     ) {
-        let (padding, border) = self.state.boxes[child]
-            .element
-            .and_then(|element| self.style(element))
-            .map_or(([0.0; 4], [0.0; 4]), |style| edges(style, basis));
+        let (padding, border) =
+            self.state.boxes[child]
+                .element
+                .map_or(([0.0; 4], [0.0; 4]), |element| {
+                    let (_, padding, border) = self.outer_edges(element, basis);
+                    (padding, border)
+                });
         let rect = |values: [f32; 4]| Rect {
             top: values[0],
             right: values[1],
@@ -3794,15 +3812,13 @@ impl<'a> Layout<'a> {
         while let Some((b, px, py, frag, (mode, size))) = stack.pop() {
             let before = out.len();
             let node = &self.state.boxes[b];
+            let inner = if b == root {
+                writing::Mode::Horizontal
+            } else {
+                self.mode(node.style_of)
+            };
             let used = writing::physical_layout(node.layout, mode, size);
-            let own = (
-                if b == root {
-                    writing::Mode::Horizontal
-                } else {
-                    self.mode(node.style_of)
-                },
-                [used.size.width, used.size.height],
-            );
+            let own = (inner, [used.size.width, used.size.height]);
             let (x, y) = (px + used.location.x, py + used.location.y);
             let mut shift = (0.0, 0.0);
             let mut pin = None;

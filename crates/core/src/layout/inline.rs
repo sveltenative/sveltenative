@@ -2481,7 +2481,7 @@ impl Layout<'_> {
         let margin: [f32; 4] = if anonymous {
             [0.0; 4]
         } else {
-            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))))
+            self.outer_edges(element, width).0.map(snap)
         };
         let horizontal = margin[1] + margin[3];
         let block = !anonymous
@@ -2564,10 +2564,12 @@ impl Layout<'_> {
         let size = output.size;
         let top = margin[0];
         let under = top + size.height + margin[2];
-        let bottom = if super::writing::is_central(style)
-            || self.state.boxes[child].cross && !super::writing::Mode::of(style).vertical()
-        {
-            (top + under) / 2.0
+        let cross = self.state.boxes[child].cross;
+        if cross && super::writing::Mode::of(style).vertical() {
+            return under;
+        }
+        let bottom = if cross || super::writing::is_central(style) {
+            under / 2.0
         } else {
             under
         };
@@ -3488,10 +3490,8 @@ impl Layout<'_> {
                 .map_or(style.rtl, |parent| parent.rtl);
             let is_left = style.float.physical(rtl) != crate::style::Float::Right;
             let size = node.measured;
-            let margin: [f32; 4] = std::array::from_fn(|side| {
-                style.margin[side].map_or(0.0, |m| snap(m.resolve(basis)))
-            });
-            let (padding, border) = super::edges(style, basis);
+            let (margin, padding, border) = self.outer_edges(element, basis);
+            let margin = margin.map(snap);
             let outer = [
                 position.x,
                 position.y,
@@ -4852,17 +4852,8 @@ impl Layout<'_> {
     }
 
     fn box_edges(&self, b: usize, basis: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
-        match self.state.boxes[b]
-            .element
-            .and_then(|element| self.style(element))
-        {
-            Some(style) => {
-                let (padding, border) = super::edges(style, basis);
-                let margin = std::array::from_fn(|side| {
-                    style.margin[side].map_or(0.0, |margin| margin.resolve(basis))
-                });
-                (margin, padding, border)
-            }
+        match self.state.boxes[b].element {
+            Some(element) => self.outer_edges(element, basis),
             None => ([0.0; 4], [0.0; 4], [0.0; 4]),
         }
     }

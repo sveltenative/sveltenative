@@ -15,8 +15,44 @@
   <div class="half">a</div>
   <div class="auto">bc de</div>
 </div>
+<p class="row">
+  x<span class="chip rl-chip">ab 一</span> y<span class="chip lr-chip">cd</span>
+  z<span class="chip sw-chip">ef</span>
+</p>
+<div class="rl-host">
+  a<span class="chip h-chip">gh</span>b<span class="chip">ij</span>
+</div>
 
 <style>
+  .row {
+    margin: 0;
+  }
+  .chip {
+    display: inline-block;
+    height: 60px;
+    margin: 1px 8px 12px 3px;
+    padding: 2px 4px 6px 1px;
+    border-width: 1px 2px 3px 4px;
+    border-style: solid;
+  }
+  .rl-chip {
+    writing-mode: vertical-rl;
+  }
+  .lr-chip {
+    writing-mode: vertical-lr;
+  }
+  .sw-chip {
+    writing-mode: sideways-lr;
+  }
+  .rl-host {
+    writing-mode: vertical-rl;
+    height: 150px;
+  }
+  .h-chip {
+    writing-mode: horizontal-tb;
+    height: auto;
+    width: 50px;
+  }
   .rl {
     writing-mode: vertical-rl;
   }
