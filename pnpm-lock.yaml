@@ -187,6 +187,7 @@ overrides:
 
 patchedDependencies:
   '@formatjs/intl-numberformat@10.2.1': 036ce95a0fa71ded918afe27acb2da8907d0ba0aee1910af697f0269f7cd09fa
+  '@formatjs/intl-pluralrules@7.2.1': 808bdbeae400ffeccaf41dd3c097542499686c19306ad90807a57a82b090eff8
 
 importers:
 
@@ -466,7 +467,7 @@ importers:
         version: 10.2.1(patch_hash=036ce95a0fa71ded918afe27acb2da8907d0ba0aee1910af697f0269f7cd09fa)
       '@formatjs/intl-pluralrules':
         specifier: 7.2.1
-        version: 7.2.1
+        version: 7.2.1(patch_hash=808bdbeae400ffeccaf41dd3c097542499686c19306ad90807a57a82b090eff8)
       '@formatjs/intl-relativetimeformat':
         specifier: 13.0.6
         version: 13.0.6
@@ -3981,7 +3982,7 @@ snapshots:
       '@formatjs/bigdecimal': 0.2.12
       '@formatjs/intl-localematcher': 0.10.4
 
-  '@formatjs/intl-pluralrules@7.2.1':
+  '@formatjs/intl-pluralrules@7.2.1(patch_hash=808bdbeae400ffeccaf41dd3c097542499686c19306ad90807a57a82b090eff8)':
     dependencies:
       '@formatjs/bigdecimal': 0.2.12
       '@formatjs/intl-localematcher': 0.10.4
