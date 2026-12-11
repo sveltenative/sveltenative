@@ -24,13 +24,7 @@ import {
   SYNTHESIZED,
 } from "./intl-data.ts";
 import { assembleHosted, gapLoader } from "./intl-hosted.ts";
-
-type IntlPolyfill = {
-  name: string;
-  isStubbed: boolean;
-  after: Array<string>;
-  triggers: Array<readonly [object, string]>;
-};
+import { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 
 type Payload = {
   checks: Record<string, () => boolean>;
@@ -42,6 +36,8 @@ type IntlHost = {
   platform?: string;
   languages?: Array<string>;
   intlData?: Call;
+  load?: (url: string) => boolean;
+  intl?: boolean;
 };
 
 type CalendarDay = {
@@ -396,14 +392,30 @@ function hasLocale(name: string, tag: string): boolean {
   );
 }
 
-export function installIntl(
-  polyfills: Array<IntlPolyfill>,
-  loadPayload: () => Payload | undefined,
-): void {
+export function scriptPayload(base: string): () => Payload | undefined {
+  return () => {
+    host()?.load?.(new URL(INTL_SCRIPT, base).href);
+    return Reflect.get(globalThis, "__sveltenativeIntl") as Payload | undefined;
+  };
+}
+
+export function installIntl(loadPayload: () => Payload | undefined): void {
   const pending = new Map(
-    polyfills
-      .filter((polyfill) => polyfill.isStubbed)
-      .map((polyfill) => [polyfill.name, polyfill]),
+    INTL_APIS.filter(
+      ({ name, scope }) =>
+        scope === "constructor" ||
+        typeof Reflect.get(Intl, name) !== "function",
+    ).map((api) => [
+      api.name,
+      {
+        name: api.name,
+        after: api.after,
+        triggers: api.triggers.map(
+          ([type, key]) =>
+            [(type === "Number" ? Number : Date).prototype, key] as const,
+        ),
+      },
+    ]),
   );
   let payload: Payload | undefined;
   const loaded = (): Payload => {
@@ -916,7 +928,9 @@ export function installIntl(
     restores.set(name, [restoreIntl, ...restoreTriggers]);
   }
 
-  const call = host()?.intlData;
-  if (call != null && host()?.platform === "android")
+  const native = host();
+  if (native != null) native.intl = true;
+  const call = native?.intlData;
+  if (call != null && native?.platform === "android")
     installCollator(call, () => device);
 }

@@ -2,6 +2,7 @@ import { createContext, runInContext, Script } from "node:vm";
 import { build } from "vite";
 import { expect, it } from "vitest";
 import { INTL_MODULE, intlPolyfills } from "#vite-intl";
+import { workerRuntime } from "#vite-workers";
 import { iosHost } from "./intl-host.ts";
 
 const ENTRY = "\0sveltenative:intl-pairs";
@@ -93,27 +94,58 @@ async function deviceBundle(): Promise<Bundle> {
   return { main: new Script(main), lazy: new Script(lazy), host: iosHost() };
 }
 
-function runtime(bundle: Bundle, platform: string): (code: string) => string {
-  const context = createContext({
-    URL,
-    location: { href: "https://localhost/" },
-  });
+const WORKER_URL = "https://localhost/assets/worker.js";
+
+function runtime(
+  bundle: Bundle,
+  platform: string,
+  worker?: Script,
+): (code: string) => string {
+  const context = createContext(
+    worker == null
+      ? { URL, location: { href: "https://localhost/" } }
+      : { TextEncoder, TextDecoder },
+  );
   runInContext(
     `for (const name of ${JSON.stringify(POLYFILLED)}) delete Intl[name];`,
     context,
   );
   const call = bundle.host.intlData as Call;
-  Reflect.set(context, "__sveltenative", {
-    ...bundle.host,
-    platform,
-    intlData: platform === "android" ? androidData(call) : call,
-    load: (url: string): boolean => {
-      if (!url.endsWith("/intl.js")) return false;
-      bundle.lazy.runInContext(context);
-      return true;
-    },
-  });
-  bundle.main.runInContext(context);
+  const intlData = platform === "android" ? androidData(call) : call;
+  const hasLoaded = (url: string): boolean => {
+    if (url === WORKER_URL) return true;
+    if (url !== "https://localhost/intl.js") return false;
+    bundle.lazy.runInContext(context);
+    return true;
+  };
+  if (worker == null) {
+    Reflect.set(context, "__sveltenative", {
+      ...bundle.host,
+      platform,
+      intlData,
+      load: hasLoaded,
+    });
+    bundle.main.runInContext(context);
+  } else {
+    Reflect.set(context, "__sveltenative", {
+      intlData,
+      load: hasLoaded,
+      portChannel: () => [2, 3],
+      portStart: () => {},
+      worker: JSON.stringify({
+        url: WORKER_URL,
+        name: "",
+        type: "classic",
+        runtime: "https://localhost/__sveltenative/worker-runtime.js",
+        port: 1,
+        languages: bundle.host.languages,
+        intl: true,
+        identity: null,
+        platform,
+      }),
+    });
+    worker.runInContext(context);
+  }
   return (code) =>
     runInContext(
       `(() => { try { return String(${code}); } catch (error) { return "error " + error.message; } })()`,
@@ -122,6 +154,7 @@ function runtime(bundle: Bundle, platform: string): (code: string) => string {
 }
 
 const bundle = deviceBundle();
+const worker = (async () => new Script(await workerRuntime()))();
 
 it.each(["ios", "android"])(
   "gives every Intl API on %s the same answer whichever API a fresh runtime used first",
@@ -163,6 +196,24 @@ it.each(["ios", "android"])(
         `new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { timeZone: "UTC", dateStyle: "long" }).formatToParts(Date.UTC(2019, 4, 1)).map((part) => part.value).join("|")`,
       ),
     ).toContain("元|年");
+  },
+  120_000,
+);
+
+it.each(["ios", "android"])(
+  "gives every Intl API in a worker on %s the window's answer",
+  async (platform) => {
+    const window = runtime(await bundle, platform);
+    const scope = runtime(await bundle, platform, await worker);
+    const probes = [
+      ...Object.values(PROBES),
+      `new Intl.DateTimeFormat().resolvedOptions().locale`,
+      `new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { timeZone: "UTC", dateStyle: "long" }).format(Date.UTC(2019, 4, 1))`,
+      `Intl.supportedValuesOf("timeZone").length`,
+    ];
+    expect(probes.map((probe) => scope(probe))).toEqual(
+      probes.map((probe) => window(probe)),
+    );
   },
   120_000,
 );

@@ -197,6 +197,16 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
   platform->random = [](uint8_t *bytes, size_t length) {
     return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
   };
+  platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
+    @autoreleasepool {
+      NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
+                                        locale:[NSString stringWithUTF8String:tag.c_str()] ?: @""
+                                       request:[NSString stringWithUTF8String:request.c_str()] ?: @""];
+      std::u16string out(text.length, u'\0');
+      [text getCharacters:reinterpret_cast<unichar *>(out.data()) range:NSMakeRange(0, text.length)];
+      return out;
+    }
+  };
   return platform;
 }
 

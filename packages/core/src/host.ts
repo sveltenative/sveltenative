@@ -36,6 +36,7 @@ export type Host = Backend & {
   languages?: Array<string>;
   dateFormats?: () => string;
   intlData?: (kind: string, locale: string, request: string) => string;
+  intl?: boolean;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
