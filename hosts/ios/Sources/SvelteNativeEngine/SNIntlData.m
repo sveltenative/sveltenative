@@ -268,8 +268,12 @@ static NSDictionary *dateFacts(NSLocale *locale, NSString *tag, NSDictionary *re
   interval.timeZone = utc();
   NSMutableDictionary *samples = [NSMutableDictionary dictionary];
   NSDictionary<NSString *, NSArray<NSString *> *> *intervals = request[@"intervals"];
+  NSNumber *afternoon = ends[@"B"];
+  BOOL isMeridiem = afternoon != nil && [format(@"B", start) isEqualToString:format(@"a", start)] &&
+                    [format(@"B", sample(afternoon)) isEqualToString:format(@"a", sample(afternoon))];
   for (NSString *skeleton in intervals) {
-    interval.dateTemplate = skeletonOf(formats[skeleton] ?: patternFor(locale, skeleton));
+    NSString *template = skeletonOf(formats[skeleton] ?: patternFor(locale, skeleton));
+    interval.dateTemplate = isMeridiem ? [template stringByReplacingOccurrencesOfString:@"B" withString:@"a"] : template;
     NSMutableDictionary *fields = [NSMutableDictionary dictionary];
     for (NSString *field in intervals[skeleton]) {
       NSNumber *end = ends[field];

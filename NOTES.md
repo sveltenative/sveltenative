@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: flexible day periods in iOS date ranges
+
+- iOS 26's ICU crashes (SIGSEGV in `icu::DateIntervalFormat::formatImpl`) when `NSDateIntervalFormatter` formats a range across the morning and the afternoon with a `B` template in a locale whose `B` falls back to AM and PM. The crash affects 494 of the 1,034 locales on the simulator (`dz` among them). The host samples interval patterns for every `Bh`, `Bhm`, and `Bhms` skeleton the first time a locale formats a date, so `new Intl.DateTimeFormat("dz")` crashed the app. In Safari, `formatRange` with `dayPeriod` in `dz` never returns either, because the page's web content process dies.
+- Before it samples intervals, the host now compares `B` with `a` at the sample start and at the afternoon sample. When both match, it swaps `B` for `a` in the interval templates, which prints the AM and PM markers that Safari prints for `B` in a single date. A scan of every locale over every interval skeleton and sample range now runs without a crash. The macOS 27 ICU doesn't have this bug.
+
 ### 2026-12-11: Intl.Collator on iOS from libicucore
 
 - On iOS, `Intl.Collator` and `String.prototype.localeCompare` now use the system's ICU through the C API in `libicucore` (`ucol_open`, `ucol_setAttribute`, and `ucol_getSortKey`), the same way the Android host uses `android.icu`'s `RuleBasedCollator`. Because the iOS SDK ships `libicucore` but no ICU headers, `SNIntlICU.m` declares the few functions and attribute values it uses. The `SvelteNativeEngine` target links `icucore`. Both hosts answer the same `intlData` kinds (`collatorLocales`, `collator`, and `collationKey`), so `intl-collator.ts` runs unchanged on both platforms, in the window and in workers.
