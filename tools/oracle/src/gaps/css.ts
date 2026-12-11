@@ -200,6 +200,10 @@ export function cssChromium(plan: CssPlan): CssResult {
   };
   const known = new Set(plan.properties.map(([name]) => name));
   const computed = getComputedStyle(document.documentElement);
+  const initialOf = (name: string): string => {
+    const value = computed.getPropertyValue(name);
+    return CSS.supports(name, value) ? value : "initial";
+  };
   const runtime = new Set<string>(getComputedStyle(document.documentElement));
   for (const key of Object.keys(CSSStyleDeclaration.prototype))
     runtime.add(
@@ -207,7 +211,7 @@ export function cssChromium(plan: CssPlan): CssResult {
     );
   const extra = [...runtime]
     .filter((name) => !known.has(name) && CSS.supports(name, "initial"))
-    .map((name): [string, string] => [name, computed.getPropertyValue(name)]);
+    .map((name): [string, string] => [name, initialOf(name)]);
   const host = document.createElement("div");
   host.style.cssText =
     "container-type: size scroll-state; width: 100px; height: 100px";
@@ -226,9 +230,7 @@ export function cssChromium(plan: CssPlan): CssResult {
   style.textContent = "";
   return {
     properties: plan.properties.map(([name, value]): [string, boolean] => [
-      value != null && CSS.supports(name, value)
-        ? value
-        : computed.getPropertyValue(name),
+      value != null && CSS.supports(name, value) ? value : initialOf(name),
       CSS.supports(name, "initial"),
     ]),
     extra,

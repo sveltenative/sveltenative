@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: `-webkit-` aliases
+
+- The core resolves Chromium's `-webkit-` aliases through one sorted table in `style.rs`. The cascade, `getComputedStyle`, and `supports()` all read the standard name. Chromium's alias list comes from the inventory, because web-gaps can't list aliases (`getComputedStyle` doesn't enumerate them).
+- `-webkit-mask-composite` isn't an alias. The oracle showed that Chromium accepts only the Porter-Duff operators there (`clear`, `copy`, `source-over`, and the rest, plus `xor` and `plus-lighter`) and rejects `add`, `subtract`, `intersect`, and `exclude`. It reports the operator itself from `mask-composite`. The core keeps both sets in one list and composites the operators in the core's mask rasterizer, so the hosts need no change.
+- `supports()` used to accept a CSS-wide keyword with any name, which made `-webkit-box-reflect` look supported. It now requires a known property. When Chromium's computed value isn't one that its parser accepts, web-gaps probes with `initial`.
+
 ### 2026-12-10: line height units, tab stops, `:lang()`, and forced colors
 
 - `lh` and `rlh` resolve at style time. When `line-height` is `normal`, the core asks the host's text measurer for the font's line height (the same number layout uses), and only for elements whose declarations contain `lh`. `font-size` and `line-height` resolve `lh` against the parent. On the root, `rlh` in those two properties uses the initial style. When the root's line height changes, the whole tree restyles, as it does for `rem`.
