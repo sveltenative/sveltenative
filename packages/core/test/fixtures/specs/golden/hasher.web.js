@@ -1,4 +1,5 @@
-import { defineModule, type Event, type Int } from "@sveltenative/core/native";
+import type { Event, Int } from "@sveltenative/core/native";
+import { defineModule } from "@sveltenative/core/native";
 
 export interface Digest {
   hex: string;
