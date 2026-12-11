@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: window.postMessage and named access on Window
+
+- `window.postMessage` posts to the app's own window as in Chromium: it queues a task, checks the target origin against the app's origin, and fires a trusted `message` event carrying `source === window`, the app's origin, and any transferred ports. The Khronos WebGL harness needs it for its `setZeroTimeout`.
+- Named access on `Window` follows the HTML named-properties rules, checked against Chromium: ids on any element, and `name` on `embed`, `form`, `iframe`, `img`, and `object`. An iframe's window wins, and when more than one element matches, the name returns a live `HTMLCollection`. Real globals shadow names, and assignment replaces a name with a plain property. Because Hermes does not allow the global object's prototype to change (it calls proxies in that chain a bizarre state), the names are configurable accessors on `window` itself. Hooks on insertion and on `id` and `name` changes add them as they appear, as getters that read the tree live. Each update ends by removing names whose elements went, which keeps the cost off the hot path unless named elements change.
+
 ### 2026-12-11: every release build ships the worker runtime
 
 - The owner decided that every release build ships `__sveltenative/worker-runtime.js`. Before, a build shipped it only when a module outside `@sveltenative/core` mentioned `Worker`. A worker created from code the build never saw (code passed to `eval` or `new Function`, or a classic script loaded from the network) couldn't start in a release build. That rule traded web behavior for app size, and Known differences lists only platform limits.

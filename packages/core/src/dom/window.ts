@@ -139,6 +139,7 @@ import { installFonts } from "./fonts.ts";
 import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
+import { installNamedProperties } from "./named-properties.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
@@ -1095,6 +1096,7 @@ export function installWindow(): void {
   const host = nativeHost();
   session.load(initialURL());
   installFrames();
+  installNamedProperties();
   installCanvas();
   installMedia();
   installScripts();
