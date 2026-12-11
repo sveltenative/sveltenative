@@ -13,6 +13,18 @@
 <div class="start"><span class="big">Xp</span> Xp</div>
 <div class="both empty"></div>
 <div class="shorthand">Xp</div>
+<div class="both grow">Xp Xp</div>
+<div class="shorthand grow">Xp Xp</div>
+<div class="both shrink">
+  Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp
+</div>
+<div class="both">
+  <div class="float">X</div>
+  Xp
+</div>
+<div class="both">
+  <span class="float right">F</span>Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp Xp
+</div>
 <div class="both">
   <div></div>
   <p>Xp</p>
@@ -33,6 +45,26 @@
 
   p {
     margin: 0;
+  }
+
+  .float {
+    float: left;
+    width: 20px;
+    height: 20px;
+  }
+
+  .right {
+    float: right;
+    height: 50px;
+  }
+
+  .grow {
+    width: 200px;
+    text-fit: grow;
+  }
+
+  .shrink {
+    text-fit: shrink per-line-all;
   }
 
   .both {

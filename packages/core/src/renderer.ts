@@ -533,6 +533,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
+    applyAnchoring(isScheduled);
     resnap(isScheduled);
   }
 }
@@ -2846,6 +2847,7 @@ export class SNElement extends SNNode {
   }
 
   get scrollTop(): number {
+    bridge.flush();
     return slots(scrollerOf(this)).scrollPosition.y;
   }
 
@@ -2859,6 +2861,7 @@ export class SNElement extends SNNode {
   }
 
   get scrollLeft(): number {
+    bridge.flush();
     return slots(scrollerOf(this)).scrollPosition.x;
   }
 
@@ -5476,7 +5479,7 @@ function floorDevicePixel(value: number): number {
 
 function devicePixel(value: number): number {
   const scale = deviceScale();
-  return Math.round(value * scale) / scale;
+  return Math.fround(Math.round(value * scale) / scale);
 }
 
 function clientSize(element: SNElement): [width: number, height: number] {
@@ -5516,18 +5519,22 @@ function scrollWith(
     floorDevicePixel(exactY),
   ];
   const position = {
-    x: Math.max(
-      0 - originX,
-      Math.min(
-        devicePixel(end.x),
-        devicePixel(width) - devicePixel(clientWidth) - originX,
+    x: Math.fround(
+      Math.max(
+        0 - originX,
+        Math.min(
+          devicePixel(end.x),
+          devicePixel(width) - devicePixel(clientWidth) - originX,
+        ),
       ),
     ),
-    y: Math.max(
-      0 - originY,
-      Math.min(
-        devicePixel(end.y),
-        devicePixel(height) - devicePixel(clientHeight) - originY,
+    y: Math.fround(
+      Math.max(
+        0 - originY,
+        Math.min(
+          devicePixel(end.y),
+          devicePixel(height) - devicePixel(clientHeight) - originY,
+        ),
       ),
     ),
   };
@@ -5576,6 +5583,26 @@ function resnapScroller(
   if (isMoving) queueScroll(scroller, "scroll", scrollAt);
   snapChange(scroller, landing, at);
   if (isMoving) queueScroll(scroller, "scrollend", scrollAt);
+}
+
+function applyAnchoring(isScheduled: boolean): void {
+  const adjusted = askCore({ op: "anchored" });
+  if (!Array.isArray(adjusted)) return;
+  const at =
+    isScheduled || frames.isInside
+      ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
+      : frames.index + 2;
+  for (const { id, x, y } of adjusted as Array<{
+    id: number;
+    x: number;
+    y: number;
+  }>) {
+    const scroller = id === 0 ? html : bridge.element(id);
+    if (scroller?.isConnected !== true) continue;
+    slots(scroller).scrollPosition = { x, y };
+    nativeHost()?.scrollTo?.(slots(scroller).nodeId, x, y);
+    queueScroll(scroller, "scroll", at);
+  }
 }
 
 function resnap(isScheduled: boolean): void {

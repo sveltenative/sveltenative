@@ -90,7 +90,7 @@
   }
 
   .near {
-    width: 91px;
+    width: 93px;
   }
 
   .pad {

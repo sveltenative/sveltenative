@@ -713,6 +713,12 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn line_boxes(&self, element: NodeId) -> &[[f32; 4]] {
+        self.box_of(element)
+            .and_then(|b| self.boxes[b].inline.as_deref())
+            .map_or(&[], |inline| &inline.lines)
+    }
+
     pub fn synthetic(&mut self) -> NodeId {
         self.next_synthetic = (self.next_synthetic + 1) & !SYNTHETIC;
         SYNTHETIC | self.next_synthetic

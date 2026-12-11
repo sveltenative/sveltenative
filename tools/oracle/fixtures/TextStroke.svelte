@@ -2,6 +2,7 @@
 <p data-pixels class="stroke fill">XpX</p>
 <p data-pixels class="thin">XpX</p>
 <p data-pixels class="thick">XpX</p>
+<p data-pixels class="wide">XpX</p>
 <p data-pixels class="current">XpX <span>XpX</span></p>
 <p data-pixels class="em">XpX</p>
 <p data-pixels class="only-fill">XpX <span>XpX</span></p>
@@ -28,6 +29,11 @@
   .thin {
     -webkit-text-stroke-width: thin;
     -webkit-text-stroke-color: green;
+  }
+
+  .wide {
+    -webkit-text-stroke: 3px teal;
+    -webkit-text-fill-color: white;
   }
 
   .thick {

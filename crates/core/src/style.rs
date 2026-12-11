@@ -623,6 +623,7 @@ pub struct ComputedStyle {
     pub ellipsis: bool,
     pub text_box_trim: [bool; 2],
     pub text_box_edge: Option<[u8; 2]>,
+    pub overflow_anchor: bool,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
     pub numeric: u8,
@@ -1030,6 +1031,7 @@ impl ComputedStyle {
             ellipsis: false,
             text_box_trim: [false; 2],
             text_box_edge: None,
+            overflow_anchor: true,
             line_clamp: None,
             box_orient_vertical: false,
             numeric: 0,
@@ -2766,6 +2768,7 @@ impl ComputedStyle {
             "text-overflow" => self.ellipsis = from.ellipsis,
             "text-box-trim" => self.text_box_trim = from.text_box_trim,
             "text-box-edge" => self.text_box_edge = from.text_box_edge,
+            "overflow-anchor" => self.overflow_anchor = from.overflow_anchor,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
             "font-variant-numeric" => self.numeric = from.numeric,
@@ -3582,6 +3585,14 @@ impl ComputedStyle {
                 };
                 true
             }
+            "overflow-anchor" => {
+                self.overflow_anchor = match value {
+                    "auto" => true,
+                    "none" => false,
+                    _ => return false,
+                };
+                true
+            }
             "text-box-edge" => {
                 let Some(edge) = text_box_edge(value) else {
                     return false;
@@ -4018,6 +4029,7 @@ impl ComputedStyle {
             }
             .to_owned(),
             "text-box-edge" => serialize_text_box_edge(self.text_box_edge),
+            "overflow-anchor" => if self.overflow_anchor { "auto" } else { "none" }.to_owned(),
             "contain" => container::serialize_contain(self.contain),
             "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
             "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
