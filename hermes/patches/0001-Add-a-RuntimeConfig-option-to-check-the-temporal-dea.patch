@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:45:51 -0500
+Subject: [PATCH 1/3] Add a RuntimeConfig option to check the temporal dead
+ zone
+
+RuntimeConfig::EnableTDZ turns on TDZ checks for source that the runtime
+compiles: evaluateJavaScript with source, eval, and the Function
+constructor. hermesc already has -Xenable-tdz for bytecode.
+
+A read or write that IRGen can prove happens before initialization now
+reports a warning and throws a ReferenceError when it runs, as the spec
+requires, instead of failing compilation. Code that never reaches the
+read keeps working.
+---
+ API/hermes/hermes.cpp                   |  1 +
+ include/hermes/BCGen/HBC/HBC.h          |  3 +++
+ include/hermes/VM/Runtime.h             |  7 +++++
+ lib/BCGen/HBC/BCProviderFromSrc.cpp     |  1 +
+ lib/IRGen/ESTreeIRGen.cpp               |  8 ++----
+ lib/VM/JSLib/eval.cpp                   |  1 +
+ lib/VM/Runtime.cpp                      |  1 +
+ public/hermes/Public/RuntimeConfig.h    |  3 +++
+ test/IRGen/flow/class-new-before-def.js |  2 +-
+ test/hermes/for-let-use-before-init.js  |  2 +-
+ unittests/API/APITest.cpp               | 36 +++++++++++++++++++++++++
+ 11 files changed, 57 insertions(+), 8 deletions(-)
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 6e0ccdd..19a648a 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -322,6 +322,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+ 
+     compileFlags_.enableGenerator = runtimeConfig.getEnableGenerator();
+     compileFlags_.enableES6BlockScoping = runtimeConfig.getES6BlockScoping();
++    compileFlags_.enableTDZ = runtimeConfig.getEnableTDZ();
+     compileFlags_.enableAsyncGenerators =
+         runtimeConfig.getEnableAsyncGenerators();
+     compileFlags_.emitAsyncBreakCheck =
+diff --git a/include/hermes/BCGen/HBC/HBC.h b/include/hermes/BCGen/HBC/HBC.h
+index 986cec9..428ca5d 100644
+--- a/include/hermes/BCGen/HBC/HBC.h
++++ b/include/hermes/BCGen/HBC/HBC.h
+@@ -68,6 +68,9 @@ struct CompileFlags {
+   bool enableGenerator{true};
+   /// Enable ES6 block scoping support
+   bool enableES6BlockScoping{false};
++  /// Throw a ReferenceError when a let, const, or class binding is read
++  /// before its declaration runs (the temporal dead zone).
++  bool enableTDZ{false};
+   /// Enable async generators support
+   bool enableAsyncGenerators{false};
+   /// Enable TypeScript support.
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index b58ab93..a970c92 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -997,6 +997,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+     return hasES6BlockScoping_;
+   }
+ 
++  bool hasTDZ() const {
++    return hasTDZ_;
++  }
++
+   bool hasIntl() const {
+     return hasIntl_;
+   }
+@@ -1241,6 +1245,9 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Set to true if we should enable ES6 block scoping.
+   const bool hasES6BlockScoping_;
+ 
++  /// Set to true if source compiled at runtime checks the temporal dead zone.
++  const bool hasTDZ_;
++
+   /// Set to true if we should enable ECMA-402 Intl APIs.
+   const bool hasIntl_;
+ 
+diff --git a/lib/BCGen/HBC/BCProviderFromSrc.cpp b/lib/BCGen/HBC/BCProviderFromSrc.cpp
+index 612cef5..e70a89c 100644
+--- a/lib/BCGen/HBC/BCProviderFromSrc.cpp
++++ b/lib/BCGen/HBC/BCProviderFromSrc.cpp
+@@ -104,6 +104,7 @@ BCProviderFromSrc::create(
+ 
+   CodeGenerationSettings codeGenOpts{};
+   codeGenOpts.test262 = compileFlags.test262;
++  codeGenOpts.enableTDZ = compileFlags.enableTDZ;
+ 
+   OptimizationSettings optSettings;
+   // If the optional value is not set, the parser will automatically detect
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index d6917d3..52c93e3 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -1362,9 +1362,7 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
+           if (Builder.getLocation().isValid()) {
+             auto &sm = Mod->getContext().getSourceErrorManager();
+             sm.message(
+-                Mod->getContext().getCodeGenerationSettings().test262
+-                    ? SourceErrorManager::DK_Warning
+-                    : SourceErrorManager::DK_Error,
++                SourceErrorManager::DK_Warning,
+                 Builder.getLocation(),
+                 "TDZ violation: reading from uninitialized variable '" +
+                     var->getName().str() + "'");
+@@ -1433,9 +1431,7 @@ ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+             if (Builder.getLocation().isValid()) {
+               auto &sm = Mod->getContext().getSourceErrorManager();
+               sm.message(
+-                  Mod->getContext().getCodeGenerationSettings().test262
+-                      ? SourceErrorManager::DK_Warning
+-                      : SourceErrorManager::DK_Error,
++                  SourceErrorManager::DK_Warning,
+                   Builder.getLocation(),
+                   "TDZ violation: writing to uninitialized variable '" +
+                       var->getName().str() + "'");
+diff --git a/lib/VM/JSLib/eval.cpp b/lib/VM/JSLib/eval.cpp
+index b1b46de..6999487 100644
+--- a/lib/VM/JSLib/eval.cpp
++++ b/lib/VM/JSLib/eval.cpp
+@@ -43,6 +43,7 @@ CallResult<HermesValue> evalInEnvironment(
+   compileFlags.lazy =
+       utf8code.size() >= compileFlags.preemptiveFileCompilationThreshold;
+   compileFlags.enableES6BlockScoping = runtime.hasES6BlockScoping();
++  compileFlags.enableTDZ = runtime.hasTDZ();
+   compileFlags.enableAsyncGenerators = runtime.hasAsyncGenerators();
+   compileFlags.test262 = runtime.test262;
+   compileFlags.requireSingleFunction = singleFunction;
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index e940299..f9c7e71 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -300,6 +300,7 @@ Runtime::Runtime(
+       hasES6Proxy_(runtimeConfig.getES6Proxy()),
+       hasAsyncGenerators_(runtimeConfig.getEnableAsyncGenerators()),
+       hasES6BlockScoping_(runtimeConfig.getES6BlockScoping()),
++      hasTDZ_(runtimeConfig.getEnableTDZ()),
+       hasIntl_(runtimeConfig.getIntl()),
+       hasMicrotaskQueue_(runtimeConfig.getMicrotaskQueue()),
+       shouldRandomizeMemoryLayout_(runtimeConfig.getRandomizeMemoryLayout()),
+diff --git a/public/hermes/Public/RuntimeConfig.h b/public/hermes/Public/RuntimeConfig.h
+index 0c16f2c..1d578db 100644
+--- a/public/hermes/Public/RuntimeConfig.h
++++ b/public/hermes/Public/RuntimeConfig.h
+@@ -68,6 +68,9 @@ class PinnedHermesValue;
+   /* Support for ES6 block scoping. */                                 \
+   F(constexpr, bool, ES6BlockScoping, false)                           \
+                                                                        \
++  /* Check the temporal dead zone in source compiled at runtime. */    \
++  F(constexpr, bool, EnableTDZ, false)                                 \
++                                                                       \
+   /* Support for async generators in eval. */                          \
+   F(constexpr, bool, EnableAsyncGenerators, false)                     \
+                                                                        \
+diff --git a/test/IRGen/flow/class-new-before-def.js b/test/IRGen/flow/class-new-before-def.js
+index 9cd7083..c04adcb 100644
+--- a/test/IRGen/flow/class-new-before-def.js
++++ b/test/IRGen/flow/class-new-before-def.js
+@@ -22,5 +22,5 @@
+ 
+ //CHECK: {{.*}}class-new-before-def.js:14:9: error: Cannot construct class before its definition.
+ 
+-//CHKTDZ: {{.*}}class-new-before-def.js:14:9: error: TDZ violation: reading from uninitialized variable 'C'
++//CHKTDZ: {{.*}}class-new-before-def.js:14:9: warning: TDZ violation: reading from uninitialized variable 'C'
+ //CHKTDZ: {{.*}}class-new-before-def.js:14:9: error: Cannot construct class before its definition.
+diff --git a/test/hermes/for-let-use-before-init.js b/test/hermes/for-let-use-before-init.js
+index d8e8ba0..9a0ae0a 100644
+--- a/test/hermes/for-let-use-before-init.js
++++ b/test/hermes/for-let-use-before-init.js
+@@ -22,4 +22,4 @@ for(f of arr) {
+ // CHECK: 0
+ // CHECK-NEXT: 1
+ 
+-// CHKTDZ: {{.*}}for-let-use-before-init.js:{{[0-9]+}}:{{[0-9]+}}: error: TDZ violation: reading from uninitialized variable 'i'
++// CHKTDZ: {{.*}}for-let-use-before-init.js:{{[0-9]+}}:{{[0-9]+}}: warning: TDZ violation: reading from uninitialized variable 'i'
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index 414a246..bbbf880 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1105,6 +1105,42 @@ TEST_F(HermesRuntimeTestWithDisableGenerator, WithDisableGenerator) {
+       << "Expected JSIException";
+ }
+ 
++class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
++ public:
++  HermesRuntimeTestWithTDZ()
++      : HermesRuntimeCustomConfigTest(
++            ::hermes::vm::RuntimeConfig::Builder()
++                .withES6BlockScoping(true)
++                .withEnableTDZ(true)
++                .build()) {}
++};
++
++TEST_F(HermesRuntimeTestWithTDZ, WithTDZ) {
++  auto read = [&](const char *code) {
++    return rt
++        ->evaluateJavaScript(std::make_unique<StringBuffer>(code), "")
++        .asString(*rt)
++        .utf8(*rt);
++  };
++  EXPECT_EQ(
++      read("var f = () => x; var r; try { f(); r = 'read'; } catch (e) "
++           "{ r = e.constructor.name; } let x = 1; r"),
++      "ReferenceError");
++  EXPECT_EQ(
++      read("var r; try { eval('y; let y = 1;'); r = 'read'; } catch (e) "
++           "{ r = e.constructor.name; } r"),
++      "ReferenceError");
++  EXPECT_EQ(
++      read("var r; try { new Function('z; const z = 1;')(); r = 'read'; } "
++           "catch (e) { r = e.constructor.name; } r"),
++      "ReferenceError");
++  EXPECT_EQ(
++      read("var g = () => k; var r = []; try { g(); } catch (e) "
++           "{ r.push(e.constructor.name); } class k {} r.push(typeof g()); "
++           "r.join()"),
++      "ReferenceError,function");
++}
++
+ TEST_P(HermesRuntimeTest, DiagnosticHandlerTestError) {
+   using DiagnosticHandler = hermes::DiagnosticHandler;
+ 
