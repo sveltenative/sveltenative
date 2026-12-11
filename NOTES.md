@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: FileReader and FileReaderSync
+
+- `FileReader` (in `web/file-reader.ts`) reads a blob in tasks, the way Chromium does: `loadstart` fires in the first task after the call, and `progress` (only for a non-empty blob), `load`, and `loadend` fire together in a later task, once the blob's bytes arrive through `Blob.arrayBuffer()`. A call made while a read is running throws Chromium's `InvalidStateError`. If `abort()` or a new read started from an event handler cancels the earlier read, that read's remaining events never fire. `readAsText` uses a byte order mark first, then the label, and falls back to UTF-8 for a label it doesn't know. `readAsDataURL` uses `application/octet-stream` for a blob without a type.
+- Workers get `FileReaderSync`, which shares the same conversions.
+- A minifying build can rename a class, as with `Event$2` in the main bundle or `f1` in the worker runtime. `exposeInterfaces` now replaces a `Symbol.toStringTag` that still holds the renamed class name with the interface name, so `String(event)` gives `[object Event]` in release builds too.
+- The `fileReader` interface probe compares the reader with Chromium on the headless host. A worker probe compares `FileReaderSync` on the devices.
+
 ### 2026-12-11: inline event handler attributes
 
 - Setting an `on*` content attribute on an HTML, SVG, or MathML element stores the source; the handler compiles the first time something reads the property or an event reaches it, as in Chromium. A handler on an element whose document has no window compiles to `null`. On `<body>` and `<frameset>`, the window's handlers (`onload`, `onresize`, `onerror`, and the rest) go to `window`, where `onerror` takes `event, source, lineno, colno, error`. SVG handlers name their argument `evt`.

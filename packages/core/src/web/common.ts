@@ -21,6 +21,7 @@ import { attachChannel } from "./channel.ts";
 import { markPlatform, structuredClone } from "./clone.ts";
 import { createCrypto } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
+import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
@@ -75,6 +76,7 @@ define("TextEncoderStream", TextEncoderStream);
 define("Blob", Blob);
 define("File", File);
 define("FormData", FormData);
+define("FileReader", FileReader);
 for (const [name, value] of Object.entries(canvasGlobals)) define(name, value);
 
 if (native?.request != null) {
