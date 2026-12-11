@@ -1,3 +1,4 @@
+import type { NativeObject } from "./object.ts";
 import type { Reader, Writer } from "./wire.ts";
 
 declare const EVENT: unique symbol;
@@ -34,16 +35,51 @@ export type NativeModule<Spec> = {
   ) => () => void;
 };
 
+export type WebValue<Value> = Value extends NativeObject
+  ? {
+      [
+        Key in keyof Value as Key extends "on"
+          ? never
+          : Value[Key] extends Event<never, unknown>
+            ? never
+            : Key
+      ]: Value[Key] extends Observed<infer Inner> ? Inner : Value[Key];
+    }
+  : Value extends
+        | Date
+        | URL
+        | Blob
+        | ArrayBuffer
+        | ArrayBufferView
+        | AbortSignal
+        | ReadableStream<unknown>
+    ? Value
+    : Value extends Array<infer Item>
+      ? Array<WebValue<Item>>
+      : Value extends Promise<infer Item>
+        ? Promise<WebValue<Item>>
+        : Value extends (...args: never) => unknown
+          ? Value
+          : Value extends object
+            ? { [Key in keyof Value]: WebValue<Value[Key]> }
+            : Value;
+
 export type WebModule<Spec> = {
   [
     Key in keyof Spec as Spec[Key] extends Event<never, unknown> ? never : Key
   ]: Spec[Key] extends Observed<infer Value>
-    ? Value
+    ? WebValue<Value>
     : Spec[Key] extends (
           ...args: infer Args
         ) => ReadableStream<Latest<infer Item>>
-      ? (...args: Args) => ReadableStream<Item>
-      : Spec[Key];
+      ? (
+          ...args: { [Index in keyof Args]: WebValue<Args[Index]> }
+        ) => ReadableStream<WebValue<Item>>
+      : Spec[Key] extends (...args: infer Args) => infer Result
+        ? (
+            ...args: { [Index in keyof Args]: WebValue<Args[Index]> }
+          ) => WebValue<Result>
+        : WebValue<Spec[Key]>;
 } & {
   observe?: (
     ...args: {

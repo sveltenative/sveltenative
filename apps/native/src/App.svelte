@@ -26,6 +26,11 @@
     }
   }
 
+  function teamed(lead: Probe) {
+    const team = Device.team({ lead, size: 3 });
+    return team.length === 3 && team[0] === lead && team[1] instanceof Probe;
+  }
+
   async function probe() {
     probed = "probing";
     const kept = new Probe("kept");
@@ -36,7 +41,7 @@
     kept.hit();
     kept.hit();
     const isSame = Device.same(kept) === kept;
-    const summary = `${isSame ? "same" : "different"} ${kept.label} ${kept.hits} struck ${struck}`;
+    const summary = `${isSame ? "same" : "different"} ${teamed(kept) ? "team" : "no team"} ${kept.label} ${kept.hits} struck ${struck}`;
     churn();
     const open = Device.probes();
     kept.close();

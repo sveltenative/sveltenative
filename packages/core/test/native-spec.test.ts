@@ -108,20 +108,14 @@ describe("the generators", () => {
     );
   });
 
-  it("allows native objects only as direct parameters, results, and properties", () => {
+  it("allows native objects anywhere but in a function's signature", () => {
     const session = "export declare class S { constructor(name: string); }\n";
-    expect(() => parse(`${session}${spec("f(): Array<S>")}`)).toThrow(
-      /nests the native object S/,
-    );
-    expect(() => parse(`${session}${spec("e: Event<S>")}`)).toThrow(
-      /nests the native object S/,
-    );
     expect(() =>
-      parse(`${session}export interface P { s: S }\n${spec("f(p: P): void")}`),
-    ).toThrow(/P.s nests the native object S/);
+      parse(`${session}${spec("f(cb: (s: S) => void): void")}`),
+    ).toThrow(/passes the native object S to a function/);
     expect(
       parse(
-        `${session}${spec("f(s?: S): S | null; g(): Promise<S>; readonly s: S")}`,
+        `${session}export interface P { s: S; all: Array<S> }\n${spec("f(s?: S, p?: P): S | null; g(): Promise<Record<string, S>>; readonly s: S; e: Event<P>")}`,
       )?.classes.map((each) => each.name),
     ).toEqual(["S"]);
   });

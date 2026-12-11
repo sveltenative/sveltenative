@@ -30,6 +30,7 @@ export type {
   NativeModule,
   Observed,
   WebModule,
+  WebValue,
 } from "./native/types.ts";
 export { defineModule } from "./native/web-module.ts";
 

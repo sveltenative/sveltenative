@@ -135,6 +135,9 @@ function read(type: SpecType): string {
     case "file": {
       return `r.${type.kind}()`;
     }
+    case "object": {
+      return `r.object(${type.name}.self)`;
+    }
     case "buffer": {
       return `r.buffer()`;
     }
@@ -192,6 +195,9 @@ function write(type: SpecType, value: string): string {
     case "blob":
     case "file": {
       return `w.${type.kind}(${value})`;
+    }
+    case "object": {
+      return `try w.object(${value})`;
     }
     case "buffer": {
       return `w.buffer(${value})`;
@@ -282,7 +288,7 @@ function result(type: SpecType, value: string): string {
       return `return .number(Double(${value}.nativeIndex))`;
     }
     default: {
-      return `let value = ${value}\n      var w = NativeWriter()\n      ${write(type, "value")}\n      return .bytes(w.bytes)`;
+      return `let value = ${value}\n      var w = self.nativeWriter()\n      ${write(type, "value")}\n      return .bytes(w.bytes)`;
     }
   }
 }
@@ -411,7 +417,7 @@ function emitter(event: EventMember, index: number): string {
   const hasDetail = event.detail.kind !== "void";
   const param = hasDetail ? `_ detail: ${swiftType(event.detail)}` : "";
   const encode = hasDetail
-    ? `    var w = NativeWriter()\n    do {\n      ${write(event.detail, "detail")}\n    } catch {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)`
+    ? `    var w = nativeWriter()\n    do {\n      ${write(event.detail, "detail")}\n    } catch {\n      nativeFailed(error)\n      return\n    }\n    nativeEmit(${index}, w)`
     : `    nativeEmit(${index}, nil)`;
   return `${comment(event.doc, "  ")}  func ${method}(${param}) {\n${encode}\n  }`;
 }

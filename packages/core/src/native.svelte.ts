@@ -46,6 +46,7 @@ export type {
   NativeModule,
   Observed,
   WebModule,
+  WebValue,
 } from "./native/types.ts";
 
 export function nativeView<

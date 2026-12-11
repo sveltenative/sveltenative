@@ -79,6 +79,13 @@ export default {
   },
   probes: () => counts.probes,
   same: (probe) => probe,
+  team: ({ lead, size }) => [
+    lead,
+    ...Array.from(
+      { length: size - 1 },
+      (_, index) => new Probe(`member ${index}`),
+    ),
+  ],
   stamp: (file, when, at) =>
     new Blob(
       [`${file.name}|${file.size}|${file.type}|${when.getTime()}|${at.host}`],

@@ -21,17 +21,25 @@ public enum NativeSlot {
 }
 
 @MainActor
-open class NativeObject {
+open class NativeObject: Equatable {
   var nativeHandle = 0.0
   var nativeBase = 0
   weak var nativeOwner: NativeModules?
 
   public init() {}
 
+  nonisolated public static func == (left: NativeObject, right: NativeObject) -> Bool {
+    left === right
+  }
+
   open var nativeSize: Int { 0 }
 
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) {
     nativeOwner?.emit(nativeBase + slot, writer, object: nativeHandle)
+  }
+
+  public func nativeWriter() -> NativeWriter {
+    NativeWriter(owner: nativeOwner, base: nativeBase)
   }
 
   public func nativeFailed(_ error: Error) {
@@ -276,7 +284,7 @@ public struct NativeArguments {
   let scratch: UnsafeRawBufferPointer
   let modules: NativeModules
 
-  public var reader: NativeReader { NativeReader(scratch) }
+  public var reader: NativeReader { NativeReader(scratch, modules: modules) }
 
   private func value(_ index: Int) throws -> SNValue {
     guard index < values.count else { throw DOMError.data("argument \(index) is missing") }
@@ -348,10 +356,23 @@ public struct NativeArguments {
 
 public struct NativeReader {
   private let bytes: UnsafeRawBufferPointer
+  private let modules: NativeModules?
   private var offset = 0
 
-  init(_ bytes: UnsafeRawBufferPointer) {
+  init(_ bytes: UnsafeRawBufferPointer, modules: NativeModules? = nil) {
     self.bytes = bytes
+    self.modules = modules
+  }
+
+  public mutating func object<T: NativeObject>(_ type: T.Type) throws -> T {
+    let handle = try f64()
+    guard Thread.isMainThread, let modules else {
+      throw DOMError.invalidState("a native object can only cross on the main thread during a module call")
+    }
+    guard let found = try MainActor.assumeIsolated({ try modules.object(handle, type) }) else {
+      throw DOMError.data("a native object is null")
+    }
+    return found
   }
 
   private mutating func take(_ size: Int) throws -> Int {
@@ -468,8 +489,26 @@ public struct NativeReader {
 
 public struct NativeWriter {
   public private(set) var bytes: Array<UInt8> = []
+  private let owner: NativeModules?
+  private let base: Int
 
-  public init() {}
+  public init() {
+    owner = nil
+    base = 0
+  }
+
+  init(owner: NativeModules?, base: Int) {
+    self.owner = owner
+    self.base = base
+  }
+
+  public mutating func object(_ value: NativeObject) throws {
+    guard Thread.isMainThread, let owner else {
+      throw DOMError.invalidState("a native object can only cross on the main thread during a module call")
+    }
+    let base = base
+    f64(try MainActor.assumeIsolated { try owner.send(value, base: base) })
+  }
 
   public mutating func u8(_ value: UInt8) {
     bytes.append(value)
@@ -585,6 +624,11 @@ public struct NativeWriter {
 extension NativeModule {
   public func nativeEmit(_ slot: Int, _ writer: NativeWriter?) {
     NativeModules.emit(self, slot: slot, writer: writer)
+  }
+
+  public func nativeWriter() -> NativeWriter {
+    let binding = NativeModules.bindings[ObjectIdentifier(self)]
+    return NativeWriter(owner: binding?.owner, base: binding?.base ?? 0)
   }
 
   public func nativeSend(_ object: NativeObject?) throws -> Double {

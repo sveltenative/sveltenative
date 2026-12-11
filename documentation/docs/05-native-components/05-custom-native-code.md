@@ -83,7 +83,7 @@ Inline object types take their names from their owner, which is why the detail o
 
 A synchronous method gets its buffer arguments without a copy: a `RawSpan` in Swift and a direct `ByteBuffer` in Kotlin, which point at the JavaScript memory. Since that memory is valid only until the method returns, copy the bytes if you need them later. An asynchronous method gets a copy instead. A `BlobRef` holds a blob's type and bytes, and for a `File`, its name and modification time.
 
-An `AbortSignal`, a function, or a `ReadableStream` can appear only directly in a method's parameters or result. A native object can appear only directly in a method's parameters or result, in a property, or in a constructor's parameters. The build fails anywhere else, such as inside a record, an array, or an event.
+An `AbortSignal`, a function, or a `ReadableStream` can appear only directly in a method's parameters or result. Anywhere else, the build fails. A native object can appear anywhere in a spec, including inside records, arrays, maps, and events, except in the parameters or result of a function that a method takes.
 
 A native error reaches JavaScript as a `DOMException`. To choose its name, throw `DOMError.notAllowed("...")` in Swift or `DOMException.notAllowed("...")` in Kotlin. Any other error becomes an `OperationError`, except a canceled task, which becomes an `AbortError`.
 
@@ -265,7 +265,7 @@ Because the spec file exports the class, app code imports it next to the module 
 </script>
 ```
 
-A class follows the same rules as a module for its methods, properties, `Observed` values, and events, and `on` listens to the events of one object. Extending `NativeObject` gives the class its typed `on`. Objects also work as parameters and results of a module's methods, such as `Device.same(recorder)`. When native code passes back an object that JavaScript already holds, JavaScript gets that same object, so that `===` works.
+A class follows the same rules as a module for its methods, properties, `Observed` values, and events, and `on` listens to the events of one object. Extending `NativeObject` gives the class its typed `on`. Objects also work in a module's methods, as in `Device.same(recorder)`, and inside the records and arrays they take and return, as in `Device.tracks(): Array<Recorder>`. When native code passes back an object that JavaScript already holds, JavaScript gets that same object, so that `===` works.
 
 `close()` releases the native object at once, after which calling the object throws an `InvalidStateError`. The garbage collector releases an object that nobody closed. In development, when a class declares `close()`, the first object of that class that the garbage collector releases logs where it was created.
 
@@ -621,7 +621,7 @@ it("binds the slider and reads the battery", async () => {
 
 `app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Emitting the name of an `Observed` property, as in `app.natives.emit("Device", "taps")`, tells the app that its value changed. A stub for a stream can return a `ReadableStream` or an async generator. The generator's `finally` block runs when the reader cancels. Aborted calls reject without waiting for an asynchronous stub, which receives the real `AbortSignal` and function arguments. Without a stub, a function returns `undefined`, and `app.natives.isObserved("Device", "tick")` tells you whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
-A stub for a class is a class under the module's stubs, as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`. Its methods and properties stand in for the objects that the app creates.
+A stub for a class is a class under the module's stubs (as in `modules: { Device: { Recorder: class { stop = async () => new File([], "memo.m4a") } } }`). Its methods and properties stand in for the objects that the app creates. When a stub returns an instance of the class, even inside an array or a record, the app receives it as a `Recorder`.
 
 ## Accessibility
 
