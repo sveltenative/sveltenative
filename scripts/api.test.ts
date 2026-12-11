@@ -14,7 +14,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const reference = path.join(root, "documentation", "docs", "98-reference");
 const GENERATED =
   /<!-- generated: ([\w-]+) -->\n([\s\S]*?)<!-- end generated -->/g;
-const PROPER_NOUNS = new Set(["Hermes"]);
+const PROPER_NOUNS = new Set(["Chrome", "Hermes", "Safari"]);
 const WEB_API =
   /^packages\/core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)/;
 
@@ -91,6 +91,13 @@ describe("the public API", () => {
     const sections = Object.entries(await apiSections());
     for (const [key, section] of sections)
       expect(blocks.get(key), key).toBe(section.trim());
+  });
+
+  it("prints a type alias from another file with that file's text", () => {
+    const options = exportsOf("packages/core/src/headless.ts").find(
+      ({ name }) => name === "HeadlessOptions",
+    );
+    expect(options?.signature).toContain('profile?: "android" | "ios";');
   });
 
   it("gives Swift and Kotlin modules the same DSL", () => {

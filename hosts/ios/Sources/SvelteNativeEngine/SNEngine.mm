@@ -417,10 +417,12 @@ static jsi::Value query(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &sc
   return out;
 }
 
-static jsi::Value matches(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &selector) {
+static jsi::Value matches(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &selector,
+                          const jsi::Value &scope) {
   std::string text = selector.asString(rt).utf8(rt);
   int32_t result = sn_core_matches(engine->_core, static_cast<uint32_t>(id.asNumber()),
-                                   {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+                                   {reinterpret_cast<const uint8_t *>(text.data()), text.size()},
+                                   static_cast<uint32_t>(scope.asNumber()));
   if (result < 0) return jsi::Value::null();
   return jsi::Value(result == 1);
 }
@@ -610,8 +612,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "computed", 2,[](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return computed(engine, rt, args[0], args[1]);
   });
-  method(host, "matches", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    return matches(engine, rt, args[0], args[1]);
+  method(host, "matches", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return matches(engine, rt, args[0], args[1], args[2]);
   });
   method(host, "query", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return query(engine, rt, args[0], args[1]);

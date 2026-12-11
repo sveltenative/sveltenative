@@ -2,6 +2,7 @@ import { CookieJar } from "tough-cookie";
 import type { Host } from "./host.ts";
 import type { ClipboardEntry } from "./web/clipboard.ts";
 import type { Entry } from "./web/data-store.ts";
+import type { DeviceSystem } from "./web/user-agent.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
@@ -94,6 +95,7 @@ export class HeadlessWeb {
   textSelection: Detail | null = null;
   clipboard: Array<ClipboardEntry> | null = null;
   isPasteDenied = false;
+  isOnline = true;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   picker: HeadlessPicker | null = null;
@@ -103,6 +105,7 @@ export class HeadlessWeb {
   } | null = null;
   scale = 3;
   storeLatency = 0;
+  system: Partial<Record<"android" | "ios", DeviceSystem>> = {};
 
   constructor(
     session = new Map<string, Map<string, string>>(),
@@ -177,6 +180,14 @@ export class HeadlessWeb {
       }
       case "scale": {
         return this.scale;
+      }
+      case "network": {
+        return this.isOnline;
+      }
+      case "system": {
+        return detail.profile === "ios" || detail.profile === "android"
+          ? this.system[detail.profile]
+          : undefined;
       }
       case "session.load": {
         return Object.fromEntries(this.store(detail));

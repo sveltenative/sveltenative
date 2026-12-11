@@ -233,9 +233,9 @@ function emulatorSerial(name: string): string | null {
     if (avd === name) return serial;
     ports.push(Number(port));
   }
-  for (let port = 5554; port <= 5682; port += 2)
+  for (let port = 5584; port <= 5682; port += 2)
     if (!ports.includes(port)) return `emulator-${port}`;
-  throw new Error("heavy: every emulator port from 5554 to 5682 is taken");
+  throw new Error("heavy: every emulator port from 5584 to 5682 is taken");
 }
 
 function resolveDevice(name: string): Device {

@@ -239,6 +239,11 @@ export const PROPERTIES = [
 
 export const SKIPPED: Record<string, ReadonlyArray<string>> = {};
 
+export const PLATFORM_SHAPED: Record<string, string> = {
+  'input:is([type="date" i], [type="datetime-local" i], [type="month" i], [type="time" i], [type="week" i])':
+    "phones show a chooser instead of desktop Chromium's segmented fields, so the platform captures check these inputs, and index.html sizes them with Chrome on Android's rules",
+};
+
 export const SHAPES = [
   "path",
   "rect",

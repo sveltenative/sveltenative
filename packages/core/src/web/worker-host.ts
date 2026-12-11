@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
 
 export type WorkerSettings = {
@@ -8,7 +9,7 @@ export type WorkerSettings = {
   runtime: string;
   port: number;
   languages: Array<string>;
-  userAgent: string;
+  identity: BrowserIdentity | null;
   platform: string;
 };
 

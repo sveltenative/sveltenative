@@ -2027,7 +2027,7 @@
     "at-rule:@page": {"chromium":true,"bcd":true,"core":false,"status":"PRINT","example":"@page {}"},
     "at-rule:@position-try": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@position-try --a {}"},
     "at-rule:@private": {"chromium":false,"bcd":false,"core":false,"status":"unshipped","example":"@private {}"},
-    "at-rule:@property": {"chromium":false,"bcd":true,"core":true,"status":"disagree","example":"@property {}"},
+    "at-rule:@property": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@property --a { syntax: \"*\"; inherits: false; }"},
     "at-rule:@right-bottom": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-bottom {}"},
     "at-rule:@right-middle": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-middle {}"},
     "at-rule:@right-top": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-top {}"},

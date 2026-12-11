@@ -350,6 +350,134 @@ for (const Rect of [DOMRect, DOMRectReadOnly])
       new Rect(x, y, width, height),
   });
 
+type Quad = [DOMPoint, DOMPoint, DOMPoint, DOMPoint];
+
+const quads = slotted<{ points: Quad }>();
+
+function dictionary(
+  value: unknown,
+  type: string,
+  context: string,
+): Record<string, unknown> {
+  if (value == null) return {};
+  if (typeof value !== "object" && typeof value !== "function")
+    throw new TypeError(
+      `${context}The provided value is not of type '${type}'.`,
+    );
+  return value as Record<string, unknown>;
+}
+
+function member(
+  init: Record<string, unknown>,
+  key: string,
+  fallback: number,
+): number {
+  const value = init[key];
+  return value === undefined ? fallback : Number(value);
+}
+
+function pointFrom(value: unknown, context: string): DOMPoint {
+  const init = dictionary(value, "DOMPointInit", context);
+  const w = member(init, "w", 1);
+  const x = member(init, "x", 0);
+  const y = member(init, "y", 0);
+  const z = member(init, "z", 0);
+  return new DOMPoint(x, y, z, w);
+}
+
+export class DOMQuad {
+  static fromRect(...args: [other?: unknown]): DOMQuad {
+    const init = dictionary(
+      args[0],
+      "DOMRectInit",
+      "Failed to execute 'fromRect' on 'DOMQuad': ",
+    );
+    const height = member(init, "height", 0);
+    const width = member(init, "width", 0);
+    const x = member(init, "x", 0);
+    const y = member(init, "y", 0);
+    return new DOMQuad(
+      { x, y },
+      { x: x + width, y },
+      { x: x + width, y: y + height },
+      { x, y: y + height },
+    );
+  }
+
+  static fromQuad(...args: [other?: unknown]): DOMQuad {
+    const context = "Failed to execute 'fromQuad' on 'DOMQuad': ";
+    const init = dictionary(args[0], "DOMQuadInit", context);
+    const points = ["p1", "p2", "p3", "p4"].map((key) =>
+      pointFrom(
+        init[key],
+        `${context}Failed to read the '${key}' property from 'DOMQuadInit': `,
+      ),
+    );
+    return new DOMQuad(...points);
+  }
+
+  constructor(...args: Array<unknown>) {
+    const context = "Failed to construct 'DOMQuad': ";
+    const [p1, p2, p3, p4] = [0, 1, 2, 3].map((index) =>
+      pointFrom(args[index], context),
+    ) as Quad;
+    quads.slots.set(this, { points: [p1, p2, p3, p4] });
+  }
+
+  get p1(): DOMPoint {
+    return quads.slot(this).points[0];
+  }
+
+  get p2(): DOMPoint {
+    return quads.slot(this).points[1];
+  }
+
+  get p3(): DOMPoint {
+    return quads.slot(this).points[2];
+  }
+
+  get p4(): DOMPoint {
+    return quads.slot(this).points[3];
+  }
+
+  getBounds(): DOMRect {
+    const { points } = quads.slot(this);
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    return new DOMRect(
+      left,
+      top,
+      Math.max(...xs) - left,
+      Math.max(...ys) - top,
+    );
+  }
+
+  toJSON(): Record<string, DOMPoint> {
+    const [p1, p2, p3, p4] = quads.slot(this).points;
+    return { p1, p2, p3, p4 };
+  }
+}
+
+idl(DOMQuad);
+
+registerHostType({
+  name: "DOMQuad",
+  matches: (value) => value instanceof DOMQuad,
+  clone: (value) =>
+    quads
+      .slot(value)
+      .points.flatMap((point) => [point.x, point.y, point.z, point.w]),
+  create: (values) =>
+    new DOMQuad(
+      ...[0, 4, 8, 12].map((start) => {
+        const [x, y, z, w] = values.slice(start, start + 4);
+        return { x, y, z, w };
+      }),
+    ),
+});
+
 const matrices = slotted<{ m: Matrix; flat: boolean }>();
 
 function matrixOf(matrix: DOMMatrixReadOnly): { m: Matrix; flat: boolean } {

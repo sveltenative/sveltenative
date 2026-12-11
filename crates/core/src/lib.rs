@@ -1902,6 +1902,7 @@ impl Core {
                     &self.styles,
                     &mut self.layout,
                     self.measurer.as_ref(),
+                    self.env.profile,
                 )
                 .run(
                     self.env.width,
@@ -2967,25 +2968,8 @@ impl Core {
         }
         let style = self.style(id)?;
         let element = self.tree.element(id)?;
-        let owner = self
-            .tree
-            .node(id)
-            .parent
-            .and_then(|parent| self.tree.element(parent))?;
-        match (element.tag.as_str(), owner.labeled_input()) {
-            (
-                "::after",
-                Some(input @ (tree::LabeledInput::Calendar | tree::LabeledInput::Clock)),
-            ) => {
-                let glyph = if input == tree::LabeledInput::Clock {
-                    glyph::Glyph::Clock
-                } else {
-                    glyph::Glyph::Calendar
-                };
-                let shade = if style.dark { 255 } else { 0 };
-                Some((glyph, values::Rgba::rgb8(shade, shade, shade)))
-            }
-            ("::marker", _) => {
+        match element.tag.as_str() {
+            "::marker" => {
                 let symbol = style
                     .generated
                     .symbol()
@@ -4364,9 +4348,10 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
-    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+    pub fn matches(&self, id: NodeId, selector: &str, scope: NodeId) -> Option<bool> {
         self.tree.get(id)?;
-        select::matches(&self.tree, id, selector)
+        self.tree.get(scope)?;
+        select::matches(&self.tree, id, selector, scope)
     }
 
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<std::borrow::Cow<'_, str>> {

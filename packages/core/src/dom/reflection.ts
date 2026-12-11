@@ -16,6 +16,7 @@ import {
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { declarationOf } from "./xml-markup.ts";
 
 type Kind = "string" | "nullable" | "url" | "boolean";
 
@@ -422,9 +423,9 @@ function read(element: SNElement, attribute: string): string | null {
   return slots(element).attributes.get(attribute) ?? null;
 }
 
-function resolved(value: string): string {
+function resolved(value: string, element: SNElement): string {
   try {
-    return new URL(value, document.baseURI).href;
+    return new URL(value, element.baseURI).href;
   } catch {
     return value;
   }
@@ -457,7 +458,7 @@ function simple(kind: Kind, attribute: string): PropertyDescriptor {
     (element) => {
       const value = read(element, attribute);
       if (value == null) return "";
-      return kind === "url" ? resolved(value) : value;
+      return kind === "url" ? resolved(value, element) : value;
     },
     (element, value) =>
       writeAttribute(
@@ -775,7 +776,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       const href = read(element, "href");
       if (href == null) return "";
       try {
-        return new URL(href, document.baseURI)[part];
+        return new URL(href, element.baseURI)[part];
       } catch {
         return "";
       }
@@ -785,7 +786,7 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
       if (href == null) return;
       let url: URL;
       try {
-        url = new URL(href, document.baseURI);
+        url = new URL(href, element.baseURI);
       } catch {
         return;
       }
@@ -932,10 +933,16 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
 };
 
 const WINDOW_HANDLERS =
-  "afterprint beforeprint beforeunload blur error focus gamepadconnected gamepaddisconnected hashchange languagechange load message messageerror offline online pagehide pageshow popstate rejectionhandled resize scroll storage unhandledrejection unload";
+  "afterprint beforeprint beforeunload blur error focus hashchange languagechange load message messageerror offline online orientationchange pagehide pageshow popstate rejectionhandled resize scroll storage unhandledrejection";
 
 function windowHandlers(): PropertyDescriptorMap {
-  const descriptors: PropertyDescriptorMap = {};
+  const descriptors: PropertyDescriptorMap = {
+    ...handlerDescriptors("gamepadconnected gamepaddisconnected"),
+    onunload: accessor(
+      () => null,
+      () => {},
+    ),
+  };
   for (const event of WINDOW_HANDLERS.split(" ")) {
     const name = `on${event}`;
     descriptors[name] = accessor(
@@ -1045,10 +1052,12 @@ const documentMembers: PropertyDescriptorMap = {
     configurable: true,
     enumerable: true,
     get(this: SNDocument): boolean {
-      return standalone.get(this) ?? false;
+      return standalone.get(this) ?? declarationOf(this)?.standalone ?? false;
     },
     set(this: SNDocument, value: unknown) {
-      standalone.set(this, Boolean(value));
+      const declaration = declarationOf(this);
+      if (declaration == null) standalone.set(this, Boolean(value));
+      else declaration.standalone = Boolean(value);
     },
   },
 };

@@ -1,5 +1,5 @@
 import type { Buffer } from "node:buffer";
-import type { Browser, CDPSession } from "playwright-core";
+import type { Browser, CDPSession, Page } from "playwright-core";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { chromium } from "playwright-core";
 import { expect, inject, it } from "vitest";
 import type { DateFormats, DateLocale } from "#date-locale";
 import { dateLocale, EN_US_LOCALE } from "#date-locale";
-import { pickerLabel } from "#temporal";
+import { chooserLabel } from "#temporal";
 
 const { context: PHONE, args: PHONE_ARGS, meta: PHONE_META } = inject("phone");
 
@@ -17,7 +17,6 @@ type Case = {
   type: string;
   value?: string;
   attributes?: Record<string, string>;
-  hasSeconds?: boolean;
 };
 
 type Child = { pseudo: string; text: string; now: string };
@@ -42,19 +41,14 @@ const CASES: Array<Case> = [
   },
   { type: "date", attributes: { max: "2030-12-31" } },
   { type: "time", value: "09:30" },
-  { type: "time", value: "21:05:07", hasSeconds: true },
+  { type: "time", value: "21:05:07" },
   { type: "time" },
-  {
-    type: "time",
-    value: "00:30:15.250",
-    attributes: { step: "0.001" },
-    hasSeconds: true,
-  },
-  { type: "time", attributes: { step: "0.5" }, hasSeconds: true },
+  { type: "time", value: "00:30:15.250", attributes: { step: "0.001" } },
+  { type: "time", attributes: { step: "0.5" } },
   { type: "time", value: "13:45", attributes: { min: "13:00", max: "13:59" } },
   { type: "datetime-local", value: "2026-12-10T21:30" },
   { type: "datetime-local" },
-  { type: "datetime-local", value: "2026-12-10T09:30:45", hasSeconds: true },
+  { type: "datetime-local", value: "2026-12-10T09:30:45" },
   { type: "month", value: "2026-05" },
   { type: "month" },
   { type: "week", value: "2026-W05" },
@@ -66,28 +60,18 @@ const SAMPLES: Array<Case> = [
     type: "month",
     value: `2026-${String(month + 1).padStart(2, "0")}`,
   })),
-  {
-    type: "time",
-    value: "01:23:45.678",
-    attributes: { step: "0.001" },
-    hasSeconds: true,
-  },
+  { type: "time", value: "01:23:45.678", attributes: { step: "0.001" } },
   { type: "time", value: "08:59" },
 ];
 
-const EN_GB = {
-  date: "dd/MM/y",
-  time: "HH:mm",
-  timeWithSeconds: "HH:mm:ss",
-  dateTime: "dd/MM/y, HH:mm",
-  dateTimeWithSeconds: "dd/MM/y, HH:mm:ss",
-};
+const SEGMENTED_UI_DROPS = /\u{60C}/gu;
 
-const TWENTY_FOUR_HOURS = {
-  time: "HH:mm",
-  timeWithSeconds: "HH:mm:ss",
-  dateTime: "M/d/yy, HH:mm",
-  dateTimeWithSeconds: "M/d/yy, HH:mm:ss",
+const EARLIEST: Record<string, string> = {
+  date: "0001-01-01",
+  time: "00:00",
+  "datetime-local": "0001-01-01T00:00",
+  month: "0001-01",
+  week: "0001-W01",
 };
 
 function markup(cases: Array<Case>): string {
@@ -207,40 +191,6 @@ async function read(cdp: CDPSession): Promise<Array<Shown>> {
   return shown;
 }
 
-async function override(
-  cdp: CDPSession,
-  patterns: Array<string | null>,
-): Promise<void> {
-  const { root } = (await cdp.send("DOM.getDocument", {
-    depth: -1,
-    pierce: true,
-  })) as { root: DomNode };
-  const edits = find(
-    root,
-    (node) => attribute(node, "id") === "date-time-edit",
-  );
-  for (const [index, edit] of edits.entries()) {
-    const pattern = patterns[index];
-    if (pattern == null) continue;
-    const resolved = (await cdp.send("DOM.resolveNode", {
-      nodeId: edit.nodeId,
-    })) as { object: { objectId: string } };
-    await cdp.send("Runtime.callFunctionOn", {
-      objectId: resolved.object.objectId,
-      functionDeclaration: `function (pattern) { this.setAttribute("pattern", pattern); }`,
-      arguments: [{ value: pattern }],
-    });
-  }
-  await cdp.send("Runtime.evaluate", {
-    expression: `for (const input of document.querySelectorAll("input")) {
-      const step = input.getAttribute("step");
-      input.setAttribute("step", "7");
-      if (step == null) input.removeAttribute("step");
-      else input.setAttribute("step", step);
-    }`,
-  });
-}
-
 function field(shown: Shown, pseudo: string): string {
   return shown.children.find((child) => child.pseudo === pseudo)?.text ?? "";
 }
@@ -270,6 +220,7 @@ function chromiumLocale(
     child.pseudo.endsWith("millisecond-field"),
   );
   const formats: DateFormats = {
+    ...EN_US_LOCALE,
     date: at(1).pattern,
     time: at(4).pattern,
     timeWithSeconds: at(5).pattern,
@@ -288,40 +239,27 @@ function chromiumLocale(
   return dateLocale(formats, language);
 }
 
-function ours(locale: DateLocale): Array<string> {
-  return CASES.map(({ type, value = "", attributes = {} }) => {
-    const label = pickerLabel(
-      type,
-      value,
-      new Map(Object.entries(attributes)),
-      locale,
-    );
-    const parts = label
-      .slice(label.startsWith("\u{1D}") ? 1 : 0)
-      .split("\u{1F}")
-      .map((segment) =>
-        segment.startsWith("\u{1E}")
-          ? (segment.split("\u{1E}", 2)[1] ?? "").replaceAll(
-              /[\u{202C}\u{202D}]/gu,
-              "",
-            )
-          : segment,
-      );
-    return `${type} ${value} ${label.startsWith("\u{1D}") ? "rtl" : "ltr"}: ${parts.join("|")}`;
-  });
-}
-
-function theirs(shown: Array<Shown>): Array<string> {
-  return CASES.map(
-    ({ type, value = "" }, index) =>
-      `${type} ${value} ${shown[index]?.isRtl === true ? "rtl" : "ltr"}: ${shown[index]?.children.map((child) => child.text).join("|") ?? ""}`,
+async function messages(
+  page: Page,
+  cases: Array<Case>,
+): Promise<Array<string>> {
+  await page.setContent(
+    PHONE_META +
+      cases
+        .map(
+          ({ type, value = "" }) =>
+            `<input type="${type}" min="${value}" value="${EARLIEST[type] ?? ""}">`,
+        )
+        .join(""),
+  );
+  return page.evaluate(() =>
+    [...document.querySelectorAll("input")].map(
+      (input) => input.validationMessage,
+    ),
   );
 }
 
-async function render(
-  language: string,
-  overrides?: (locale: DateLocale) => DateLocale,
-): Promise<{ expected: Array<string>; actual: Array<string>; week: string }> {
+async function render(language: string): Promise<Array<string>> {
   const { browser, close } = await launch(language);
   try {
     const context = await browser.newContext(PHONE);
@@ -329,66 +267,86 @@ async function render(
     await page.setContent(PHONE_META + markup([...CASES, ...SAMPLES]));
     const cdp = await context.newCDPSession(page);
     const everything = await read(cdp);
-    let shown = everything.slice(0, CASES.length);
     const locale = chromiumLocale(
       language,
-      shown,
+      everything.slice(0, CASES.length),
       everything.slice(CASES.length),
     );
-    const week = shown[15]?.pattern ?? "";
-    if (overrides == null)
-      return {
-        expected: theirs(shown),
-        actual: ours(locale),
-        week: locale.week === week ? week : `${locale.week} != ${week}`,
-      };
-    const changed = overrides(locale);
-    await override(
-      cdp,
-      CASES.map(({ type, hasSeconds = false }) => {
-        if (type === "date") return changed.date;
-        if (type === "time")
-          return hasSeconds ? changed.timeWithSeconds : changed.time;
-        if (type === "datetime-local")
-          return hasSeconds ? changed.dateTimeWithSeconds : changed.dateTime;
-        return null;
-      }),
-    );
-    const updated = await read(cdp);
-    shown = updated.slice(0, CASES.length);
-    return { expected: theirs(shown), actual: ours(changed), week };
+    const valued = CASES.filter(({ value }) => value != null);
+    const shown = await messages(page, valued);
+    return valued.map(({ type, value = "" }, index) => {
+      const label = chooserLabel(type, value, "android", locale);
+      const message = shown[index] ?? "";
+      const comparable = (text: string): string =>
+        locale.isRtl ? text.replaceAll(SEGMENTED_UI_DROPS, "") : text;
+      return comparable(message).includes(comparable(label))
+        ? `${type} ${value}: ${label}`
+        : `${type} ${value}: ${label} not in ${message}`;
+    });
   } finally {
     await close();
   }
 }
 
 it.each(["en-US", "de-DE", "fr-FR", "ja-JP", "ar-EG"])(
-  "labels date and time inputs as Chromium does in %s",
+  "formats chooser text as Chromium does in %s",
   async (language) => {
-    const { expected, actual, week } = await render(language);
-    expect(actual).toEqual(expected);
-    expect(week).not.toContain("!=");
+    const out = await render(language);
+    expect(out.filter((line) => line.includes(" not in "))).toEqual([]);
+    expect(out).toHaveLength(CASES.filter(({ value }) => value != null).length);
   },
   30_000,
 );
 
-it("labels date and time inputs with British patterns as Chromium does", async () => {
-  const { expected, actual } = await render("en-GB", (locale) => ({
-    ...locale,
-    ...EN_GB,
-  }));
-  expect(actual).toEqual(expected);
-  expect(actual[0]).toBe("date 2026-12-10 ltr: 10|/|12|/|2026");
-}, 30_000);
+it("formats chooser text with British and 24-hour patterns", () => {
+  const british = dateLocale(
+    {
+      ...EN_US_LOCALE,
+      date: "dd/MM/y",
+      time: "HH:mm",
+      timeWithSeconds: "HH:mm:ss",
+      dateTime: "dd/MM/y, HH:mm",
+      dateTimeWithSeconds: "dd/MM/y, HH:mm:ss",
+    },
+    "en-GB",
+  );
+  expect(chooserLabel("date", "2026-01-02", "android", british)).toBe(
+    "02/01/2026",
+  );
+  expect(chooserLabel("time", "09:05", "android", british)).toBe("09:05");
+  expect(chooserLabel("time", "21:05:07", "android", british)).toBe("21:05:07");
+  expect(
+    chooserLabel("datetime-local", "2026-01-02T00:30", "android", british),
+  ).toBe("02/01/2026, 00:30");
+});
 
-it("labels time inputs with a 24-hour clock as Chromium does", async () => {
-  const { expected, actual } = await render("en-US", (locale) => ({
-    ...locale,
-    ...TWENTY_FOUR_HOURS,
-  }));
-  expect(actual).toEqual(expected);
-  expect(actual[4]).toBe("time 09:30 ltr: 09|:|30");
-}, 30_000);
+it("formats chooser text as Safari on iOS does in en-US", () => {
+  const cases: Array<[string, string, string]> = [
+    ["date", "2026-12-10", "Dec 10, 2026"],
+    ["date", "2026-01-02", "Jan 2, 2026"],
+    ["time", "09:30", "9:30\u{202F}AM"],
+    ["time", "21:05:07", "9:05\u{202F}PM"],
+    ["time", "00:30:15.250", "12:30\u{202F}AM"],
+    ["datetime-local", "2026-12-10T21:30", "Dec 10, 2026 at 9:30\u{202F}PM"],
+    ["month", "2026-05", "May 2026"],
+    ["week", "2026-W05", "Week 5, 2026"],
+    ["date", "", ""],
+  ];
+  for (const [type, value, text] of cases)
+    expect(chooserLabel(type, value, "ios").split("\u{1E}", 1)[0]).toBe(text);
+});
+
+it("sends iOS width samples with the widest month and period", () => {
+  const [, digits, ...samples] = chooserLabel("date", "", "ios").split(
+    "\u{1E}",
+  );
+  expect(digits).toBe([..."0123456789"].join("\u{1F}"));
+  expect(samples).toContain("Sep 19, 2025");
+  expect(samples).toHaveLength(12);
+  expect(
+    chooserLabel("datetime-local", "", "ios").split("\u{1E}").slice(2),
+  ).toContain("May 19, 2025 at 10:55\u{202F}PM");
+});
 
 it("falls back to en-US without host formats", () => {
   expect(dateLocale(null, "de-DE")).toEqual(EN_US_LOCALE);

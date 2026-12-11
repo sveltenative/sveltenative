@@ -292,7 +292,7 @@ export class HeadlessHost {
       focusOrder: () => core.a11yFocusOrder(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
-      matches: (id, selector) => core.matches(id, selector),
+      matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query) => core.mediaMatches(query),
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);

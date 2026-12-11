@@ -62,20 +62,24 @@ function cargoSummary(output: string): string {
 
 const started = performance.now();
 const results = await Promise.all([
-  didPass({ name: "check", command: "pnpm", args: ["run", "check"] }),
   didPass({
     name: "header",
     command: "pnpm",
     args: ["run", "header", "--verify"],
   }),
   (async () => {
-    const isBuilt = await didPass({
-      name: "build:node",
-      command: "node",
-      args: ["scripts/build-node.ts"],
-    });
+    const isReady = await didPassInOrder([
+      { name: "build:node", command: "node", args: ["scripts/build-node.ts"] },
+      {
+        name: "kit sync",
+        command: "pnpm",
+        args: ["--filter", "kit", "exec", "svelte-kit", "sync"],
+      },
+    ]);
     const done = await Promise.all([
-      isBuilt &&
+      isReady &&
+        didPass({ name: "check", command: "pnpm", args: ["run", "check"] }),
+      isReady &&
         didPass({
           name: "vitest",
           command: "pnpm",

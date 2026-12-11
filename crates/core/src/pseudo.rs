@@ -3,11 +3,8 @@ use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
 use crate::select::PseudoElement;
-use crate::style::{ComputedStyle, Display, WhiteSpace};
-use crate::tree::{
-    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_RTL, PICKER_SEGMENT, Pseudo,
-    is_pseudo,
-};
+use crate::style::{ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
+use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, is_pseudo};
 use crate::values::Len;
 use crate::{Core, container};
 
@@ -78,36 +75,6 @@ fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
     Rc::make_mut(&mut style.generated).content =
         Content::Items(vec![Item::Text(Rc::from(text))], None);
     style
-}
-
-fn picker_text(label: &str, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
-    let mut text = String::new();
-    let mut width = 0.0f32;
-    let mut visible = |text: &str| {
-        measure(&text.replace(
-            [
-                '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
-            ],
-            "",
-        ))
-    };
-    for segment in label.trim_start_matches(PICKER_RTL).split(PICKER_SEGMENT) {
-        match segment.strip_prefix(PICKER_FIELD) {
-            Some(field) => {
-                text.push_str(field.split(PICKER_FIELD).next().unwrap_or_default());
-                let widest = field
-                    .split(PICKER_FIELD)
-                    .map(&mut visible)
-                    .fold(0.0, f32::max);
-                width += widest + 2.0 / crate::device::scale();
-            }
-            None => {
-                text.push_str(segment);
-                width += visible(segment);
-            }
-        }
-    }
-    (text, crate::device::ceil(width))
 }
 
 fn wants_box(style: &ComputedStyle) -> bool {
@@ -406,43 +373,29 @@ impl Core {
                 ComputedStyle::inheriting(style, initial),
                 element.file_status(),
             )),
-            (LabeledInput::Calendar | LabeledInput::Clock, Pseudo::Before) => {
-                let mut edit = ComputedStyle::inheriting(style, initial);
-                let (text, width) = picker_text(element.label.as_deref().unwrap_or(""), |text| {
-                    self.measurer.measure(text, &edit).width
-                });
-                edit.display = Display::Block;
-                edit.width = Some(Len::px(width));
-                edit.min_width = Some(Len::ZERO);
-                edit.flex_grow = 1.0;
-                edit.padding[0] = Len::px(1.0);
-                edit.padding[2] = Len::px(1.0);
-                edit.text_indent = Len::px(1.0);
-                edit.white_space = WhiteSpace::Pre;
-                edit.overflow_x = taffy::Overflow::Clip;
-                edit.overflow_y = taffy::Overflow::Clip;
-                Rc::make_mut(&mut edit.generated).content =
-                    Content::Items(vec![Item::Text(Rc::from(text))], None);
-                Some(edit)
-            }
-            (LabeledInput::Calendar | LabeledInput::Clock, Pseudo::After) => {
-                let is_clock = input == LabeledInput::Clock;
-                let mut icon = ComputedStyle::inheriting(style, initial);
-                icon.display = Display::Block;
-                let side = Len::px(crate::device::trunc_unit(
-                    icon.font_size * if is_clock { 1.05 } else { 1.0 },
-                ));
-                icon.width = Some(side);
-                icon.height = Some(side);
-                icon.padding = [Len::px(if is_clock { 3.0 } else { 2.0 }); 4];
-                if is_clock {
-                    icon.margin[if icon.rtl { 1 } else { 3 }] = Some(Len::px(8.0));
+            (LabeledInput::Temporal, Pseudo::Before) => {
+                let text = element.chooser_text();
+                let mut value = labeled(
+                    ComputedStyle::inheriting(style, initial),
+                    if text.is_empty() { "\u{a0}" } else { text },
+                );
+                value.display = Display::Block;
+                value.overflow_x = taffy::Overflow::Clip;
+                value.overflow_y = taffy::Overflow::Clip;
+                if self.env.profile == Profile::Ios {
+                    value.text_align = TextAlign::Center;
+                    value.width = Some(Len {
+                        pct: 100.0,
+                        ..Len::ZERO
+                    });
+                } else {
+                    let [start, end] = if value.rtl { [1, 3] } else { [3, 1] };
+                    value.margin = [Some(Len::px(1.0)); 4];
+                    value.margin[start] = Some(Len::px(4.0));
+                    value.margin[end] = Some(Len::px(24.0));
+                    value.white_space = WhiteSpace::Pre;
                 }
-                icon.visible = icon.visible
-                    && !self.tree.is_disabled(id)
-                    && element.attr("readonly").is_none();
-                Rc::make_mut(&mut icon.generated).content = Content::Items(Vec::new(), None);
-                Some(icon)
+                Some(value)
             }
             (LabeledInput::File, Pseudo::Marker)
             | (_, Pseudo::Marker | Pseudo::After | Pseudo::Backdrop) => None,

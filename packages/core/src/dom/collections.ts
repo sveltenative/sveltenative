@@ -1,6 +1,8 @@
 import type { SNParent } from "#renderer";
 import {
+  cachedList,
   document,
+  documentNodes,
   html,
   interfaces,
   nodesOf,
@@ -8,7 +10,7 @@ import {
   SNDocument,
   SNElement,
 } from "#renderer";
-import { unsupportedIndex, unsupportedName } from "#web/idl";
+import { newOperatorError, unsupportedIndex, unsupportedName } from "#web/idl";
 import {
   elementCollection,
   HTMLCollection,
@@ -35,10 +37,7 @@ function* tree(root: SNParent): Generator<SNElement> {
 
 function Option(...args: Array<unknown>): SNElement {
   const target: unknown = new.target;
-  if (target == null)
-    throw new TypeError(
-      "Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-    );
+  if (target == null) throw newOperatorError("Option");
   const [text, value, defaultSelected, selected] = args;
   const option = document.createElement("option");
   if (text !== undefined && String(text) !== "")
@@ -81,10 +80,25 @@ const ALL_NAMED = [
   "select",
   "textarea",
 ];
-const allNamedCollections = new Map<string, HTMLCollection>();
+type AllSource = {
+  elements: () => Array<SNElement>;
+  named: Map<string, HTMLCollection>;
+};
 
-function everyElement(): Array<SNElement> {
-  return [html, ...tree(html)];
+const sources = new WeakMap<object, AllSource>();
+
+function sourceOf(collection: object): AllSource {
+  const source = sources.get(collection);
+  if (source == null) throw new TypeError("Illegal invocation");
+  return source;
+}
+
+function* documentTree(owner: SNDocument): Generator<SNElement> {
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement) {
+      yield child;
+      yield* tree(child);
+    }
 }
 
 function isAllNamed(element: SNElement, name: string): boolean {
@@ -94,27 +108,35 @@ function isAllNamed(element: SNElement, name: string): boolean {
   );
 }
 
-function allNamed(name: string): SNElement | HTMLCollection | null {
+function allNamed(
+  source: AllSource,
+  name: string,
+): SNElement | HTMLCollection | null {
   if (name === "") return null;
-  const found = everyElement().filter((element) => isAllNamed(element, name));
+  const found = source
+    .elements()
+    .filter((element) => isAllNamed(element, name));
   if (found.length < 2) return found[0] ?? null;
   const cached =
-    allNamedCollections.get(name) ??
+    source.named.get(name) ??
     elementCollection(() =>
-      everyElement().filter((element) => isAllNamed(element, name)),
+      source.elements().filter((element) => isAllNamed(element, name)),
     );
-  allNamedCollections.set(name, cached);
+  source.named.set(name, cached);
   return cached;
 }
 
-function allIndexedOrNamed(key: string): SNElement | HTMLCollection | null {
-  if (isIndex(key)) return everyElement()[Number(key)] ?? null;
-  return allNamed(key);
+function allIndexedOrNamed(
+  source: AllSource,
+  key: string,
+): SNElement | HTMLCollection | null {
+  if (isIndex(key)) return source.elements()[Number(key)] ?? null;
+  return allNamed(source, key);
 }
 
-function allSupportedNames(): Array<string> {
+function allSupportedNames(source: AllSource): Array<string> {
   const names = new Set<string>();
-  for (const element of everyElement()) {
+  for (const element of source.elements()) {
     const id = element.getAttribute("id") ?? "";
     if (id !== "") names.add(id);
     const name = isHTML(element, ...ALL_NAMED)
@@ -134,12 +156,12 @@ class HTMLAllCollection {
   }
 
   get length(): number {
-    return everyElement().length;
+    return sourceOf(this).elements().length;
   }
 
   item(...args: Array<unknown>): SNElement | HTMLCollection | null {
     if (args.length === 0) return null;
-    return allIndexedOrNamed(String(args[0]));
+    return allIndexedOrNamed(sourceOf(this), String(args[0]));
   }
 
   namedItem(...args: Array<unknown>): SNElement | HTMLCollection | null {
@@ -147,11 +169,11 @@ class HTMLAllCollection {
       throw new TypeError(
         "Failed to execute 'namedItem' on 'HTMLAllCollection': 1 argument required, but only 0 present.",
       );
-    return allNamed(String(args[0]));
+    return allNamed(sourceOf(this), String(args[0]));
   }
 
   *[Symbol.iterator](): IterableIterator<SNElement> {
-    yield* everyElement();
+    yield* sourceOf(this).elements();
   }
 
   get [Symbol.toStringTag](): string {
@@ -167,7 +189,8 @@ Object.defineProperty(
 
 function callTarget(): void {}
 
-function allCollection(): HTMLAllCollection {
+function allCollection(elements: () => Array<SNElement>): HTMLAllCollection {
+  const source: AllSource = { elements, named: new Map() };
   const callable = callTarget.bind(null);
   Reflect.deleteProperty(callable, "length");
   Reflect.deleteProperty(callable, "name");
@@ -178,19 +201,19 @@ function allCollection(): HTMLAllCollection {
   const isNamed = (key: string | symbol): key is string =>
     typeof key === "string" &&
     !Reflect.has(target, key) &&
-    allNamed(key) != null;
+    allNamed(source, key) != null;
   const proxy: HTMLAllCollection = new Proxy(target, {
     apply(_target, _this, args: Array<unknown>) {
       return proxy.item(...args);
     },
     get(target, key) {
-      if (isIndex(key)) return everyElement()[Number(key)];
+      if (isIndex(key)) return elements()[Number(key)];
       if (typeof key === "symbol" || Reflect.has(target, key))
         return Reflect.get(target, key, proxy) as unknown;
-      return allNamed(key) ?? undefined;
+      return allNamed(source, key) ?? undefined;
     },
     has(target, key) {
-      if (isIndex(key)) return Number(key) < everyElement().length;
+      if (isIndex(key)) return Number(key) < elements().length;
       return Reflect.has(target, key) || isNamed(key);
     },
     set(target, key, value) {
@@ -200,7 +223,7 @@ function allCollection(): HTMLAllCollection {
     },
     deleteProperty(target, key) {
       if (isIndex(key)) {
-        if (Number(key) < everyElement().length)
+        if (Number(key) < elements().length)
           throw unsupportedIndex("HTMLAllCollection", key, true);
         return true;
       }
@@ -209,8 +232,10 @@ function allCollection(): HTMLAllCollection {
     },
     ownKeys(target) {
       return [
-        ...everyElement().map((_, index) => String(index)),
-        ...allSupportedNames().filter((name) => !Reflect.has(target, name)),
+        ...elements().map((_, index) => String(index)),
+        ...allSupportedNames(source).filter(
+          (name) => !Reflect.has(target, name),
+        ),
         ...Reflect.ownKeys(target),
       ];
     },
@@ -218,7 +243,7 @@ function allCollection(): HTMLAllCollection {
       const own = Reflect.getOwnPropertyDescriptor(target, key);
       if (own != null) return own;
       if (isIndex(key)) {
-        const element = everyElement()[Number(key)];
+        const element = elements()[Number(key)];
         return element == null
           ? undefined
           : {
@@ -230,13 +255,14 @@ function allCollection(): HTMLAllCollection {
       }
       if (!isNamed(key)) return;
       return {
-        value: allNamed(key),
+        value: allNamed(source, key),
         writable: false,
         enumerable: false,
         configurable: true,
       };
     },
   });
+  sources.set(proxy, source);
   return proxy;
 }
 
@@ -245,29 +271,42 @@ export function installCollections(): Record<string, unknown> {
     value: interfaces.named("HTMLOptionElement").prototype,
     writable: false,
   });
-  const embeds = liveCollection(html, (element) => isHTML(element, "embed"));
-  const collections = {
-    images: liveCollection(html, (element) => isHTML(element, "img")),
-    forms: liveCollection(html, (element) => isHTML(element, "form")),
-    links: liveCollection(
-      html,
-      (element) => isHTML(element, "a", "area") && element.hasAttribute("href"),
-    ),
-    anchors: liveCollection(
-      html,
-      (element) => isHTML(element, "a") && element.hasAttribute("name"),
-    ),
-    scripts: liveCollection(html, (element) => isHTML(element, "script")),
-    embeds,
-    plugins: embeds,
-    applets: liveCollection(html, () => false),
-    all: allCollection(),
+  const filters: Record<string, (element: SNElement) => boolean> = {
+    images: (element) => isHTML(element, "img"),
+    forms: (element) => isHTML(element, "form"),
+    links: (element) =>
+      isHTML(element, "a", "area") && element.hasAttribute("href"),
+    anchors: (element) => isHTML(element, "a") && element.hasAttribute("name"),
+    scripts: (element) => isHTML(element, "script"),
+    embeds: (element) => isHTML(element, "embed"),
+    applets: () => false,
   };
-  for (const [name, collection] of Object.entries(collections))
+  const main = new Map<string, unknown>([
+    ["all", allCollection(() => [html, ...tree(html)])],
+  ]);
+  for (const [name, isMember] of Object.entries(filters))
+    main.set(name, liveCollection(html, isMember));
+  main.set("plugins", main.get("embeds"));
+  for (const [name, collection] of main)
     Object.defineProperty(SNDocument.prototype, name, {
       configurable: true,
       enumerable: true,
-      get: () => collection,
+      get(this: SNDocument): unknown {
+        if (this === document) return collection;
+        const key = name === "plugins" ? "embeds" : name;
+        const isMember = filters[key];
+        return cachedList(this, `collection:${key}`, () =>
+          isMember == null
+            ? allCollection(() => [...documentTree(this)])
+            : elementCollection(
+                () =>
+                  [...documentTree(this)].filter((element) =>
+                    isMember(element),
+                  ),
+                true,
+              ),
+        );
+      },
     });
   return {
     HTMLCollection,

@@ -819,7 +819,12 @@ fn node_of(
         core.tree().element(node.node)
     };
     let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
-    let menu = is_box && element.is_some_and(crate::tree::Element::is_menu_list);
+    let menu = is_box
+        && element.is_some_and(|element| {
+            element.is_menu_list()
+                || core.env().profile == crate::style::Profile::Android
+                    && element.labeled_input() == Some(crate::tree::LabeledInput::Temporal)
+        });
     let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
     let pressed =
         control.is_some() && element.is_some_and(|element| element.state.has(State::ACTIVE));
@@ -1291,6 +1296,7 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         reduced_motion: env.reduced_motion,
         safe_area: env.safe_area,
         scale: env.scale,
+        ..core.core.env()
     });
 }
 
@@ -1804,13 +1810,19 @@ pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: 
 }
 
 /// # Safety
-/// `core` must be live and `selector` valid. Returns 1 when `id` matches, 0 when it does not,
-/// and -1 when the selector does not parse or `id` is unknown.
+/// `core` must be live and `selector` valid. Returns 1 when `id` matches with `scope` as the
+/// `:scope` element, 0 when it does not, and -1 when the selector does not parse or a node is
+/// unknown.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_matches(core: *mut SnCore, id: u32, selector: SnStr) -> i32 {
+pub unsafe extern "C" fn sn_core_matches(
+    core: *mut SnCore,
+    id: u32,
+    selector: SnStr,
+    scope: u32,
+) -> i32 {
     let core = unsafe { &*core };
     let selector = unsafe { selector.to_string() };
-    match core.core.matches(id, &selector) {
+    match core.core.matches(id, &selector, scope) {
         Some(true) => 1,
         Some(false) => 0,
         None => -1,

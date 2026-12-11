@@ -223,14 +223,6 @@
     "class": "PRINT",
     "reason": "Applies only to print. iOS and Android apps have no print or paged media."
   },
-  "member:Window.onbeforeprint": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
-  "member:Window.onafterprint": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
   "interface:CSSMarginRule": {
     "class": "PRINT",
     "reason": "Applies only to print. iOS and Android apps have no print or paged media."

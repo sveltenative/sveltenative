@@ -2034,3 +2034,32 @@ fn all_resets_every_property_but_direction() {
     assert_eq!(value(&mut core, late, "color"), "rgb(0, 128, 0)");
     assert_eq!(value(&mut core, late, "font-weight"), "400");
 }
+
+#[test]
+fn internal_media_features_match_only_in_the_user_agent_sheet() {
+    use sveltenative_core::style::media_matches;
+    let mut b = Builder::new();
+    b.sheet(
+        ".a { color: red; }
+         @media (-internal-profile: android) { .a { color: blue; } }
+         @media not (-internal-profile: ios) { .a { width: 7px; } }",
+    );
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let date = b.element(BODY, "input", &[("type", "date")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, a, "color"), "rgb(255, 0, 0)");
+    assert_eq!(value(&mut core, a, "width"), "384px");
+    assert_eq!(
+        value(&mut core, date, "background-color"),
+        "rgb(239, 239, 239)"
+    );
+    let env = Env::default();
+    for query in [
+        "(-internal-profile: android)",
+        "not (-internal-profile: ios)",
+        "(-internal-profile)",
+        "(-INTERNAL-PROFILE: android)",
+    ] {
+        assert!(!media_matches(query, &env), "{query}");
+    }
+}

@@ -494,7 +494,7 @@ SnFloats sn_core_svg_query(SnCore *core,
 
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
-int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
+int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scope);
 
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 

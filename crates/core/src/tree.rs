@@ -113,6 +113,7 @@ impl State {
     pub const REPORTED_INVALID: u32 = 16384;
     pub const SELECTED: u32 = 32768;
     pub const EXPANDED: u32 = 65536;
+    pub const DOCUMENT_ROOT: u32 = 131072;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -152,13 +153,11 @@ pub enum LabeledInput {
     Reset,
     Button,
     File,
-    Calendar,
-    Clock,
+    Temporal,
 }
 
-pub const PICKER_SEGMENT: char = '\u{1f}';
-pub const PICKER_FIELD: char = '\u{1e}';
-pub const PICKER_RTL: char = '\u{1d}';
+pub const CHOOSER_SAMPLE: char = '\u{1e}';
+pub const CHOOSER_DIGIT: char = '\u{1f}';
 
 pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
@@ -237,22 +236,14 @@ impl Element {
             "reset" => Some(LabeledInput::Reset),
             "button" => Some(LabeledInput::Button),
             "file" => Some(LabeledInput::File),
-            "date" | "datetime-local" | "month" | "week" => Some(LabeledInput::Calendar),
-            "time" => Some(LabeledInput::Clock),
+            "date" | "datetime-local" | "month" | "time" | "week" => Some(LabeledInput::Temporal),
             _ => None,
         }
     }
 
-    pub fn picker_rtl(&self) -> Option<bool> {
-        matches!(
-            self.labeled_input(),
-            Some(LabeledInput::Calendar | LabeledInput::Clock)
-        )
-        .then(|| {
-            self.label
-                .as_deref()
-                .is_some_and(|label| label.starts_with(PICKER_RTL))
-        })
+    pub fn chooser_text(&self) -> &str {
+        let label = self.label.as_deref().unwrap_or_default();
+        label.split(CHOOSER_SAMPLE).next().unwrap_or_default()
     }
 
     pub fn file_status(&self) -> &str {

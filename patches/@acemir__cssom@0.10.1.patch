@@ -1,0 +1,26 @@
+diff --git a/build/CSSOM.js b/build/CSSOM.js
+index 6951fb848ede91767e895ab248106276546e2ff0..52051c49394790894b3d661e53996ce282b8937b 100644
+--- a/build/CSSOM.js
++++ b/build/CSSOM.js
+@@ -6414,7 +6414,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 							}
+ 						}
+ 						buffer = "";
+-						if (currentScope.constructor === CSSOM.CSSKeyframesRule) {
++						if (currentScope instanceof CSSOM.CSSKeyframesRule) {
+ 							state = "keyframeRule-begin";
+ 						} else {
+ 							state = "before-selector";
+diff --git a/lib/parse.js b/lib/parse.js
+index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..4ef6d258bc3b1b40c3e1d3792b59b65e73f5e3f4 100644
+--- a/lib/parse.js
++++ b/lib/parse.js
+@@ -3134,7 +3134,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 							}
+ 						}
+ 						buffer = "";
+-						if (currentScope.constructor === CSSOM.CSSKeyframesRule) {
++						if (currentScope instanceof CSSOM.CSSKeyframesRule) {
+ 							state = "keyframeRule-begin";
+ 						} else {
+ 							state = "before-selector";

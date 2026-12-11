@@ -1,6 +1,6 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, startOracle } from "./harness.ts";
+import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -157,9 +157,13 @@ async function headless(fixture: string, probe: Probe): Promise<unknown> {
 for (const [fixture, probes] of Object.entries(FIXTURES))
   describe(`${fixture} text content methods match Chromium`, () => {
     for (const [name, probe] of Object.entries(probes))
-      it(name, async () => {
-        const theirs = await chromium(fixture, probe);
-        const ours = await headless(fixture, probe);
-        expect(ours).toEqual(theirs);
-      });
+      it(
+        name,
+        async () => {
+          const theirs = await chromium(fixture, probe);
+          const ours = await headless(fixture, probe);
+          expect(ours).toEqual(theirs);
+        },
+        ORACLE_TIMEOUT,
+      );
   });

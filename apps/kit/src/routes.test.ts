@@ -2,14 +2,14 @@ import type { Op } from "@sveltenative/core/internal/dev";
 import type { ViteDevServer } from "vite";
 import { Controller, HeadlessHost } from "@sveltenative/core/internal/dev";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { appCopy } from "#test/copy.ts";
 
 type Tree = { tag: string; text?: string; children?: Array<Tree> };
 type Location = { url: string };
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = appCopy("routes");
 const PORTS = [5884, 5885, 5886];
 const requests: Array<string> = [];
 const network = { isOffline: false };

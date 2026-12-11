@@ -1,4 +1,5 @@
 import { DOMException } from "#web/events";
+import { idl } from "#web/idl";
 import { treeChanged } from "./lists.ts";
 
 type Owner = {
@@ -368,3 +369,5 @@ export class NamedNodeMap {
     for (const name of store.names.keys()) yield store.node(name);
   }
 }
+
+idl(NamedNodeMap);
