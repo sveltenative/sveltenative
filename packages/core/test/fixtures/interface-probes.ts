@@ -1125,4 +1125,540 @@ export const interfaceProbes = {
     shadowHost.remove();
     return out;
   },
+  otherDocuments() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const P = (
+      s: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Document => new DOMParser().parseFromString(s, type);
+    const H = (): Document => document.implementation.createHTMLDocument("t");
+    const ROOT = ":root";
+    const first = (
+      d: Document | Element | DocumentFragment,
+      selector: string,
+    ): Element =>
+      d.querySelector(selector) ?? document.createElement("missing");
+    t("rootXml", () => {
+      const d = P("<r><c/></r>");
+      return [
+        d.querySelectorAll(":root").length,
+        d.documentElement.matches(":root"),
+        first(d, "c").matches(":root"),
+        d.querySelector(`${ROOT} > c`)?.localName ?? null,
+        d.documentElement.closest(":root")?.localName ?? null,
+      ];
+    });
+    t("rootHtml", () => {
+      const d = P("<p>x</p>", "text/html");
+      return [
+        d.querySelectorAll(":root").length,
+        d.querySelector(":root")?.localName ?? null,
+        d.body.matches(":root"),
+        d.querySelectorAll(`${ROOT} > *`).length,
+        d.querySelectorAll(":scope > body").length,
+      ];
+    });
+    t("rootDetached", () => {
+      const d = H();
+      const e = d.createElement("div");
+      e.append(d.createElement("p"));
+      const f = document.createDocumentFragment();
+      const g = document.createElement("div");
+      f.append(g);
+      return [
+        e.matches(":root"),
+        e.querySelectorAll(`${ROOT} p`).length,
+        g.matches(":root"),
+        f.querySelectorAll(":root").length,
+      ];
+    });
+    t("rootMoved", () => {
+      const d = document.implementation.createDocument(null, "r", null);
+      const r = d.documentElement;
+      const before = [r.matches(":root"), d.querySelectorAll(":scope").length];
+      r.remove();
+      const x = d.createElement("x");
+      d.append(x);
+      return [...before, r.matches(":root"), x.matches(":root")];
+    });
+    t("baseHtml", () => {
+      const d = P(
+        "<!doctype html><html><head><base href='https://x.test/a/'></head><body><a href=b>l</a><img src=c><form action=f></form><link href=s></body></html>",
+        "text/html",
+      );
+      return [
+        d.baseURI,
+        (first(d, "a") as HTMLAnchorElement).href,
+        (first(d, "img") as HTMLImageElement).src,
+        (first(d, "form") as HTMLFormElement).action,
+        (first(d, "link") as HTMLLinkElement).href,
+        d.body.baseURI,
+        d.URL,
+      ];
+    });
+    t("baseOrder", () => {
+      const inBody = P(
+        "<p><base href='https://y.test/q/'><a href=b></a></p>",
+        "text/html",
+      );
+      const two = P(
+        "<base target=x><base href='https://y.test/1/'><base href='https://z.test/2/'>",
+        "text/html",
+      );
+      const invalid = P("<base href='http://['><a href=b></a>", "text/html");
+      return [
+        inBody.baseURI,
+        (first(inBody, "a") as HTMLAnchorElement).href,
+        two.baseURI,
+        invalid.baseURI,
+        (first(invalid, "a") as HTMLAnchorElement).href,
+      ];
+    });
+    t("baseLive", () => {
+      const d = H();
+      const a = d.createElement("a");
+      a.href = "z";
+      d.body.append(a);
+      const before = a.href;
+      const b = d.createElement("base");
+      b.href = "https://w.test/p/";
+      d.head.append(b);
+      const after = a.href;
+      b.remove();
+      const detached = d.createElement("a");
+      detached.setAttribute("href", "m");
+      return [
+        before,
+        after,
+        a.href,
+        d.baseURI,
+        detached.href,
+        d.createTextNode("x").baseURI,
+      ];
+    });
+    t("baseOthers", () => {
+      const d = P("<base href='https://x.test/'>", "text/html");
+      const a = document.createElement("a");
+      a.setAttribute("href", "k");
+      const xml = P(
+        "<r xmlns='http://www.w3.org/1999/xhtml'><base href='https://x.test/z/'/><a href='q'/></r>",
+      );
+      const svg = P(
+        "<svg xmlns='http://www.w3.org/2000/svg'><base href='https://x.test/'/></svg>",
+        "image/svg+xml",
+      );
+      return [
+        document.baseURI,
+        a.href,
+        d.baseURI,
+        xml.baseURI,
+        (first(xml, "a") as HTMLAnchorElement).href,
+        svg.baseURI,
+        H().baseURI,
+        document.implementation.createDocument(null, "r", null).baseURI,
+      ];
+    });
+    t("baseShadow", () => {
+      const d = H();
+      const host = d.createElement("div");
+      d.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = "<base href='https://s.test/'><a href=b></a>";
+      return [d.baseURI, (first(root, "a") as HTMLAnchorElement).href];
+    });
+    t("collections", () => {
+      const d = P(
+        "<form></form><img><a href=x name=n></a><area href=y><a name=m></a><script></script><embed><form></form><p id=q></p>",
+        "text/html",
+      );
+      const { forms } = d;
+      return [
+        d.forms.length,
+        d.images.length,
+        d.links.length,
+        d.anchors.length,
+        d.scripts.length,
+        d.embeds.length,
+        d.plugins.length,
+        d.plugins === d.embeds,
+        forms === d.forms,
+        d.forms === document.forms,
+        d.links[0]?.localName ?? null,
+        d.all.length,
+        (d.all.namedItem("q") as Element | null)?.localName ?? null,
+        d.all === document.all,
+      ];
+    });
+    t("collectionsLive", () => {
+      const d = H();
+      const forms = d.forms;
+      d.body.append(d.createElement("form"));
+      const n = forms.length;
+      d.body.textContent = "";
+      const xml = P(
+        "<r xmlns='http://www.w3.org/1999/xhtml'><form/><img/><a href='x'/></r>",
+      );
+      return [
+        n,
+        forms.length,
+        xml.forms.length,
+        xml.images.length,
+        xml.links.length,
+      ];
+    });
+    return out;
+  },
+  documentClones() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const P = (
+      s: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Document => new DOMParser().parseFromString(s, type);
+    const S = (node: Node): string =>
+      new XMLSerializer().serializeToString(node);
+    const tag = (value: unknown): string =>
+      Object.prototype.toString.call(value);
+    t("xml", () => {
+      const d = P("<r a='1'><c/></r>");
+      const c = d.cloneNode(true) as Document;
+      const shallow = d.cloneNode() as Document;
+      return [
+        tag(c),
+        c.contentType,
+        S(c),
+        c.URL,
+        c.ownerDocument,
+        c.documentElement.ownerDocument === c,
+        c === d,
+        tag(shallow),
+        shallow.childNodes.length,
+      ];
+    });
+    t("html", () => {
+      const d = P("<!doctype html><p>x</p>", "text/html");
+      const c = d.cloneNode(true) as Document;
+      const quirky = P("<p>x</p>", "text/html").cloneNode(true) as Document;
+      return [
+        tag(c),
+        c.contentType,
+        c.compatMode,
+        c.body.getHTML(),
+        c.doctype?.name ?? null,
+        c.URL,
+        quirky.compatMode,
+      ];
+    });
+    t("created", () => {
+      const html = document.implementation
+        .createHTMLDocument("t")
+        .cloneNode(true) as Document;
+      const svg = P(
+        "<svg xmlns='http://www.w3.org/2000/svg'/>",
+        "image/svg+xml",
+      ).cloneNode(true) as Document;
+      const xhtml = document.implementation
+        .createDocument("http://www.w3.org/1999/xhtml", "html", null)
+        .cloneNode(true) as Document;
+      return [
+        tag(html),
+        html.title,
+        html.URL,
+        html.characterSet,
+        tag(svg),
+        svg.contentType,
+        S(svg),
+        tag(xhtml),
+        xhtml.contentType,
+        S(xhtml),
+      ];
+    });
+    t("main", () => {
+      const shallow = document.cloneNode(false) as Document;
+      const deep = document.cloneNode(true) as Document;
+      return [
+        tag(shallow),
+        shallow.contentType,
+        shallow.URL,
+        shallow.childNodes.length,
+        shallow.defaultView,
+        shallow.compatMode,
+        tag(deep),
+        deep.documentElement.localName,
+        deep.body.localName,
+        deep.defaultView,
+      ];
+    });
+    t("import", () => tag(document.importNode(P("<r/>"), true)));
+    return out;
+  },
+  xmlFragments() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const X = "http://www.w3.org/1999/xhtml";
+    const P = (
+      s: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Document => new DOMParser().parseFromString(s, type);
+    const S = (node: Node): string =>
+      new XMLSerializer().serializeToString(node);
+    const first = (d: Document | ShadowRoot, selector: string): Element =>
+      d.querySelector(selector) ?? document.createElement("missing");
+    const inner = (markup: string, source = "<r/>"): string => {
+      const d = P(source);
+      d.documentElement.innerHTML = markup;
+      return S(d);
+    };
+    for (const markup of [
+      "<c a='1'>t<d/></c>",
+      "<a>",
+      "<a></b>",
+      "&amp;&lt;&#65;",
+      "&nbsp;",
+      "&foo;",
+      "<?xml version='1.0'?><a/>",
+      "<!DOCTYPE a><a/>",
+      "",
+      "  ",
+      "a > b",
+      "a]]>b",
+      "</x>",
+      "a < b",
+      "<a b=c/>",
+      "<a b='1' b='2'/>",
+      "<q:a/>",
+      "<a q:b='1'/>",
+      "<a xmlns:z=''/>",
+      "a<!--c--><?p d?><![CDATA[x]]>",
+    ])
+      t(markup, () => inner(markup));
+    t("namespaces", () => {
+      const d = P("<r xmlns='urn:r' xmlns:p='urn:p'/>");
+      d.documentElement.innerHTML = "<c/><p:c/><a xmlns:z='urn:z' z:b='1'/>";
+      const [c, pc, a] = [...d.documentElement.children];
+      return [
+        c?.namespaceURI,
+        pc?.namespaceURI,
+        pc?.prefix,
+        a?.attributes[0]?.namespaceURI,
+        a?.attributes[1]?.namespaceURI,
+        d.documentElement.getHTML(),
+      ];
+    });
+    t("context", () => {
+      const d = P("<r xmlns='urn:a'><s xmlns=''/></r>");
+      const s = first(d, "s");
+      s.innerHTML = "<c/>";
+      const q = d.createElementNS("urn:x", "q");
+      q.setAttribute("xmlns", "urn:y");
+      q.innerHTML = "<c/>";
+      const pq = d.createElementNS("urn:x", "p:q");
+      pq.innerHTML = "<p:c/>";
+      const connected = d.createElementNS("urn:x", "q");
+      d.documentElement.append(connected);
+      connected.innerHTML = "<c/>";
+      return [
+        s.firstElementChild?.namespaceURI ?? null,
+        q.firstElementChild?.namespaceURI ?? null,
+        pq.firstElementChild?.namespaceURI ?? null,
+        connected.firstElementChild?.namespaceURI ?? null,
+      ];
+    });
+    t("rawText", () => {
+      const d = P(
+        `<html xmlns='${X}'><body><script/><style/></body></html>`,
+        "application/xhtml+xml",
+      );
+      const script = first(d, "script");
+      script.innerHTML = "<b>&amp;";
+      const style = first(d, "style");
+      style.innerHTML = "a<b>";
+      return [script.childNodes.length, script.textContent, style.textContent];
+    });
+    t("xhtml", () => {
+      const d = P(`<html xmlns='${X}'><body/></html>`, "application/xhtml+xml");
+      d.body.innerHTML = "<p>a<br/>b</p><X/>";
+      const names = [
+        d.body.firstChild?.nodeName,
+        d.body.lastChild?.nodeName,
+        d.body.getHTML(),
+      ];
+      d.body.innerHTML = "&nbsp;";
+      return names;
+    });
+    t("outer", () => {
+      const d = P("<r><c/><k/></r>");
+      first(d, "c").outerHTML = "<e f='g'/><h/>";
+      const fragment = d.createDocumentFragment();
+      const c = d.createElement("c");
+      fragment.append(c);
+      c.outerHTML = "<z/>";
+      const results: Array<unknown> = [
+        S(d),
+        fragment.firstElementChild?.namespaceURI,
+      ];
+      for (const run of [
+        () => {
+          first(d, "k").outerHTML = "<a>";
+        },
+        () => {
+          d.documentElement.outerHTML = "<z/>";
+        },
+        () => {
+          P("<p>x</p>", "text/html").documentElement.outerHTML = "<z/>";
+        },
+      ])
+        try {
+          run();
+          results.push(S(d));
+        } catch (error) {
+          results.push(`${(error as Error).name}: ${(error as Error).message}`);
+        }
+      return results;
+    });
+    t("adjacent", () => {
+      const d = P("<r xmlns='urn:r'><c/></r>");
+      const c = first(d, "c");
+      c.insertAdjacentHTML("beforebegin", "<a/>");
+      c.insertAdjacentHTML("afterbegin", "<b/>");
+      c.insertAdjacentHTML("afterend", "<e/>");
+      const result = S(d);
+      c.insertAdjacentHTML("beforeend", "<a>");
+      return result;
+    });
+    t("shadow", () => {
+      const d = P(
+        `<html xmlns='${X}'><body><div/></body></html>`,
+        "application/xhtml+xml",
+      );
+      const root = first(d, "div").attachShadow({ mode: "open" });
+      root.innerHTML = "<p/>";
+      const result = [
+        root.firstChild?.nodeName,
+        (root.firstChild as Element | null)?.namespaceURI,
+      ];
+      root.innerHTML = "<p>";
+      return result;
+    });
+    t("template", () => {
+      const d = P(
+        `<html xmlns='${X}'><body><template/></body></html>`,
+        "application/xhtml+xml",
+      );
+      const template = first(d, "template") as HTMLTemplateElement;
+      template.innerHTML = "<p>x</p><X/>";
+      const owner = template.content.ownerDocument;
+      return [
+        template.childNodes.length,
+        template.getHTML(),
+        template.outerHTML,
+        Object.prototype.toString.call(owner),
+        owner.contentType,
+        owner.URL,
+      ];
+    });
+    t("getter", () => {
+      const d = P("<r xmlns='urn:r'><c a='&quot;'>&lt;</c></r>");
+      return [d.documentElement.getHTML(), d.documentElement.outerHTML];
+    });
+    return out;
+  },
+  contextualFragments() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    t("html", () => {
+      const range = document.createRange();
+      range.selectNodeContents(document.body);
+      const f = range.createContextualFragment("<p>a</p><td>x");
+      return [
+        f.childNodes.length,
+        f.firstChild?.nodeName,
+        f.lastChild?.nodeName,
+      ];
+    });
+    t("text", () => {
+      const text = document.createTextNode("x");
+      document.body.append(text);
+      const range = document.createRange();
+      range.setStart(text, 0);
+      const f = range.createContextualFragment("<b>1</b>");
+      text.remove();
+      return f.firstChild?.nodeName;
+    });
+    t("roots", () => {
+      const range = document.createRange();
+      range.selectNodeContents(document.documentElement);
+      const html =
+        range.createContextualFragment("<p>a</p>").firstChild?.nodeName;
+      range.setStart(document, 0);
+      return [
+        html,
+        range.createContextualFragment("<p>a</p>").firstChild?.nodeName,
+      ];
+    });
+    t("xml", () => {
+      const d = new DOMParser().parseFromString("<r><c/></r>", "text/xml");
+      const range = d.createRange();
+      range.selectNodeContents(d.documentElement);
+      const f = range.createContextualFragment("<z y='1'/>");
+      const result = [
+        f.firstChild?.nodeName,
+        (f.firstChild as Element | null)?.namespaceURI,
+        new XMLSerializer().serializeToString(f),
+      ];
+      range.createContextualFragment("<a>");
+      return result;
+    });
+    t("shape", () => [
+      Range.prototype.createContextualFragment.length,
+      Object.hasOwn(Range.prototype, "createContextualFragment"),
+    ]);
+    t("noArguments", () =>
+      String(
+        Reflect.apply(
+          Range.prototype.createContextualFragment,
+          document.createRange(),
+          [],
+        ),
+      ),
+    );
+    return out;
+  },
 };

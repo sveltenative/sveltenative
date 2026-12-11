@@ -1,6 +1,7 @@
 import type { SNChild } from "#renderer";
 import {
   cachedList,
+  cloneOf,
   createdIn,
   createElement,
   descendants,
@@ -94,6 +95,15 @@ export function newDocument(contentType: string, url?: string): SNDocument {
 
 function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
   insertIntoDocument(owner, [node], null, "");
+}
+
+export function cloneDocument(source: SNDocument, isDeep: boolean): SNDocument {
+  const clone = newDocument(slots(source).contentType, source.URL);
+  setQuirky(clone, source.compatMode === "BackCompat");
+  if (isDeep)
+    for (const child of documentNodes(source))
+      appendTo(clone, cloneOf(child, true, clone) as SNChild | SNDocumentType);
+  return clone;
 }
 
 function element(

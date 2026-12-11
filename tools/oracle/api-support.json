@@ -3489,7 +3489,7 @@
     "member:Range.commonAncestorContainer": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
     "member:Range.compareBoundaryPoints": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
     "member:Range.comparePoint": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
-    "member:Range.createContextualFragment": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:Range","group":"window"},
+    "member:Range.createContextualFragment": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
     "member:Range.deleteContents": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
     "member:Range.detach": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},
     "member:Range.extractContents": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Range","group":"window"},

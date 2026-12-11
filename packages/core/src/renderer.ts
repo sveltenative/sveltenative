@@ -19,7 +19,7 @@ import type { DOMRectList } from "./web/geometry.ts";
 import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import { installDocumentMembers } from "./dom/document-members.ts";
-import { installDocuments } from "./dom/documents.ts";
+import { cloneDocument, installDocuments } from "./dom/documents.ts";
 import { installElementMembers } from "./dom/element-members.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import { installHTMLInsertion } from "./dom/html-insertion.ts";
@@ -84,6 +84,7 @@ import {
 import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
 import { xmlMarkup } from "./dom/xml-markup.ts";
+import { parseXMLFragment } from "./dom/xml.ts";
 import { installXPath } from "./dom/xpath.ts";
 import { NativeView } from "./native-bridge.ts";
 import { profile } from "./profile.ts";
@@ -182,6 +183,7 @@ const INDETERMINATE_STATE = 8192;
 const REPORTED_INVALID = 16_384;
 const SELECTED_STATE = 32_768;
 const EXPANDED_STATE = 65_536;
+const DOCUMENT_ROOT_STATE = 131_072;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -551,7 +553,8 @@ function emitState(element: SNElement): void {
       slots(element).definedState |
       slots(element).layerState |
       slots(element).selectedState |
-      slots(element).expandedState,
+      slots(element).expandedState |
+      slots(element).rootState,
   );
 }
 
@@ -714,6 +717,10 @@ export function insertChecked(
   insertNodes(parent, items, anchor);
 }
 
+function setting(property: string, owner: string): string {
+  return `Failed to set the '${property}' property on '${owner}': `;
+}
+
 export function executing(method: string, owner: string): string {
   return `Failed to execute '${method}' on '${owner}': `;
 }
@@ -804,6 +811,7 @@ class ElementSlots extends NodeSlots {
   selectedCoordinate = { x: 0, y: 0 };
   selectedState = 0;
   expandedState = 0;
+  rootState = 0;
   isSelectednessDirty = false;
   forTokens: DOMTokenList | null = null;
   prefix: string | null = null;
@@ -1050,7 +1058,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   get baseURI(): string {
-    return documentBaseURI();
+    return documentBaseURI(this instanceof SNDocument ? this : ownerOf(this));
   }
 
   get parentNode(): SNParent | SNDocument | null {
@@ -1187,8 +1195,10 @@ export abstract class SNNode extends EventTarget {
     return other === this;
   }
 
-  cloneNode(isDeep = false): SNChild | SNFragment {
-    return cloneOf(this, isDeep);
+  cloneNode(isDeep = false): SNChild | SNFragment | SNDocument {
+    return this instanceof SNDocument
+      ? cloneDocument(this, isDeep)
+      : cloneOf(this, isDeep);
   }
 
   appendChild<T extends SNChild | SNFragment>(node: T): T {
@@ -1444,7 +1454,7 @@ function reflect(
       get(this: SNElement) {
         const value = slots(this).attributes.get(attribute);
         if (kind === "boolean") return value != null;
-        if (kind === "url") return value == null ? "" : resolveURL(value);
+        if (kind === "url") return value == null ? "" : resolveURL(value, this);
         if (kind === "length") {
           const length = /^\s*\d+/.exec(value ?? "")?.[0];
           return length == null ? -1 : Number(length);
@@ -1530,7 +1540,7 @@ function urlPart(element: SNElement): URL | null {
       : undefined);
   if (href == null) return null;
   try {
-    return new URL(href, roots().document.baseURI);
+    return new URL(href, element.baseURI);
   } catch {
     return null;
   }
@@ -1853,7 +1863,9 @@ export class SNElement extends SNNode {
   }
 
   set innerHTML(value: string) {
-    replaceAll(templateContent(this) ?? this, [parseHTML(this, value)]);
+    replaceAll(templateContent(this) ?? this, [
+      markupFragment(this, this, value, setting("innerHTML", "Element")),
+    ]);
   }
 
   getHTML(options?: HTMLOptions): string {
@@ -1915,16 +1927,24 @@ export class SNElement extends SNNode {
   }
 
   set outerHTML(value: string) {
-    if (this === roots().html)
+    const failure = setting("outerHTML", "Element");
+    if (this.parentNode instanceof SNDocument)
       throw new DOMException(
-        "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.",
+        `${failure}This element's parent is a Document, which may not be modified.`,
         "NoModificationAllowedError",
       );
     const { parent } = slots(this);
     if (parent == null) return;
     replaceNode(
       parent,
-      [parseHTML(parent instanceof SNElement ? parent : null, value)],
+      [
+        markupFragment(
+          this,
+          parent instanceof SNElement ? parent : null,
+          value,
+          failure,
+        ),
+      ],
       this,
     );
   }
@@ -1939,7 +1959,12 @@ export class SNElement extends SNNode {
     const { parent, anchor } = place;
     insertNode(
       parent,
-      parseHTML(parent instanceof SNElement ? parent : null, value),
+      markupFragment(
+        this,
+        parent instanceof SNElement ? parent : null,
+        value,
+        executing("insertAdjacentHTML", "Element"),
+      ),
       anchor,
     );
   }
@@ -2079,8 +2104,8 @@ export class SNElement extends SNNode {
   get action(): string {
     const action = slots(this).attributes.get("action");
     return action == null || action === ""
-      ? roots().document.URL
-      : resolveURL(action);
+      ? ownerOf(this).URL
+      : resolveURL(action, this);
   }
 
   set action(value: string) {
@@ -2102,8 +2127,8 @@ export class SNElement extends SNNode {
   get formAction(): string {
     const action = slots(this).attributes.get("formaction");
     return action == null || action === ""
-      ? roots().document.URL
-      : resolveURL(action);
+      ? ownerOf(this).URL
+      : resolveURL(action, this);
   }
 
   set formAction(value: string) {
@@ -3043,7 +3068,14 @@ export class SNShadowRoot extends SNFragment {
   }
 
   set innerHTML(value: string) {
-    replaceAll(this, [parseHTML(this.host, value)]);
+    replaceAll(this, [
+      markupFragment(
+        this,
+        this.host,
+        value,
+        setting("innerHTML", "ShadowRoot"),
+      ),
+    ]);
   }
 
   getHTML(options?: HTMLOptions): string {
@@ -3140,6 +3172,7 @@ function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
       "NotSupportedError",
     );
   const root = new SNShadowRoot(bridge.id(), host, init);
+  setOwner(root, ownerOf(host));
   slots(host).shadow = root;
   shadows.count += 1;
   bridge.emit(OP.attachShadow, slots(host).nodeId, slots(root).nodeId);
@@ -4300,6 +4333,12 @@ export class SNDocument extends EventTarget {
   }
 
   importNode<T extends SNNode>(node: T, isDeep = false): SNChild | SNFragment {
+    const imported: SNNode | SNDocument = node;
+    if (imported instanceof SNDocument)
+      throw new DOMException(
+        `${executing("importNode", "Document")}The node provided is a document, which may not be imported.`,
+        "NotSupportedError",
+      );
     const clone = cloneOf(node, isDeep, this);
     adoptNode(clone, this);
     return clone;
@@ -4421,16 +4460,28 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
-export function documentBaseURI(): string {
-  const { URL: address } = roots().document;
-  for (const node of nodesOf(head)) {
-    const base =
-      node instanceof SNElement && slots(node).tag === "base"
-        ? node.getAttribute("href")
-        : null;
-    if (base != null) return new URL(base, address).href;
+const bases = watchElements("base");
+
+export function documentBaseURI(owner = roots().document): string {
+  const { URL: address } = owner;
+  let first: SNElement | null = null;
+  for (const base of bases)
+    if (
+      base.namespaceURI === HTML_NAMESPACE &&
+      slots(base).attributes.has("href") &&
+      base.getRootNode() === owner &&
+      (first == null ||
+        (first.compareDocumentPosition(base) &
+          NODE_CONSTANTS.DOCUMENT_POSITION_PRECEDING) !==
+          0)
+    )
+      first = base;
+  if (first == null) return address;
+  try {
+    return new URL(slots(first).attributes.get("href") ?? "", address).href;
+  } catch {
+    return "about:blank";
   }
-  return address;
 }
 
 const attributeWatchers = new Map<
@@ -4520,6 +4571,48 @@ export function createInstruction(
   bridge.emit(OP.createComment, slots(instruction).nodeId);
   return instruction;
 }
+
+function markupFragment(
+  node: SNNode,
+  context: SNElement | null,
+  markup: string,
+  failure: string,
+): SNFragment {
+  if (!isXMLOwned(node)) return parseHTML(context, markup);
+  const owner = ownerOf(node);
+  return parseXMLFragment(
+    context ??
+      createdIn(owner, () =>
+        reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
+      ),
+    markup,
+    failure,
+  );
+}
+
+selectionHooks.fragment = (start, markup) => {
+  const node = start as SNNode | SNDocument;
+  const owner = node instanceof SNDocument ? node : ownerOf(node);
+  const parent = node instanceof SNElement ? node : nodeTree.parent(node);
+  const element = parent instanceof SNElement ? parent : null;
+  const isHTMLRoot =
+    slots(owner).contentType === "text/html" &&
+    element?.namespaceURI === HTML_NAMESPACE &&
+    slots(element).tag === "html";
+  const context =
+    element == null || isHTMLRoot
+      ? createdIn(owner, () =>
+          reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
+        )
+      : element;
+  return slots(owner).contentType === "text/html"
+    ? parseHTML(context, markup)
+    : parseXMLFragment(
+        context,
+        markup,
+        executing("createContextualFragment", "Range"),
+      );
+};
 
 export function parseHTML(
   context: SNElement | null,
@@ -4735,12 +4828,13 @@ export const HTMLDocument = defineInterface("HTMLDocument", SNDocument);
 export function templateDocumentOf(owner: SNDocument): SNDocument {
   const found = inertDocuments.get(owner);
   if (found != null) return found;
+  const isHTML = slots(owner).contentType === "text/html";
   const created = Reflect.construct<[], SNDocument>(
     SNDocument,
     [],
-    HTMLDocument,
+    isHTML ? HTMLDocument : SNDocument,
   );
-  slots(created).contentType = "text/html";
+  slots(created).contentType = isHTML ? "text/html" : "application/xml";
   slots(created).visibilityState = "hidden";
   inertDocuments.set(owner, created);
   inertDocuments.set(created, created);
@@ -4797,7 +4891,16 @@ function linkDocumentChild(
   else slots(previous).next = node as SNChild;
   if (anchor == null) state.last = node as SNChild;
   else slots(anchor).prev = node as SNChild;
+  if (node instanceof SNElement && owner !== roots().document)
+    setDocumentRoot(node, true);
   treeChanged();
+}
+
+function setDocumentRoot(element: SNElement, isRoot: boolean): void {
+  const state = isRoot ? DOCUMENT_ROOT_STATE : 0;
+  if (slots(element).rootState === state) return;
+  slots(element).rootState = state;
+  emitState(element);
 }
 
 function unlinkDocumentChild(node: SNNode): void {
@@ -4812,6 +4915,7 @@ function unlinkDocumentChild(node: SNNode): void {
   else slots(next).prev = prev;
   slots(node).prev = null;
   slots(node).next = null;
+  if (node instanceof SNElement) setDocumentRoot(node, false);
   treeChanged();
 }
 
@@ -6536,7 +6640,9 @@ function formTarget(
   const method = slots(submitter)?.attributes.get("formmethod")?.toLowerCase();
   return {
     action:
-      action == null ? builtin<string>(form, "action") : resolveURL(action),
+      action == null
+        ? builtin<string>(form, "action")
+        : resolveURL(action, form),
     method:
       method != null && ["post", "get", "dialog"].includes(method)
         ? method
@@ -9096,9 +9202,9 @@ export function didPerformAction(
   return element != null && (handler?.(element, value) ?? false);
 }
 
-function resolveURL(url: string): string {
+function resolveURL(url: string, element: SNElement): string {
   try {
-    return new URL(url, roots().document.baseURI).href;
+    return new URL(url, element.baseURI).href;
   } catch {
     return url;
   }
@@ -9106,7 +9212,7 @@ function resolveURL(url: string): string {
 
 function sourceOf(element: SNElement): string {
   const src = slots(element).attributes.get("src") ?? "";
-  return src === "" ? "" : resolveURL(src);
+  return src === "" ? "" : resolveURL(src, element);
 }
 
 export function hostLoaded(
