@@ -912,12 +912,18 @@ impl Painter<'_> {
         let bounds = path.bounds();
         let left = bounds.left().floor();
         let columns = ((bounds.right() - left) * scale).ceil().max(1.0) as u32;
-        let rows = ((band[1] - band[0]) * scale).ceil().max(1.0) as u32;
-        let Some(mut ink) = Mask::new(columns, rows) else {
+        let height = band[1] - band[0];
+        if height <= 0.0 {
+            return Vec::new();
+        }
+        let rows = (height * scale).ceil().max(1.0);
+        let Some(mut ink) = Mask::new(columns, rows as u32) else {
             return Vec::new();
         };
         let _ = matrix;
-        let place = Transform::from_scale(scale, scale).pre_translate(-left, -(band[0] - baseline));
+        let place =
+            Transform::from_scale(scale, rows / height).pre_translate(-left, -(band[0] - baseline));
+        let rows = rows as u32;
         ink.fill_path(&path, FillRule::Winding, true, place);
         let mut out: Vec<[f32; 2]> = Vec::new();
         let mut open: Option<u32> = None;
