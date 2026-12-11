@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { SNElement } from "#renderer";
+import { profile } from "#profile";
 import {
   beginFrame,
   didRequestClose,
@@ -960,7 +961,7 @@ export function installWindow(): void {
       ...installSharing(host, () => location.href),
       ...(hasHostChannel() &&
         installClipboard({
-          platform: host?.platform ?? "",
+          profile,
           hasFocus: () => document.hasFocus(),
           baseURL: () => document.baseURI,
           stage: stagedHtml,

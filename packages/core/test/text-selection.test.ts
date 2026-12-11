@@ -82,8 +82,7 @@ it("selects a word on long press and shows highlights, handles, and the menu", a
 
 it("offers the iOS edit menu on iOS", () => {
   const view = open();
-  const host = nativeHost();
-  if (host != null) host.platform = "ios";
+  view.profile = "ios";
   view.longPressAt(70, 13);
   expect(view.textSelection()?.menu).toEqual([
     "copy",
@@ -154,8 +153,7 @@ it("moves by character on Android inside the word and while shrinking", () => {
 
 it("moves by character on iOS", () => {
   const view = open();
-  const host = nativeHost();
-  if (host != null) host.platform = "ios";
+  view.profile = "ios";
   view.longPressAt(70, 13);
   view.dragHandle("end", [
     { x: 108, y: 30 },
@@ -188,8 +186,7 @@ it("keeps touch selections directionless on Android, as Chrome does", () => {
 
 it("makes touch selections directional on iOS, with the anchor at the handle that stays", () => {
   const view = open();
-  const host = nativeHost();
-  if (host != null) host.platform = "ios";
+  view.profile = "ios";
   view.longPressAt(70, 13);
   const selection = document.getSelection();
   expect(selection?.direction).toBe("forward");
@@ -408,8 +405,7 @@ it("uses the platform's selection colors by default", () => {
     "rgba(85, 163, 255, 0.6)",
     "rgb(59, 59, 59)",
   ]);
-  const host = nativeHost();
-  if (host != null) host.platform = "ios";
+  view.profile = "ios";
   view.prefer({ dark: false });
   selectText(view, "tinted", 0, 3);
   expect(view.selectionPaint().map(({ color }) => color)).toEqual([

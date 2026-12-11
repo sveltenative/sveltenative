@@ -1,4 +1,6 @@
+import type { Profile } from "#profile";
 import type { HostDetail } from "#web/channel";
+import { profile } from "#profile";
 import {
   caretPoint,
   computedOf,
@@ -8,7 +10,6 @@ import {
   highlightStyle,
   isTextControl,
   letterPoint,
-  nativeHost,
   nodesOf,
   nodeTree,
   onLayout,
@@ -65,7 +66,7 @@ type Piece = {
   text: string;
 };
 
-const MENUS: Record<string, Array<string>> = {
+const MENUS: Record<Profile, Array<string>> = {
   ios: ["copy", "lookUp", "translate", "share"],
   android: ["copy", "share", "selectAll"],
 };
@@ -266,13 +267,7 @@ function apply(
 ): void {
   state.isApplying = true;
   if (range == null) selection.removeAllRanges();
-  else
-    selectByUser(
-      selection,
-      range,
-      nativeHost()?.platform === "ios",
-      isBackward,
-    );
+  else selectByUser(selection, range, profile() === "ios", isBackward);
   state.isApplying = false;
   state.isActive = isActive;
   state.isMenuShown = isActive;
@@ -393,7 +388,7 @@ function selectionColors(element: SNElement): {
   const style = highlightStyle(element);
   if (style?.isSet === true)
     return { color: style.color, background: style.background };
-  if (nativeHost()?.platform === "ios")
+  if (profile() === "ios")
     return { color: style?.color ?? "rgb(0, 0, 0)", background: null };
   const { color, background } =
     style?.isDark === true ? SELECTION_COLORS.dark : SELECTION_COLORS.light;
@@ -401,7 +396,7 @@ function selectionColors(element: SNElement): {
 }
 
 function platformMenu(): Array<string> {
-  return MENUS[nativeHost()?.platform ?? "android"] ?? MENUS.android ?? [];
+  return MENUS[profile()];
 }
 
 function snapshot(): string {
@@ -684,7 +679,7 @@ function moveHandle(range: Range, drag: Drag, x: number, y: number): void {
       ? [range.startContainer, range.startOffset]
       : [range.endContainer, range.endOffset];
   const point =
-    nativeHost()?.platform === "ios"
+    profile() === "ios"
       ? positionAt(x, y)
       : directionExtent(drag.strategy, anchor, focus, [x, y]);
   if (point == null) return;
@@ -733,7 +728,7 @@ function selectAllText(isActive: boolean): void {
 function act(action: unknown): void {
   if (action === "copy") {
     didCopy();
-    if (nativeHost()?.platform === "ios") {
+    if (profile() === "ios") {
       state.isMenuShown = false;
       render();
     } else apply(null, false);
