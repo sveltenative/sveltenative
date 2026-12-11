@@ -3276,7 +3276,6 @@ impl Core {
         };
         let viewport = [self.env.width.round(), self.env.height.round()];
         self.timing.observe(&placed, viewport, &is_timed);
-        self.timing.stamp_shifts(self.animation.time());
     }
 
     pub fn take_changes(&mut self) -> Changes {
@@ -5293,6 +5292,9 @@ impl Core {
                 number("height").unwrap_or(0.0) as f32,
             ];
             self.timing.watch_image(node as NodeId, url, natural);
+            if let Some(time) = number("time") {
+                self.timing.settle(time);
+            }
             self.dirty = true;
         }
         if let Some(lcp) = op.get("lcp").and_then(serde_json::Value::as_bool) {
@@ -5318,7 +5320,10 @@ impl Core {
 
     pub fn frame_timed(&mut self, start: f64, end: f64) {
         let offset = self.animation.clock_offset();
+        self.update();
+        self.observe_timing();
         self.timing.task(start + offset, end + offset, true);
+        self.timing.stamp_shifts(end + offset);
         self.timing.frame(start + offset, end + offset);
     }
 
@@ -5330,6 +5335,7 @@ impl Core {
         let mut clips: Vec<timing::Rect> = Vec::with_capacity(self.render.len());
         let mut parents: Vec<Option<usize>> = Vec::with_capacity(self.render.len());
         let mut spaces: Vec<Option<NodeId>> = Vec::with_capacity(self.render.len());
+        let mut scrollers: Vec<NodeId> = Vec::with_capacity(self.render.len());
         let mut contents: Vec<Option<(timing::Rect, [bool; 2])>> =
             Vec::with_capacity(self.render.len());
         let mut out: Vec<timing::Placed> = Vec::with_capacity(self.render.len());
@@ -5412,6 +5418,15 @@ impl Core {
                 parent.and_then(|parent| spaces[parent])
             };
             spaces.push(space);
+            let scroller = parent.map_or(HTML, |parent| {
+                let owner = self.render[parent].node;
+                if self.is_scroll_container(owner) {
+                    owner
+                } else {
+                    scrollers[parent]
+                }
+            });
+            scrollers.push(scroller);
             let style = self.style(node.style_of);
             out.push(timing::Placed {
                 node: node.node,
@@ -5427,6 +5442,7 @@ impl Core {
                 rtl: style.is_some_and(|style| style.rtl),
                 owner: self.tree.originating(node.node),
                 space,
+                scroller,
                 tracked: !node.hidden && !is_inline && style.is_none_or(|style| style.visible),
                 transparent: faded,
                 aggregator: if is_text {

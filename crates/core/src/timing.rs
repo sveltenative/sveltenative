@@ -44,6 +44,7 @@ pub struct Placed {
     pub rtl: bool,
     pub owner: NodeId,
     pub space: Option<NodeId>,
+    pub scroller: NodeId,
     pub tracked: bool,
     pub transparent: bool,
     pub aggregator: Option<NodeId>,
@@ -118,6 +119,8 @@ pub struct Timing {
     blocking: f64,
     stale: bool,
     settled: f64,
+    stamped: f64,
+    anchored: HashMap<NodeId, f32>,
     records: Vec<Value>,
 }
 
@@ -216,6 +219,10 @@ impl Timing {
     }
 
     pub fn stamp(&mut self, time: f64) {
+        if time <= self.stamped {
+            return;
+        }
+        self.stamped = time;
         let painted = time.max(self.settled);
         for record in &mut self.records {
             if !record.get("time").is_some_and(Value::is_null) {
@@ -231,8 +238,11 @@ impl Timing {
         }
     }
 
+    pub fn settle(&mut self, time: f64) {
+        self.settled = self.settled.max(time);
+    }
+
     pub fn stamp_shifts(&mut self, time: f64) {
-        let time = time.max(self.settled);
         for record in &mut self.records {
             if record["type"] == "shift" && record.get("time").is_some_and(Value::is_null) {
                 record["time"] = json!(time);
@@ -265,6 +275,12 @@ impl Timing {
         }
         layers.push((url, natural, time));
         self.stale = true;
+    }
+
+    pub fn anchored(&mut self, scroller: NodeId, delta: f32) {
+        if self.enabled {
+            *self.anchored.entry(scroller).or_default() += delta;
+        }
     }
 
     pub fn invalidate(&mut self) {
@@ -373,9 +389,10 @@ impl Timing {
             let moved = |a: [f32; 2], b: [f32; 2]| {
                 (a[0] - b[0]).abs() > MOVEMENT_THRESHOLD || (a[1] - b[1]).abs() > MOVEMENT_THRESHOLD
             };
+            let anchored = self.anchored.get(&item.scroller).copied().unwrap_or(0.0);
             if !moved(
                 [edge(item.layout), item.layout[1]],
-                [edge(old.layout), old.layout[1]],
+                [edge(old.layout), old.layout[1] + anchored],
             ) || !moved(start, old.start)
             {
                 continue;
@@ -425,6 +442,7 @@ impl Timing {
                 },
             );
         }
+        self.anchored.clear();
         self.painted.retain(|node| current.contains_key(node));
         self.painted_backgrounds
             .retain(|(node, _)| current.contains_key(node));
@@ -601,6 +619,7 @@ mod tests {
             rtl: false,
             owner: 0,
             space: None,
+            scroller: 0,
             tracked: true,
             transparent: false,
             clip: UNCLIPPED,
@@ -646,6 +665,7 @@ mod tests {
             rtl: false,
             owner: 0,
             space: None,
+            scroller: 0,
             tracked: true,
             transparent: false,
             clip: UNCLIPPED,

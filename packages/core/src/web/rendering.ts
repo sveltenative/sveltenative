@@ -315,11 +315,12 @@ export function imageLoaded(
     loadedResource(url, initiatorType, now, now);
   }
   if (!state.isEnabled) return;
+  const time = currentTime();
   state.loads.set(
     element,
-    Reflect.get(element, "isConnected") === true ? currentTime() : null,
+    Reflect.get(element, "isConnected") === true ? time : null,
   );
-  state.send?.({ op: "performance", image: id, url, width, height });
+  state.send?.({ op: "performance", image: id, url, width, height, time });
 }
 
 function queueShift(
