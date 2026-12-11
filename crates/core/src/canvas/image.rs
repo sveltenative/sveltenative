@@ -126,8 +126,59 @@ fn decode_raster(data: &[u8]) -> Option<Pixmap> {
     Pixmap::from_vec(pixels, IntSize::from_wh(width, height)?)
 }
 
-#[cfg(feature = "codecs")]
 pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
+    #[cfg(not(target_os = "android"))]
+    if kind == 2 {
+        return encode_webp(pixmap, quality);
+    }
+    encode_raster(pixmap, kind, quality)
+}
+
+#[cfg(not(target_os = "android"))]
+fn encode_webp(pixmap: &Pixmap, quality: f32) -> Option<Vec<u8>> {
+    let mut rgba = Vec::with_capacity(pixmap.data().len());
+    for pixel in pixmap.pixels() {
+        let color = pixel.demultiply();
+        rgba.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
+    }
+    let width = i32::try_from(pixmap.width()).ok()?;
+    let height = i32::try_from(pixmap.height()).ok()?;
+    let mut output: *mut u8 = std::ptr::null_mut();
+    let size = unsafe {
+        if quality == 1.0 {
+            libwebp_sys::WebPEncodeLosslessRGBA(
+                rgba.as_ptr(),
+                width,
+                height,
+                width * 4,
+                &mut output,
+            )
+        } else {
+            let factor = if (0.0..=1.0).contains(&quality) {
+                quality * 100.0
+            } else {
+                80.0
+            };
+            libwebp_sys::WebPEncodeRGBA(
+                rgba.as_ptr(),
+                width,
+                height,
+                width * 4,
+                factor,
+                &mut output,
+            )
+        }
+    };
+    if output.is_null() {
+        return None;
+    }
+    let bytes = (size > 0).then(|| unsafe { std::slice::from_raw_parts(output, size) }.to_vec());
+    unsafe { libwebp_sys::WebPFree(output.cast()) };
+    bytes
+}
+
+#[cfg(feature = "codecs")]
+fn encode_raster(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
     if kind == 1 {
         let mut rgb = Vec::with_capacity((pixmap.width() * pixmap.height() * 3) as usize);
         for pixel in pixmap.pixels() {
@@ -155,7 +206,7 @@ pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(feature = "codecs"))]
-pub fn encode(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
+fn encode_raster(pixmap: &Pixmap, kind: u8, quality: f32) -> Option<Vec<u8>> {
     super::codec::encode(
         pixmap.data(),
         pixmap.width(),

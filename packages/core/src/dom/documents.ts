@@ -8,6 +8,7 @@ import {
   document,
   documentNodes,
   doesMatch,
+  frameHostOf,
   HTMLDocument,
   insertIntoDocument,
   queryAll,
@@ -69,7 +70,31 @@ function failure(method: string): string {
 }
 
 export function isSecondary(target: unknown): target is SNDocument {
-  return target instanceof SNDocument && target !== document;
+  return (
+    target instanceof SNDocument &&
+    target !== document &&
+    frameHostOf(target) == null
+  );
+}
+
+const FRAME_SHARED = new Set([
+  "activeElement",
+  "cookie",
+  "execCommand",
+  "getSelection",
+  "hasFocus",
+]);
+
+export const frameMembers: Partial<Record<string, Override>> = {};
+
+function isMain(owner: SNDocument, name: string): boolean {
+  return (
+    owner === document || (FRAME_SHARED.has(name) && frameHostOf(owner) != null)
+  );
+}
+
+function frameOverride(owner: SNDocument, name: string): Override | undefined {
+  return frameHostOf(owner) == null ? undefined : frameMembers[name];
 }
 
 const addresses = new WeakMap<SNDocument, string>();
@@ -381,9 +406,8 @@ function branch(name: string, override: Override): void {
     const secondary = override.value;
     const value = {
       [name](this: SNDocument, ...args: Array<unknown>): unknown {
-        return this === document
-          ? Reflect.apply(main, this, args)
-          : secondary(this, ...args);
+        if (isMain(this, name)) return Reflect.apply(main, this, args);
+        return (frameOverride(this, name)?.value ?? secondary)(this, ...args);
       },
     }[name];
     Object.defineProperty(value, "length", { value: main.length });
@@ -394,14 +418,13 @@ function branch(name: string, override: Override): void {
   const descriptor: PropertyDescriptor = {
     ...original,
     get(this: SNDocument): unknown {
-      return get == null || this === document
-        ? original.get?.call(this)
-        : get(this);
+      if (get == null || isMain(this, name)) return original.get?.call(this);
+      return (frameOverride(this, name)?.get ?? get)(this);
     },
   };
   if (original.set != null)
     descriptor.set = function (this: SNDocument, value: unknown): void {
-      if (set == null || this === document) original.set?.call(this, value);
+      if (set == null || isMain(this, name)) original.set?.call(this, value);
       else set(this, value);
     };
   Object.defineProperty(prototype, name, descriptor);

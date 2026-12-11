@@ -91,6 +91,8 @@ fn measure_text_uses_ahem_metrics() {
             f64::from(op::FONT),
             0.0,
             10.0,
+            0.0,
+            100.0,
             f64::from(op::MEASURE),
             1.0,
         ],
@@ -107,12 +109,12 @@ fn measure_text_uses_ahem_metrics() {
 fn font_parsing_serializes_like_chromium() {
     let parsed = run(
         &[f64::from(op::PARSE_FONT), 0.0, 10.0],
-        &["bold italic 2em  Helvetica, sans-serif"],
+        &["bold italic condensed 2em  Helvetica, sans-serif"],
         &[],
     );
     assert_eq!(
         String::from_utf8(parsed).unwrap(),
-        "italic bold 20px Helvetica, sans-serif"
+        "italic bold 20px Helvetica, sans-serif\n75"
     );
     assert!(run(&[f64::from(op::PARSE_FONT), 0.0, 10.0], &["nonsense"], &[]).is_empty());
 }

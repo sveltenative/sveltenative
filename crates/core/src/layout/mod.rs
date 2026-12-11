@@ -1304,7 +1304,9 @@ impl<'a> Layout<'a> {
         {
             self.size_menu_label(select, style, &mut node_style);
         }
-        if id == HTML && node_style.display == TaffyDisplay::Block {
+        if (id == HTML || self.tree.is_document_root(id))
+            && node_style.display == TaffyDisplay::Block
+        {
             node_style.display = TaffyDisplay::FlowRoot;
         }
         let mut children = Vec::new();
@@ -1380,6 +1382,18 @@ impl<'a> Layout<'a> {
             }
         } else if element.is_some_and(|element| !element.svg && element.tag == "iframe") {
             node_style.item_is_replaced = true;
+            if let Some(root) = self.tree.element_children(id).next()
+                && let Some(inner) = self.visit(root)
+            {
+                let viewport = self.state.alloc(None, id);
+                let node = &mut self.state.boxes[viewport];
+                node.style = Style {
+                    display: TaffyDisplay::Block,
+                    ..Style::default()
+                };
+                node.children = vec![inner];
+                children.push(viewport);
+            }
             Content::Vector(None)
         } else if let Some(element) = element.filter(|element| element.svg && element.tag == "svg")
         {
@@ -1471,10 +1485,65 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn lay_out_frame(&mut self, b: usize, viewport: usize, size: Size<f32>) {
+        let Some(style) = self.state.boxes[b].element.and_then(|id| self.style(id)) else {
+            return;
+        };
+        let left = style.border(3) + style.padding[3].resolve(size.width);
+        let top = style.border(0) + style.padding[0].resolve(size.width);
+        let known = Size {
+            width: (size.width - left - style.border(1) - style.padding[1].resolve(size.width))
+                .max(0.0),
+            height: (size.height - top - style.border(2) - style.padding[2].resolve(size.width))
+                .max(0.0),
+        };
+        self.state.boxes[viewport].style.size = Size {
+            width: length(known.width),
+            height: length(known.height),
+        };
+        self.state.boxes[viewport].cache.clear();
+        let output = self.compute(
+            viewport,
+            LayoutInput {
+                run_mode: RunMode::PerformLayout,
+                sizing_mode: taffy::SizingMode::InherentSize,
+                axis: taffy::RequestedAxis::Both,
+                known_dimensions: Size {
+                    width: Some(known.width),
+                    height: Some(known.height),
+                },
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
+                parent_size: Size {
+                    width: Some(known.width),
+                    height: Some(known.height),
+                },
+                available_space: Size {
+                    width: AvailableSpace::Definite(known.width),
+                    height: AvailableSpace::Definite(known.height),
+                },
+                vertical_margins_are_collapsible: taffy::Line::FALSE,
+            },
+            None,
+        );
+        let node = &mut self.state.boxes[viewport];
+        node.layout.location = Point { x: left, y: top };
+        node.layout.size = known;
+        node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+    }
+
     fn lay_out_foreign(&mut self, b: usize, size: Size<f32>) {
         let Some(element) = self.state.boxes[b].element else {
             return;
         };
+        if let [viewport] = self.state.boxes[b].children[..]
+            && self.state.boxes[viewport].element.is_none()
+        {
+            self.lay_out_frame(b, viewport, size);
+            return;
+        }
         let Some(style) = self.style(element) else {
             return;
         };

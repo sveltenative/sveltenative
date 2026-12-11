@@ -151,7 +151,7 @@ export type Host = Backend & {
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
-  mediaMatches?: (query: string) => boolean;
+  mediaMatches?: (query: string, scope: number) => boolean;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,
@@ -241,9 +241,6 @@ export type Host = Backend & {
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   scriptTools?: ScriptTools;
-  lexical?: (
-    access: (...args: [string] | [string, unknown]) => unknown,
-  ) => void;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };

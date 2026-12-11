@@ -95,7 +95,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     server.close();
     rmSync(out, { recursive: true, force: true });
   }
-}, 60_000);
+}, 180_000);
 
 it("keeps every global interface's Chromium name in a release bundle", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));

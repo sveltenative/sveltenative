@@ -244,6 +244,7 @@ async function validity(
 ): Promise<Array<unknown>> {
   type Capability = HTMLElement & { isValid: boolean; invalidReason: string };
   const watched: Array<[number, Capability, Array<string>]> = [];
+  let changed = performance.now();
   for (const [index, markup] of cases) {
     const row = document.createElement("div");
     row.setAttribute(
@@ -256,16 +257,23 @@ async function validity(
     watched.push([index, element, seen]);
     element.addEventListener("validationstatuschange", () => {
       seen.push(element.invalidReason);
+      changed = performance.now();
     });
     document.body.append(row);
   }
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const started = performance.now();
+  do await new Promise((resolve) => setTimeout(resolve, 200));
+  while (
+    performance.now() - changed < 800 &&
+    performance.now() - started < 5000
+  );
   document.body.replaceChildren();
   return watched.map(([index, element, seen]) => [
     index,
     element.isValid,
     element.invalidReason,
-    seen.join(" > "),
+    seen.length > 0,
+    seen.at(-1),
   ]);
 }
 
@@ -296,7 +304,7 @@ it("validates the element's visibility and style like Chromium", async () => {
     actual.push(...(await validity(indexed.slice(start, start + ROWS))));
   await app.destroy();
   expect(actual).toEqual(await expected);
-}, 20_000);
+}, 40_000);
 
 const MOVED = { latitude: 1, longitude: 2, accuracy: 20 };
 

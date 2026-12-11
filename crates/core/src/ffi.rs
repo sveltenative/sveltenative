@@ -2137,10 +2137,14 @@ pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, 
 /// # Safety
 /// `core` must be live and `query` valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_media_matches(core: *mut SnCore, query: SnStr) -> bool {
+pub unsafe extern "C" fn sn_core_media_matches(
+    core: *mut SnCore,
+    query: SnStr,
+    scope: u32,
+) -> bool {
     let core = unsafe { &mut *core };
     let query = unsafe { query.to_string() };
-    core.core.media_matches(&query)
+    core.core.media_matches(&query, scope)
 }
 
 /// # Safety
@@ -3411,12 +3415,18 @@ impl crate::canvas::text::GlyphSource for HostGlyphs {
         let family = crate::canvas::text::host_family(request.font);
         let mut features = Vec::new();
         if !request.kerning {
-            features.push("\"kern\" 0");
+            features.push("kern=0".to_owned());
         }
         if request.font.caps != 0 {
-            features.push("\"smcp\" 1");
+            features.push(format!("^{}", request.font.caps));
         }
-        let features = features.join(", ");
+        if request.font.stretch != 100.0 {
+            features.push(format!(
+                "wdth:{}",
+                crate::values::serialize_number(request.font.stretch)
+            ));
+        }
+        let features = features.join(",");
         let font = SnFont {
             family: SnStr::of(&family),
             size: request.font.size,
