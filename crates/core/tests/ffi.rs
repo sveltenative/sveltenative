@@ -433,29 +433,59 @@ fn changes_list_a_new_parent_before_its_children() {
 
 #[test]
 fn border_dashes_follow_chromium_gap_selection() {
-    use sveltenative_core::ffi::sn_border_dash;
-    let dash = |dotted: bool, thickness: f32, length: f32, closed: bool| {
-        let mut out = [0.0_f32; 2];
-        let kind = unsafe { sn_border_dash(dotted, thickness, length, closed, out.as_mut_ptr()) };
-        (kind, out)
-    };
+    use sveltenative_core::ffi::{SnBorderLine, sn_border_line, sn_rounded_dashes};
     let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    let (kind, [on, off]) = dash(false, 1.0, 100.0, false);
-    assert_eq!(kind, 1);
-    assert!(close(on, 3.0) && close(off, 40.0 / 19.0), "{on} {off}");
-    let (_, [on, off]) = dash(false, 3.0, 100.0, false);
-    assert!(close(on, 6.0) && close(off, 3.4), "{on} {off}");
-    let (_, [on, off]) = dash(false, 2.0, 100.0, true);
-    assert!(close(on, 6.0) && close(off, 4.0), "{on} {off}");
-    let (kind, [on, off]) = dash(true, 4.0, 100.0, false);
+    let rounded = |dotted: bool, thickness: f32| {
+        let result = unsafe {
+            sn_rounded_dashes(
+                dotted,
+                thickness,
+                [0.0, 0.0, 40.0, 20.0].as_ptr(),
+                [10.0; 8].as_ptr(),
+                1.0,
+            )
+        };
+        let data = unsafe { std::slice::from_raw_parts(result.data, result.len) }.to_vec();
+        let mut pieces = Vec::new();
+        let mut rest = data.as_slice();
+        while let Some((&count, tail)) = rest.split_first() {
+            let (points, next) = tail.split_at(count as usize * 2);
+            pieces.push(points.to_vec());
+            rest = next;
+        }
+        (result.kind, pieces)
+    };
+    let (kind, dashes) = rounded(false, 1.0);
+    assert_eq!((kind, dashes.len()), (1, 21));
+    let first = &dashes[0];
+    assert!(close(first[0], 10.0) && close(first[1], 0.0), "{first:?}");
+    assert!(close(first[first.len() - 2], 13.0), "{first:?}");
+    assert!(close(dashes[1][0], 15.1), "{:?}", dashes[1]);
+    let (kind, dots) = rounded(true, 4.0);
     assert_eq!(kind, 2);
-    assert!(close(on, 0.0) && close(off, 7.99), "{on} {off}");
-    let (kind, [on, off]) = dash(true, 2.0, 100.0, false);
-    assert_eq!(kind, 1);
-    assert!(close(on, 2.0) && close(off, 2.0));
-    assert_eq!(dash(false, 4.0, 15.0, false).0, 0);
-    let (_, [on, off]) = dash(false, 1.0, 7.0, false);
-    assert!(close(on, 2.625) && close(off, 1.75), "{on} {off}");
+    assert!(dots.iter().all(|dot| dot.len() == 2));
+    let line = |dotted: bool, rect: [f32; 4], horizontal: bool, scale: f32| {
+        let mut out = SnBorderLine::default();
+        let drawn = unsafe { sn_border_line(dotted, rect.as_ptr(), horizontal, scale, &mut out) };
+        assert!(drawn);
+        out
+    };
+    let top = line(false, [0.0, 0.0, 119.0 / 2.625, 7.0 / 2.625], true, 2.625);
+    assert_eq!(top.kind, 1);
+    assert!(close(top.intervals[0] * 2.625, 14.0) && close(top.intervals[1] * 2.625, 7.0));
+    assert!(close(top.from[1] * 2.625, 3.5) && close(top.width * 2.625, 7.0));
+    let thin = line(false, [0.0, 0.0, 100.0, 1.0], true, 1.0);
+    assert!(close(thin.intervals[0], 3.0) && close(thin.intervals[1], 40.0 / 19.0));
+    assert!(close(thin.from[1], 0.5));
+    let dots = line(true, [0.0, 0.0, 2.0, 28.0], false, 1.0);
+    assert_eq!((dots.kind, dots.dot_count), (1, 2));
+    assert_eq!(dots.dots, [[0.0, 0.0, 2.0, 2.0], [0.0, 26.0, 2.0, 2.0]]);
+    assert!(close(dots.from[1], 3.0) && close(dots.to[1], 25.0) && close(dots.from[0], 1.0));
+    let round = line(true, [0.0, 0.0, 100.0, 4.0], true, 1.0);
+    assert_eq!((round.kind, round.dot_count), (2, 0));
+    assert!(close(round.from[0], 2.0) && close(round.to[0], 98.0));
+    assert!(close(round.intervals[1], 7.99), "{round:?}");
+    assert_eq!(line(false, [0.0, 0.0, 15.0, 4.0], true, 1.0).kind, 0);
 }
 
 fn svg(attributes: &str, body: &str) -> String {
