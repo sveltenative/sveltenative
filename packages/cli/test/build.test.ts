@@ -24,6 +24,9 @@ import {
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
+const counter = fileURLToPath(
+  new URL("../../../apps/counter", import.meta.url),
+);
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
 
@@ -33,6 +36,28 @@ async function until(isReady: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error("timed out");
+}
+
+async function serve(
+  bundle: string,
+  requests: Array<string> = [],
+): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    requests.push(url.pathname);
+    const file = path.join(bundle, url.pathname);
+    if (existsSync(file) && statSync(file).isFile()) {
+      response.end(readFileSync(file));
+      return;
+    }
+    response.statusCode = 404;
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address();
+  const port =
+    typeof address === "object" && address != null ? address.port : 0;
+  return { server, port };
 }
 
 it("compiles the feed to bytecode and runs its release bundle strict from the bundled files", async () => {
@@ -46,21 +71,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     true,
   );
   const requests: Array<string> = [];
-  const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://localhost");
-    requests.push(url.pathname);
-    const file = path.join(app.bundle, url.pathname);
-    if (existsSync(file) && statSync(file).isFile()) {
-      response.end(readFileSync(file));
-      return;
-    }
-    response.statusCode = 404;
-    response.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, resolve));
-  const address = server.address();
-  const port =
-    typeof address === "object" && address != null ? address.port : 0;
+  const { server, port } = await serve(app.bundle, requests);
   const probe = path.join(app.bundle, "strict-probe.js");
   writeFileSync(
     probe,
@@ -85,6 +96,39 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     rmSync(out, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("keeps every global interface's Chromium name in a release bundle", async () => {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(counter, { outDir: out });
+  const { server, port } = await serve(app.bundle);
+  const host = new HeadlessHost(`http://localhost:${port}/`, {
+    script: path.join(app.bundle, "main.js"),
+  });
+  const aliases = new Map([
+    ["WebKitMutationObserver", "MutationObserver"],
+    ["WebKitCSSMatrix", "DOMMatrix"],
+    ["FeaturePolicy", "PermissionsPolicy"],
+  ]);
+  try {
+    await host.start();
+    const names = JSON.parse(
+      String(
+        host.evaluate(
+          'JSON.stringify(Object.getOwnPropertyNames(globalThis).filter((key) => /^[A-Z]/.test(key) && typeof globalThis[key] === "function" && Object.hasOwn(globalThis[key], "prototype")).map((key) => [key, globalThis[key].name]))',
+        ),
+      ),
+    ) as Array<[string, string]>;
+    expect(names.length).toBeGreaterThan(500);
+    expect(
+      names.filter(([key, name]) => name !== (aliases.get(key) ?? key)),
+    ).toEqual([]);
+    expect(host.evaluate('new Event("x").constructor.name')).toBe("Event");
+  } finally {
+    host.close();
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 120_000);
 
 it("compiles the main, Intl, worker runtime, and worker scripts as strict bytecode", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
