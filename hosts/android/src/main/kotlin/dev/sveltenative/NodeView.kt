@@ -19,7 +19,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.ViewTreeObserver
-import coil3.request.Disposable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -93,7 +92,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   var blend = 0
     private set
   private var groupAlpha = 1f
-  private var backgroundJobs = emptyList<Disposable>()
+  private var backgroundJobs = emptyList<Loading>()
   private var rendering = false
   private var backdrop: Bitmap? = null
   private val captureBackdrop = ViewTreeObserver.OnPreDrawListener { captureBackdrop(); true }
@@ -146,7 +145,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var image: String? = null
   private val imageRect = FloatArray(4)
   private var imageKey: String? = null
-  private var imageJob: Disposable? = null
+  private var imageJob: Loading? = null
   private var bitmap: Bitmap? = null
   private var svgKey = 0L
   private var svg: SvgDrawing? = null
@@ -393,7 +392,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     return placed
   }
 
-  private var svgJobs: List<Disposable> = emptyList()
+  private var svgJobs: List<Loading> = emptyList()
 
   private fun showSvg(drawing: SvgDrawing?) {
     for (job in svgJobs) job.dispose()

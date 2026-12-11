@@ -16,8 +16,10 @@ import coil3.fetch.SourceFetchResult
 import coil3.getExtra
 import coil3.request.CachePolicy
 import coil3.request.Disposable
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Dimension
 import coil3.size.Precision
@@ -38,7 +40,8 @@ internal class Images(
   private val host: () -> NativeHost,
 ) {
   private val loader = Clients.images(context)
-  private val probes = HashMap<Int, Disposable>()
+  private val probes = HashMap<Int, Loading>()
+  private val busy = HashMap<String, ArrayDeque<() -> Unit>>()
   private val waiting = LinkedHashMap<Int, String>()
   private val urgent = LinkedHashSet<Int>()
   private val flying = HashSet<Int>()
@@ -129,8 +132,8 @@ internal class Images(
         )
         .build()
     flying.add(id)
-    val disposable = loader.enqueue(request)
-    if (id in flying) probes[id] = disposable
+    val loading = enqueue(data, request)
+    if (id in flying) probes[id] = loading
   }
 
   private fun settle(id: Int, report: () -> Unit) {
@@ -140,13 +143,14 @@ internal class Images(
     pump()
   }
 
-  fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Disposable {
+  fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Loading {
     val data = local(url)
     return sized(data, width, height, data in vectors, onBitmap)
   }
 
-  private fun sized(data: String, width: Int, height: Int, isExact: Boolean, onBitmap: (Bitmap) -> Unit): Disposable =
-    loader.enqueue(
+  private fun sized(data: String, width: Int, height: Int, isExact: Boolean, onBitmap: (Bitmap) -> Unit): Loading =
+    enqueue(
+      data,
       ImageRequest.Builder(context)
         .data(data)
         .size(width, height)
@@ -162,9 +166,61 @@ internal class Images(
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
   }
 
-  private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Disposable {
+  private fun enqueue(data: String, request: ImageRequest): Loading {
+    var job: Disposable? = null
+    var isDisposed = false
+    var isReleased = false
+    val done = {
+      if (!isReleased) {
+        isReleased = true
+        val next = busy[data]?.removeFirstOrNull()
+        if (next == null) busy.remove(data) else next()
+      }
+    }
+    val inner = request.listener
+    val gated =
+      request.newBuilder()
+        .listener(
+          object : ImageRequest.Listener {
+            override fun onStart(request: ImageRequest) {
+              inner?.onStart(request)
+            }
+
+            override fun onCancel(request: ImageRequest) {
+              inner?.onCancel(request)
+              done()
+            }
+
+            override fun onError(request: ImageRequest, result: ErrorResult) {
+              inner?.onError(request, result)
+              done()
+            }
+
+            override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+              inner?.onSuccess(request, result)
+              done()
+            }
+          },
+        )
+        .build()
+    val start = { if (isDisposed) done() else job = loader.enqueue(gated) }
+    val queue = busy[data]
+    if (queue == null) {
+      busy[data] = ArrayDeque()
+      start()
+    } else {
+      queue.addLast(start)
+    }
+    return Loading {
+      isDisposed = true
+      job?.dispose()
+    }
+  }
+
+  private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Loading {
     val data = local(resolve(url))
-    return loader.enqueue(
+    return enqueue(
+      data,
       ImageRequest.Builder(context)
         .data(data)
         .size(Size.ORIGINAL)
@@ -176,7 +232,7 @@ internal class Images(
 
   private fun pixels(length: Float): Int = ceil(length * density).toInt().coerceIn(0, MAX_PIXELS)
 
-  fun background(url: String, onError: () -> Unit = {}, onBitmap: (Bitmap) -> Unit): Disposable =
+  fun background(url: String, onError: () -> Unit = {}, onBitmap: (Bitmap) -> Unit): Loading =
     original(url, onError) { data, image ->
       if (image is Vector) {
         sized(data, pixels(image.naturalWidth), pixels(image.naturalHeight), true, onBitmap)
@@ -185,10 +241,10 @@ internal class Images(
       }
     }
 
-  fun picture(url: String, onError: () -> Unit, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Disposable =
+  fun picture(url: String, onError: () -> Unit, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Loading =
     original(url, onError) { _, image -> if (image is Vector) onVector(image) else onBitmap(image.toBitmap()) }
 
-  fun layer(url: String, layer: Layer, done: () -> Unit): Disposable =
+  fun layer(url: String, layer: Layer, done: () -> Unit): Loading =
     original(url) { data, image ->
       if (image is Vector) {
         layer.place(image, host()::layerTile)
@@ -269,6 +325,10 @@ internal class Images(
       return source.request(1) && source.indexOf(SVG_TAG, 0, 1024) != -1L
     }
   }
+}
+
+internal fun interface Loading {
+  fun dispose()
 }
 
 internal class Vector private constructor(val data: ByteArray, size: FloatArray) : Image {

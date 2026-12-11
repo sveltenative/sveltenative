@@ -204,7 +204,9 @@ function decodeElement(element: SNElement): Decoded {
 function loadDetached(element: SNElement): void {
   if (element.isConnected) return;
   slots(element).isImageComplete = false;
-  decodeElement(element);
+  queueMicrotask(() => {
+    if (!element.isConnected) decodeElement(element);
+  });
 }
 
 function Image(width?: number, height?: number): SNElement {
