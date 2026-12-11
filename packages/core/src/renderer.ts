@@ -4046,7 +4046,8 @@ export function highlightStyle(
 export const textHooks: {
   tap: (x: number, y: number) => void;
   command: (command: string, value: string) => boolean;
-} = { tap: () => {}, command: () => false };
+  focused: (element: SNElement | null) => void;
+} = { tap: () => {}, command: () => false, focused: () => {} };
 
 onRangeGeometry(
   (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
@@ -7909,7 +7910,10 @@ function focusElement(
     fire(previous, "focusout", { bubbles: true, relatedTarget: next });
     fire(previous, "DOMFocusOut", { bubbles: true, relatedTarget: next });
   }
-  if (next == null || focus.element != null) return;
+  if (next == null || focus.element != null) {
+    if (next == null) textHooks.focused(null);
+    return;
+  }
   focus.element = next;
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
@@ -7923,6 +7927,7 @@ function focusElement(
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
   fire(next, "DOMFocusIn", { bubbles: true, relatedTarget: previous });
   suggest(next);
+  textHooks.focused(next);
 }
 
 function isLabelable(element: SNElement): boolean {
@@ -9405,7 +9410,10 @@ export function didHostKey(
   const target = focus.element ?? body;
   if (key !== "Tab" && slots(target).tag === "select")
     return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
-  if (key !== "Tab" && (isTextControl(target) || codes.keyCode >= 35))
+  if (
+    key !== "Tab" &&
+    (isTextControl(target) || isContentEditable(target) || codes.keyCode >= 35)
+  )
     return false;
   const init = {
     bubbles: true,

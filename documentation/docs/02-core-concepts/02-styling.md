@@ -98,6 +98,10 @@ When the user lifts their finger, the platform's scroll view asks the core where
 
 `text-decoration` and its longhands, `text-underline-offset`, `text-underline-position`, `text-decoration-skip-ink`, `text-shadow`, and `text-emphasis` work the same way they do in Chrome. The core places every line, shadow, and emphasis mark using Chromium's rules, including how it rounds thicknesses and positions to device pixels. Each platform draws them with its own text engine. Underlines break around the descenders of `g` and `p`, and wavy or dotted lines keep the same rhythm they have in Chrome.
 
+## Floats, shapes, and order
+
+`float` and `clear` work the same way they do in Chrome: text and inline content wrap around a floated element. `display: flow-root` contains floats. `shape-outside`, `shape-margin`, and `shape-image-threshold` let text follow a basic shape, a `path()`, a gradient, or the transparent parts of an image, and the core breaks lines around them the way Chromium does. `order` rearranges flex and grid items. `reading-flow` and `reading-order` change the order in which screen readers and the Tab key visit them.
+
 ## Unsupported CSS
 
 The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):

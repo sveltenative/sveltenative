@@ -1,4 +1,5 @@
 pub mod name;
+mod reading;
 pub mod role;
 mod space;
 pub mod wire;
@@ -701,7 +702,8 @@ fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
                 if matches!(
                     style.position,
                     crate::style::Position::Absolute | crate::style::Position::Fixed
-                ) {
+                ) || style.float != crate::style::Float::None
+                {
                     found = true;
                     continue;
                 }
@@ -1462,6 +1464,7 @@ impl Accessibility {
                 children.push(footer);
             }
         }
+        reading::reordered(names.core, id, &mut children);
         let mut legend_seen = false;
         for child in children {
             let mut child_ctx = ctx;
@@ -2354,7 +2357,9 @@ impl Accessibility {
                 fieldset_disabled || tag == "fieldset" && element.attr("disabled").is_some();
             let mut legend_seen = false;
             let start = stack.len();
-            for child in tree.element_children(id) {
+            let mut children: Vec<NodeId> = tree.element_children(id).collect();
+            reading::reordered(core, id, &mut children);
+            for child in children {
                 let mut child_disabled = inner;
                 if tag == "fieldset"
                     && !legend_seen

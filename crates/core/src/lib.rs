@@ -1934,6 +1934,13 @@ impl Core {
                         }
                     }
                 }
+                for url in self.layout.wanted_shape_images() {
+                    if let Some(picture) = self.image(&url) {
+                        for id in self.layout.shape_image(&url, Some(picture)) {
+                            self.layout.invalidate(&self.tree, id);
+                        }
+                    }
+                }
                 let structural = laid.main.is_some() || !laid.surfaces.is_empty();
                 if structural {
                     self.changes.layout = true;
@@ -2722,10 +2729,17 @@ impl Core {
     }
 
     pub fn set_image(&mut self, url: &str, image: Option<tiny_skia::Pixmap>) {
+        self.set_picture(url, image.map(mask::Picture::Raster));
+    }
+
+    pub fn set_picture(&mut self, url: &str, picture: Option<mask::Picture>) {
         let Some(slot) = self.images.get_mut(url) else {
             return;
         };
-        *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
+        *slot = picture.map(Rc::new);
+        for id in self.layout.shape_image(url, slot.clone()) {
+            self.layout.invalidate(&self.tree, id);
+        }
         self.images_changed = true;
         self.dirty = true;
         self.image_generation += 1;

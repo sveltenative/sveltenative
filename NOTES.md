@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: floats, order, and shapes
+
+- Floats use Taffy's float layout. Like Blink, a run of inline, floated, and out-of-flow siblings that holds real inline content goes into one anonymous block; a run with only floats and out-of-flow boxes stays as block children. Inline content places a float on the current line when the line's content so far (without trailing spaces) plus the float fits, and after the line otherwise.
+- A float with `shape-outside` that lands mid-line leaves that line alone (Chromium neither shortens nor shifts it); one at the start of a line shifts it. When a line doesn't fit beside a shape, it moves down one device pixel at a time, as Chromium does with zoom-for-DSF, instead of jumping below the float.
+- `margin-box` shapes keep the border radii unchanged; padding and content boxes shrink them. `shape-margin` grows ellipses and rounded rectangles by the margin and polygons by their exact Minkowski sum.
+- Image and gradient shapes follow Blink's `RasterShape`: the image is drawn at its natural size (a gradient at the content box size) in device pixels, rows keep pixels whose alpha is above `threshold * 255`, the margin is a whole number of device pixels with truncated ellipse spreads, and line bands snap to layout units before truncation. The core doesn't check CORS for shape images.
+- Flex and grid items paint atomically, in order-modified document order, like inline blocks, which matches Chromium's paint order.
+- `reading-flow` and `reading-order` reorder the accessibility tree's children and the Tab order: `flex-visual`, `grid-rows`, and `grid-columns` sort visually, while `flex-flow` and `grid-order` follow `order` without reversing for `row-reverse`.
+- Prior art checked: Chromium through the oracle and Playwright line probes at 1 and 2.625. The raster rules follow Blink's `RasterShape` model, which those probes confirm.
+
 ### 2026-12-10: platform references
 
 - The owner split the spec (axiom 2): Chromium emulating a phone is correct for layout, CSS, paint, the DOM, and events, while editing, selection, the UI and values of form controls, and the keyboard follow each platform's mobile browser (Chrome on Android and Safari on iOS).
@@ -21,6 +31,24 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `holdUntilCrawlEnd` (on by default) doesn't help here, because the crawl ends before any device requests a module. `noDiscovery` with a fixed `include` would need a list of every facade dependency, which we would have to keep current by hand.
 - We kept the facade and Svelte out of prebundling. The dev client loads the facade's globals, driver, and DOM by `/@fs` paths. The app reaches the same modules through `@sveltenative/core`. A prebundled copy would be a second instance of the renderer and its state.
 - Prior art checked: Vite's dependency optimizer (`entries`, `include`, `holdUntilCrawlEnd`, and `noDiscovery`) and its scanner's handling of excluded packages.
+
+### 2026-12-10: contenteditable with the platform keyboard
+
+- When an editing host gets focus, the renderer opens an editor session with the host (`editor.focus`, then `editor.state` after each change and `editor.blur`). The host's invisible `ContentEditor` takes the keyboard: a `UITextInput` view on iOS, and on Android a view whose `InputConnection` works on a plain-text mirror of the host. The state is the host's text as the keyboard sees it (blocks and `<br>` become newlines), the selection, and the marked range, all in UTF-16 offsets. `dom/editor.ts` builds that text and maps offsets back to DOM points.
+- Every keystroke is a synchronous call from the host into JavaScript (`editor.insert`, `editor.mark`, `editor.unmark`, `editor.key`, `editor.surrounding`, `editor.replace`, and `editor.select`), which fires `beforeinput` and `input` with Chromium's `inputType` values, edits the DOM, and returns the new state. Geometry questions (`editor.rects`, `editor.caret`, and `editor.closest`) are direct calls too, so nothing waits on an asynchronous round trip.
+- Composition follows each phone browser: on Android, as in Chrome, each commit is `insertCompositionText`; on iOS, as in Safari, the commit is `insertFromComposition`. The marked text lives in the DOM while it's being composed.
+- `autocapitalize`, `inputmode`, `enterkeyhint`, `autocorrect`, and `spellcheck` map to the keyboard the way Chrome and Safari map them (`EditorInfo` flags and actions on Android, and `UITextInputTraits` on iOS). `inputmode="none"` hides the keyboard.
+- The caret is a native view that blinks every 500 ms in `caret-color`. The existing selection overlay draws the selection handles.
+- Undo and redo keep one history, shared by `execCommand`, keyboard edits, and the platform's undo (`UndoManager` on iOS, and Ctrl+Z and Ctrl+Shift+Z on Android). It follows phone Chromium. Each IME commit is a step that joins an open typing step and then closes it. Backspaces coalesce, undoing them selects the restored text, and a selection change or a new step ends typing. Undo and redo fire only `input` (`historyUndo` and `historyRedo`) and return `false` when there's nothing to undo. Because each step snapshots the editing host's children, script changes made between edits are lost on undo, while Chromium keeps them.
+- `drive type`, `drive compose`, and `drive key Backspace | Undo | Redo` go through the host's real input path (`insertText`, `setMarkedText`, `deleteBackward`, and `UndoManager` on iOS, and the live `InputConnection` on Android). On the devices we checked Gboard taps, `adb shell input text`, Enter and Backspace key events, and a Japanese composition on Android. On iOS we checked typing, Backspace, Japanese and Chinese compositions, undo through `UndoManager`, typing styles, and the formatting commands.
+- Prior art checked: Chromium's `ImeAdapterImpl`, `ThreadedInputConnection`, and `TextInputState` on Android (EditorInfo flags for `contenteditable` and composition through `setComposingText`), WebKit's `WKContentViewInteraction.mm` (its `UITextInput` methods, marked text, and `insertFromComposition`), Flutter's `FlutterTextInputPlugin` (it mirrors the text natively and updates Dart asynchronously, which we avoid), React Native's rich text editors (10tap-editor and react-native-enriched), and the Input Events Level 2 spec.
+
+### 2026-12-10: formatting commands
+
+- `dom/formatting.ts` adds `formatBlock`, `insertOrderedList`, `insertUnorderedList`, `indent`, `outdent`, the `justify*` commands, `foreColor`, `backColor`, `hiliteColor`, `fontName`, `fontSize`, and `removeFormat`, with the markup, selection, return values, and events that phone Chromium produces. The shared tree helpers moved to `dom/edit-tree.ts`.
+- A style command on a collapsed selection sets a typing style, which the next text insertion applies (from `execCommand` or the keyboard). Like Chromium's, a typing style survives Enter and is dropped when the caret moves.
+- `insertHTML` flattens a fragment's leading and trailing `<p>` or `<div>` into the paragraph around the caret, as Chromium does. Headings are inserted as they are.
+- `editing.test.ts` compares 80 formatting cases with Chromium, and `editor.test.ts` compares keyboard, IME, and undo sequences.
 
 ### 2026-12-10: execCommand
 
@@ -916,9 +944,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- Because the facade's `document.execCommand` ignores its value argument, `insertText` can't insert the given text.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) SvelteNative` and `ios`).
-- `execCommand` returns `false` for `undo`, `redo`, `formatBlock`, the list commands, `indent`, `outdent`, the `justify*` commands, the color and font commands, and `removeFormat`, which Chromium supports. A style command on a collapsed selection doesn't set a typing style. `insertHTML` keeps block elements instead of flattening them.
+- `queryCommandState` and `queryCommandValue` don't report formatting at the caret or a pending typing style. The iOS profile uses Chromium's `execCommand` markup instead of Safari's.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.

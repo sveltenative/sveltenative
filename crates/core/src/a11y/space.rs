@@ -47,8 +47,10 @@ fn is_layout_inline(core: &Core, id: NodeId) -> bool {
 }
 
 fn out_of_flow(core: &Core, id: NodeId) -> bool {
-    core.style(id)
-        .is_some_and(|style| matches!(style.position, Position::Absolute | Position::Fixed))
+    core.style(id).is_some_and(|style| {
+        matches!(style.position, Position::Absolute | Position::Fixed)
+            || style.float != crate::style::Float::None
+    })
 }
 
 pub fn has_layout(core: &Core, id: NodeId) -> bool {
