@@ -1451,8 +1451,130 @@ fn safety(value: &str) -> (taffy::style::AlignmentSafety, &str) {
     }
 }
 
+const CURSORS: &[&str] = &[
+    "auto",
+    "default",
+    "none",
+    "context-menu",
+    "help",
+    "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
+    "text",
+    "vertical-text",
+    "alias",
+    "copy",
+    "move",
+    "no-drop",
+    "not-allowed",
+    "grab",
+    "grabbing",
+    "e-resize",
+    "n-resize",
+    "ne-resize",
+    "nw-resize",
+    "s-resize",
+    "se-resize",
+    "sw-resize",
+    "w-resize",
+    "ew-resize",
+    "ns-resize",
+    "nesw-resize",
+    "nwse-resize",
+    "col-resize",
+    "row-resize",
+    "all-scroll",
+    "zoom-in",
+    "zoom-out",
+    "-webkit-grab",
+    "-webkit-grabbing",
+    "-webkit-zoom-in",
+    "-webkit-zoom-out",
+];
+
+fn skip_block(input: &mut Parser) -> Result<(), ParseError<()>> {
+    input.parse_nested_block(|inner| {
+        while inner.next().is_ok() {}
+        Ok(())
+    })
+}
+
+fn cursor_image(input: &mut Parser) -> Result<(), ParseError<()>> {
+    match input.next()?.clone() {
+        Token::UnquotedUrl(_) => {}
+        Token::Function(name)
+            if ["url", "image-set", "-webkit-image-set"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known)) =>
+        {
+            skip_block(input)?;
+        }
+        _ => return Err(ParseError::unexpected_token()),
+    }
+    if input.is_exhausted() {
+        return Ok(());
+    }
+    for _ in 0..2 {
+        match input.next()?.clone() {
+            Token::Number { .. } => {}
+            Token::Function(name) if name.eq_ignore_ascii_case("calc") => skip_block(input)?,
+            _ => return Err(ParseError::unexpected_token()),
+        }
+    }
+    Ok(())
+}
+
+fn is_cursor(value: &str) -> bool {
+    let parts = values::split_top_level(value, ',');
+    let Some((last, images)) = parts.split_last() else {
+        return false;
+    };
+    CURSORS.contains(&last.trim().to_ascii_lowercase().as_str())
+        && images
+            .iter()
+            .all(|part| Parser::new(part).parse_entirely(cursor_image).is_ok())
+}
+
+fn is_family_list(value: &str) -> bool {
+    Parser::new(value)
+        .parse_comma_separated(|family| {
+            if family
+                .try_parse(|input| input.expect_string().map(|_| ()))
+                .is_ok()
+            {
+                return Ok(());
+            }
+            family.expect_ident()?;
+            while !family.is_exhausted() {
+                family.expect_ident()?;
+            }
+            Ok::<(), ParseError<()>>(())
+        })
+        .is_ok()
+}
+
+fn is_positional(keyword: &str) -> bool {
+    matches!(
+        keyword,
+        "center"
+            | "start"
+            | "end"
+            | "self-start"
+            | "self-end"
+            | "flex-start"
+            | "flex-end"
+            | "left"
+            | "right"
+    )
+}
+
 fn content_alignment(value: &str, justify: bool) -> Option<(AlignContent, Spelling)> {
     let (safety, keyword) = safety(value);
+    if safety != taffy::style::AlignmentSafety::Default && !is_positional(keyword) {
+        return None;
+    }
     let mut spelling = Spelling::Plain;
     let alignment = match keyword {
         "normal" => AlignContent::NORMAL,
@@ -1492,6 +1614,9 @@ fn item_alignment(value: &str, justify: bool) -> Option<(Option<AlignItems>, Spe
         }
     }
     let (safety, keyword) = safety(value);
+    if safety != taffy::style::AlignmentSafety::Default && !is_positional(keyword) {
+        return None;
+    }
     let mut spelling = Spelling::Plain;
     let alignment = match keyword {
         "auto" => return Some((None, Spelling::Plain)),
@@ -2166,7 +2291,7 @@ impl ComputedStyle {
                 };
                 true
             }
-            "font-family" => {
+            "font-family" if is_family_list(value) => {
                 self.font_family = Rc::from(value);
                 true
             }
@@ -2831,6 +2956,7 @@ impl ComputedStyle {
                     _ => return false,
                 },
             },
+            "cursor" if !is_cursor(value) => return false,
             "cursor" => values::split_top_level(value, ',')
                 .into_iter()
                 .map(|part| {
@@ -2901,9 +3027,6 @@ pub fn uses_query_units(value: &str) -> bool {
 }
 
 pub fn supports_declaration(name: &str, value: &str) -> bool {
-    if NO_EFFECT.contains(&name) {
-        return true;
-    }
     let env = Env::default();
     let initial = ComputedStyle::initial(&env);
     let mut scratch = initial.clone();

@@ -24,11 +24,25 @@ function sections(
     },
     {
       title: "Newly supported by the core",
-      ids: changed((now, was) => now.core === true && was?.core !== true),
+      ids: changed(
+        (now, was) => now.status === "supported" && was?.core !== true,
+      ),
     },
     {
       title: "Regressions (the core lost support)",
-      ids: changed((now, was) => now.core !== true && was?.core === true),
+      ids: changed(
+        (now, was) => now.chromium && now.core !== true && was?.core === true,
+      ),
+    },
+    {
+      title: "Extra (the core has what Chromium doesn't ship)",
+      ids: changed((now) => now.status === "extra"),
+    },
+    {
+      title: "Extras removed",
+      ids: changed(
+        (now, was) => !now.chromium && now.core !== true && was?.core === true,
+      ),
     },
     {
       title: "New gaps",

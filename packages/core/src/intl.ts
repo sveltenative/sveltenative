@@ -6,6 +6,7 @@ import type {
   Tables,
 } from "./intl-data.ts";
 import type { Call } from "./intl-hosted.ts";
+import { installCollator } from "./intl-collator.ts";
 import {
   assemble,
   calendarKey,
@@ -807,4 +808,8 @@ export function installIntl(
     );
     restores.set(name, [restoreIntl, ...restoreTriggers]);
   }
+
+  const call = host()?.intlData;
+  if (call != null && host()?.platform === "android")
+    installCollator(call, () => device);
 }

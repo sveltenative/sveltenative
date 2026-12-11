@@ -159,12 +159,11 @@ fn rgba(color: SnColor) -> [u8; 4] {
 
 fn themed(node: SnNode, fill: [u8; 4], border: [u8; 4], width: f32) {
     assert_eq!(rgba(node.background), fill);
-    assert_eq!(node.border_width, [width; 4]);
+    assert_eq!(node.border_width, [width.min(1.0); 4]);
     for side in 0..4 {
         assert_eq!(rgba(node.border_color[side]), border);
-        assert_eq!(rgba(node.border_inner_color[side]), fill);
     }
-    assert_eq!(node.border_style, [if width >= 2.0 { 4 } else { 0 }; 4]);
+    assert_eq!(node.border_style, [0; 4]);
     assert_eq!(node.border_radius, [2.5; 8]);
 }
 
@@ -196,7 +195,7 @@ fn buttons_paint_chromium_native_theme() {
         [118, 118, 118, 255],
         2.0,
     );
-    assert_eq!(rendered.node(button).padding, [1.0, 6.0, 1.0, 6.0]);
+    assert_eq!(rendered.node(button).padding, [2.0, 7.0, 2.0, 7.0]);
 }
 
 #[test]

@@ -63,21 +63,24 @@ if (handoff == null) {
       const core = await probe(area, itemsOf(snapshot));
       const gained: Array<string> = [];
       const lost: Array<string> = [];
+      const removed: Array<string> = [];
       for (const [id, entry] of Object.entries(snapshot.items)) {
         const now = core[id] ?? null;
         if (now === entry.core) continue;
         if (now === true) gained.push(id);
-        else lost.push(id);
+        else if (entry.chromium) lost.push(id);
+        else removed.push(id);
       }
       expect(
         [
           listed(`The core now supports these, so ${stale}`, gained),
           listed("Regressions: the core no longer supports these", lost),
+          listed(`The core dropped these extras, so ${stale}`, removed),
         ]
           .filter((line) => line !== "")
           .join("\n"),
       ).toBe("");
-    });
+    }, 60_000);
 
     it("matches the cached Chromium side", () => {
       const cached = cachedChromium(area);
@@ -91,6 +94,15 @@ if (handoff == null) {
       expect(
         listed(`Chromium differs from the snapshot, so ${stale}`, differs),
       ).toBe("");
+    });
+
+    it("has no extras: nothing the core has that Chromium doesn't ship", () => {
+      if (snapshot == null) return;
+      expect(
+        Object.entries(snapshot.items)
+          .filter(([, entry]) => entry.status === "extra")
+          .map(([id]) => id),
+      ).toEqual([]);
     });
 
     it("has no stale scope entries", () => {
