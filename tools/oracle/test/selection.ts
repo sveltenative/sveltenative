@@ -353,10 +353,19 @@ function pointOf(
   return { x: (box?.x ?? 0) + dx, y: (box?.y ?? 0) + dy };
 }
 
+async function rendered(): Promise<void> {
+  await page.evaluate(
+    async () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
 async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
   await oracle.open(FIXTURE);
   const session = await page.context().newCDPSession(page);
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     const { x, y } = await page.evaluate<{ x: number; y: number }>(
       `(${pointOf.toString()})(document, ${JSON.stringify(step)})`,
     );
@@ -367,8 +376,9 @@ async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
       tapCount: 1,
       gestureSourceType: "touch",
     });
-    await page.waitForTimeout(400);
+    if (index < steps.length - 1) await page.waitForTimeout(400);
   }
+  await rendered();
   await session.detach();
   return page.evaluate(`(${selectionState.toString()})(document)`);
 }
@@ -471,7 +481,7 @@ async function chromiumWord(id: string, index: number): Promise<string> {
     tapCount: 1,
     gestureSourceType: "touch",
   });
-  await page.waitForTimeout(400);
+  await rendered();
   await session.detach();
   return page.evaluate(() => document.getSelection()?.toString() ?? "");
 }
@@ -759,7 +769,7 @@ async function chromiumCopy(
       tapCount: 1,
       gestureSourceType: "touch",
     });
-    await page.waitForTimeout(400);
+    await rendered();
     await session.detach();
   } else if (copied.setup != null)
     await page.evaluate(
