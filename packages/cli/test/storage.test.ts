@@ -1,7 +1,9 @@
 import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -11,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { bundleApp } from "@sveltenative/cli/internal/build";
+import { bundleApp, hermesc } from "@sveltenative/cli/internal/build";
 
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
 
@@ -109,5 +111,32 @@ it("keeps IndexedDB and Cache API data across launches of a release bundle", asy
   } finally {
     server.close();
     rmSync(folder, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it("compiles the main, Intl, worker runtime, and worker scripts as strict bytecode", async () => {
+  const app = await bundleApp(lab);
+  const scripts = readdirSync(app.bundle, {
+    recursive: true,
+    encoding: "utf8",
+  }).filter((file) => file.endsWith(".hbc"));
+  expect(scripts).toEqual(
+    expect.arrayContaining([
+      "main.hbc",
+      "intl.hbc",
+      path.join("__sveltenative", "worker-runtime.hbc"),
+      expect.stringMatching(/items-worker-\w+\.hbc$/),
+    ]),
+  );
+  for (const file of scripts) {
+    const dump = execFileSync(
+      hermesc(),
+      ["-dump-bytecode", path.join(app.bundle, file)],
+      { encoding: "utf8", maxBuffer: 2 ** 30 },
+    );
+    expect({
+      file,
+      loose: [...new Set(dump.match(/^\s+[A-Z]\w*Loose\b/gm))],
+    }).toEqual({ file, loose: [] });
   }
 }, 120_000);

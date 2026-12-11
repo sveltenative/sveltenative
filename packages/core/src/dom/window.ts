@@ -6,6 +6,7 @@ import {
   document,
   elementWithId,
   flush,
+  handlerDescriptors,
   html,
   HTMLDocument,
   interfaces,
@@ -580,6 +581,46 @@ function matchMedia(media: string): MediaQueryList {
 }
 
 const screenScale: { value: number | null } = { value: null };
+const lastOrientation = { angle: 0 };
+const WINDOW_EVENTS =
+  "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
+
+function orientation(): number {
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  return width > height ? 90 : 0;
+}
+
+const navigators = slotted<Record<string, unknown>>();
+
+function updateNavigator(changes: Record<string, unknown>, type: string): void {
+  const fields = navigators.slot(Reflect.get(globalThis, "navigator"));
+  if (
+    Object.entries(changes).every(
+      ([key, value]) => JSON.stringify(fields[key]) === JSON.stringify(value),
+    )
+  )
+    return;
+  Object.assign(fields, changes);
+  fireOnWindow(new Event(type));
+}
+
+onHostEvent("network", (_, { isOnline }) => {
+  updateNavigator(
+    { onLine: isOnline === true },
+    isOnline === true ? "online" : "offline",
+  );
+});
+
+onHostEvent("languages", (_, { languages }) => {
+  const list = Array.isArray(languages)
+    ? languages.filter((language) => typeof language === "string")
+    : [];
+  if (list.length === 0) return;
+  updateNavigator(
+    { language: list[0], languages: Object.freeze(list) },
+    "languagechange",
+  );
+});
 
 onHostEvent("scale", (_, { scale }) => {
   screenScale.value = Number(scale) || 1;
@@ -836,6 +877,11 @@ export function keyboardChanged(inset: number): void {
 }
 
 export function viewportResized(): void {
+  const angle = orientation();
+  if (angle !== lastOrientation.angle) {
+    lastOrientation.angle = angle;
+    fireOnWindow(new Event("orientationchange"));
+  }
   fireOnWindow(new Event("resize"));
   const event = new Event("resize");
   trust(event);
@@ -848,8 +894,6 @@ function windowScroll(
 ): void {
   html.scrollTo(x, y);
 }
-
-const navigators = slotted<Record<string, unknown>>();
 
 function navigatorMember(key: string, value: unknown): PropertyDescriptor {
   if (typeof value !== "function") {
@@ -940,6 +984,17 @@ export function installWindow(): void {
   for (const name of ["window", "self", "parent", "top"])
     define(name, globalThis);
   define("frameElement", null);
+  Object.defineProperties(globalThis, {
+    ...handlerDescriptors(WINDOW_EVENTS),
+    onunload: {
+      get: () => null,
+      set: () => {},
+      enumerable: true,
+      configurable: true,
+    },
+  });
+  lastOrientation.angle = orientation();
+  getter("orientation", orientation);
   define("document", document);
   define("location", location);
   define("history", history);
@@ -954,7 +1009,7 @@ export function installWindow(): void {
       userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
       language: languages[0],
       languages,
-      onLine: true,
+      onLine: callHost("network") !== false,
       cookieEnabled: true,
       maxTouchPoints: 5,
       hardwareConcurrency: host?.hardwareConcurrency ?? 1,

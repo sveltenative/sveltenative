@@ -113,6 +113,8 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  setOnline(isOnline: boolean): void;
+  setLanguages(languages: Array<string>): void;
   textMenu(action: string): void;
   textSelection(): {
     pieces: Array<{

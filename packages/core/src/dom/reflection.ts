@@ -932,10 +932,16 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
 };
 
 const WINDOW_HANDLERS =
-  "afterprint beforeprint beforeunload blur error focus gamepadconnected gamepaddisconnected hashchange languagechange load message messageerror offline online pagehide pageshow popstate rejectionhandled resize scroll storage unhandledrejection unload";
+  "afterprint beforeprint beforeunload blur error focus hashchange languagechange load message messageerror offline online orientationchange pagehide pageshow popstate rejectionhandled resize scroll storage unhandledrejection";
 
 function windowHandlers(): PropertyDescriptorMap {
-  const descriptors: PropertyDescriptorMap = {};
+  const descriptors: PropertyDescriptorMap = {
+    ...handlerDescriptors("gamepadconnected gamepaddisconnected"),
+    onunload: accessor(
+      () => null,
+      () => {},
+    ),
+  };
   for (const event of WINDOW_HANDLERS.split(" ")) {
     const name = `on${event}`;
     descriptors[name] = accessor(

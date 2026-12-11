@@ -947,6 +947,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.addOnPreDrawListener(advance)
     holdFocus()
     accessibility.attach()
+    web.attach()
     addOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
@@ -982,6 +983,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
     viewTreeObserver.removeOnPreDrawListener(advance)
     accessibility.detach()
+    web.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
@@ -1005,6 +1007,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    web.languagesChanged()
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
