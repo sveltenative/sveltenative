@@ -23,6 +23,14 @@ import {
   ToggleEvent,
   trust,
 } from "#web/events";
+import type { Watcher } from "./close-watchers.ts";
+import {
+  CloseWatcher,
+  destroy,
+  didProcessCloseWatchers,
+  didRequestClose as didRequestWatcherClose,
+  establish,
+} from "./close-watchers.ts";
 
 type ToggleState = "open" | "closed";
 type PopoverState = "auto" | "manual" | "hint";
@@ -31,6 +39,8 @@ const layer = new ElementSet();
 const modals = new WeakSet<SNElement>();
 const popovers = new WeakSet<SNElement>();
 const watchers = new ElementSet();
+const elementWatchers = new WeakMap<SNElement, Watcher>();
+const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
 const invokers = new WeakMap<SNElement, SNElement | null>();
@@ -109,8 +119,42 @@ function queueToggle(
 }
 
 function addWatcher(element: SNElement): void {
-  watchers.delete(element);
+  removeWatcher(element);
   watchers.add(element);
+  elementWatchers.set(
+    element,
+    establish(
+      popovers.has(element)
+        ? {
+            cancel: () => true,
+            close: () => {
+              hidePopover(element, true, true);
+            },
+          }
+        : {
+            cancel: (canPreventClose) => {
+              const event = trusted(
+                new Event("cancel", { cancelable: canPreventClose }),
+              );
+              dispatch(element, event);
+              return !event.defaultPrevented;
+            },
+            close: () => {
+              const result = requestResults.get(element) ?? null;
+              requestResults.delete(element);
+              close(element, result);
+            },
+            isEnabled: () => closedBy(element) !== "none",
+          },
+    ),
+  );
+}
+
+function removeWatcher(element: SNElement): void {
+  watchers.delete(element);
+  const watcher = elementWatchers.get(element);
+  elementWatchers.delete(element);
+  if (watcher != null) destroy(watcher);
 }
 
 function addToLayer(element: SNElement): void {
@@ -224,7 +268,7 @@ function close(dialog: SNElement, result: string | null): void {
   dialog.removeAttribute("open");
   const wasModal = modals.delete(dialog);
   if (wasModal) layer.delete(dialog);
-  watchers.delete(dialog);
+  removeWatcher(dialog);
   if (result != null) returnValues.set(dialog, result);
   if (wasModal) publish();
   restoreFocus(dialog);
@@ -235,6 +279,12 @@ function close(dialog: SNElement, result: string | null): void {
 
 function requestClose(dialog: SNElement, result: string | null): void {
   if (!slots(dialog).attributes.has("open")) return;
+  const watcher = elementWatchers.get(dialog);
+  if (watcher != null) {
+    requestResults.set(dialog, result);
+    didRequestWatcherClose(watcher, false);
+    return;
+  }
   const cancel = trusted(new Event("cancel", { cancelable: true }));
   dispatch(dialog, cancel);
   if (cancel.defaultPrevented) return;
@@ -350,7 +400,7 @@ function hidePopover(
   popovers.delete(element);
   invokers.delete(element);
   layer.delete(element);
-  watchers.delete(element);
+  removeWatcher(element);
   publish();
   if (isEventFired) queueToggle(element, "open", "closed");
   const focused = activeElement();
@@ -489,17 +539,7 @@ function didInvoke(button: SNElement): boolean {
 
 function didRequestClose(): boolean {
   pruneDisconnected();
-  const element = [...watchers].at(-1);
-  if (element == null) return false;
-  if (popovers.has(element)) {
-    hidePopover(element, true, true);
-    return true;
-  }
-  if (isDialog(element) && closedBy(element) !== "none") {
-    requestClose(element, null);
-    return true;
-  }
-  return false;
+  return didProcessCloseWatchers();
 }
 
 const light: { target: SNElement | null; dialog: SNElement | null } = {
@@ -568,7 +608,7 @@ function pruneDisconnected(): void {
     if (popovers.has(element)) hidePopover(element, false, false);
     if (modals.delete(element)) isChanged = true;
     layer.delete(element);
-    watchers.delete(element);
+    removeWatcher(element);
   }
   if (isChanged) publish();
 }
@@ -701,5 +741,5 @@ export function installDialogs(): Record<string, unknown> {
   for (const [name, descriptor] of Object.entries(own))
     if (name !== "constructor") members[name] = descriptor;
   interfaces.define(members);
-  return { CommandEvent, ToggleEvent };
+  return { CloseWatcher, CommandEvent, ToggleEvent };
 }

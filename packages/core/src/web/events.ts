@@ -762,13 +762,35 @@ function eventPath(
 const ACTIVATION_LIFESPAN = 5000;
 const ACTIVATION = Symbol.for("sveltenative.activation");
 
-function activation(): { last: number; hasBeenActive: boolean } {
+type Activation = {
+  last: number;
+  hasHistoryAction: boolean;
+  hasBeenActive: boolean;
+};
+
+function activation(): Activation {
   const existing: unknown = Reflect.get(globalThis, ACTIVATION);
-  if (existing != null)
-    return existing as { last: number; hasBeenActive: boolean };
-  const created = { last: -Infinity, hasBeenActive: false };
+  if (existing != null) return existing as Activation;
+  const created = {
+    last: -Infinity,
+    hasHistoryAction: false,
+    hasBeenActive: false,
+  };
   Reflect.set(globalThis, ACTIVATION, created);
   return created;
+}
+
+export const activationHooks: {
+  activate: (() => void) | null;
+  reset: (() => void) | null;
+} = { activate: null, reset: null };
+
+export function hasHistoryActivation(): boolean {
+  return activation().hasHistoryAction;
+}
+
+export function consumeHistoryActivation(): void {
+  activation().hasHistoryAction = false;
 }
 
 function isActivating(event: Event, { isTrusted, type }: EventSlot): boolean {
@@ -808,6 +830,7 @@ export function consumeActivation(): void {
 
 export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
+  activationHooks.reset?.();
 }
 
 function invokeStep(
@@ -839,6 +862,8 @@ export function dispatch(target: EventTarget, event: Event): void {
     const state = activation();
     state.hasBeenActive = true;
     state.last = performance.now();
+    state.hasHistoryAction = true;
+    activationHooks.activate?.();
   }
   const related = relatedOf(slot);
   slot.dispatchTarget = target;
