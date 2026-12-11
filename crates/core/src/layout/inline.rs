@@ -6,13 +6,13 @@ use taffy::{
     OofPositioningArea, Point, RequestedAxis, RunMode, ScrollableOverflow, Size, SizingMode,
 };
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
-use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::breaks::{Breaks, Rules};
 use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, Part, ceil64, floor64, snap};
 use crate::style::{
-    ComputedStyle, ContentSize, Display, LineHeight, OverflowWrap, Position, TextAlign,
-    TextTransform, UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak,
+    Collapse, ComputedStyle, ContentSize, Display, LineBreak, LineHeight, OverflowWrap, Position,
+    TextAlign, TextTransform, UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak, WrapStyle,
 };
 use crate::tree::{Kind, NodeId};
 use crate::values::Len;
@@ -328,10 +328,7 @@ impl Builder {
 }
 
 fn wraps(style: &ComputedStyle) -> bool {
-    matches!(
-        style.white_space,
-        WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
-    )
+    style.white_space.wrap
 }
 
 fn is_space(ch: char) -> bool {
@@ -736,14 +733,8 @@ impl Layout<'_> {
         style: &ComputedStyle,
     ) {
         let mode = style.white_space;
-        let collapses = matches!(
-            mode,
-            WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-        );
-        let keeps_newlines = matches!(
-            mode,
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
-        );
+        let collapses = mode.collapses();
+        let keeps_newlines = mode.keeps_newlines();
         let font = self.state.fonts.id(style, self.measurer);
         let mut buffer = String::new();
         let mut offsets: Vec<u32> = Vec::new();
@@ -763,7 +754,10 @@ impl Layout<'_> {
             match ch {
                 '\r' => {}
                 '\n' if keeps_newlines => {
-                    if mode == WhiteSpace::PreLine && builder.pending && buffer.ends_with(' ') {
+                    if mode.collapse == Collapse::PreserveBreaks
+                        && builder.pending
+                        && buffer.ends_with(' ')
+                    {
                         buffer.pop();
                         offsets.pop();
                     }
@@ -831,34 +825,41 @@ impl Layout<'_> {
             }
         }
         let mut breaks: Vec<(usize, u8)> = Vec::new();
-        for (position, opportunity) in linebreaks(text) {
-            if position >= length {
+        let rules: Vec<Rules> = inline
+            .items
+            .iter()
+            .map(|item| {
+                let line_break = self
+                    .style(item.style_of)
+                    .map_or(LineBreak::Auto, |style| style.line_break);
+                Rules::new(line_break, self.tree.language(item.style_of))
+            })
+            .collect();
+        let finder = Breaks::new(text, rules.iter().copied());
+        for position in finder.hard() {
+            if position < length {
+                breaks.push((position, HARD));
+            }
+        }
+        for (position, _) in text.char_indices().skip(1) {
+            let before = item_at[text.floor_char_boundary(position - 1)];
+            let item = inline.items[before as usize];
+            let Some(style) = self.style(item.style_of) else {
+                continue;
+            };
+            if !wraps(style) || !finder.soft(text, position, rules[before as usize], true) {
                 continue;
             }
-            let kind = match opportunity {
-                BreakOpportunity::Mandatory => HARD,
-                BreakOpportunity::Allowed => SOFT,
-            };
-            if kind == SOFT {
-                let before = item_at[text.floor_char_boundary(position - 1)];
-                let item = inline.items[before as usize];
-                let Some(style) = self.style(item.style_of) else {
+            if style.word_break == WordBreak::KeepAll {
+                let previous = text[..position].chars().next_back();
+                let next = text[position..].chars().next();
+                if previous.is_some_and(char::is_alphanumeric)
+                    && next.is_some_and(char::is_alphanumeric)
+                {
                     continue;
-                };
-                if !wraps(style) {
-                    continue;
-                }
-                if style.word_break == WordBreak::KeepAll {
-                    let previous = text[..position].chars().next_back();
-                    let next = text[position..].chars().next();
-                    if previous.is_some_and(char::is_alphanumeric)
-                        && next.is_some_and(char::is_alphanumeric)
-                    {
-                        continue;
-                    }
                 }
             }
-            breaks.push((position, kind));
+            breaks.push((position, SOFT));
         }
         for item in &inline.items {
             if item.kind != ItemKind::Text {
@@ -867,14 +868,15 @@ impl Layout<'_> {
             let Some(style) = self.style(item.style_of) else {
                 continue;
             };
-            if style.word_break != WordBreak::BreakAll || !wraps(style) {
+            let anywhere = style.line_break == LineBreak::Anywhere;
+            if !(anywhere || style.word_break == WordBreak::BreakAll) || !wraps(style) {
                 continue;
             }
             let slice = &text[item.start as usize..item.end as usize];
             let mut previous: Option<&str> = None;
             for (offset, grapheme) in slice.grapheme_indices(true) {
                 if let Some(previous) = previous
-                    && !previous.chars().all(is_space)
+                    && (anywhere || !previous.chars().all(is_space))
                     && !grapheme.chars().all(is_space)
                 {
                     breaks.push((item.start as usize + offset, SOFT));
@@ -907,11 +909,13 @@ impl Layout<'_> {
                 continue;
             }
             let style = self.style(item.style_of).expect("styled");
-            let collapsible = matches!(
-                style.white_space,
-                WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-            );
-            let hangs = collapsible || style.white_space == WhiteSpace::PreWrap;
+            let collapsible = style.white_space.collapses();
+            let hangs = collapsible
+                || style.white_space
+                    == WhiteSpace {
+                        collapse: Collapse::Preserve,
+                        wrap: true,
+                    };
             let anywhere = style.overflow_wrap == OverflowWrap::Anywhere
                 || style.word_break == WordBreak::BreakWord;
             let emergency = anywhere || style.overflow_wrap == OverflowWrap::BreakWord;
@@ -1291,11 +1295,169 @@ impl Layout<'_> {
                 basis,
                 &mut fit,
                 &[],
+                None,
             );
             cut = line.end;
             lines.push(line);
         }
         (lines, fit)
+    }
+
+    fn rewrap(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        lines: &mut Vec<LineSpan>,
+        width: f32,
+        indent: f32,
+        style: &ComputedStyle,
+    ) {
+        let balanced = match style.text_wrap_style {
+            WrapStyle::Balance => true,
+            WrapStyle::Pretty => false,
+            WrapStyle::Auto | WrapStyle::Stable => return,
+        };
+        if !style.white_space.wrap
+            || style.white_space.collapse == Collapse::BreakSpaces
+            || lines.len() < 2
+            || lines.iter().any(|line| line.width > width + EPSILON)
+        {
+            return;
+        }
+        let params = super::wrap::Params {
+            available: width,
+            font_size: style.font_size,
+            justified: style.text_align == TextAlign::Justify,
+            balanced,
+        };
+        let paragraph = |lines: &[LineSpan], start: usize| {
+            lines[start..]
+                .iter()
+                .position(|line| line.hard)
+                .map_or(lines.len(), |index| start + index + 1)
+        };
+        if balanced {
+            let end = paragraph(lines, 0);
+            if end > super::wrap::MAX_BALANCED_LINES
+                || !self.rescore(inline, atomics, lines, 0..end, indent, &params)
+            {
+                self.bisect(inline, atomics, lines, width, indent);
+            }
+            return;
+        }
+        let mut start = 0;
+        while start < lines.len() {
+            let end = paragraph(lines, start);
+            let first = start.max(end.saturating_sub(super::wrap::MAX_PRETTY_LINES));
+            let last = lines[end - 1];
+            let breakable = (last.start.piece..last.end.piece).any(|piece| {
+                inline.pieces[piece as usize].brk == SOFT && piece + 1 < last.end.piece
+            });
+            if end - first >= 2 && last.width < width / 3.0 && !breakable {
+                self.rescore(inline, atomics, lines, first..end, indent, &params);
+            }
+            start = end;
+        }
+    }
+
+    fn rescore(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        lines: &mut [LineSpan],
+        range: std::ops::Range<usize>,
+        indent: f32,
+        params: &super::wrap::Params,
+    ) -> bool {
+        let start = lines[range.start].start;
+        let end = lines[range.end - 1].end.piece;
+        if inline
+            .pieces
+            .get(start.piece as usize)
+            .is_some_and(|piece| piece.start != start.byte)
+        {
+            return false;
+        }
+        let mut candidates = vec![start.piece];
+        for piece in start.piece..end {
+            if inline.pieces[piece as usize].brk == SOFT && piece + 1 < end {
+                candidates.push(piece + 1);
+            }
+        }
+        candidates.push(end);
+        let lead = if range.start == 0 { indent } else { 0.0 };
+        let mut measure = |this: &mut Self, from: usize, to: usize| {
+            let piece = candidates[from];
+            let cut = Cut {
+                piece,
+                byte: inline
+                    .pieces
+                    .get(piece as usize)
+                    .map_or(0, |piece| piece.start),
+            };
+            this.break_line(
+                inline,
+                atomics,
+                cut,
+                f32::INFINITY,
+                if from == 0 { lead } else { 0.0 },
+                false,
+                params.available,
+                &mut Fit::new(),
+                &[],
+                Some(candidates[to] as usize),
+            )
+            .0
+        };
+        let Some(breaks) =
+            super::wrap::optimal(candidates.len(), range.len(), params, |from, to| {
+                measure(self, from, to).width
+            })
+        else {
+            return false;
+        };
+        let mut from = 0;
+        for (line, to) in lines[range].iter_mut().zip(breaks) {
+            *line = measure(self, from, to);
+            from = to;
+        }
+        true
+    }
+
+    fn bisect(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        lines: &mut Vec<LineSpan>,
+        width: f32,
+        indent: f32,
+    ) {
+        let count = lines.len();
+        if count > super::wrap::MAX_BALANCED_LINES {
+            return;
+        }
+        let unit = 64.0 * crate::device::scale();
+        let sum: i64 = lines
+            .iter()
+            .map(|line| (line.width * unit).round() as i64)
+            .sum();
+        let average = sum / count as i64;
+        let mut lower = (average as f32 * 0.8).round() as i64;
+        let mut upper = (width * unit).round() as i64;
+        let epsilon = unit.ceil() as i64;
+        while lower + epsilon < upper {
+            let middle = (upper + lower) / 2;
+            let available = middle as f32 / unit;
+            let (trial, _) = self.break_lines(inline, atomics, available, indent, false, width);
+            if trial.len() > count || trial.iter().any(|line| line.width > available + EPSILON) {
+                lower = middle;
+            } else {
+                upper = middle;
+            }
+        }
+        *lines = self
+            .break_lines(inline, atomics, upper as f32 / unit, indent, false, width)
+            .0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1310,6 +1472,7 @@ impl Layout<'_> {
         basis: f32,
         fit: &mut Fit,
         pending: &[bool],
+        stop: Option<usize>,
     ) -> (LineSpan, Option<(usize, f32)>) {
         let count = inline.pieces.len();
         let mut run = Run::new();
@@ -1322,6 +1485,16 @@ impl Layout<'_> {
         let mut byte = cut.byte;
         let mut width = run.total();
         let (end, hard, line_width) = loop {
+            if stop == Some(index) {
+                break (
+                    Cut {
+                        piece: index as u32,
+                        byte,
+                    },
+                    false,
+                    width,
+                );
+            }
             let segment_start = index;
             let mut last = index;
             while last + 1 < count && inline.pieces[last].brk == 0 {
@@ -1759,13 +1932,15 @@ impl Layout<'_> {
         }
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
         let indent = snap(style.text_indent.resolve(width));
-        let (lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
+        let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
+        self.rewrap(inline, &atomics, &mut lines, width, indent, style);
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
             .then_some(style.line_clamp)
             .flatten()
             .map(|lines| lines as usize);
         let clips = style.overflow_x != taffy::Overflow::Visible;
         let reusable = fit.exact
+            && matches!(style.text_wrap_style, WrapStyle::Auto | WrapStyle::Stable)
             && clamp.is_none()
             && !(style.ellipsis && clips)
             && !inline.rtl
@@ -1964,7 +2139,7 @@ impl Layout<'_> {
                     shaped_start = shaped;
                 }
                 let (line, stop) = self.break_line(
-                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending,
+                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending, None,
                 );
                 if let Some((float, before)) = stop {
                     pending[float] = false;

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: line breaking and text-wrap
+
+- Break opportunities follow Blink's `LazyLineBreakIterator`: no break before a breakable space, always one after a space run, Blink's hand-written ASCII pair table (break after `-` and `?`, before `(`, `<`, `[`, and `{`, never after `/`), and two-character ICU pairs for Latin-1. Those pairs come from `unicode-linebreak` with two corrections for ICU's context rules: a hyphen at the start of a pair doesn't break before a letter (LB20a), and postfix or prefix next to brackets breaks because the number that LB25 needs isn't there. Everything else uses `unicode-linebreak` on the whole text.
+- `line-break` follows Chromium's ICU tailorings, which depend on the content language (the nearest `lang` attribute). Outside strict, conditional Japanese starters (small kana and the prolonged sound mark) act as ideographs. With `ja`, `zh`, or `ko`, `normal` (and `auto` for `zh`) also treats 〜 and ゠ that way. `loose` adds iteration marks, and with those languages it also breaks around centered punctuation, CJK hyphens, postfixes, and full-width prefixes next to an ideograph. The core runs `unicode-linebreak` on a copy of the text with the relaxed characters replaced by an ideograph of the same UTF-8 length. A unit test holds the break positions that Chromium reports for each language and value, because the oracle's Ahem font has no CJK glyphs.
+- `white-space` is a shorthand for `white-space-collapse` and `text-wrap-mode`. `text-wrap` is a shorthand for `text-wrap-mode` and `text-wrap-style`.
+- `text-wrap: balance` and `pretty` port Blink's `ScoreLineBreaker`: the same candidates, penalties (line, orphans, last line), `<=` tie-breaking, and pruning, scored in device pixels, as Blink does with zoom-for-DSF. Balance covers the first paragraph when it has at most 6 lines and otherwise falls back to Blink's bisection over the whole block. Pretty covers the last 4 lines of each paragraph when the last line is a single word shorter than a third of the line.
+- Prior art checked: Blink's `score_line_breaker.cc`, `line_break_candidate.cc`, `paragraph_line_breaker.cc`, `text_break_iterator.cc`, and `character_property_data_generator.cc`, plus the oracle at 1 and 2.625.
+
 ### 2026-12-10: floats, order, and shapes
 
 - Floats use Taffy's float layout. Like Blink, a run of inline, floated, and out-of-flow siblings that holds real inline content goes into one anonymous block; a run with only floats and out-of-flow boxes stays as block children. Inline content places a float on the current line when the line's content so far (without trailing spaces) plus the float fits, and after the line otherwise.

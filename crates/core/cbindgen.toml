@@ -9,4 +9,4 @@ documentation = false
 
 [export]
 item_types = ["functions", "structs", "typedefs", "opaque"]
-exclude = ["Len", "Rgba", "NodeId", "Pseudo", "Role"]
+exclude = ["Len", "Rgba", "NodeId", "Pseudo", "Role", "WhiteSpace"]

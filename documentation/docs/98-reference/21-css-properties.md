@@ -539,20 +539,26 @@ These properties are not supported:
 
 ## CSS Text
 
-| Property         | Values                                          | Not supported          |
-| ---------------- | ----------------------------------------------- | ---------------------- |
-| `letter-spacing` | `<length-percentage>`, `normal`                 |                        |
-| `overflow-wrap`  | `anywhere`, `break-word`, `normal`              |                        |
-| `tab-size`       | `<length>`, `<number>`                          |                        |
-| `text-align`     | `start`                                         |                        |
-| `text-indent`    | `<length-percentage>`                           | `each-line`, `hanging` |
-| `word-break`     | `break-all`, `break-word`, `keep-all`, `normal` | `auto-phrase`          |
-| `word-spacing`   | `<length-percentage>`, `normal`                 |                        |
-| `word-wrap`      | `normal`                                        |                        |
+| Property               | Values                                                    | Not supported          |
+| ---------------------- | --------------------------------------------------------- | ---------------------- |
+| `letter-spacing`       | `<length-percentage>`, `normal`                           |                        |
+| `line-break`           | `anywhere`, `auto`, `loose`, `normal`, `strict`           |                        |
+| `overflow-wrap`        | `anywhere`, `break-word`, `normal`                        |                        |
+| `tab-size`             | `<length>`, `<number>`                                    |                        |
+| `text-align`           | `start`                                                   |                        |
+| `text-indent`          | `<length-percentage>`                                     | `each-line`, `hanging` |
+| `text-wrap`            | Shorthand for `text-wrap-mode`, `text-wrap-style`         |                        |
+| `text-wrap-mode`       | `nowrap`, `wrap`                                          |                        |
+| `text-wrap-style`      | `auto`, `balance`, `pretty`, `stable`                     |                        |
+| `white-space`          | Shorthand for `white-space-collapse`, `text-wrap-mode`    |                        |
+| `white-space-collapse` | `break-spaces`, `collapse`, `preserve`, `preserve-breaks` |                        |
+| `word-break`           | `break-all`, `break-word`, `keep-all`, `normal`           | `auto-phrase`          |
+| `word-spacing`         | `<length-percentage>`, `normal`                           |                        |
+| `word-wrap`            | `normal`                                                  |                        |
 
 These properties are not supported:
 
-`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `line-break`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`, `text-wrap`, `text-wrap-mode`, `text-wrap-style`, `white-space`, `white-space-collapse`
+`hyphenate-character`, `hyphenate-limit-chars`, `hyphens`, `text-align-last`, `text-autospace`, `text-fit`, `text-justify`, `text-spacing-trim`
 
 ## CSS Text Decoration
 
@@ -668,6 +674,7 @@ These properties are not supported:
 | Property                   | Values                   | Not supported |
 | -------------------------- | ------------------------ | ------------- |
 | `-webkit-font-smoothing`   | Accepted, with no effect |               |
+| `-webkit-line-break`       | `auto`                   |               |
 | `-webkit-text-orientation` | `vertical-right`         |               |
 | `-webkit-writing-mode`     | `horizontal-tb`          |               |
 

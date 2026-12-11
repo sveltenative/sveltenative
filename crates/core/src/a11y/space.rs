@@ -1,5 +1,5 @@
 use crate::Core;
-use crate::style::{Display, Position, TextTransform, WhiteSpace};
+use crate::style::{Collapse, Display, Position, TextTransform, WhiteSpace};
 use crate::tree::{Kind, NodeId, is_pseudo};
 
 const MAX_DEPTH: u32 = 3;
@@ -9,12 +9,8 @@ fn is_blank(text: &str) -> bool {
 }
 
 fn preserves_breaks(core: &Core, parent: NodeId) -> bool {
-    core.style(parent).is_some_and(|style| {
-        matches!(
-            style.white_space,
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
-        )
-    })
+    core.style(parent)
+        .is_some_and(|style| style.white_space.keeps_newlines())
 }
 
 pub fn is_replaced(tag: &str) -> bool {
@@ -325,9 +321,9 @@ pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
 }
 
 fn collapse(text: &str, mode: WhiteSpace) -> String {
-    match mode {
-        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => text.to_owned(),
-        WhiteSpace::PreLine => {
+    match mode.collapse {
+        Collapse::Preserve | Collapse::BreakSpaces => text.to_owned(),
+        Collapse::PreserveBreaks => {
             let mut out = String::new();
             for (index, line) in text.split('\n').enumerate() {
                 if index > 0 {
@@ -347,7 +343,7 @@ fn collapse(text: &str, mode: WhiteSpace) -> String {
             }
             out
         }
-        WhiteSpace::Normal | WhiteSpace::NoWrap => {
+        Collapse::Collapse => {
             let mut out = String::new();
             let mut previous_space = false;
             for char in text.chars() {
@@ -384,7 +380,7 @@ fn white_space(core: &Core, id: NodeId) -> WhiteSpace {
         .node(id)
         .parent
         .and_then(|parent| core.style(parent))
-        .map_or(WhiteSpace::Normal, |style| style.white_space)
+        .map_or(WhiteSpace::NORMAL, |style| style.white_space)
 }
 
 fn last_char(core: &Core, id: NodeId) -> Option<char> {
@@ -482,10 +478,7 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     };
     let mode = white_space(core, id);
     let mut out = collapse(text, mode);
-    if matches!(
-        mode,
-        WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-    ) {
+    if mode.collapses() {
         let [starts_line, ends_line] = wrapped_edges(core, id);
         if out.starts_with(' ')
             && (starts_line

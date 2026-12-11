@@ -273,46 +273,61 @@ impl ShapeOutside {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadingFlow {
-    Normal,
-    FlexVisual,
-    FlexFlow,
-    GridRows,
-    GridColumns,
-    GridOrder,
-    SourceOrder,
+macro_rules! keywords {
+    ($name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text),+
+                }
+            }
+
+            fn parse(value: &str) -> Option<Self> {
+                match value {
+                    $($text => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-impl ReadingFlow {
-    const NAMES: [&str; 7] = [
-        "normal",
-        "flex-visual",
-        "flex-flow",
-        "grid-rows",
-        "grid-columns",
-        "grid-order",
-        "source-order",
-    ];
-    const ALL: [Self; 7] = [
-        Self::Normal,
-        Self::FlexVisual,
-        Self::FlexFlow,
-        Self::GridRows,
-        Self::GridColumns,
-        Self::GridOrder,
-        Self::SourceOrder,
-    ];
+keywords!(ReadingFlow {
+    Normal = "normal",
+    FlexVisual = "flex-visual",
+    FlexFlow = "flex-flow",
+    GridRows = "grid-rows",
+    GridColumns = "grid-columns",
+    GridOrder = "grid-order",
+    SourceOrder = "source-order",
+});
 
-    pub fn name(self) -> &'static str {
-        Self::NAMES[self as usize]
-    }
+keywords!(Collapse {
+    Collapse = "collapse",
+    Preserve = "preserve",
+    PreserveBreaks = "preserve-breaks",
+    BreakSpaces = "break-spaces",
+});
 
-    fn parse(value: &str) -> Option<Self> {
-        let index = Self::NAMES.iter().position(|name| *name == value)?;
-        Some(Self::ALL[index])
-    }
-}
+keywords!(WrapStyle {
+    Auto = "auto",
+    Balance = "balance",
+    Pretty = "pretty",
+    Stable = "stable",
+});
+
+keywords!(LineBreak {
+    Auto = "auto",
+    Loose = "loose",
+    Normal = "normal",
+    Strict = "strict",
+    Anywhere = "anywhere",
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
@@ -358,13 +373,40 @@ pub enum LineHeight {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WhiteSpace {
-    Normal,
-    Pre,
-    NoWrap,
-    PreWrap,
-    BreakSpaces,
-    PreLine,
+pub struct WhiteSpace {
+    pub collapse: Collapse,
+    pub wrap: bool,
+}
+
+impl WhiteSpace {
+    pub const NORMAL: Self = Self {
+        collapse: Collapse::Collapse,
+        wrap: true,
+    };
+    pub const PRE: Self = Self {
+        collapse: Collapse::Preserve,
+        wrap: false,
+    };
+
+    pub fn collapses(self) -> bool {
+        matches!(self.collapse, Collapse::Collapse | Collapse::PreserveBreaks)
+    }
+
+    pub fn keeps_newlines(self) -> bool {
+        self.collapse != Collapse::Collapse
+    }
+
+    pub fn css(self) -> String {
+        match (self.collapse, self.wrap) {
+            (Collapse::Collapse, true) => "normal".to_owned(),
+            (Collapse::Collapse, false) => "nowrap".to_owned(),
+            (Collapse::Preserve, true) => "pre-wrap".to_owned(),
+            (Collapse::Preserve, false) => "pre".to_owned(),
+            (Collapse::PreserveBreaks, true) => "pre-line".to_owned(),
+            (Collapse::BreakSpaces, true) => "break-spaces".to_owned(),
+            (collapse, false) => format!("{} nowrap", collapse.name()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,6 +591,8 @@ pub struct ComputedStyle {
     pub empty_cells_hide: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
+    pub text_wrap_style: WrapStyle,
+    pub line_break: LineBreak,
     pub letter_spacing: f32,
     pub text_transform: TextTransform,
     pub rtl: bool,
@@ -793,7 +837,9 @@ impl ComputedStyle {
             caption_bottom: false,
             empty_cells_hide: false,
             visible: true,
-            white_space: WhiteSpace::Normal,
+            white_space: WhiteSpace::NORMAL,
+            text_wrap_style: WrapStyle::Auto,
+            line_break: LineBreak::Auto,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
             rtl: false,
@@ -873,6 +919,8 @@ impl ComputedStyle {
             user_select: parent.user_select,
             highlight: parent.highlight.clone(),
             white_space: parent.white_space,
+            text_wrap_style: parent.text_wrap_style,
+            line_break: parent.line_break,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
             rtl: parent.rtl,
@@ -1042,7 +1090,10 @@ const INHERITED: &[&str] = &[
     "empty-cells",
     "visibility",
     "pointer-events",
-    "white-space",
+    "white-space-collapse",
+    "text-wrap-mode",
+    "text-wrap-style",
+    "line-break",
     "letter-spacing",
     "text-transform",
     "direction",
@@ -1323,6 +1374,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("-webkit-font-feature-settings", "font-feature-settings"),
     ("-webkit-hyphenate-character", "hyphenate-character"),
     ("-webkit-justify-content", "justify-content"),
+    ("-webkit-line-break", "line-break"),
     ("-webkit-logical-height", "block-size"),
     ("-webkit-logical-width", "inline-size"),
     ("-webkit-margin-after", "margin-block-end"),
@@ -1374,6 +1426,58 @@ pub fn alias(name: &str) -> Option<&'static str> {
         .binary_search_by(|(known, _)| (*known).cmp(name))
         .ok()
         .map(|index| ALIASES[index].1)
+}
+
+fn white_space(name: &str, value: &str, keyword: bool) -> Vec<(String, String)> {
+    let second = if name == "white-space" {
+        "white-space-collapse"
+    } else {
+        "text-wrap-style"
+    };
+    let longhands = |mode: &str, other: &str| {
+        vec![
+            ("text-wrap-mode".to_owned(), mode.to_owned()),
+            (second.to_owned(), other.to_owned()),
+        ]
+    };
+    if keyword {
+        return longhands(value, value);
+    }
+    if name == "white-space" {
+        let legacy = match value {
+            "normal" => Some(("wrap", "collapse")),
+            "nowrap" => Some(("nowrap", "collapse")),
+            "pre" => Some(("nowrap", "preserve")),
+            "pre-wrap" => Some(("wrap", "preserve")),
+            "pre-line" => Some(("wrap", "preserve-breaks")),
+            _ => None,
+        };
+        if let Some((mode, collapse)) = legacy {
+            return longhands(mode, collapse);
+        }
+    }
+    let (mut mode, mut other) = (None, None);
+    for part in value.split_ascii_whitespace() {
+        let is_other = if name == "white-space" {
+            Collapse::parse(part).is_some()
+        } else {
+            WrapStyle::parse(part).is_some()
+        };
+        match part {
+            "wrap" | "nowrap" if mode.is_none() => mode = Some(part),
+            _ if is_other && other.is_none() => other = Some(part),
+            _ => return Vec::new(),
+        }
+    }
+    if mode.is_none() && other.is_none() {
+        return Vec::new();
+    }
+    let initial = if name == "white-space" {
+        "collapse"
+    } else {
+        "auto"
+    };
+    longhands(mode.unwrap_or("wrap"), other.unwrap_or(initial))
 }
 
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
@@ -1459,6 +1563,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
+        "white-space" | "text-wrap" => white_space(name, value, keyword),
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -2265,7 +2370,10 @@ impl ComputedStyle {
                 self.collapse = from.collapse;
             }
             "pointer-events" => self.pointer_events = from.pointer_events,
-            "white-space" => self.white_space = from.white_space,
+            "white-space-collapse" => self.white_space.collapse = from.white_space.collapse,
+            "text-wrap-mode" => self.white_space.wrap = from.white_space.wrap,
+            "text-wrap-style" => self.text_wrap_style = from.text_wrap_style,
+            "line-break" => self.line_break = from.line_break,
             "letter-spacing" => self.letter_spacing = from.letter_spacing,
             "text-transform" => self.text_transform = from.text_transform,
             "direction" => self.rtl = from.rtl,
@@ -2904,16 +3012,33 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
-            "white-space" => {
-                self.white_space = match value {
-                    "normal" => WhiteSpace::Normal,
-                    "pre" => WhiteSpace::Pre,
-                    "nowrap" => WhiteSpace::NoWrap,
-                    "pre-wrap" => WhiteSpace::PreWrap,
-                    "break-spaces" => WhiteSpace::BreakSpaces,
-                    "pre-line" => WhiteSpace::PreLine,
+            "white-space-collapse" => {
+                let Some(collapse) = Collapse::parse(value) else {
+                    return false;
+                };
+                self.white_space.collapse = collapse;
+                true
+            }
+            "text-wrap-mode" => {
+                self.white_space.wrap = match value {
+                    "wrap" => true,
+                    "nowrap" => false,
                     _ => return false,
                 };
+                true
+            }
+            "text-wrap-style" => {
+                let Some(style) = WrapStyle::parse(value) else {
+                    return false;
+                };
+                self.text_wrap_style = style;
+                true
+            }
+            "line-break" => {
+                let Some(line_break) = LineBreak::parse(value) else {
+                    return false;
+                };
+                self.line_break = line_break;
                 true
             }
             "letter-spacing" => match value {
