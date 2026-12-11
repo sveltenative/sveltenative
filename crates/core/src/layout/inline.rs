@@ -786,6 +786,7 @@ impl Layout<'_> {
         raw: &str,
         style: &ComputedStyle,
     ) {
+        let from = self.state.letters.get(&node).copied().unwrap_or(0);
         let mode = style.white_space;
         let collapses = mode.collapses();
         let keeps_newlines = mode.keeps_newlines();
@@ -807,6 +808,9 @@ impl Layout<'_> {
             for ch in raw.chars() {
                 let offset = at;
                 at += ch.len_utf16() as u32;
+                if offset < from {
+                    continue;
+                }
                 transformed.clear();
                 transform(
                     &mut transformed,
@@ -826,6 +830,9 @@ impl Layout<'_> {
         for ch in raw.chars() {
             let offset = at;
             at += ch.len_utf16() as u32;
+            if offset < from {
+                continue;
+            }
             match ch {
                 '\r' => {}
                 '\n' if keeps_newlines => {

@@ -1439,6 +1439,7 @@ impl Accessibility {
             .tree
             .children(id)
             .filter(|&child| !internal || !is_pseudo(child))
+            .filter(|&child| !names.tree.is_first_letter(child))
             .collect();
         if names
             .core

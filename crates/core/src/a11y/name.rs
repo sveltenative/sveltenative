@@ -398,6 +398,7 @@ impl<'a> Names<'a> {
                     .tree
                     .element(child)
                     .is_some_and(|element| element.tag == "::marker")
+                || self.tree.is_first_letter(child)
             {
                 continue;
             }
@@ -638,7 +639,7 @@ pub fn text_content(tree: &Tree, id: NodeId) -> String {
     while let Some(node) = stack.pop() {
         match &tree.node(node).kind {
             Kind::Text(text) => out.push_str(text),
-            Kind::Element(_) => {
+            Kind::Element(_) if !tree.is_first_letter(node) => {
                 let start = stack.len();
                 stack.extend(tree.children(node));
                 stack[start..].reverse();
@@ -662,7 +663,7 @@ pub fn option_text(tree: &Tree, option: NodeId) -> String {
     while let Some(id) = stack.pop() {
         match &tree.node(id).kind {
             Kind::Text(text) => out.push_str(text),
-            Kind::Element(_) => {
+            Kind::Element(_) if !tree.is_first_letter(id) => {
                 let start = stack.len();
                 stack.extend(tree.children(id));
                 stack[start..].reverse();
