@@ -71,7 +71,15 @@ export function isSecondary(target: unknown): target is SNDocument {
   return target instanceof SNDocument && target !== document;
 }
 
-function newDocument(contentType: string): SNDocument {
+const addresses = new WeakMap<SNDocument, string>();
+const quirky = new WeakSet<SNDocument>();
+
+export function setQuirky(owner: SNDocument, isQuirky: boolean): void {
+  if (isQuirky) quirky.add(owner);
+  else quirky.delete(owner);
+}
+
+export function newDocument(contentType: string, url?: string): SNDocument {
   const created = Reflect.construct<[], SNDocument>(
     SNDocument,
     [],
@@ -80,6 +88,7 @@ function newDocument(contentType: string): SNDocument {
   const state = slots(created);
   state.contentType = contentType;
   state.visibilityState = "hidden";
+  if (url != null) addresses.set(created, url);
   return created;
 }
 
@@ -254,8 +263,11 @@ const SECONDARY: Record<string, Override> = {
   head: { get: (owner) => htmlChild(rootOf(owner), ["head"]) },
   body: { get: (owner) => htmlChild(rootOf(owner), ["body", "frameset"]) },
   defaultView: { get: () => null },
-  URL: { get: () => "about:blank" },
-  documentURI: { get: () => "about:blank" },
+  URL: { get: (owner) => addresses.get(owner) ?? "about:blank" },
+  documentURI: { get: (owner) => addresses.get(owner) ?? "about:blank" },
+  compatMode: {
+    get: (owner) => (quirky.has(owner) ? "BackCompat" : "CSS1Compat"),
+  },
   activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
   cookie: { get: () => "", set: () => {} },
   title: {

@@ -1,4 +1,5 @@
 import { eventProbes } from "./event-probes.ts";
+import { interfaceProbes } from "./interface-probes.ts";
 import { methodProbes } from "./method-probes.ts";
 import { reflectionProbes } from "./reflection-probes.ts";
 import { styleMapProbes } from "./style-map-probes.ts";
@@ -7,6 +8,7 @@ import { svgProbes } from "./svg-probes.ts";
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
   ...eventProbes,
+  ...interfaceProbes,
   enumeratedReflection() {
     const pairs = [
       ["div", "inputMode"],

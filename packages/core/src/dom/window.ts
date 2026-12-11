@@ -101,6 +101,7 @@ import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
@@ -109,6 +110,7 @@ import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
+import { xmlGlobals } from "./xml.ts";
 
 type Entry = {
   url: URL;
@@ -808,7 +810,9 @@ function interfaceGlobals(): Record<string, unknown> {
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
     CaretPosition,
+    DOMStringMap,
     DOMTokenList,
+    ...xmlGlobals,
     FileList,
     PermissionsPolicy,
   };
