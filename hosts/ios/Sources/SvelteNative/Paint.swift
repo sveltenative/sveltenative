@@ -398,27 +398,9 @@ func shrink(_ radii: Array<CGSize>, by edges: UIEdgeInsets) -> Array<CGSize> {
 
 final class ShadowLayer: CALayer {
   nonisolated(unsafe) private static let patches = NSCache<NSString, CGImage>()
-  var shadows: Array<Shadow> = []
-  var box = CGRect.zero
-  var radii = Array(repeating: CGSize.zero, count: 4)
-
-  override init() {
-    super.init()
-  }
-
-  override init(layer: Any) {
-    super.init(layer: layer)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) is not supported")
-  }
 
   func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
     let reach = shadows.map(\.reach).max() ?? 0
-    self.shadows = shadows
-    self.radii = radii
     frame = area.insetBy(dx: -reach, dy: -reach)
     let corner = radii.map { max($0.width, $0.height) }.max() ?? 0
     let blur = shadows.map(\.blur).max() ?? 0
@@ -426,21 +408,12 @@ final class ShadowLayer: CALayer {
     let stretchesX = area.width > edge * 2 + 4
     let stretchesY = area.height > edge * 2 + 4
     let size = CGSize(width: stretchesX ? edge * 2 + 2 : area.width, height: stretchesY ? edge * 2 + 2 : area.height)
-    box = CGRect(origin: CGPoint(x: reach, y: reach), size: stretchesX || stretchesY ? size : area.size)
-    guard stretchesX || stretchesY else {
-      contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
-      setNeedsDisplay()
-      return
-    }
+    let box = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
     let bounds = CGRect(x: 0, y: 0, width: size.width + reach * 2, height: size.height + reach * 2)
     contents = Self.patch(shadows, radii: radii, box: box, bounds: bounds, scale: contentsScale)
     contentsCenter = CGRect(
       x: stretchesX ? (reach + edge) / bounds.width : 0, y: stretchesY ? (reach + edge) / bounds.height : 0,
       width: stretchesX ? 2 / bounds.width : 1, height: stretchesY ? 2 / bounds.height : 1)
-  }
-
-  override func draw(in context: CGContext) {
-    Self.paint(context, shadows, radii: radii, box: box, bounds: bounds)
   }
 
   private static func patch(
