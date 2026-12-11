@@ -7,7 +7,10 @@ import type {
   Tables,
 } from "./intl-data.ts";
 import type { Call } from "./intl-hosted.ts";
-import { installCanonicalLocales } from "./intl-canonical.ts";
+import {
+  installCanonicalLocales,
+  withoutListAliases,
+} from "./intl-canonical.ts";
 import { installCollator } from "./intl-collator.ts";
 import {
   ADAR_II,
@@ -604,13 +607,31 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     if (changed.size > 0) registerDates(tag, entry, changed);
   };
 
+  let icuLocales: Set<string> | undefined;
+  const hostLocales = (): Set<string> | undefined => {
+    if (icuLocales != null || !isSafari()) return icuLocales;
+    const text = host()?.intlData?.("locales", "", "{}") ?? "";
+    if (text === "") return undefined;
+    icuLocales = new Set<string>();
+    for (const locale of JSON.parse(text) as Array<string>) {
+      if (locale === "und") continue;
+      icuLocales.add(locale);
+      const scriptless = /^([a-z]{2,3})-[A-Z][a-z]{3}-([A-Z]{2}|\d{3})$/u.exec(
+        locale,
+      );
+      if (scriptless != null)
+        icuLocales.add(`${scriptless[1]}-${scriptless[2]}`);
+    }
+    return icuLocales;
+  };
+
   const isSynthesized = (name: string, tag: string): boolean => {
     if (name === "PluralRules") {
-      const entry = pluralEntry(loaded().tables, tag);
+      const entry = pluralEntry(loaded().tables, tag, hostLocales());
       if (entry == null) return false;
       const installed = constructorOf(name);
       if (isSafari()) {
-        installed.__addLocaleData({ ...entry, locale: tag });
+        installed.__addLocaleData(entry);
         return true;
       }
       const keep = new Set(installed.availableLocales).add(entry.locale);
@@ -651,9 +672,11 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     const isBundled = (): boolean =>
       hasLocale(name, tag) || isAliased(name, tag);
     const isReady =
-      name === "PluralRules" || HOSTED.has(name)
-        ? isSynthesized(name, tag) || isBundled()
-        : isBundled() || isSynthesized(name, tag);
+      name === "PluralRules"
+        ? isSynthesized(name, tag)
+        : HOSTED.has(name)
+          ? isSynthesized(name, tag) || isBundled()
+          : isBundled() || isSynthesized(name, tag);
     known.set(tag, isReady);
     return isReady;
   };
@@ -723,12 +746,17 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
     entry.patches.set(key, patch.data);
   };
 
+  const given = (name: string, locales: unknown): unknown =>
+    name === "PluralRules" && platform != null
+      ? withoutListAliases(platform, locales)
+      : locales;
+
   const withLocales = (
     name: string,
     args: Array<unknown>,
     kind: DateKind = ["any", "date"],
   ): Array<unknown> => {
-    const locales = ensure(name, args[0]);
+    const locales = ensure(name, given(name, args[0]));
     if (name === "DateTimeFormat") {
       withCalendar(args[0], args[1]);
       prepareFormats(dateTag(args[0]), requestOf(args[1], ...kind));
@@ -765,8 +793,12 @@ export function installIntl(loadPayload: () => Payload | undefined): void {
         if (key !== "supportedLocalesOf" || typeof value !== "function")
           return value;
         return (requested: unknown, options: unknown): unknown => {
-          ensure(name, requested, true);
-          return Reflect.apply(value, inner, [requested, options]) as unknown;
+          const locales = given(name, requested);
+          ensure(name, locales, true);
+          return Reflect.apply(value, inner, [
+            locales,
+            byLookup(name, options),
+          ]) as unknown;
         };
       },
     });
