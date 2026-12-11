@@ -8,6 +8,7 @@ import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { installTransfer, structuredClone } from "./clone.ts";
+import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
 import {
@@ -40,6 +41,7 @@ export const native = (
   globalThis as typeof globalThis & { __sveltenative?: Host }
 ).__sveltenative;
 
+installConsole();
 installTransfer();
 installPerformance();
 
