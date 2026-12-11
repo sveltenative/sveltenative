@@ -32,6 +32,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - when the platform can't find a position, the `POSITION_UNAVAILABLE` error's `message` is always `Position update is unavailable`, while Chrome on Android passes on the location provider's own message
 - on Android, `navigator.geolocation` reads the platform's `LocationManager` and picks its provider the way Chrome does without Google Play services, so a first position can take longer and be less accurate than in Chrome
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
+- on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
+- on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
 
 ## Intl
 

@@ -198,7 +198,7 @@ sveltenative drive pick <file>...
 
 ## choose
 
-Completes a date, time, or color picker that is already open with this value, the same way the host handles a user's own choice.
+Completes a date, time, color, or contact picker that is already open with this value, the same way the host handles the user's own choice. For a contact picker, the value is a JSON array of contacts, each with an optional `name` string and optional `email` and `tel` arrays. `[]` cancels the picker.
 
 ```sh
 sveltenative drive choose <value>
