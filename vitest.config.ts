@@ -4,7 +4,7 @@ import { sveltenative } from "./packages/core/src/vite.ts";
 export default defineConfig({
   plugins: [sveltenative()],
   test: {
-    globalSetup: ["scripts/test-chromium.ts"],
+    globalSetup: ["scripts/test-binding.ts", "scripts/test-chromium.ts"],
     setupFiles: ["scripts/test-watchdog.ts"],
     css: { include: [/@awesome\.me\/webawesome/] },
     server: {

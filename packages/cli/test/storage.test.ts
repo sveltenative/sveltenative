@@ -28,7 +28,8 @@ async function until(isReady: () => boolean): Promise<void> {
 }
 
 it("keeps IndexedDB and Cache API data across launches of a release bundle", async () => {
-  const app = await bundleApp(lab, { hasBytecode: false });
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(lab, { hasBytecode: false, outDir: out });
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const file = path.join(app.bundle, url.pathname);
@@ -109,5 +110,6 @@ it("keeps IndexedDB and Cache API data across launches of a release bundle", asy
   } finally {
     server.close();
     rmSync(folder, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
   }
 }, 120_000);

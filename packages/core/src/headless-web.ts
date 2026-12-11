@@ -94,6 +94,7 @@ export class HeadlessWeb {
   textSelection: Detail | null = null;
   clipboard: Array<ClipboardEntry> | null = null;
   isPasteDenied = false;
+  isOnline = true;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   picker: HeadlessPicker | null = null;
@@ -177,6 +178,9 @@ export class HeadlessWeb {
       }
       case "scale": {
         return this.scale;
+      }
+      case "network": {
+        return this.isOnline;
       }
       case "session.load": {
         return Object.fromEntries(this.store(detail));

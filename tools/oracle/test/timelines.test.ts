@@ -1,6 +1,6 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, startOracle } from "./harness.ts";
+import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -161,7 +161,11 @@ async function headless(offset: number): Promise<unknown> {
 
 describe("timelines from script", () => {
   for (const offset of OFFSETS)
-    it(`match Chromium at ${offset}px`, async () => {
-      expect(await headless(offset)).toEqual(await chromium(offset));
-    });
+    it(
+      `match Chromium at ${offset}px`,
+      async () => {
+        expect(await headless(offset)).toEqual(await chromium(offset));
+      },
+      ORACLE_TIMEOUT,
+    );
 });

@@ -1,6 +1,6 @@
 import { render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, startOracle } from "./harness.ts";
+import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollSnap";
 const FRAMES = 4;
@@ -200,7 +200,11 @@ const CASES: Array<[string, Array<Step>]> = [
 
 describe("scroll snap", () => {
   for (const [name, steps] of CASES)
-    it(`${name} matches Chromium`, async () => {
-      expect(await headless(steps)).toEqual(await chromium(steps));
-    });
+    it(
+      `${name} matches Chromium`,
+      async () => {
+        expect(await headless(steps)).toEqual(await chromium(steps));
+      },
+      ORACLE_TIMEOUT,
+    );
 });

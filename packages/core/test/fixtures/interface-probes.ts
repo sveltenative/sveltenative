@@ -1,0 +1,1075 @@
+export const interfaceProbes = {
+  stringMap() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const el = document.createElement("div");
+    const d = el.dataset as unknown as Record<PropertyKey, unknown>;
+    t("same", () => Object.is(el.dataset, d));
+    t("tag", () => Object.prototype.toString.call(d));
+    t(
+      "ctor",
+      () => typeof DOMStringMap === "function" && d instanceof DOMStringMap,
+    );
+    t("new", () => Reflect.construct(DOMStringMap, []));
+    t("protoOwn", () => Object.getOwnPropertyNames(DOMStringMap.prototype));
+    el.setAttribute("data-foo-bar", "1");
+    el.setAttribute("data-", "empty");
+    el.setAttribute("data-x-", "trail");
+    el.setAttribute("data--y", "dd");
+    el.setAttribute("data-A", "upper");
+    el.setAttribute("data-1a", "num");
+    el.setAttribute("data-a-1", "dig");
+    el.setAttribute("data-toString", "ts");
+    t("keys", () => Object.keys(d));
+    t("get", () => [
+      d.fooBar,
+      d["foo-bar"],
+      d[""],
+      d["x-"],
+      d["-y"],
+      d.Y,
+      d.a,
+      d.A,
+      d["1a"],
+      d["a-1"],
+      typeof d.toString,
+      typeof d.hasOwnProperty,
+      d.missing,
+    ]);
+    t("has", () => [
+      "fooBar" in d,
+      "foo-bar" in d,
+      "toString" in d,
+      "valueOf" in d,
+      Object.hasOwn(d, "toString"),
+      Object.hasOwn(d, "valueOf"),
+    ]);
+    t("set", () => {
+      d.newKey = 5;
+      d.camelCaseX = null;
+      d.und = undefined;
+      return [
+        el.getAttribute("data-new-key"),
+        el.getAttribute("data-camel-case-x"),
+        el.getAttribute("data-und"),
+      ];
+    });
+    t("setDash", () => {
+      d["a-b"] = 1;
+      return "ok";
+    });
+    t("setDashUpper", () => {
+      d["a-B"] = 1;
+      return el.getAttribute("data-a--b");
+    });
+    t("setBad", () => {
+      d["a b"] = 1;
+      return "ok";
+    });
+    t("setSym", () => {
+      d[Symbol.iterator] = 1;
+      return [d[Symbol.iterator], Object.getOwnPropertySymbols(d).length];
+    });
+    t("setSymVal", () => {
+      d.s = Symbol("value");
+      return "ok";
+    });
+    t("delete", () => [
+      delete d.newKey,
+      el.hasAttribute("data-new-key"),
+      delete d.nothing,
+      delete d["a-b"],
+      Reflect.deleteProperty(d, "toString"),
+    ]);
+    t("define", () => {
+      Object.defineProperty(d, "defd", { value: 7 });
+      return el.getAttribute("data-defd");
+    });
+    t("defineAcc", () =>
+      Reflect.defineProperty(d, "acc", {
+        get() {
+          return 1;
+        },
+      }),
+    );
+    t("desc", () =>
+      JSON.stringify(Object.getOwnPropertyDescriptor(d, "fooBar")),
+    );
+    t(
+      "descMissing",
+      () => Object.getOwnPropertyDescriptor(d, "toString") === undefined,
+    );
+    t("json", () => JSON.stringify(d));
+    t("spread", () => JSON.stringify(Object.fromEntries(Object.entries(d))));
+    t("freeze", () => {
+      Object.preventExtensions(d);
+      return Object.isExtensible(d);
+    });
+    t("svg", () => {
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      s.dataset.k = "v";
+      return [
+        s.getAttribute("data-k"),
+        Object.prototype.toString.call(s.dataset),
+      ];
+    });
+    t("setProto", () => Reflect.setPrototypeOf(d, null));
+    return out;
+  },
+  quad() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const pts = (q: DOMQuad): Array<Array<unknown>> =>
+      [q.p1, q.p2, q.p3, q.p4].map((p) => [
+        p.x,
+        p.y,
+        p.z,
+        p.w,
+        Object.prototype.toString.call(p),
+      ]);
+    t("shape", () => [
+      DOMQuad.length,
+      Object.getOwnPropertyNames(DOMQuad.prototype).sort(),
+      Object.getOwnPropertyNames(DOMQuad).sort(),
+      DOMQuad.fromRect.length,
+      DOMQuad.fromQuad.length,
+    ]);
+    t("empty", () => pts(new DOMQuad()));
+    t("points", () =>
+      pts(
+        new DOMQuad(
+          { x: 1, y: 2 },
+          { x: 3, z: 4, w: 5 },
+          undefined,
+          new DOMPoint(7, 8, 9, 10),
+        ),
+      ),
+    );
+    t("same", () => {
+      const q = new DOMQuad();
+      return [Object.is(q.p1, q.p1), q.p1 instanceof DOMPoint];
+    });
+    t("mut", () => {
+      const q = new DOMQuad();
+      q.p1.x = 5;
+      return [q.p1.x, q.getBounds().x];
+    });
+    t("ro", () => Reflect.set(new DOMQuad(), "p1", new DOMPoint()));
+    t("fromRect", () =>
+      pts(DOMQuad.fromRect({ x: 1, y: 2, width: 3, height: 4 })),
+    );
+    t("fromRectEmpty", () => pts(DOMQuad.fromRect()));
+    t("fromRectNeg", () =>
+      pts(DOMQuad.fromRect({ x: 1, y: 2, width: -3, height: -4 })),
+    );
+    t("fromRectInf", () => pts(DOMQuad.fromRect({ x: Infinity, width: 1 })));
+    t("fromQuad", () => pts(DOMQuad.fromQuad({ p1: { x: 1 }, p3: { y: 2 } })));
+    t("fromQuadEmpty", () => pts(DOMQuad.fromQuad()));
+    t("bounds", () => {
+      const b = new DOMQuad(
+        { x: 1, y: 5 },
+        { x: -2, y: 3 },
+        { x: 4, y: -1 },
+        { x: 0, y: 0 },
+      ).getBounds();
+      return [Object.prototype.toString.call(b), b.x, b.y, b.width, b.height];
+    });
+    t("boundsNaN", () => {
+      const b = new DOMQuad({ x: NaN }).getBounds();
+      return [b.x, b.y, b.width, b.height];
+    });
+    t("boundsInf", () => {
+      const b = new DOMQuad({ x: Infinity }, { x: -Infinity }).getBounds();
+      return [b.x, b.width];
+    });
+    t("json", () => JSON.stringify(new DOMQuad({ x: 1 })));
+    t("jsonKeys", () => Object.keys(new DOMQuad().toJSON() as object));
+    t("badPoint", () => Reflect.construct(DOMQuad, [5]));
+    t("nullPoint", () => pts(Reflect.construct(DOMQuad, [null]) as DOMQuad));
+    t("illegal", () => DOMQuad.prototype.getBounds.call({}));
+    t("illegalGet", () =>
+      Object.getOwnPropertyDescriptor(DOMQuad.prototype, "p1")?.get?.call({}),
+    );
+    t("rectInstance", () => pts(DOMQuad.fromRect(new DOMRect(1, 2, 3, 4))));
+    t("boundsWs", () => {
+      const q = new DOMQuad({ x: 1, w: 2 });
+      return [q.getBounds().x];
+    });
+    t("fromQuadBad", () => Reflect.apply(DOMQuad.fromQuad, DOMQuad, [5]));
+    t("fromRectBad", () => Reflect.apply(DOMQuad.fromRect, DOMQuad, [5]));
+    t("desc", () => {
+      const d = Object.getOwnPropertyDescriptor(DOMQuad.prototype, "p1");
+      return [typeof d?.get, typeof d?.set, d?.enumerable];
+    });
+    t("pointBad", () => Reflect.apply(DOMQuad.fromQuad, DOMQuad, [{ p1: 5 }]));
+    return out;
+  },
+  domParser() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const ser = (n: Node): string => new XMLSerializer().serializeToString(n);
+    const info = (d: Document): Array<unknown> => [
+      Object.prototype.toString.call(d),
+      d.contentType,
+      d.URL,
+      d.readyState,
+      d.compatMode,
+      d.characterSet,
+      (d.documentElement as Element | null)?.namespaceURI,
+      (d.documentElement as Element | null)?.nodeName,
+      d.childNodes.length,
+      Object.is(Reflect.get(d, "defaultView"), null),
+      Object.is(Reflect.get(d, "location"), null),
+    ];
+    t("shape", () => [
+      DOMParser.length,
+      Object.getOwnPropertyNames(DOMParser.prototype).sort(),
+      DOMParser.prototype.parseFromString.length,
+      XMLSerializer.length,
+      Object.getOwnPropertyNames(XMLSerializer.prototype).sort(),
+      XMLSerializer.prototype.serializeToString.length,
+    ]);
+    t("html", () => {
+      const d = new DOMParser().parseFromString(
+        "<!doctype html><title>x</title><p id=a>hi<script>window.ran=1</script>",
+        "text/html",
+      );
+      return [
+        ...info(d),
+        d.title,
+        d.body.getHTML(),
+        d.doctype?.name,
+        Reflect.has(globalThis, "ran"),
+        d.querySelector("script")?.textContent,
+      ];
+    });
+    t("htmlQuirks", () =>
+      info(new DOMParser().parseFromString("<p>a", "text/html")),
+    );
+    t("htmlEmpty", () => {
+      const d = new DOMParser().parseFromString("", "text/html");
+      return [...info(d), d.documentElement.outerHTML];
+    });
+    t("htmlShadow", () => {
+      const d = new DOMParser().parseFromString(
+        "<div><template shadowrootmode=open><b>s</b></template></div>",
+        "text/html",
+      );
+      return [d.querySelector("div")?.shadowRoot === null, d.body.getHTML()];
+    });
+    t("badType", () =>
+      Reflect.apply(DOMParser.prototype.parseFromString, new DOMParser(), [
+        "<a/>",
+        "text/plain",
+      ]),
+    );
+    t("noArgs", () =>
+      Reflect.apply(DOMParser.prototype.parseFromString, new DOMParser(), [
+        "x",
+      ]),
+    );
+    t("xml", () => {
+      const d = new DOMParser().parseFromString(
+        '<?xml version="1.0"?><!-- c --><root xmlns="urn:a" xmlns:p="urn:p" a="1" p:b="2"><p:child>text &amp; &lt;more&gt; &#65;&#x42;</p:child><empty/><![CDATA[x<y]]><?pi data?></root>',
+        "application/xml",
+      );
+      const r = d.documentElement;
+      return [
+        ...info(d),
+        r.attributes.length,
+        [...r.attributes].map((a) => [a.name, a.namespaceURI, a.value]),
+        [...r.childNodes].map((n) => [
+          n.nodeType,
+          n.nodeName,
+          (n as Element).namespaceURI ?? null,
+          n.textContent,
+        ]),
+        [...d.childNodes].map((n) => [n.nodeType, n.nodeName]),
+        ser(d),
+      ];
+    });
+    t("xmlTypes", () =>
+      (
+        [
+          "text/xml",
+          "application/xml",
+          "application/xhtml+xml",
+          "image/svg+xml",
+        ] as const
+      ).map((type) => {
+        const d = new DOMParser().parseFromString(
+          "<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>",
+          type,
+        );
+        return [
+          ...info(d),
+          Object.prototype.toString.call(d.documentElement),
+          Object.prototype.toString.call(d.documentElement.firstChild),
+        ];
+      }),
+    );
+    t("xhtml", () => {
+      const d = new DOMParser().parseFromString(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>x</p></body></html>',
+        "application/xhtml+xml",
+      );
+      return [
+        ...info(d),
+        Object.prototype.toString.call(d.body),
+        (d.body as HTMLElement | null)?.firstChild?.nodeName,
+        Object.prototype.toString.call(
+          (d.body as HTMLElement | null)?.firstChild,
+        ),
+      ];
+    });
+    t("xmlError", () => {
+      const d = new DOMParser().parseFromString(
+        "<a><b></a>",
+        "application/xml",
+      );
+      return [
+        ...info(d),
+        d.getElementsByTagName("parsererror").length,
+        d.documentElement.outerHTML,
+      ];
+    });
+    t("xmlError2", () => {
+      const d = new DOMParser().parseFromString("<a>", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlError3", () => {
+      const d = new DOMParser().parseFromString("", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlError4", () => {
+      const d = new DOMParser().parseFromString("<a x='1' x='2'/>", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlError5", () => {
+      const d = new DOMParser().parseFromString("<p:a/>", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlError6", () => {
+      const d = new DOMParser().parseFromString("<a>&nbsp;</a>", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlError7", () => {
+      const d = new DOMParser().parseFromString("<a/><b/>", "text/xml");
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlErrorSvg", () => {
+      const d = new DOMParser().parseFromString(
+        "<svg xmlns='http://www.w3.org/2000/svg'><g></svg>",
+        "image/svg+xml",
+      );
+      return [d.documentElement.outerHTML];
+    });
+    t("xmlErrorXhtml", () => {
+      const d = new DOMParser().parseFromString(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p></body></html>',
+        "application/xhtml+xml",
+      );
+      return [d.documentElement.outerHTML];
+    });
+    t("doctype", () => {
+      const d = new DOMParser().parseFromString(
+        '<!DOCTYPE note SYSTEM "Note.dtd"><note/>',
+        "text/xml",
+      );
+      return [
+        d.doctype?.name,
+        d.doctype?.publicId,
+        d.doctype?.systemId,
+        ser(d),
+      ];
+    });
+    t("doctypeInternal", () => {
+      const d = new DOMParser().parseFromString(
+        '<!DOCTYPE n [<!ENTITY e "ee">]><n>&e;</n>',
+        "text/xml",
+      );
+      return [d.doctype?.name, d.documentElement.textContent, ser(d)];
+    });
+    t("whitespace", () => {
+      const d = new DOMParser().parseFromString(
+        "<a>\n  <b> x </b>\r\n</a>",
+        "text/xml",
+      );
+      return [
+        JSON.stringify(d.documentElement.textContent),
+        d.documentElement.childNodes.length,
+      ];
+    });
+    t("attrWs", () => {
+      const d = new DOMParser().parseFromString("<a x='1\n2\t3'/>", "text/xml");
+      return [JSON.stringify(d.documentElement.getAttribute("x"))];
+    });
+    t("serHtml", () => {
+      const p = document.createElement("p");
+      p.innerHTML =
+        "a<br>b<img src=x alt='&quot;'><span class=c>&amp;&lt;&gt;\u{A0}</span><!--c-->";
+      return ser(p);
+    });
+    t("serHtmlDoc", () =>
+      ser(new DOMParser().parseFromString("<p>x<br></p>", "text/html")).slice(
+        0,
+        200,
+      ),
+    );
+    t("serSvg", () => {
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      s.setAttribute("viewBox", "0 0 1 1");
+      s.appendChild(
+        document.createElementNS("http://www.w3.org/2000/svg", "g"),
+      );
+      s.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", "#a");
+      return ser(s);
+    });
+    t("serNs", () => {
+      const d = document.implementation.createDocument("urn:x", "r", null);
+      const c = d.createElementNS("urn:y", "y:c");
+      c.setAttributeNS("urn:z", "z:at", "v");
+      c.setAttributeNS("urn:z", "q:bt", "w");
+      d.documentElement.appendChild(c);
+      d.documentElement.appendChild(d.createElementNS(null, "plain"));
+      d.documentElement.appendChild(d.createElementNS("urn:x", "same"));
+      return ser(d);
+    });
+    t("serText", () => [
+      ser(document.createTextNode("a<b>&\"'")),
+      ser(document.createComment("c")),
+      ser(document.createDocumentFragment()),
+      ser(
+        new DOMParser()
+          .parseFromString("<a/>", "text/xml")
+          .createProcessingInstruction("t", "d"),
+      ),
+      ser(
+        new DOMParser()
+          .parseFromString("<a/>", "text/xml")
+          .createCDATASection("x"),
+      ),
+    ]);
+    t("serAttr", () => ser(document.createAttribute("x")));
+    t("serBad", () =>
+      Reflect.apply(
+        XMLSerializer.prototype.serializeToString,
+        new XMLSerializer(),
+        [{}],
+      ),
+    );
+    t("serNone", () =>
+      Reflect.apply(
+        XMLSerializer.prototype.serializeToString,
+        new XMLSerializer(),
+        [],
+      ),
+    );
+    t("serAttrEsc", () => {
+      const e = document.createElementNS("urn:a", "e");
+      e.setAttribute("v", "a<b>&\"'\t\n\r");
+      e.textContent = "\r>";
+      return ser(e);
+    });
+    t("serEmptyHtml", () => {
+      const d = document.createElement("div");
+      d.append(
+        document.createElement("textarea"),
+        document.createElement("br"),
+        document.createElement("template"),
+      );
+      return ser(d);
+    });
+    t("serTemplate", () => {
+      const tp = document.createElement("template");
+      tp.innerHTML = "<b>x</b>";
+      return ser(tp);
+    });
+    t("serDoctype", () => ser(document.doctype ?? document));
+    t("serDocument", () =>
+      ser(document.implementation.createHTMLDocument("t")),
+    );
+    t("serPrefix", () => {
+      const e = document.createElementNS("urn:a", "a:e");
+      const c = document.createElementNS("urn:a", "b:c");
+      e.appendChild(c);
+      const f = document.createElementNS("urn:b", "a:f");
+      e.appendChild(f);
+      return ser(e);
+    });
+    t("serXmlns", () => {
+      const e = document.createElementNS("urn:a", "e");
+      e.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:p", "urn:p");
+      e.appendChild(document.createElementNS("urn:p", "p:c"));
+      return ser(e);
+    });
+    t("serXmlAttr", () => {
+      const e = document.createElementNS("urn:a", "e");
+      e.setAttributeNS(
+        "http://www.w3.org/XML/1998/namespace",
+        "xml:lang",
+        "en",
+      );
+      return ser(e);
+    });
+    t("roundtrip", () => {
+      const src = '<r xmlns="urn:r"><a b="c"/><x:y xmlns:x="urn:x">t</x:y></r>';
+      return ser(new DOMParser().parseFromString(src, "text/xml"));
+    });
+    return out;
+  },
+  xmlSerializer() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const ser = (n: Node): string => new XMLSerializer().serializeToString(n);
+    const E = (ns: string | null, name: string): Element =>
+      document.createElementNS(ns, name);
+    t("attrNoPrefix", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("urn:z", "at", "v");
+      e.setAttributeNS("urn:y", "bt", "w");
+      const c = E("urn:a", "c");
+      c.setAttributeNS("urn:z", "at", "1");
+      e.appendChild(c);
+      return ser(e);
+    });
+    t("attrPrefixTaken", () => {
+      const e = E("urn:a", "p:e");
+      e.setAttributeNS("urn:b", "p:at", "v");
+      return ser(e);
+    });
+    t("attrPrefixTaken2", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("urn:x", "p:one", "1");
+      e.setAttributeNS("urn:y", "p:two", "2");
+      return ser(e);
+    });
+    t("attrPrefixChild", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("urn:x", "p:one", "1");
+      const c = E("urn:a", "c");
+      c.setAttributeNS("urn:y", "p:two", "2");
+      e.appendChild(c);
+      return ser(e);
+    });
+    t("elemPrefixShadow", () => {
+      const e = E("urn:a", "p:e");
+      const c = E("urn:b", "p:c");
+      const g = E("urn:a", "p:g");
+      c.appendChild(g);
+      e.appendChild(c);
+      return ser(e);
+    });
+    t("defaultRedecl", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", "urn:b");
+      return ser(e);
+    });
+    t("defaultSame", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", "urn:a");
+      return ser(e);
+    });
+    t("nullInNs", () => {
+      const e = E("urn:a", "e");
+      const n = e.appendChild(E(null, "n"));
+      n.appendChild(E(null, "m"));
+      n.appendChild(E("urn:a", "o"));
+      return ser(e);
+    });
+    t("htmlInSvg", () => {
+      const s = E("http://www.w3.org/2000/svg", "svg");
+      const f = E("http://www.w3.org/2000/svg", "foreignObject");
+      f.appendChild(document.createElement("div"));
+      s.appendChild(f);
+      return ser(s);
+    });
+    t("htmlAttrs", () => {
+      const d = document.createElement("div");
+      d.setAttribute("data-x", "1");
+      d.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", "u");
+      d.setAttributeNS(
+        "http://www.w3.org/XML/1998/namespace",
+        "xml:space",
+        "p",
+      );
+      d.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:q", "urn:q");
+      return ser(d);
+    });
+    t("prefixedXmlnsElement", () => {
+      const e = E("urn:a", "a:e");
+      e.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:a", "urn:other");
+      return ser(e);
+    });
+    t("xmlnsPrefixDeclAncestor", () => {
+      const e = E("urn:a", "e");
+      e.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:p", "urn:p");
+      const c = E("urn:a", "c");
+      c.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:p", "urn:p");
+      e.appendChild(c);
+      return ser(e);
+    });
+    t("emptyNs", () => {
+      const e = E(null, "e");
+      e.appendChild(E("urn:a", "c"));
+      return ser(e);
+    });
+    t("piEmpty", () => ser(document.createProcessingInstruction("x", "")));
+    t("docFrag", () => {
+      const f = document.createDocumentFragment();
+      f.append(E("urn:a", "a"), "t", document.createElement("b"));
+      return ser(f);
+    });
+    t("doctypes", () => [
+      ser(document.implementation.createDocumentType("a", "p", "")),
+      ser(document.implementation.createDocumentType("a", "", "s")),
+      ser(document.implementation.createDocumentType("a", "p", "s")),
+      ser(document.implementation.createDocumentType("a", "", "")),
+    ]);
+    t("xmlDeclVariants", () =>
+      [
+        '<?xml version="1.0" encoding="UTF-8"?><a/>',
+        '<?xml version="1.0" standalone="yes"?><a/>',
+        "<?xml version='1.1' encoding='iso-8859-1' standalone='no'?><a/>",
+        "<a/>",
+      ].map((s) => ser(new DOMParser().parseFromString(s, "text/xml"))),
+    );
+    t("outerXml", () => {
+      const d = new DOMParser().parseFromString(
+        '<r xmlns="urn:r"><c xmlns:p="urn:p" p:x="1"/></r>',
+        "text/xml",
+      );
+      return [
+        d.documentElement.firstElementChild?.outerHTML,
+        d.documentElement.getHTML(),
+      ];
+    });
+    t("ownerNs", () => {
+      const d = new DOMParser().parseFromString(
+        '<p:r xmlns:p="urn:p"><p:c/></p:r>',
+        "text/xml",
+      );
+      const c = d.documentElement.firstElementChild ?? d.documentElement;
+      return [
+        c.outerHTML,
+        ser(c),
+        c.lookupNamespaceURI("p"),
+        c.prefix,
+        c.localName,
+        c.tagName,
+      ];
+    });
+    t("attrOrder", () => {
+      const d = new DOMParser().parseFromString(
+        '<r b="1" xmlns:p="urn:p" a="2" p:c="3" xmlns="urn:d"/>',
+        "text/xml",
+      );
+      return [...d.documentElement.attributes].map((a) => a.name);
+    });
+    t("nsUndeclAttr", () => {
+      const d = new DOMParser().parseFromString('<r q:a="1"/>', "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("xmlPrefix", () => {
+      const d = new DOMParser().parseFromString(
+        '<r xml:lang="en" xml:space="preserve"/>',
+        "text/xml",
+      );
+      return [...d.documentElement.attributes].map((a) => [
+        a.name,
+        a.namespaceURI,
+        a.prefix,
+        a.localName,
+      ]);
+    });
+    t("emptyDefault", () => {
+      const d = new DOMParser().parseFromString(
+        '<r xmlns="urn:a"><c xmlns=""><d/></c></r>',
+        "text/xml",
+      );
+      return [d.querySelector("d")?.namespaceURI ?? null, ser(d)];
+    });
+    t("charRefs", () => {
+      const d = new DOMParser().parseFromString(
+        "<r a='&#x1F600;&#0;'>&#x1F600;</r>",
+        "text/xml",
+      );
+      return d.documentElement.outerHTML;
+    });
+    t("badChar", () => {
+      const d = new DOMParser().parseFromString("<r>&#xD800;</r>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("ltInAttr", () => {
+      const d = new DOMParser().parseFromString("<r a='<'/>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("cdataEnd", () => {
+      const d = new DOMParser().parseFromString("<r>]]></r>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("unquoted", () => {
+      const d = new DOMParser().parseFromString("<r a=1/>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("noEq", () => {
+      const d = new DOMParser().parseFromString("<r a/>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("badName", () => {
+      const d = new DOMParser().parseFromString("<1r/>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("unclosedComment", () => {
+      const d = new DOMParser().parseFromString("<r><!-- x</r>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("doubleDash", () => {
+      const d = new DOMParser().parseFromString(
+        "<r><!-- a -- b --></r>",
+        "text/xml",
+      );
+      return d.documentElement.outerHTML;
+    });
+    t("multiline", () => {
+      const d = new DOMParser().parseFromString("<r>\n  <a>\n</r>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("textBefore", () => {
+      const d = new DOMParser().parseFromString("x<r/>", "text/xml");
+      return d.documentElement.outerHTML;
+    });
+    t("wsBefore", () => {
+      const d = new DOMParser().parseFromString("  \n<r/>\n ", "text/xml");
+      return [d.childNodes.length, d.documentElement.outerHTML];
+    });
+    t("bom", () => {
+      const d = new DOMParser().parseFromString("\u{FEFF}<r/>", "text/xml");
+      return [d.childNodes.length, d.documentElement.outerHTML];
+    });
+    t("declLate", () => {
+      const d = new DOMParser().parseFromString(
+        " <?xml version='1.0'?><r/>",
+        "text/xml",
+      );
+      return d.documentElement.outerHTML;
+    });
+    t("pubDoctype", () => {
+      const d = new DOMParser().parseFromString(
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "https://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><body>&nbsp;</body></html>',
+        "application/xhtml+xml",
+      );
+      return [
+        d.doctype?.publicId,
+        d.doctype?.systemId,
+        d.documentElement.outerHTML,
+      ];
+    });
+    t("svgEntities", () => {
+      const d = new DOMParser().parseFromString(
+        "<svg xmlns='http://www.w3.org/2000/svg'>&nbsp;</svg>",
+        "image/svg+xml",
+      );
+      return d.documentElement.outerHTML;
+    });
+    t("htmlInXml", () => {
+      const d = new DOMParser().parseFromString(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title> T  x </title><script>window.ran2=1</script></head><body/></html>',
+        "application/xhtml+xml",
+      );
+      return [
+        d.title,
+        (d.body as HTMLElement | null)?.outerHTML,
+        Reflect.has(globalThis, "ran2"),
+        (d.head as HTMLHeadElement | null)?.nodeName,
+      ];
+    });
+    t(
+      "nonString",
+      () =>
+        new DOMParser().parseFromString(String(null), "text/xml")
+          .documentElement.outerHTML,
+    );
+    t("emptyHtmlTypeCase", () =>
+      Reflect.apply(DOMParser.prototype.parseFromString, new DOMParser(), [
+        "",
+        "TEXT/HTML",
+      ]),
+    );
+    return out;
+  },
+  xmlParseErrors() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const P = (
+      s: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Document => new DOMParser().parseFromString(s, type);
+    const msg = (d: Document): string | null => {
+      const e = d.getElementsByTagName("parsererror")[0];
+      return e == null ? null : (e.children[1]?.textContent ?? null);
+    };
+    const shape = (n: Node): unknown =>
+      n instanceof Element
+        ? [
+            n.nodeName,
+            n.namespaceURI,
+            n.prefix,
+            n.localName,
+            [...n.childNodes].map((child) => shape(child)),
+          ]
+        : [n.nodeType, n.nodeValue];
+    t("prefixElem", () => {
+      const d = P("<p:a><p:b/></p:a>");
+      return [shape(d.documentElement), msg(d)];
+    });
+    t("pending", () => {
+      const d = P("<r>\n  <a>\n</r>");
+      return shape(d.documentElement);
+    });
+    t("pending2", () => {
+      const d = P("<r>x<a>yy</r>");
+      return shape(d.documentElement);
+    });
+    t("pending3", () => {
+      const d = P("<r>x<a>yy");
+      return shape(d.documentElement);
+    });
+    t("pending4", () => {
+      const d = P("<r>x<a>yy&bogus;");
+      return shape(d.documentElement);
+    });
+    t("wsOnly", () => msg(P("   \n ")));
+    t("crlf", () => msg(P("<r>\r\n<a>\r\n</r>")));
+    t("tabs", () => msg(P("<r>\t<a></r>")));
+    t("nonAscii", () => msg(P("<r>é😀<a></r>")));
+    t("nonAsciiName", () => {
+      const d = P("<é><ü/></é>");
+      return shape(d.documentElement);
+    });
+    t("twoNsErrors", () => {
+      const d = P("<p:a><q:b/></p:a>");
+      return [msg(d), d.getElementsByTagName("parsererror").length];
+    });
+    t("nsThenFatal", () => {
+      const d = P("<p:a><b></p:a>");
+      return [msg(d)];
+    });
+    t("emptyEndTag", () => msg(P("<r></>")));
+    t("endNoStart", () => msg(P("<r/></r>")));
+    t("ltInText", () => msg(P("<r>a < b</r>")));
+    t("ampAlone", () => msg(P("<r>a & b</r>")));
+    t("ampNoSemi", () => msg(P("<r>&amp</r>")));
+    t("piXml", () => msg(P("<r><?xml x?></r>")));
+    t("piNoData", () => {
+      const d = P("<r><?t?><?u   v  ?></r>");
+      return shape(d.documentElement);
+    });
+    t("cdataUnterminated", () => msg(P("<r><![CDATA[x</r>")));
+    t("doctypeAfter", () => msg(P("<r/><!DOCTYPE r>")));
+    t("commentAfter", () => {
+      const d = P("<r/><!--c-->\n<?p?>");
+      return [...d.childNodes].map((n) => [n.nodeType, n.nodeName]);
+    });
+    t("attrSpace", () => msg(P("<r a='1'b='2'/>")));
+    t("emptyAttrPrefix", () => msg(P("<r xmlns:p=''/>")));
+    t("xmlnsRebind", () => msg(P("<r xmlns:xml='urn:x'/>")));
+    t("xmlnsDefaultEmpty", () => {
+      const d = P("<r xmlns=''/>");
+      return [
+        shape(d.documentElement),
+        [...d.documentElement.attributes].map((a) => [
+          a.name,
+          a.namespaceURI,
+          a.value,
+        ]),
+      ];
+    });
+    t("entityInAttr", () => {
+      const d = P("<!DOCTYPE r [<!ENTITY e 'v&amp;'>]><r a='&e;'>&e;</r>");
+      return [
+        d.documentElement.getAttribute("a"),
+        d.documentElement.textContent,
+      ];
+    });
+    t("entityMarkup", () => {
+      const d = P("<!DOCTYPE r [<!ENTITY e '<b>x</b>'>]><r>&e;</r>");
+      return shape(d.documentElement);
+    });
+    t("attlistDefault", () => {
+      const d = P("<!DOCTYPE r [<!ATTLIST r a CDATA 'dflt'>]><r/>");
+      return [...d.documentElement.attributes].map((a) => a.name);
+    });
+    t("htmlDoctypeEntities", () => {
+      const d = P(
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "x"><r>&eacute;&hellip;&NotAThing;</r>',
+        "application/xml",
+      );
+      return [d.documentElement.textContent, msg(d)];
+    });
+    t("htmlPubCase", () => {
+      const d = P(
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" ""><r>&copy;</r>',
+      );
+      return [d.documentElement.textContent, msg(d)];
+    });
+    t("longTag", () => msg(P("<root><child></root>")));
+    t("xmlDeclBad", () => msg(P("<?xml?><r/>")));
+    t("xmlDeclNoVersion", () => msg(P("<?xml encoding='x'?><r/>")));
+    t("standaloneBad", () =>
+      msg(P("<?xml version='1.0' standalone='maybe'?><r/>")),
+    );
+    t("textAfterRoot", () => msg(P("<r/>x")));
+    t("wsAfterRoot", () => msg(P("<r/>  ")));
+    t("unclosedStart", () => msg(P("<r")));
+    t("unclosedStart2", () => msg(P("<r a='1'")));
+    t("unclosedAttr", () => msg(P("<r a='1/>")));
+    t("gtInAttr", () => {
+      const d = P("<r a='>'/>");
+      return d.documentElement.getAttribute("a");
+    });
+    t("attrEntities", () => {
+      const d = P("<r a='&#9;&#10;&#13;x\ry'/>");
+      return JSON.stringify(d.documentElement.getAttribute("a"));
+    });
+    t("textCr", () =>
+      JSON.stringify(P("<r>a\rb\r\nc</r>").documentElement.textContent),
+    );
+    t("crInCdata", () =>
+      JSON.stringify(
+        P("<r><![CDATA[a\r\nb]]></r>").documentElement.textContent,
+      ),
+    );
+    t("crInComment", () =>
+      JSON.stringify(
+        P("<r><!--a\r\nb--></r>").documentElement.firstChild?.nodeValue,
+      ),
+    );
+    return out;
+  },
+  parsedDocuments() {
+    const out: Array<unknown> = [];
+    const t = (label: string, run: () => unknown): void => {
+      try {
+        out.push([label, run()]);
+      } catch (error) {
+        out.push([
+          label,
+          `${(error as Error).name}: ${(error as Error).message}`,
+        ]);
+      }
+    };
+    const P = (
+      s: string,
+      type: DOMParserSupportedType = "text/xml",
+    ): Document => new DOMParser().parseFromString(s, type);
+    t("scriptMove", () => {
+      const d = P("<p><script>window.moved = 1</script></p>", "text/html");
+      const s = d.querySelector("script") ?? d.body;
+      document.body.append(s);
+      const isR = Reflect.has(globalThis, "moved");
+      s.remove();
+      return isR;
+    });
+    t("scriptMoveXhtml", () => {
+      const d = P(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><script>window.moved2 = 1</script></body></html>',
+        "application/xhtml+xml",
+      );
+      const s = d.querySelector("script") ?? d.documentElement;
+      document.body.append(s);
+      const isR = Reflect.has(globalThis, "moved2");
+      s.remove();
+      return isR;
+    });
+    t("imported", () => {
+      const d = P("<p id=a>x</p>", "text/html");
+      const p = document.importNode(d.getElementById("a") ?? d.body, true);
+      document.body.append(p);
+      const r = [p.ownerDocument === document, p.textContent];
+      p.remove();
+      return r;
+    });
+    t("xmlQuery", () => {
+      const d = P('<r xmlns:p="urn:p"><p:a id="1"/><b class="c">x</b></r>');
+      return [
+        d.getElementsByTagName("p:a").length,
+        d.getElementsByTagNameNS("urn:p", "a").length,
+        d.querySelector("b.c")?.textContent ?? null,
+        d.getElementById("1")?.localName ?? null,
+        d.querySelectorAll("*").length,
+      ];
+    });
+    t("xmlEvents", () => {
+      const d = P("<r/>");
+      let got = 0;
+      d.documentElement.addEventListener("x", () => got++);
+      d.documentElement.dispatchEvent(new Event("x"));
+      return got;
+    });
+    t("svgDoc", () => {
+      const d = P(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle r='5'/></svg>",
+        "image/svg+xml",
+      );
+      const svg = document.importNode(
+        d.documentElement as Element as SVGSVGElement,
+        true,
+      );
+      document.body.append(svg);
+      const r = [
+        svg.viewBox.baseVal.width,
+        (svg.firstElementChild as SVGCircleElement | null)?.r.baseVal.value,
+        svg instanceof SVGSVGElement,
+      ];
+      svg.remove();
+      return r;
+    });
+    return out;
+  },
+};

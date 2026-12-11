@@ -24,6 +24,7 @@ const HANGS: u8 = 4;
 const WORD: u8 = 8;
 const EMERGENCY: u8 = 16;
 const ANYWHERE: u8 = 32;
+const TAB: u8 = 64;
 const SOFT: u8 = 1;
 const HARD: u8 = 2;
 const EPSILON: f32 = 1e-3;
@@ -886,9 +887,10 @@ impl Layout<'_> {
             let anywhere = style.overflow_wrap == OverflowWrap::Anywhere
                 || style.word_break == WordBreak::BreakWord;
             let emergency = anywhere || style.overflow_wrap == OverflowWrap::BreakWord;
-            let flags_of = |space: bool| {
+            let flags_of = |space: bool, tab: bool| {
                 if space {
-                    SPACE
+                    (if tab { TAB } else { 0 })
+                        | SPACE
                         | if collapsible { COLLAPSIBLE } else { 0 }
                         | if hangs { HANGS } else { 0 }
                 } else {
@@ -903,6 +905,7 @@ impl Layout<'_> {
             let mut chars = text[start..end].char_indices().peekable();
             let first = chars.next().map_or(' ', |(_, ch)| ch);
             let mut space = is_space(first);
+            let mut tab = first == '\t';
             let mut level = level_at(start);
             for (offset, ch) in chars {
                 let position = start + offset;
@@ -914,8 +917,9 @@ impl Layout<'_> {
                     split = true;
                 }
                 let next_space = is_space(ch);
+                let next_tab = ch == '\t';
                 let next_level = level_at(position);
-                if next_space != space || next_level != level {
+                if next_space != space || next_level != level || tab || next_tab {
                     split = true;
                 }
                 if split {
@@ -923,20 +927,21 @@ impl Layout<'_> {
                         item: index as u32,
                         start: piece_start as u32,
                         end: position as u32,
-                        flags: flags_of(space),
+                        flags: flags_of(space, tab),
                         level,
                         brk: 0,
                     });
                     piece_start = position;
                 }
                 space = next_space;
+                tab = next_tab;
                 level = next_level;
             }
             pieces.push(Piece {
                 item: index as u32,
                 start: piece_start as u32,
                 end: end as u32,
-                flags: flags_of(space),
+                flags: flags_of(space, tab),
                 level,
                 brk: 0,
             });
@@ -1072,6 +1077,18 @@ impl Layout<'_> {
             width += style.word_spacing * spaces(slice) as f32;
         }
         width
+    }
+
+    fn tab_width(&mut self, inline: &Inline, item: u32, position: f32) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let (size, letter, word) = (
+            style.text.tab_size,
+            style.letter_spacing,
+            style.word_spacing,
+        );
+        let space = self.state.fonts.width(item.aux, " ", style, self.measurer);
+        crate::typography::tab_width(size, space + word, space - letter, letter, position)
     }
 
     fn slice_width(
@@ -1264,7 +1281,11 @@ impl Layout<'_> {
                         continue;
                     }
                     let kind = inline.items[piece.item as usize].kind;
-                    let piece_width = self.slice_width(inline, k, from, piece.end, atomics, basis);
+                    let piece_width = if piece.flags & TAB == 0 {
+                        self.slice_width(inline, k, from, piece.end, atomics, basis)
+                    } else {
+                        self.tab_width(inline, piece.item, next.total())
+                    };
                     match kind {
                         ItemKind::Text if piece.flags & SPACE != 0 => {
                             if piece.flags & HANGS != 0 {
@@ -1756,6 +1777,11 @@ impl Layout<'_> {
         }
         let mut units: Vec<Unit> = Vec::new();
         let mut leading = true;
+        let mut run = Run::new();
+        if first && indent != 0.0 {
+            run.fixed(indent);
+        }
+        let mut after_tab = false;
         for k in start..stop {
             let piece = inline.pieces[k];
             let from = if k == start {
@@ -1783,9 +1809,18 @@ impl Layout<'_> {
                 leading = false;
             }
             if kind == ItemKind::Text {
-                let width = self.slice_width(inline, k, from, to, atomics, width);
+                let is_tab = piece.flags & TAB != 0;
+                let width = if is_tab {
+                    self.tab_width(inline, piece.item, run.total())
+                } else {
+                    self.slice_width(inline, k, from, to, atomics, width)
+                };
+                run.text(key(piece), width);
                 let count = spaces(&inline.text[from as usize..to as usize]);
+                let separate = is_tab || after_tab;
+                after_tab = is_tab;
                 if let Some(unit) = units.last_mut()
+                    && !separate
                     && unit.item == piece.item
                     && unit.level == piece.level
                     && unit.end == from
@@ -1808,6 +1843,8 @@ impl Layout<'_> {
                     hang,
                 });
             } else {
+                after_tab = false;
+                run.fixed(self.slice_width(inline, k, from, to, atomics, width));
                 let item = inline.items[piece.item as usize];
                 let width = if kind == ItemKind::Atomic {
                     atomics

@@ -20,6 +20,7 @@ const HTML_PIXELS = new Set([
   "BrokenImages",
   "ClipPathHtml",
   "FilterHtml",
+  "MaskCompositeLegacy",
   "MaskHtml",
 ]);
 const oracle = await startOracle({ scale: SCALE });

@@ -310,6 +310,63 @@ export const eventProbes = {
       predicted: new PointerEvent("p").getPredictedEvents().length,
     };
   },
+  windowHandlers() {
+    const own = (target: object): Array<string> =>
+      Object.getOwnPropertyNames(target)
+        .filter(
+          (name) =>
+            name.startsWith("on") &&
+            !name.startsWith("ondevice") &&
+            name !== "onpointerrawupdate",
+        )
+        .toSorted();
+    const handler = (): number => 1;
+    const forwarded = own(HTMLBodyElement.prototype).map((name) => {
+      Reflect.set(document.body, name, handler);
+      const isShared = Reflect.get(globalThis, name) === handler;
+      const isKept = Reflect.get(document.body, name) === handler;
+      Reflect.set(globalThis, name, null);
+      Reflect.set(document.body, name, null);
+      return [name, isShared, isKept];
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "onresize");
+    const fired: Array<string> = [];
+    Reflect.set(globalThis, "onorientationchange", (event: Event) =>
+      fired.push(event.type),
+    );
+    globalThis.dispatchEvent(new Event("orientationchange"));
+    Reflect.set(globalThis, "onorientationchange", "text");
+    return {
+      window: own(globalThis),
+      body: own(HTMLBodyElement.prototype),
+      frameset: own(HTMLFrameSetElement.prototype),
+      element: own(HTMLElement.prototype).filter((name) =>
+        name.startsWith("ontouch"),
+      ),
+      document: own(Document.prototype).filter((name) =>
+        name.startsWith("ontouch"),
+      ),
+      svg: own(SVGElement.prototype).filter((name) =>
+        name.startsWith("ontouch"),
+      ),
+      math: own(MathMLElement.prototype).filter((name) =>
+        name.startsWith("ontouch"),
+      ),
+      forwarded,
+      descriptor: [
+        typeof descriptor?.get,
+        typeof descriptor?.set,
+        descriptor?.enumerable,
+        descriptor?.configurable,
+      ],
+      fired,
+      cleared: Reflect.get(globalThis, "onorientationchange"),
+      orientation: [
+        Reflect.get(globalThis, "orientation"),
+        typeof Object.getOwnPropertyDescriptor(globalThis, "orientation")?.get,
+      ],
+    };
+  },
   syntheticClicks() {
     const out: Array<unknown> = [];
     const record = (event: Event): void => {

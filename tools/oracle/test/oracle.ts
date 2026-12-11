@@ -494,18 +494,26 @@ function pseudoDifferences(
 type Seeked = Array<Record<string, string>>;
 
 async function chromiumSeek(name: string, time: number): Promise<Seeked> {
-  await oracle.open(name);
-  return page.evaluate<Seeked>(`(() => {
-    for (const element of document.querySelectorAll("[data-seek]")) element.classList.add("on");
-    for (const animation of document.getAnimations()) {
-      animation.pause();
-      animation.currentTime = ${time};
-    }
-    return shadowIncluding().map((element) => {
-      const computed = getComputedStyle(element);
-      return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
-    });
-  })()`);
+  const session = await page.context().newCDPSession(page);
+  await session.send("Animation.enable");
+  await session.send("Animation.setPlaybackRate", { playbackRate: 0 });
+  try {
+    await oracle.open(name);
+    return await page.evaluate<Seeked>(`(() => {
+      for (const element of document.querySelectorAll("[data-seek]")) element.classList.add("on");
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = ${time};
+      }
+      return shadowIncluding().map((element) => {
+        const computed = getComputedStyle(element);
+        return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
+      });
+    })()`);
+  } finally {
+    await session.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await session.detach();
+  }
 }
 
 async function headlessSeek(name: string, time: number): Promise<Seeked> {

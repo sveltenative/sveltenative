@@ -271,7 +271,9 @@ impl Core {
             styles: &self.styles,
             sizes: &self.containers,
             rem,
+            rlh: self.rlh,
             viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
         };
         let resolved = self.styler.compute_pseudo(
             &lookup,
@@ -319,7 +321,9 @@ impl Core {
             styles: &self.styles,
             sizes: &self.containers,
             rem,
+            rlh: self.rlh,
             viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
         };
         let resolved = self.styler.compute_pseudo(
             &lookup,
@@ -349,7 +353,9 @@ impl Core {
                     styles: &self.styles,
                     sizes: &self.containers,
                     rem,
+                    rlh: self.rlh,
                     viewport: [self.env.width, self.env.height],
+                    measurer: self.measurer.as_ref(),
                 };
                 let mut button = self.styler.compute_pseudo(
                     &lookup,

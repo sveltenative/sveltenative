@@ -22,7 +22,13 @@ impl Core {
             } else {
                 self.env.medium()
             },
+            rlh: if parent.is_some() {
+                self.rlh
+            } else {
+                self.initial_line()
+            },
             viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
         };
         json!(
             self.styler
