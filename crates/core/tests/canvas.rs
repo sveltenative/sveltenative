@@ -118,6 +118,7 @@ fn font_parsing_serializes_like_chromium() {
 }
 
 #[test]
+#[cfg(feature = "codecs")]
 fn png_round_trip() {
     let id = create(4.0, 4.0);
     let mut commands = vec![f64::from(op::TARGET), id];
