@@ -14,6 +14,10 @@ import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
 import { webNatives } from "./headless-web-natives.ts";
 import { blobSource, HeadlessWorkers } from "./headless-workers.ts";
+import { transformHandler } from "./web/handler-transform.ts";
+import { transformModule } from "./web/module-transform.ts";
+import { analyzeScript } from "./web/script-parser.ts";
+import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
 
 const FETCH = `fetch(process.argv[1]).then(async (response) => {
   if (!response.ok) process.exit(2);
@@ -69,6 +73,13 @@ const host: Host = {
   webgpu: headlessWebGPU,
   requestSync,
   natives: webNatives(),
+  scriptTools: {
+    analyze: analyzeScript,
+    transformModule,
+    syntaxFailure,
+    functionFailure,
+    transformHandler,
+  },
 };
 const report = (error: unknown): void => {
   host.uncaught?.(error);

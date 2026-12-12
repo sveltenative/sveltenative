@@ -131,6 +131,9 @@ procs! {
     queue_submit: WGPUProcQueueSubmit = "wgpuQueueSubmit",
     queue_write_buffer: WGPUProcQueueWriteBuffer = "wgpuQueueWriteBuffer",
     queue_write_texture: WGPUProcQueueWriteTexture = "wgpuQueueWriteTexture",
+    adapter_has_feature: WGPUProcAdapterHasFeature = "wgpuAdapterHasFeature",
+    device_validate_texture_descriptor: WGPUProcDeviceValidateTextureDescriptor =
+        "wgpuDeviceValidateTextureDescriptor",
     device_create_external_texture: WGPUProcDeviceCreateExternalTexture = "wgpuDeviceCreateExternalTexture",
     external_texture_expire: WGPUProcExternalTextureExpire = "wgpuExternalTextureExpire",
     external_texture_refresh: WGPUProcExternalTextureRefresh = "wgpuExternalTextureRefresh",

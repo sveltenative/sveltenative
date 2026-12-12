@@ -1,4 +1,4 @@
-import { detach } from "#web/clone";
+import { detach, pin } from "#web/clone";
 import {
   dispatch,
   DOMException,
@@ -148,15 +148,38 @@ function operation(
   });
 }
 
+class Rejection {
+  readonly promise: Promise<never>;
+
+  constructor(error: unknown) {
+    this.promise = Promise.reject(error);
+  }
+}
+
+function attempt<T>(run: () => T): T | Rejection {
+  try {
+    return run();
+  } catch (error) {
+    return new Rejection(error);
+  }
+}
+
 function asyncOperation(
   type: { prototype: object },
   name: string,
   owner: string,
   body: (state: Base, args: Array<unknown>) => Promise<unknown>,
 ): void {
-  method(type, name, async function (this: unknown, ...args: Array<unknown>) {
-    return body(stateOf(this, owner), convertArguments(owner, name, args));
-  });
+  method(
+    type,
+    name,
+    function (this: unknown, ...args: Array<unknown>): unknown {
+      const found = attempt(async () =>
+        body(stateOf(this, owner), convertArguments(owner, name, args)),
+      );
+      return found instanceof Rejection ? found.promise : found;
+    },
+  );
 }
 
 function labeled(type: { prototype: object }, name: string): void {
@@ -323,12 +346,6 @@ function call(
   const result = wire().call(op, data, offset, length);
   schedule();
   return result;
-}
-
-function describe(kind: string, state: Base): string {
-  return state.label === ""
-    ? `[${kind} (unlabeled)]`
-    : `[${kind} "${state.label}"]`;
 }
 
 function operationError(message: string): DOMException {
@@ -849,7 +866,22 @@ function extras(device: unknown): DeviceExtras {
 labeled(GPUDevice, "GPUDevice");
 withEventHandlers(GPUDevice, ["uncapturederror"]);
 
+const mappedBuffers = new WeakMap<DeviceState, Set<BufferState>>();
+
+function mappedOf(device: DeviceState | null): Set<BufferState> | null {
+  if (device == null) return null;
+  let found = mappedBuffers.get(device);
+  if (found == null) {
+    found = new Set();
+    mappedBuffers.set(device, found);
+  }
+  return found;
+}
+
 operation(GPUDevice, "destroy", "GPUDevice", (state) => {
+  const mapped = mappedOf(state as DeviceState) ?? [];
+  for (const buffer of mapped)
+    if (buffer.state === "mapped") unmap(buffer, true);
   wire().number(state.id);
   call(OP.deviceDestroy);
 });
@@ -882,7 +914,11 @@ operation(GPUDevice, "createBuffer", "GPUDevice", (base, [raw]) => {
     .number(size)
     .bool(isMapped);
   const id = call(OP.createBuffer);
-  return child(GPUBuffer, "GPUBuffer", device, id, label, {
+  if (id === 0 && isMapped)
+    throw new RangeError(
+      `Failed to execute 'createBuffer' on 'GPUDevice': createBuffer failed, size (${size}) is too large for the implementation when mappedAtCreation == true`,
+    );
+  const buffer = child(GPUBuffer, "GPUBuffer", device, id, label, {
     size,
     usage: num(descriptor, "usage"),
     state: isMapped ? "mapped" : "unmapped",
@@ -894,6 +930,9 @@ operation(GPUDevice, "createBuffer", "GPUDevice", (base, [raw]) => {
     isDestroyed: false,
     isCreationMapped: isMapped,
   });
+  if (isMapped)
+    mappedOf(device)?.add(stateOf<BufferState>(buffer, "GPUBuffer"));
+  return buffer;
 });
 
 export class GPUBuffer {
@@ -915,7 +954,6 @@ export class GPUBuffer {
 }
 labeled(GPUBuffer, "GPUBuffer");
 
-const MAP_READ = 1;
 const MAP_WRITE = 2;
 
 asyncOperation(
@@ -925,14 +963,15 @@ asyncOperation(
   async (base, [mode, offset, size]) => {
     const buffer = base as BufferState;
     const where = "Failed to execute 'mapAsync' on 'GPUBuffer': ";
-    if (buffer.state !== "unmapped" || buffer.pending != null)
+    if (buffer.state === "pending")
       throw operationError(
-        `${where}${describe("Buffer", buffer)} already has an outstanding map pending.`,
+        `${where}Buffer already has an outstanding map pending.`,
       );
+    const isMapped = buffer.state === "mapped";
     const start = Number(offset);
     const length =
       size === undefined ? Math.max(buffer.size - start, 0) : Number(size);
-    buffer.state = "pending";
+    if (!isMapped) buffer.state = "pending";
     const {
       token: id,
       promise,
@@ -940,8 +979,9 @@ asyncOperation(
     } = await_((reader) => {
       const status = reader.number();
       const message = reader.string();
-      buffer.pending = null;
+      if (!isMapped) buffer.pending = null;
       if (status === 1) {
+        mappedOf(buffer.device)?.add(buffer);
         buffer.state = "mapped";
         buffer.mode = Number(mode);
         buffer.mapOffset = start;
@@ -949,12 +989,12 @@ asyncOperation(
         buffer.ranges = [];
         return;
       }
-      buffer.state = "unmapped";
+      if (!isMapped) buffer.state = "unmapped";
       throw status === 3
         ? operationError(`${where}${message}`)
         : new DOMException(`${where}${message}`, "AbortError");
     });
-    buffer.pending = abort;
+    if (!isMapped) buffer.pending = abort;
     wire()
       .number(id)
       .number(buffer.id)
@@ -974,7 +1014,8 @@ operation(GPUBuffer, "getMappedRange", "GPUBuffer", (base, [offset, size]) => {
   );
   if (buffer.state !== "mapped") throw failed;
   const end = buffer.mapOffset + buffer.mapSize;
-  const length = size === undefined ? Math.max(end - start, 0) : Number(size);
+  const length =
+    size === undefined ? Math.max(buffer.size - start, 0) : Number(size);
   if (
     start % 8 !== 0 ||
     length % 4 !== 0 ||
@@ -987,10 +1028,11 @@ operation(GPUBuffer, "getMappedRange", "GPUBuffer", (base, [offset, size]) => {
   )
     throw failed;
   const data = new ArrayBuffer(length);
-  if ((buffer.mode & MAP_READ) !== 0 && length > 0) {
+  if (length > 0) {
     wire().number(buffer.id).number(start);
     call(OP.bufferRead, data, 0, length);
   }
+  pin(data);
   buffer.ranges.push({ offset: start, size: length, data });
   return data;
 });
@@ -1012,6 +1054,7 @@ function unmap(buffer: BufferState, isDestroy = false): void {
       call(OP.bufferWrite, range.data, 0, range.size);
     }
   for (const range of buffer.ranges) detach(range.data);
+  mappedOf(buffer.device)?.delete(buffer);
   buffer.ranges = [];
   buffer.state = "unmapped";
   buffer.isCreationMapped = false;
@@ -1032,14 +1075,18 @@ operation(GPUBuffer, "destroy", "GPUBuffer", (base) => {
 });
 idl(GPUBuffer);
 
-operation(GPUDevice, "createTexture", "GPUDevice", (base, [raw]) => {
-  const device = base as DeviceState;
-  const descriptor = raw as Dict;
+function textureCall(
+  op: number,
+  device: DeviceState,
+  descriptor: Dict,
+  isCanvas: boolean,
+): number {
   const where = "Failed to execute 'createTexture' on 'GPUDevice': ";
   const [width = 0, height = 1, depth = 1] = extent(descriptor.size, where);
-  const label = text(descriptor, "label") ?? "";
   const w = wire();
-  w.number(device.id).string(label).number(num(descriptor, "usage"));
+  w.number(device.id)
+    .string(text(descriptor, "label") ?? "")
+    .number(num(descriptor, "usage"));
   w.number(enumValue("GPUTextureDimension", descriptor.dimension));
   w.number(width).number(height).number(depth);
   w.number(enumValue("GPUTextureFormat", descriptor.format));
@@ -1048,7 +1095,19 @@ operation(GPUDevice, "createTexture", "GPUDevice", (base, [raw]) => {
   const views = list(descriptor, "viewFormats");
   w.number(views.length);
   for (const format of views) w.number(enumValue("GPUTextureFormat", format));
-  const id = call(OP.createTexture);
+  w.bool(isCanvas);
+  return call(op);
+}
+
+function createTexture(
+  device: DeviceState,
+  descriptor: Dict,
+  isCanvas: boolean,
+): GPUTexture {
+  const where = "Failed to execute 'createTexture' on 'GPUDevice': ";
+  const [width = 0, height = 1, depth = 1] = extent(descriptor.size, where);
+  const label = text(descriptor, "label") ?? "";
+  const id = textureCall(OP.createTexture, device, descriptor, isCanvas);
   return child(GPUTexture, "GPUTexture", device, id, label, {
     width,
     height,
@@ -1063,7 +1122,28 @@ operation(GPUDevice, "createTexture", "GPUDevice", (base, [raw]) => {
       "textureBindingViewDimension",
     ),
   });
-});
+}
+
+operation(GPUDevice, "createTexture", "GPUDevice", (base, [raw]) =>
+  createTexture(base as DeviceState, raw as Dict, false),
+);
+
+export function canvasTexture(device: unknown, descriptor: Dict): GPUTexture {
+  return createTexture(
+    stateOf<DeviceState>(device, "GPUDevice"),
+    descriptor,
+    true,
+  );
+}
+
+export function validateCanvasTexture(device: unknown, descriptor: Dict): void {
+  textureCall(
+    OP.validateTexture,
+    stateOf<DeviceState>(device, "GPUDevice"),
+    descriptor,
+    true,
+  );
+}
 
 export class GPUTexture {
   constructor(token?: symbol) {
@@ -2418,6 +2498,7 @@ export const GPUTextureUsage = namespace("GPUTextureUsage", {
   TEXTURE_BINDING: 0x4,
   STORAGE_BINDING: 0x8,
   RENDER_ATTACHMENT: 0x10,
+  TRANSIENT_ATTACHMENT: 0x20,
 });
 export const GPUShaderStage = namespace("GPUShaderStage", {
   VERTEX: 0x1,
@@ -2576,10 +2657,6 @@ export function readTexture(
 export function destroyTexture(texture: GPUTexture): void {
   wire().number(stateOf(texture, "GPUTexture").id);
   call(OP.textureDestroy);
-}
-
-export function setTextureUsage(texture: GPUTexture, usage: number): void {
-  stateOf<TextureState>(texture, "GPUTexture").usage = usage;
 }
 
 export function isDevice(value: unknown): value is GPUDevice {
