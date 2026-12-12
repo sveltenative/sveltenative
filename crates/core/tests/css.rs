@@ -416,6 +416,62 @@ fn paint_reaches_the_host() {
     }
 }
 
+#[test]
+fn a_resized_box_sends_its_background_geometry_again() {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let tall = "width: 100px; height: 50px; background: linear-gradient(red calc(100% - 10px), transparent 0)";
+    let short = "width: 100px; height: 30px; background: linear-gradient(red calc(100% - 10px), transparent 0)";
+    let strings = [
+        str_of(""),
+        str_of("div"),
+        str_of("style"),
+        str_of(tall),
+        str_of(short),
+    ];
+    let create = [
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::SET_ATTR,
+        2,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    let resize = [op::SET_ATTR, 2, 2, 4];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let key = |words: &[u32]| {
+            assert!(sn_core_apply(
+                core,
+                words.as_ptr(),
+                words.len(),
+                strings.as_ptr(),
+                strings.len()
+            ));
+            let changes = sn_core_changes(core);
+            let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+            nodes
+                .iter()
+                .find(|node| node.id == 2)
+                .expect("box")
+                .effects_key
+        };
+        let before = key(&create);
+        let after = key(&resize);
+        assert_ne!(before, after);
+        let paint = sn_core_paint(core, 2);
+        let layers = std::slice::from_raw_parts(paint.layers, paint.layer_count);
+        assert_eq!(layers[0].tile, [0.0, 0.0, 100.0, 30.0]);
+        sn_core_free(core);
+    }
+}
+
 fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
     use sveltenative_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,

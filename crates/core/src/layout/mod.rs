@@ -4220,8 +4220,12 @@ impl<'a> Layout<'a> {
             match frag.as_ref() {
                 Some(frag) => {
                     let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let clone = node
+                        .element
+                        .and_then(|element| self.style(element))
+                        .is_some_and(|style| style.multicol.clone);
                     let pieces = columns.map_or_else(Vec::new, |columns| {
-                        frag.pieces(columns, x, y, used.size.height)
+                        frag.pieces(columns, x, y, used.size.height, clone)
                     });
                     if let Some(element) = node.element {
                         let base = self.box_node(b, used, element, x, y, viewport_content);
@@ -4241,8 +4245,8 @@ impl<'a> Layout<'a> {
                                 .iter()
                                 .filter(|line| {
                                     let top = flow + line[1];
-                                    top >= piece.from - 0.01
-                                        && (last || top < piece.from + piece.height - 0.01)
+                                    top >= piece.span[0] - 0.01
+                                        && (last || top < piece.span[1] - 0.01)
                                 })
                                 .map(|&[lx, ly, lw, lh]| [lx, flow + ly - piece.from, lw, lh])
                                 .collect();
@@ -4260,7 +4264,7 @@ impl<'a> Layout<'a> {
                             let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
                                 frag.with_pin(pin)
-                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0)
+                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0, false)
                                     .into_iter()
                                     .next()
                             });

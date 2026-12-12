@@ -19,6 +19,7 @@ const SCALE = Number(
 const HTML_PIXELS = new Set([
   "BorderDashes",
   "BorderDashesRounded",
+  "BoxDecorationBreak",
   "BorderStripes",
   "BrokenImages",
   "ClipPathHtml",

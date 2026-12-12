@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
@@ -13,6 +16,10 @@ for (const name of ["GPUValidationError", "GPUPipelineError"] as const)
 
 const { args, context: PHONE, meta: PHONE_META } = inject("phone");
 const ORIGIN = "https://app.test/";
+const MEDIA = path.resolve(
+  import.meta.dirname,
+  "../../../apps/lab/public/media",
+);
 const browser = await chromium.launch({
   args: [
     ...args,
@@ -23,10 +30,17 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage(PHONE);
 await page.route(`${ORIGIN}**`, async (route) =>
-  route.fulfill({
-    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
-    contentType: "text/html",
-  }),
+  route.fulfill(
+    route.request().url().endsWith(".webm")
+      ? {
+          body: readFileSync(path.join(MEDIA, "clip.webm")),
+          contentType: "video/webm",
+        }
+      : {
+          body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+          contentType: "text/html",
+        },
+  ),
 );
 await page.goto(ORIGIN);
 
@@ -40,6 +54,191 @@ afterEach(async () => {
 afterAll(async () => {
   await browser.close();
 });
+
+async function workerCompute(): Promise<unknown> {
+  const scope = globalThis as unknown as {
+    navigator: { gpu?: GPU };
+    WorkerNavigator: { prototype: object };
+  };
+  const gpu = scope.navigator.gpu;
+  const adapter = await gpu?.requestAdapter();
+  const device = await adapter?.requestDevice();
+  if (gpu == null || device == null) return null;
+  const module = device.createShaderModule({
+    code: `@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(4) fn main(@builtin(global_invocation_id) id: vec3u) { data[id.x] = id.x * 3u + 2u; }`,
+  });
+  const pipeline = device.createComputePipeline({
+    layout: "auto",
+    compute: { module },
+  });
+  const storage = device.createBuffer({ size: 16, usage: 0x80 | 0x4 });
+  const read = device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
+  const encoder = device.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(
+    0,
+    device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: storage } }],
+    }),
+  );
+  pass.dispatchWorkgroups(1);
+  pass.end();
+  encoder.copyBufferToBuffer(storage, read);
+  device.queue.submit([encoder.finish()]);
+  await read.mapAsync(1);
+  const values = [...new Uint32Array(read.getMappedRange())];
+  read.unmap();
+  return {
+    values,
+    tag: Object.prototype.toString.call(gpu),
+    own: Object.hasOwn(scope.navigator, "gpu"),
+    inherited: "gpu" in scope.WorkerNavigator.prototype,
+    same: gpu === scope.navigator.gpu,
+  };
+}
+
+async function externalTextures(src: string): Promise<unknown> {
+  const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+  const adapter = await gpu.requestAdapter();
+  const device = await adapter?.requestDevice();
+  if (device == null) return null;
+  const video = document.createElement("video");
+  video.muted = true;
+  video.src = src;
+  await new Promise((resolve) => {
+    video.addEventListener("seeked", resolve, { once: true });
+    video.addEventListener(
+      "loadedmetadata",
+      () => {
+        video.currentTime = 1;
+      },
+      { once: true },
+    );
+  });
+  const caught = (run: () => unknown): unknown => {
+    try {
+      run();
+      return "ok";
+    } catch (error) {
+      return [(error as Error).name, (error as Error).message];
+    }
+  };
+  const errors = [
+    caught(() =>
+      device.importExternalTexture({
+        source: document.createElement("canvas") as unknown as HTMLVideoElement,
+      }),
+    ),
+    caught(() =>
+      device.importExternalTexture({} as GPUExternalTextureDescriptor),
+    ),
+  ];
+  const first = device.importExternalTexture({ source: video, label: "frame" });
+  const second = device.importExternalTexture({ source: video });
+  const module = device.createShaderModule({
+    code: `@group(0) @binding(0) var frame: texture_external;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(1) fn main() {
+  let size = textureDimensions(frame);
+  out[0] = f32(size.x);
+  out[1] = f32(size.y);
+  let points = array(vec2u(10u, 10u), vec2u(160u, 90u), vec2u(300u, 170u));
+  for (var i = 0u; i < 3u; i++) {
+    let color = textureLoad(frame, points[i]);
+    out[2u + i * 4u] = color.r;
+    out[3u + i * 4u] = color.g;
+    out[4u + i * 4u] = color.b;
+    out[5u + i * 4u] = color.a;
+  }
+}`,
+  });
+  const pipeline = device.createComputePipeline({
+    layout: "auto",
+    compute: { module },
+  });
+  const storage = device.createBuffer({ size: 64, usage: 0x80 | 0x4 });
+  const read = device.createBuffer({ size: 64, usage: 0x1 | 0x8 });
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: 4, externalTexture: {} },
+      { binding: 1, visibility: 4, buffer: { type: "storage" } },
+    ],
+  });
+  device.pushErrorScope("validation");
+  const group = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: first },
+      { binding: 1, resource: { buffer: storage } },
+    ],
+  });
+  device.createBindGroup({
+    layout,
+    entries: [
+      { binding: 0, resource: second },
+      { binding: 1, resource: { buffer: storage } },
+    ],
+  });
+  const encoder = device.createCommandEncoder();
+  const pass = encoder.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, group);
+  pass.dispatchWorkgroups(1);
+  pass.end();
+  encoder.copyBufferToBuffer(storage, read);
+  device.queue.submit([encoder.finish()]);
+  const scope = await device.popErrorScope();
+  await read.mapAsync(1);
+  const values = [...new Float32Array(read.getMappedRange())];
+  read.unmap();
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const context = canvas.getContext("2d");
+  context?.drawImage(video, 0, 0);
+  const close = [
+    [10, 10],
+    [160, 90],
+    [300, 170],
+  ].map(([x = 0, y = 0], index) => {
+    const pixel = context?.getImageData(x, y, 1, 1).data ?? [];
+    return [0, 1, 2, 3].every(
+      (channel) =>
+        Math.abs(
+          (values[2 + index * 4 + channel] ?? 0) * 255 - (pixel[channel] ?? 0),
+        ) <= 3,
+    );
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  device.pushErrorScope("validation");
+  const late = device.createCommandEncoder();
+  const latePass = late.beginComputePass();
+  latePass.setPipeline(pipeline);
+  latePass.setBindGroup(0, group);
+  latePass.dispatchWorkgroups(1);
+  latePass.end();
+  device.queue.submit([late.finish()]);
+  const expired = await device.popErrorScope();
+  const third = device.importExternalTexture({ source: video });
+  return {
+    behavior: {
+      errors,
+      tag: Object.prototype.toString.call(first),
+      label: [first.label, second.label],
+      same: first === second,
+      again: third === first,
+    },
+    pixels: {
+      size: values.slice(0, 2),
+      close,
+      error: scope?.message ?? null,
+      expired: expired?.constructor.name ?? null,
+    },
+  };
+}
 
 async function compare(scenario: () => Promise<unknown>): Promise<unknown> {
   session.app = render(Canvas);
@@ -344,6 +543,54 @@ override scale: u32 = 3u;
         lost: [lost.reason, Object.prototype.toString.call(lost)],
         handler: device.onuncapturederror,
       };
+    });
+  });
+
+  it("runs a compute shader in a dedicated worker", async () => {
+    session.app = render(Canvas);
+    const source = `gpuWorker: ${workerCompute.toString()}`;
+    const expected: unknown = await page.evaluate(async (text) => {
+      const script = `self.onmessage = async () => { self.postMessage(await ({ ${text} }).gpuWorker()); };`;
+      const worker = new Worker(
+        URL.createObjectURL(new Blob([script], { type: "text/javascript" })),
+      );
+      const result = new Promise((resolve) => {
+        worker.addEventListener("message", (event) => {
+          resolve(event.data);
+        });
+      });
+      worker.postMessage(null);
+      return result;
+    }, source);
+    const worker = new Worker(
+      new URL("fixtures/workers/probe.ts", import.meta.url),
+      { type: "module" },
+    );
+    const actual = await new Promise((resolve) => {
+      worker.addEventListener("message", (event) => {
+        resolve(event.data);
+      });
+      worker.postMessage({ name: "gpuWorker", source });
+    });
+    worker.terminate();
+    expect(actual).toEqual(expected);
+  });
+
+  it("imports video frames as external textures", async () => {
+    session.app = render(Canvas);
+    const expected = (await page.evaluate(
+      externalTextures,
+      `${ORIGIN}clip.webm`,
+    )) as { behavior: unknown } | null;
+    const actual = (await externalTextures(
+      pathToFileURL(path.join(MEDIA, "clip.webm")).href,
+    )) as { behavior: unknown; pixels: unknown } | null;
+    expect(actual?.behavior).toEqual(expected?.behavior);
+    expect(actual?.pixels).toEqual({
+      size: [320, 180],
+      close: [true, true, true],
+      error: null,
+      expired: "GPUValidationError",
     });
   });
 
