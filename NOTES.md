@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: eval globals in Hermes
+
+- `0009` in `hermes/patches` makes a `var` or function that `eval` code declares at the top level a configurable property of the global object, so `delete` removes it, as EvalDeclarationInstantiation requires and Chromium does. Hermes made it non-configurable instead, the way a script's `var` stays non-configurable, and under `eval-code` and `global-code` the patch passes 23 more test262 tests.
+
 ### 2026-12-11: realms in Hermes
 
 - `0007` in `hermes/patches` adds realms to Hermes. One runtime can now hold more than one global object, each with its own intrinsics, builtins, and global lexical scope (the same way a V8 context or a JavaScriptCore global object does). Objects pass between realms synchronously and keep their identity. This is the engine part of same-origin frames that run scripts, where `frame.contentWindow.Array !== Array`. The `contentDocument` line in Known differences stays until frames run scripts.
