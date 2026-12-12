@@ -776,8 +776,14 @@ async function chromiumCopy(
       `(${copied.setup.toString()})(document, (${picker.toString()})(document))`,
     );
   return withClipboard(async () => {
-    await page.evaluate(`(${copy.toString()})(document)`);
-    return page.evaluate<{ text: string; html: string }>(READ_CLIPBOARD);
+    let result = { text: "", html: "" };
+    for (let attempt = 0; attempt < 3 && result.html === ""; attempt++) {
+      await page.evaluate(`(${copy.toString()})(document)`);
+      result = await page.evaluate<{ text: string; html: string }>(
+        READ_CLIPBOARD,
+      );
+    }
+    return result;
   });
 }
 
