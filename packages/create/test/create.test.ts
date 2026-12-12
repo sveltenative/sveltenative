@@ -12,7 +12,7 @@ afterAll(() => {
 
 function scaffold(
   name: string,
-  options: { kit: boolean; tailwind: boolean; ui: boolean },
+  options: { template: string; tailwind: boolean; ui: boolean },
 ): string {
   const directory = path.join(root, name);
   create(directory, options);
@@ -20,7 +20,11 @@ function scaffold(
 }
 
 it("creates the files that the project structure page lists", () => {
-  const app = scaffold("my-app", { kit: false, tailwind: false, ui: false });
+  const app = scaffold("my-app", {
+    template: "svelte",
+    tailwind: false,
+    ui: false,
+  });
   const files = readdirSync(app, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) =>
@@ -56,7 +60,11 @@ export default defineConfig({
 });
 
 it("writes a SvelteKit config with the plugins on their own lines", () => {
-  const app = scaffold("todos", { kit: true, tailwind: true, ui: true });
+  const app = scaffold("todos", {
+    template: "sveltekit",
+    tailwind: true,
+    ui: true,
+  });
   expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
     `import { sveltekit } from "@nativium/sveltekit/vite";
 import { nativium } from "@nativium/vite";
@@ -79,4 +87,38 @@ export default defineConfig({
 });
 `,
   );
+});
+
+it("writes a Preact app whose entry is a .tsx file", () => {
+  const app = scaffold("notes", {
+    template: "preact",
+    tailwind: false,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
+    `import { nativium } from "@nativium/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    nativium({
+      entry: "/src/main.tsx",
+      app: { name: "notes", id: "com.example.notes" },
+    }),
+  ],
+});
+`,
+  );
+  expect(readFileSync(path.join(app, "index.html"), "utf8")).toContain(
+    'src="/src/main.tsx"',
+  );
+});
+
+it("rejects a template it doesn't know, and Bits UI without Svelte", () => {
+  expect(() =>
+    scaffold("a", { template: "react", tailwind: false, ui: false }),
+  ).toThrow("isn't a template");
+  expect(() =>
+    scaffold("b", { template: "preact", tailwind: false, ui: true }),
+  ).toThrow("--ui needs");
 });

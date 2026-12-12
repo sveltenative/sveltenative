@@ -17,7 +17,7 @@ my-app/
 └ vite.config.ts
 ```
 
-With `--kit`, `src/` follows SvelteKit's layout instead, with `src/app.html` and `src/routes/+page.svelte` in place of `index.html`, `main.ts`, and `App.svelte`. `--tailwind` adds `src/app.css` (and, with `--kit`, a `src/routes/+layout.svelte` that imports it).
+With `--template sveltekit`, `src/` follows SvelteKit's layout instead, with `src/app.html` and `src/routes/+page.svelte` in place of `index.html`, `main.ts`, and `App.svelte`. `--tailwind` adds `src/app.css` (and, in a SvelteKit app, a `src/routes/+layout.svelte` that imports it).
 
 ## src/main.ts
 

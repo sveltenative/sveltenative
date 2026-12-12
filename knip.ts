@@ -82,6 +82,7 @@ export default {
         "@sveltejs/kit",
         "@tailwindcss/vite",
         "bits-ui",
+        "preact",
         "svelte",
         "svelte-check",
         "tailwindcss",

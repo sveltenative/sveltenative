@@ -361,7 +361,7 @@ async function main(): Promise<number> {
         throw new Error("usage: nativium create <directory>");
       process.stdout.write(
         create(directory, {
-          kit: values.kit,
+          template: values.template,
           tailwind: values.tailwind,
           ui: values.ui,
         }),

@@ -73,7 +73,7 @@ nativium create <directory>
 
 Options:
 
-- `--kit`: Creates a SvelteKit app instead of a plain Svelte app.
+- `--template <svelte|sveltekit|preact>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
 - `--ui`: Adds `@nativium/ui`, which draws Bits UI components with native controls.
 

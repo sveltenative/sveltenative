@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` starts the Vite dev server. Open the address it prints in a browser and you'll see the web version of the app, which is an ordinary Svelte app.
+`pnpm dev` starts the Vite dev server. Open the address it prints in a browser to see the web version of the app, which is an ordinary web app.
 
 ## Running on a device
 
@@ -41,21 +41,21 @@ You don't need Rust or the Android NDK, since the hosts come prebuilt.
 
 ## Options
 
-`pnpm create nativium` takes three flags, which you can combine:
+`pnpm create nativium` takes three options, which you can combine:
 
 ```sh
-pnpm create nativium my-app --kit --tailwind --ui
+pnpm create nativium my-app --template sveltekit --tailwind --ui
 ```
 
-- `--kit` creates a [SvelteKit](sveltekit-on-native) app instead of a plain Svelte app
+- `--template` picks the framework: `svelte` (the default), `sveltekit` for a [SvelteKit](sveltekit-on-native) app, or `preact` (see [other frameworks](other-frameworks))
 - `--tailwind` adds Tailwind CSS (see [styling](styling))
-- `--ui` adds `@nativium/ui`, which draws [Bits UI components](bits-ui) with native controls
+- `--ui` adds `@nativium/ui`, which draws [Bits UI components](bits-ui) with native controls in a Svelte or SvelteKit app
 
 [Project structure](project-structure) walks through the files it creates.
 
 ## Editing the app
 
-The app starts in `src/App.svelte` (or `src/routes/+page.svelte` with `--kit`). It's a Svelte component like any other, written with HTML elements and styled with CSS:
+The app starts in `src/App.svelte` (or `src/routes/+page.svelte` in a SvelteKit app). It's a Svelte component like any other, written with HTML elements and styled with CSS:
 
 ```svelte
 <!--- file: src/App.svelte --->

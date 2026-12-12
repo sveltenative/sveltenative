@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-12: a ladder app without Svelte
+
+- `apps/notes` is a Preact app with the same shape as the todo app. It has no integration package: `nativium({ entry: "/src/main.tsx" })` is its whole Vite config, and it runs in dev and in release on iOS, Android, the web, and the headless host with the same CLI commands.
+- Preact renders in a microtask. The hosts run microtasks before they leave an event's entry, so a tap and its update share a frame. The headless host returns from `tap` synchronously, so a test passes Preact's `setupRerender()` to `onSettle`.
+- The app exposed DOM members that skipped Web IDL's conversions, which Svelte never hits because it converts text itself. Preact passes a number to `createTextNode()`, and `{count}` then broke text queries. The conversion now happens in each public member, and internal callers still pass strings. The `stringConversions` probe compares 44 members with Chromium for six kinds of values.
+- `create-nativium` picks a framework with `--template` (`svelte`, `sveltekit`, or `preact`), which replaced `--kit`. `--ui` needs one of the Svelte templates, since `@nativium/ui` wraps Bits UI.
+
 ### 2026-12-12: packages per framework, and Svelte on the engine's document
 
 - `@nativium/core` and `@nativium/vite` no longer depend on a framework. `@nativium/svelte` and `@nativium/sveltekit` hold everything that does, and a React or Vue integration would sit beside them. They use only `@nativium/vite/integration` and `@nativium/core/integration`: `onSettle` registers a framework's flush, and `onObserve` makes `Observed` properties reactive.
