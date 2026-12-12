@@ -8,6 +8,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl } from "#web/idl";
+import { sourcePixels } from "#web/image-source";
 import type { Dict } from "./encode.ts";
 import type { IdlType } from "./idl.ts";
 import type { Reader, WebGPUHost } from "./wire.ts";
@@ -19,6 +20,7 @@ import {
   extent,
   list,
   num,
+  origin2D,
   sub,
   text,
   UNDEFINED_U32,
@@ -1834,6 +1836,36 @@ for (const [type, name] of ENCODERS) {
 }
 
 for (const [type, name] of ENCODERS.slice(1)) {
+  operation(
+    type,
+    "setImmediates",
+    name,
+    (base, [rangeOffset, data, dataOffset, size]) => {
+      const where = `Failed to execute 'setImmediates' on '${name}': `;
+      const bytes = bytesOf(data);
+      const elements = bytes.length / bytes.element;
+      const start = Number(dataOffset);
+      if (start > elements)
+        throw operationError(`${where}dataOffset is larger than data's size.`);
+      const count = size === undefined ? elements - start : Number(size);
+      if (start + count > elements)
+        throw operationError(
+          `${where}size is larger than the remaining size of data after dataOffset.`,
+        );
+      const length = count * bytes.element;
+      if (length % 4 !== 0)
+        throw operationError(
+          `${where}size, converted to bytes, must be a multiple of 4.`,
+        );
+      wire().number(base.id).number(Number(rangeOffset));
+      call(
+        OP.setImmediates,
+        bytes.buffer,
+        bytes.offset + start * bytes.element,
+        length,
+      );
+    },
+  );
   operation(type, "setPipeline", name, (base, [pipeline]) => {
     wire().number(base.id).number(idOf(pipeline));
     call(OP.setPipeline);
@@ -2150,12 +2182,57 @@ operation(
   },
 );
 
-operation(GPUQueue, "copyExternalImageToTexture", "GPUQueue", () => {
-  throw new DOMException(
-    "copyExternalImageToTexture is not supported yet.",
-    "NotSupportedError",
-  );
-});
+for (const name of [
+  "ImageBitmap",
+  "ImageData",
+  "HTMLImageElement",
+  "HTMLVideoElement",
+  "VideoFrame",
+  "HTMLCanvasElement",
+  "OffscreenCanvas",
+])
+  registerInterface(name, (value) => {
+    const type: unknown = Reflect.get(globalThis, name);
+    return typeof type === "function" && value instanceof type;
+  });
+
+function cropRows(
+  image: { pixels: Uint8ClampedArray; width: number },
+  [x, y, width, height]: [number, number, number, number],
+): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    const start = ((y + row) * image.width + x) * 4;
+    out.set(image.pixels.subarray(start, start + width * 4), row * width * 4);
+  }
+  return out;
+}
+
+operation(
+  GPUQueue,
+  "copyExternalImageToTexture",
+  "GPUQueue",
+  (base, [source, destination, size]) => {
+    const where =
+      "Failed to execute 'copyExternalImageToTexture' on 'GPUQueue': ";
+    const info = source as Dict;
+    const target = destination as Dict;
+    const [width = 0, height = 0] = extent(size, where);
+    const [x = 0, y = 0] = origin2D(info.origin, where);
+    const image = sourcePixels(info.source, where);
+    if (image == null || x + width > image.width || y + height > image.height)
+      throw operationError(
+        `${where}Copy rect is out of bounds of external image`,
+      );
+    const pixels = cropRows(image, [x, y, width, height]);
+    const w = wire();
+    w.number(base.device?.id ?? 0).number(base.id);
+    writeTexelTexture(target, where);
+    writeExtent(w, size, where);
+    w.bool(info.flipY === true).bool(target.premultipliedAlpha === true);
+    call(OP.copyExternalImage, pixels.buffer, 0, pixels.byteLength);
+  },
+);
 
 operation(GPUDevice, "importExternalTexture", "GPUDevice", () => {
   throw new DOMException(

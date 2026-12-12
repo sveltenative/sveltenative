@@ -120,9 +120,15 @@ function defaultValue(
   return fallback;
 }
 
+const BLINK_NAMES: Record<string, string> = {
+  GPUCopyExternalImageDestInfo: "GPUTexelCopyTextureInfo",
+  GPUCopyExternalImageSourceInfo: "GPUImageCopyExternalImage",
+};
+
 function dictionary(name: string, value: unknown, where: string): unknown {
+  const shown = BLINK_NAMES[name] ?? name;
   if (value != null && !isObject(value))
-    fail(where, `The provided value is not of type '${name}'.`);
+    fail(where, `The provided value is not of type '${shown}'.`);
   const result: Record<string, unknown> = {};
   const members = DICTIONARIES[name] ?? [];
   for (const [member, type, required, fallback] of members) {
@@ -131,7 +137,7 @@ function dictionary(name: string, value: unknown, where: string): unknown {
       if (required === 1)
         fail(
           where,
-          `Failed to read the '${member}' property from '${name}': Required member is undefined.`,
+          `Failed to read the '${member}' property from '${shown}': Required member is undefined.`,
         );
       const filled = defaultValue(type, fallback, where);
       if (filled !== undefined) result[member] = filled;
@@ -140,7 +146,7 @@ function dictionary(name: string, value: unknown, where: string): unknown {
     result[member] = convert(
       type,
       raw,
-      `${where}Failed to read the '${member}' property from '${name}': `,
+      `${where}Failed to read the '${member}' property from '${shown}': `,
     );
   }
   return result;
@@ -185,6 +191,14 @@ function union(
   if (textType != null) return convert(textType, value, where);
   if (numberType != null) return convert(numberType, value, where);
   if (booleanType != null) return Boolean(value);
+  if (types.every((type) => type[0] === "i"))
+    fail(
+      where,
+      `The provided value is not of type '(${types
+        .map((type) => String(type[1]))
+        .toSorted((a, b) => a.localeCompare(b))
+        .join(" or ")})'.`,
+    );
   return fail(where, "The provided value is not of any accepted type.");
 }
 

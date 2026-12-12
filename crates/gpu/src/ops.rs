@@ -75,6 +75,8 @@ pub const DEVICE_FEATURES: u32 = 68;
 pub const WGSL_FEATURES: u32 = 69;
 pub const READ_TEXTURE: u32 = 70;
 pub const INJECT_ERROR: u32 = 71;
+pub const COPY_EXTERNAL_IMAGE: u32 = 72;
+pub const SET_IMMEDIATES: u32 = 73;
 
 pub const EVENT_ADAPTER: f64 = 1.0;
 pub const EVENT_DEVICE: f64 = 2.0;
@@ -1419,6 +1421,37 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 }
                 0.0
             }
+            SET_IMMEDIATES => {
+                let id = r.u32();
+                let offset = r.u32();
+                let bytes = data.as_ptr().cast();
+                match encoder_kind(id) {
+                    Some(Kind::ComputePassEncoder) => {
+                        p.compute_pass_encoder_set_immediates.unwrap()(
+                            get(id, Kind::ComputePassEncoder),
+                            offset,
+                            bytes,
+                            data.len(),
+                        )
+                    }
+                    Some(Kind::RenderPassEncoder) => p.render_pass_encoder_set_immediates.unwrap()(
+                        get(id, Kind::RenderPassEncoder),
+                        offset,
+                        bytes,
+                        data.len(),
+                    ),
+                    Some(Kind::RenderBundleEncoder) => {
+                        p.render_bundle_encoder_set_immediates.unwrap()(
+                            get(id, Kind::RenderBundleEncoder),
+                            offset,
+                            bytes,
+                            data.len(),
+                        )
+                    }
+                    _ => {}
+                }
+                0.0
+            }
             SET_BIND_GROUP => {
                 let id = r.u32();
                 let index = r.u32();
@@ -1804,6 +1837,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 0.0
             }
             READ_TEXTURE => read_texture(shared, &mut r, data),
+            COPY_EXTERNAL_IMAGE => copy_external_image(shared, &mut r, data),
             _ => 0.0,
         }
     };
@@ -1818,6 +1852,80 @@ unsafe extern "C" fn sync_map_done(
     _: *mut c_void,
 ) {
     unsafe { *userdata1.cast::<WGPUMapAsyncStatus>() = status };
+}
+
+unsafe fn copy_external_image(shared: &crate::Shared, r: &mut Reader, data: &[u8]) -> f64 {
+    let p = &shared.procs;
+    let device = get(r.u32(), Kind::Device);
+    let queue = get(r.u32(), Kind::Queue);
+    let destination = texel_copy_texture(r);
+    let size = extent(r);
+    let flip_y = r.u32();
+    let premultiplied = r.u32() != 0;
+    if device.is_null() || queue.is_null() {
+        return 0.0;
+    }
+    let source_size = WGPUExtent3D {
+        width: size.width.max(1),
+        height: size.height.max(1),
+        depthOrArrayLayers: 1,
+    };
+    unsafe {
+        let descriptor = WGPUTextureDescriptor {
+            nextInChain: core::ptr::null_mut(),
+            label: view(""),
+            usage: WGPUTextureUsage_CopyDst
+                | WGPUTextureUsage_CopySrc
+                | WGPUTextureUsage_TextureBinding,
+            dimension: WGPUTextureDimension_2D,
+            size: source_size,
+            format: WGPUTextureFormat_RGBA8Unorm,
+            mipLevelCount: 1,
+            sampleCount: 1,
+            viewFormatCount: 0,
+            viewFormats: core::ptr::null(),
+        };
+        let staging = p.device_create_texture.unwrap()(device, &descriptor);
+        let source = WGPUTexelCopyTextureInfo {
+            texture: staging,
+            mipLevel: 0,
+            origin: WGPUOrigin3D { x: 0, y: 0, z: 0 },
+            aspect: WGPUTextureAspect_All,
+        };
+        if size.width > 0 && size.height > 0 {
+            let layout = WGPUTexelCopyBufferLayout {
+                offset: 0,
+                bytesPerRow: size.width * 4,
+                rowsPerImage: size.height,
+            };
+            p.queue_write_texture.unwrap()(
+                queue,
+                &source,
+                data.as_ptr().cast(),
+                data.len(),
+                &layout,
+                &source_size,
+            );
+        }
+        let options = WGPUCopyTextureForBrowserOptions {
+            nextInChain: core::ptr::null_mut(),
+            flipY: flip_y,
+            needsColorSpaceConversion: 0,
+            srcAlphaMode: WGPUAlphaMode_Unpremultiplied,
+            srcTransferFunctionParameters: core::ptr::null(),
+            conversionMatrix: core::ptr::null(),
+            dstTransferFunctionParameters: core::ptr::null(),
+            dstAlphaMode: if premultiplied {
+                WGPUAlphaMode_Premultiplied
+            } else {
+                WGPUAlphaMode_Unpremultiplied
+            },
+            internalUsage: 0,
+        };
+        p.queue_copy_texture_for_browser.unwrap()(queue, &source, &destination, &size, &options);
+        p.texture_release.unwrap()(staging);
+    }
+    1.0
 }
 
 unsafe fn read_texture(shared: &crate::Shared, r: &mut Reader, data: &mut [u8]) -> f64 {
