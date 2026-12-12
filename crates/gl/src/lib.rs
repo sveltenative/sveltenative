@@ -372,6 +372,153 @@ pub(crate) fn prime_read(ctx: u32, api: &Api) {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn prime_read(_: u32, _: &Api) {}
 
+#[cfg(target_os = "android")]
+fn pixel_bytes(format: u32, kind: u32) -> Option<usize> {
+    let components = match format {
+        0x1902 | 0x1903 | 0x1906 | 0x1909 | 0x8D94 => 1,
+        0x190A | 0x8227 | 0x8228 => 2,
+        0x1907 | 0x8D98 => 3,
+        0x1908 | 0x8D99 | 0x80E1 => 4,
+        _ => return None,
+    };
+    match kind {
+        0x1400 | 0x1401 => Some(components),
+        0x1402 | 0x1403 | 0x140B | 0x8D61 => Some(components * 2),
+        0x1404..=0x1406 => Some(components * 4),
+        0x8033 | 0x8034 | 0x8363 => Some(2),
+        0x8368 | 0x8C3B | 0x8C3E | 0x84FA => Some(4),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
+fn read_tight(
+    ctx: u32,
+    api: &Api,
+    area: [i32; 4],
+    format: u32,
+    kind: u32,
+    pixels: *mut c_void,
+    len: usize,
+) -> bool {
+    const PACK_ROW_LENGTH: u32 = 0x0D02;
+    const PACK_SKIP_ROWS: u32 = 0x0D03;
+    const PACK_SKIP_PIXELS: u32 = 0x0D04;
+    let [x, y, width, height] = area;
+    let es3 = CONTEXTS.with_borrow(|contexts| contexts.get(&ctx).is_some_and(|c| c.version >= 2));
+    let Some(bytes) = pixel_bytes(format, kind) else {
+        return false;
+    };
+    if pixels.is_null()
+        || width <= 0
+        || height <= 0
+        || (es3 && integer(api, PIXEL_PACK_BUFFER_BINDING) != 0)
+    {
+        return false;
+    }
+    let alignment = integer(api, PACK_ALIGNMENT).max(1) as usize;
+    let [row_length, skip_rows, skip_pixels] = if es3 {
+        [PACK_ROW_LENGTH, PACK_SKIP_ROWS, PACK_SKIP_PIXELS]
+            .map(|name| integer(api, name).max(0) as usize)
+    } else {
+        [0, 0, 0]
+    };
+    let (width, height) = (width as usize, height as usize);
+    let tight = width * bytes;
+    let stride =
+        (if row_length > 0 { row_length } else { width } * bytes).div_ceil(alignment) * alignment;
+    let start = skip_rows * stride + skip_pixels * bytes;
+    let end = start + (height - 1) * stride + tight;
+    if (start == 0 && (stride == tight || height == 1))
+        || end > len
+        || skip_pixels + width > if row_length > 0 { row_length } else { width }
+    {
+        return false;
+    }
+    let destination = unsafe { core::slice::from_raw_parts_mut(pixels.cast::<u8>(), len) };
+    let mut temporary = vec![0u8; tight * height];
+    for (row, chunk) in temporary.chunks_exact_mut(tight).enumerate() {
+        let at = start + row * stride;
+        chunk.copy_from_slice(&destination[at..at + tight]);
+    }
+    let mut length = 0i32;
+    let mut columns = 0i32;
+    let mut rows = 0i32;
+    unsafe {
+        (api.pixel_storei)(PACK_ALIGNMENT, 1);
+        if es3 {
+            for name in [PACK_ROW_LENGTH, PACK_SKIP_ROWS, PACK_SKIP_PIXELS] {
+                (api.pixel_storei)(name, 0);
+            }
+        }
+        (api.read_pixels_robust_angle)(
+            x,
+            y,
+            width as i32,
+            height as i32,
+            format,
+            kind,
+            temporary.len().min(i32::MAX as usize) as i32,
+            (&raw mut length).cast(),
+            (&raw mut columns).cast(),
+            (&raw mut rows).cast(),
+            temporary.as_mut_ptr().cast(),
+        );
+        (api.pixel_storei)(PACK_ALIGNMENT, alignment as i32);
+        if es3 {
+            for (name, value) in [
+                (PACK_ROW_LENGTH, row_length),
+                (PACK_SKIP_ROWS, skip_rows),
+                (PACK_SKIP_PIXELS, skip_pixels),
+            ] {
+                (api.pixel_storei)(name, value as i32);
+            }
+        }
+    }
+    for (row, chunk) in temporary.chunks_exact(tight).enumerate() {
+        let at = start + row * stride;
+        destination[at..at + tight].copy_from_slice(chunk);
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_pixels(
+    ctx: u32,
+    api: &Api,
+    area: [i32; 4],
+    format: u32,
+    kind: u32,
+    pixels: *mut c_void,
+    len: usize,
+) {
+    prime_read(ctx, api);
+    #[cfg(target_os = "android")]
+    if read_tight(ctx, api, area, format, kind, pixels, len) {
+        return;
+    }
+    let [x, y, width, height] = area;
+    let mut length = 0i32;
+    let mut columns = 0i32;
+    let mut rows = 0i32;
+    unsafe {
+        (api.read_pixels_robust_angle)(
+            x,
+            y,
+            width,
+            height,
+            format,
+            kind,
+            len.min(i32::MAX as usize) as i32,
+            (&raw mut length).cast(),
+            (&raw mut columns).cast(),
+            (&raw mut rows).cast(),
+            pixels,
+        );
+    }
+}
+
 struct Saved {
     read: i32,
     draw: i32,

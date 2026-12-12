@@ -77,15 +77,7 @@ describe.skipIf(headlessWebGPU() == null)("webGPU against Chromium", () => {
         adapterLimits: limits(adapter.limits),
         deviceLimits: limits(device.limits),
         wgsl: [...gpu.wgslLanguageFeatures]
-          .filter(
-            (name) =>
-              ![
-                "buffer_view",
-                "fragment_depth",
-                "immediate_address_space",
-                "swizzle_assignment",
-              ].includes(name),
-          )
+          .filter((name) => name !== "fragment_depth")
           .sort(),
         queue: queue === device.queue,
         label: device.label,
@@ -352,6 +344,222 @@ override scale: u32 = 3u;
         lost: [lost.reason, Object.prototype.toString.call(lost)],
         handler: device.onuncapturederror,
       };
+    });
+  });
+
+  it("passes immediate data to shaders", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const limit = (device.limits as unknown as Record<string, number>)
+        .maxImmediateSize;
+      const module = device.createShaderModule({
+        code: `requires immediate_address_space;
+struct Values { a: u32, b: u32, c: u32 }
+var<immediate> values: Values;
+@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(1) fn main() { data[0] = values.a; data[1] = values.b; data[2] = values.c; }`,
+      });
+      const pipeline = device.createComputePipeline({
+        layout: "auto",
+        compute: { module },
+      });
+      const storage = device.createBuffer({ size: 16, usage: 0x80 | 0x4 });
+      const read = device.createBuffer({ size: 16, usage: 0x1 | 0x8 });
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass() as GPUComputePassEncoder & {
+        setImmediates: (...args: Array<unknown>) => void;
+      };
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: storage } }],
+        }),
+      );
+      const caught = (run: () => void): unknown => {
+        try {
+          run();
+          return "ok";
+        } catch (error) {
+          return [(error as Error).name, (error as Error).message];
+        }
+      };
+      const errors = [
+        caught(() => pass.setImmediates(0, new Uint32Array([1, 2, 3]), 2, 2)),
+        caught(() => pass.setImmediates(0, new Uint8Array(3))),
+        caught(() => pass.setImmediates(0, new Uint16Array(4), 1, 2)),
+        caught(() => pass.setImmediates(0, new Uint32Array(1), 0, -1)),
+        caught(() => pass.setImmediates(0, new Uint32Array(3), 4)),
+        caught(() => pass.setImmediates(0, new Uint32Array(3), 3)),
+        caught(() => pass.setImmediates(0, new ArrayBuffer(8), 4)),
+      ];
+      pass.setImmediates(0, new Uint32Array([7, 8, 9, 10]), 0, 2);
+      pass.setImmediates(8, new Uint32Array([5, 11]), 1);
+      pass.dispatchWorkgroups(1);
+      pass.end();
+      encoder.copyBufferToBuffer(storage, read);
+      device.pushErrorScope("validation");
+      device.queue.submit([encoder.finish()]);
+      const scope = await device.popErrorScope();
+      await read.mapAsync(1);
+      const values = [...new Uint32Array(read.getMappedRange())];
+      read.unmap();
+      return {
+        limit,
+        errors,
+        values,
+        error: scope?.message ?? null,
+        has: "setImmediates" in pass,
+        language: navigator.gpu.wgslLanguageFeatures.has(
+          "immediate_address_space",
+        ),
+      };
+    });
+  });
+
+  it("copies external images into textures", async () => {
+    await compare(async () => {
+      const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
+      const adapter = await gpu.requestAdapter();
+      const device = await adapter?.requestDevice();
+      if (device == null) return null;
+      const data = new Uint8ClampedArray(4 * 4 * 4);
+      for (let index = 0; index < 16; index++)
+        data.set(
+          [
+            index * 16,
+            255 - index * 16,
+            index * 7,
+            index % 2 === 0 ? 255 : 128,
+          ],
+          index * 4,
+        );
+      const image = new ImageData(data, 4, 4);
+      const canvas = document.createElement("canvas");
+      canvas.width = 3;
+      canvas.height = 2;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "rgb(10, 200, 30)";
+      context.fillRect(0, 0, 3, 2);
+      context.fillStyle = "rgba(250, 0, 0, 0.5)";
+      context.fillRect(0, 0, 1, 1);
+      const read = async (
+        texture: GPUTexture,
+        bytes: number,
+      ): Promise<Array<number>> => {
+        const buffer = device.createBuffer({
+          size: 256 * 4,
+          usage: 0x00_01 | 0x00_08,
+        });
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: 256 }, [
+          texture.width,
+          texture.height,
+        ]);
+        device.queue.submit([encoder.finish()]);
+        await buffer.mapAsync(1);
+        const out: Array<number> = [];
+        const view = new Uint8Array(buffer.getMappedRange());
+        for (let row = 0; row < texture.height; row++)
+          out.push(...view.slice(row * 256, row * 256 + texture.width * bytes));
+        buffer.unmap();
+        return out;
+      };
+      const make = (
+        format: GPUTextureFormat,
+        usage = 0x01 | 0x02 | 0x04 | 0x10,
+      ) => device.createTexture({ size: [4, 4], format, usage });
+      const caught = (run: () => void): unknown => {
+        try {
+          run();
+          return "ok";
+        } catch (error) {
+          return [(error as Error).name, (error as Error).message];
+        }
+      };
+      const results: Record<string, unknown> = {};
+      const plain = make("rgba8unorm");
+      device.queue.copyExternalImageToTexture(
+        { source: image },
+        { texture: plain },
+        [4, 4],
+      );
+      results.plain = await read(plain, 4);
+      const flipped = make("rgba8unorm");
+      device.queue.copyExternalImageToTexture(
+        { source: image, origin: [1, 1], flipY: true },
+        { texture: flipped, origin: [1, 0], premultipliedAlpha: true },
+        [2, 3],
+      );
+      results.flipped = await read(flipped, 4);
+      const swizzled = make("bgra8unorm");
+      device.queue.copyExternalImageToTexture(
+        { source: canvas },
+        { texture: swizzled },
+        [3, 2],
+      );
+      results.canvas = await read(swizzled, 4);
+      const half = make("rgba16float");
+      device.queue.copyExternalImageToTexture(
+        { source: image, origin: { x: 2 } },
+        { texture: half },
+        { width: 2, height: 1 },
+      );
+      results.half = await read(half, 8);
+      results.outside = caught(() =>
+        device.queue.copyExternalImageToTexture(
+          { source: image, origin: [3, 0] },
+          { texture: plain },
+          [2, 1],
+        ),
+      );
+      results.badSource = caught(() =>
+        device.queue.copyExternalImageToTexture(
+          { source: {} as ImageData },
+          { texture: plain },
+          [1, 1],
+        ),
+      );
+      results.badDestination = caught(() =>
+        device.queue.copyExternalImageToTexture(
+          { source: image },
+          { texture: {} as GPUTexture },
+          [1, 1],
+        ),
+      );
+      results.missing = caught(() =>
+        device.queue.copyExternalImageToTexture(
+          {} as GPUCopyExternalImageSourceInfo,
+          { texture: plain },
+          [1, 1],
+        ),
+      );
+      device.pushErrorScope("validation");
+      device.queue.copyExternalImageToTexture(
+        { source: image },
+        { texture: make("rgba8unorm", 0x02) },
+        [1, 1],
+      );
+      device.queue.copyExternalImageToTexture(
+        { source: image },
+        { texture: make("rgba8uint") },
+        [1, 1],
+      );
+      const first = await device.popErrorScope();
+      results.usage = first?.constructor.name ?? null;
+      device.pushErrorScope("validation");
+      device.queue.copyExternalImageToTexture(
+        { source: image },
+        { texture: make("rgba8uint") },
+        [1, 1],
+      );
+      const second = await device.popErrorScope();
+      results.format = second?.constructor.name ?? null;
+      return results;
     });
   });
 

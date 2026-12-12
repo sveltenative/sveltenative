@@ -68,6 +68,16 @@ export function extent(value: unknown, where = ""): Array<number> {
   );
 }
 
+export function origin2D(value: unknown, where = ""): Array<number> {
+  return shape(
+    value,
+    ["x", "y"],
+    [0, 0],
+    ["GPUOrigin2D", 0, "at most 2"],
+    where,
+  );
+}
+
 export function origin3D(value: unknown, where = ""): Array<number> {
   return shape(
     value,

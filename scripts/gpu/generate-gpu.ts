@@ -377,6 +377,9 @@ const WGSL_FEATURES = [
   "subgroup_uniformity",
   "texture_formats_tier1",
   "linear_indexing",
+  "immediate_address_space",
+  "buffer_view",
+  "swizzle_assignment",
 ];
 const wgslValues = cEnum("GPUWGSLLanguageFeatureName");
 enums.WGSLLanguageFeatureName = Object.fromEntries(
@@ -388,10 +391,7 @@ enums.WGSLLanguageFeatureName = Object.fromEntries(
 
 const dictionaries: Record<string, Array<Encoded>> = {};
 for (const node of nodes)
-  if (
-    node.type === "dictionary" &&
-    !node.name.startsWith("GPUCopyExternalImage")
-  )
+  if (node.type === "dictionary")
     dictionaries[node.name] = dictionaryMembers(node.name);
 
 const mixins = new Map<string, Array<string>>();

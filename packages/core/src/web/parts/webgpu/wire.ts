@@ -83,6 +83,8 @@ export const OP = {
   wgslFeatures: 69,
   readTexture: 70,
   injectError: 71,
+  copyExternalImage: 72,
+  setImmediates: 73,
 } as const;
 
 export const EVENT = {
