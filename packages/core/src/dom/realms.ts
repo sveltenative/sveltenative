@@ -2,6 +2,7 @@ import type { SNDocument } from "#renderer";
 import { callbackRealms } from "#web/events";
 
 export const documentRealms = new WeakMap<SNDocument, object>();
+export const documentLoads = new WeakMap<SNDocument, Array<Promise<void>>>();
 
 const SCHEDULERS = [
   "setTimeout",

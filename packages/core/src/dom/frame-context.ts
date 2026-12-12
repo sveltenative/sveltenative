@@ -13,6 +13,7 @@ import {
   scriptHooks,
   setDocumentMode,
   setFrameWindow,
+  setReadyState,
 } from "#renderer";
 import { realmHost } from "#web/classic-script";
 import {
@@ -26,10 +27,12 @@ import {
   setHandler,
   trust,
 } from "#web/events";
+import { installDynamicImport, modulesOf } from "#web/modules";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import {
   addRealm,
+  documentLoads,
   documentRealms,
   incumbentGlobal,
   schedulers,
@@ -160,6 +163,9 @@ function realmWindow(frame: FrameWindow): object | null {
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
   Object.defineProperties(global, descriptors);
+  installDynamicImport(global, modulesOf(global), () =>
+    Reflect.get(Reflect.get(frame, "document"), "baseURI"),
+  );
   handlerTarget(global, frame);
   return global;
 }
@@ -372,6 +378,11 @@ export class FrameContext {
       documentRealms.set(owner, this.window.global);
   }
 
+  private advance(owner: SNDocument, state: DocumentReadyState): void {
+    setReadyState(owner, state);
+    fireAt(owner, "readystatechange", false);
+  }
+
   private load(): void {
     for (const target of [this.window, this.element]) {
       if (target == null) continue;
@@ -400,12 +411,19 @@ export class FrameContext {
       );
       this.attach(next);
       this.document = next;
+      setReadyState(next, "loading");
       scriptable(() => {
         renderDocument(next, srcdoc ?? "");
       });
       if (srcdoc != null) setDocumentMode(next, "no-quirks");
       scriptHooks.inserted();
-      this.load();
+      this.advance(next, "interactive");
+      void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {
+        if (this.window !== window || this.document !== next) return;
+        fireAt(next, "DOMContentLoaded", true);
+        this.advance(next, "complete");
+        this.load();
+      });
     }, 0);
   }
 
@@ -413,6 +431,12 @@ export class FrameContext {
     this.window = null;
     attachFrame(this.element, null);
   }
+}
+
+function fireAt(target: EventTarget, type: string, isBubbling: boolean): void {
+  const event = new Event(type, { bubbles: isBubbling });
+  trust(event);
+  dispatch(target, event);
 }
 
 function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {

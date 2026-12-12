@@ -246,6 +246,7 @@ const FULLSCREEN_STATE = 2_097_152;
 
 export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
 const documentModes = new WeakMap<SNDocument, DocumentMode>();
+const readyStates = new WeakMap<SNDocument, DocumentReadyState>();
 const MODE_STATES: Record<DocumentMode, number> = {
   "no-quirks": 0,
   quirks: QUIRKS_STATE,
@@ -254,6 +255,13 @@ const MODE_STATES: Record<DocumentMode, number> = {
 
 export function documentMode(owner: SNDocument): DocumentMode {
   return documentModes.get(owner) ?? "no-quirks";
+}
+
+export function setReadyState(
+  owner: SNDocument,
+  state: DocumentReadyState,
+): void {
+  readyStates.set(owner, state);
 }
 
 export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
@@ -4396,7 +4404,7 @@ export class SNDocument extends EventTarget {
   }
 
   get readyState(): string {
-    return "complete";
+    return readyStates.get(this) ?? "complete";
   }
 
   get compatMode(): string {
@@ -4755,7 +4763,12 @@ function baseURL(): string {
 const bases = watchElements("base");
 
 export function documentBaseURI(owner = roots().document): string {
-  const { URL: address } = owner;
+  const host = frameHosts.get(owner);
+  const address =
+    host != null &&
+    (owner.URL === "about:srcdoc" || owner.URL === "about:blank")
+      ? documentBaseURI(ownerOf(host))
+      : owner.URL;
   let first: SNElement | null = null;
   for (const base of bases)
     if (
