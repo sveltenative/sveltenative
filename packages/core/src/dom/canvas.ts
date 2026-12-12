@@ -56,6 +56,9 @@ class CanvasElement {
         direction: () =>
           computed(element, "direction") === "rtl" ? "rtl" : "ltr",
         color: () => computed(element, "color") || "black",
+        presented: () => {
+          this.sync();
+        },
       },
     );
     this.surface.element = element;
@@ -73,6 +76,12 @@ class CanvasElement {
     const props = {
       canvas: id,
       live: this.isTransferred,
+      gpu:
+        this.surface.context != null &&
+        !(this.surface.context instanceof CanvasRenderingContext2D),
+      direct: this.surface.isDirect,
+      width: this.surface.width,
+      height: this.surface.height,
       ...presentation(element),
     };
     if (this.view != null) {
@@ -143,6 +152,7 @@ function resized(element: SNElement): void {
     dimension(element, "width"),
     dimension(element, "height"),
   );
+  canvas.sync();
 }
 
 function syncCanvases(): void {

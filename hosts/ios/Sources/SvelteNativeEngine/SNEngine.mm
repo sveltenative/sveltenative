@@ -1326,6 +1326,8 @@ static SNWorkerNatives workerNatives{};
 
 extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
 
+extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { sveltenative::setUnitWindow(canvas, window); }
+
 static sveltenative::NativeOutcome outcomeOf(const SNValue &value) {
   using Kind = sveltenative::NativeOutcome::Kind;
   sveltenative::NativeOutcome out;

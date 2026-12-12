@@ -1,9 +1,13 @@
 import CoreText
+import QuartzCore
 import SvelteNativeCore
+import SvelteNativeEngine
 import UIKit
 
 final class SnCanvasView: UIView, SnCanvasViewSpec {
   private let content = CALayer()
+  private var surface: CAMetalLayer?
+  private var pixels = CGSize.zero
   private var canvas = UInt32(0)
   private var version = UInt64(0)
   private var size = CGSize.zero
@@ -27,6 +31,8 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
       let filter: CALayerContentsFilter = rendering == "pixelated" || rendering == "crisp-edges" ? .nearest : .linear
       content.magnificationFilter = filter
       content.minificationFilter = filter
+      surface?.magnificationFilter = filter
+      surface?.minificationFilter = filter
     }
   }
 
@@ -44,11 +50,39 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
     if changed.contains(.fit) { fit = props.fit }
     if changed.contains(.position) { position = props.position }
     if changed.contains(.rendering) { rendering = props.rendering }
+    if !changed.isDisjoint(with: [.canvas, .gpu, .width, .height]) {
+      pixels = CGSize(width: props.width, height: props.height)
+      if changed.contains(.canvas) { detach() }
+      if props.gpu { attach(UInt32(props.canvas)) } else { detach() }
+      setNeedsLayout()
+    }
+    content.isHidden = props.direct && surface != nil
     if changed.contains(.canvas) { show(UInt32(props.canvas)) }
   }
 
   func close() {
     stop()
+    detach()
+  }
+
+  private func attach(_ id: UInt32) {
+    guard surface == nil else { return }
+    let next = CAMetalLayer()
+    next.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    next.contentsScale = 1
+    next.isOpaque = false
+    next.magnificationFilter = content.magnificationFilter
+    next.minificationFilter = content.minificationFilter
+    layer.addSublayer(next)
+    surface = next
+    SNSetCanvasWindow(id, Unmanaged.passUnretained(next).toOpaque())
+  }
+
+  private func detach() {
+    guard let current = surface else { return }
+    SNSetCanvasWindow(canvas, nil)
+    current.removeFromSuperlayer()
+    surface = nil
   }
 
   @available(*, unavailable)
@@ -120,6 +154,14 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
   override func layoutSubviews() {
     super.layoutSubviews()
     content.frame = fitted(bounds, size: size)
+    guard let surface, pixels.width > 0, pixels.height > 0 else { return }
+    let rect = fitted(bounds, size: pixels)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    surface.bounds = CGRect(origin: .zero, size: pixels)
+    surface.position = CGPoint(x: rect.midX, y: rect.midY)
+    surface.setAffineTransform(CGAffineTransform(scaleX: rect.width / pixels.width, y: rect.height / pixels.height))
+    CATransaction.commit()
   }
 
   private func fitted(_ box: CGRect, size: CGSize) -> CGRect {
