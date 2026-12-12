@@ -19,6 +19,7 @@ import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
+import type { Realms } from "./web/classic-script.ts";
 import { decode, tree } from "./a11y.ts";
 import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -181,6 +182,23 @@ function isOwnFetch(current: unknown): boolean {
     current === nodeFetch ||
     (typeof current === "function" && pageFetches.has(current))
   );
+}
+
+function nodeRealms(): Realms {
+  const contexts = new WeakMap<object, vm.Context>();
+  return {
+    create: () => {
+      const context = vm.createContext();
+      const global = vm.runInContext("globalThis", context) as object;
+      contexts.set(global, context);
+      return global;
+    },
+    evaluate: (global, source, url) => {
+      const context = contexts.get(global);
+      if (context == null) throw new TypeError("not the global of a realm");
+      return vm.runInContext(source, context, { filename: url }) as unknown;
+    },
+  };
 }
 
 function pageFetch(host: Parameters<typeof createFetch>[0]): unknown {
@@ -451,6 +469,7 @@ class Headless {
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
+    scriptHost.realms = nodeRealms();
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
