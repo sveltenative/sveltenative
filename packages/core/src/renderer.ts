@@ -137,6 +137,7 @@ import {
   handlerAccessor,
   HashChangeEvent,
   InputEvent,
+  int32,
   KeyboardEvent,
   LISTENER_CHANGED,
   MessageEvent,
@@ -817,8 +818,14 @@ export function textOf(node: SNNode): string {
   return text;
 }
 
-function toNode(item: NodeLike): SNChild | SNFragment {
-  return typeof item === "string" ? createText(item) : item;
+function toNode(item: unknown): SNChild | SNFragment {
+  return item instanceof SNNode || item instanceof SNDocument
+    ? linked(item)
+    : createText(String(item));
+}
+
+function emptyIfNull(value: unknown): string {
+  return value === null ? "" : String(value);
 }
 
 export function convertNodes(
@@ -1684,8 +1691,11 @@ function reflect(
         return value ?? "";
       },
       set(this: SNElement, value: unknown) {
+        const isSet = Boolean(value);
         if (kind === "boolean")
-          writeAttribute(this, attribute, value === true ? "" : null);
+          writeAttribute(this, attribute, isSet ? "" : null);
+        else if (kind === "length")
+          writeAttribute(this, attribute, String(int32(value)));
         else writeAttribute(this, attribute, String(value));
       },
     });
@@ -2068,9 +2078,9 @@ export class SNElement extends SNNode {
     return renderedText(this);
   }
 
-  set innerText(value: string) {
+  set innerText(value: unknown) {
     during(setting("innerText", "HTMLScriptElement"), () => {
-      replaceAll(this, textWithBreaks(value));
+      replaceAll(this, textWithBreaks(emptyIfNull(value)));
     });
   }
 
@@ -2082,9 +2092,9 @@ export class SNElement extends SNNode {
     return childrenHTML(templateContent(this) ?? this);
   }
 
-  set innerHTML(value: string) {
+  set innerHTML(value: unknown) {
     const context = setting("innerHTML", "Element");
-    const fragment = markupFragment(this, this, value, context);
+    const fragment = markupFragment(this, this, emptyIfNull(value), context);
     during(context, () => {
       replaceAll(templateContent(this) ?? this, [fragment]);
     });
@@ -2094,9 +2104,9 @@ export class SNElement extends SNNode {
     return `${shadowHTML(this, options)}${childrenHTML(templateContent(this) ?? this, options)}`;
   }
 
-  setHTMLUnsafe(value: string): void {
+  setHTMLUnsafe(value: unknown): void {
     replaceAll(templateContent(this) ?? this, [
-      parseHTML(this, value, "body", true),
+      parseHTML(this, String(value), "body", true),
     ]);
   }
 
@@ -2148,7 +2158,7 @@ export class SNElement extends SNNode {
     return serialize(this);
   }
 
-  set outerHTML(value: string) {
+  set outerHTML(value: unknown) {
     const failure = setting("outerHTML", "Element");
     if (this.parentNode instanceof SNDocument)
       throw new DOMException(
@@ -2163,7 +2173,7 @@ export class SNElement extends SNNode {
         markupFragment(
           this,
           parent instanceof SNElement ? parent : null,
-          value,
+          emptyIfNull(value),
           failure,
         ),
       ],
@@ -2171,7 +2181,7 @@ export class SNElement extends SNNode {
     );
   }
 
-  insertAdjacentHTML(position: string, value: string): void {
+  insertAdjacentHTML(position: string, value: unknown): void {
     const place = adjacentPlace(this, position, "insertAdjacentHTML");
     if (place == null)
       throw new DOMException(
@@ -2184,7 +2194,7 @@ export class SNElement extends SNNode {
       markupFragment(
         this,
         parent instanceof SNElement ? parent : null,
-        value,
+        String(value),
         executing("insertAdjacentHTML", "Element"),
       ),
       anchor,
@@ -2525,7 +2535,7 @@ export class SNElement extends SNNode {
   set value(next: unknown) {
     const isNullEmpty =
       slots(this).tag === "input" || slots(this).tag === "textarea";
-    const text = next === null && isNullEmpty ? "" : String(next);
+    const text = isNullEmpty ? emptyIfNull(next) : String(next);
     if (slots(this).tag === "select") {
       selectByValue(this, text);
       return;
@@ -2888,8 +2898,8 @@ export class SNElement extends SNNode {
     return isFocusable(this) && !isEditingHost(this) ? 0 : -1;
   }
 
-  set tabIndex(value: number) {
-    writeAttribute(this, "tabindex", String(value));
+  set tabIndex(value: unknown) {
+    writeAttribute(this, "tabindex", String(int32(value)));
   }
 
   get currentCSSZoom(): number {
@@ -3179,7 +3189,8 @@ export const VOID_TAGS = new Set([
   "wbr",
 ]);
 
-export function attributeName(element: SNElement, name: string): string {
+export function attributeName(element: SNElement, given: unknown): string {
+  const name = String(given);
   if (element.namespaceURI !== HTML_NAMESPACE) return name;
   const lowered = name.toLowerCase();
   if (lowered === name || !name.includes(":")) return lowered;
@@ -3283,8 +3294,8 @@ export class SNFragment extends SNNode {
     super(create);
   }
 
-  getElementById(id: string): SNElement | null {
-    return elementWithId(this, id);
+  getElementById(id: unknown): SNElement | null {
+    return elementWithId(this, String(id));
   }
 }
 
@@ -3335,12 +3346,12 @@ export class SNShadowRoot extends SNFragment {
     return childrenHTML(this);
   }
 
-  set innerHTML(value: string) {
+  set innerHTML(value: unknown) {
     replaceAll(this, [
       markupFragment(
         this,
         this.host,
-        value,
+        emptyIfNull(value),
         setting("innerHTML", "ShadowRoot"),
       ),
     ]);
@@ -3350,8 +3361,8 @@ export class SNShadowRoot extends SNFragment {
     return childrenHTML(this, options);
   }
 
-  setHTMLUnsafe(value: string): void {
-    replaceAll(this, [parseHTML(this.host, value, "body", true)]);
+  setHTMLUnsafe(value: unknown): void {
+    replaceAll(this, [parseHTML(this.host, String(value), "body", true)]);
   }
 
   get activeElement(): SNElement | null {
@@ -3823,8 +3834,7 @@ export abstract class SNCharacterData extends SNNode {
   }
 
   set data(text: unknown) {
-    const next = text === null ? "" : String(text);
-    replaceData(this, 0, slots(this).characters.length, next);
+    replaceData(this, 0, slots(this).characters.length, emptyIfNull(text));
   }
 
   get length(): number {
@@ -4475,8 +4485,8 @@ export class SNDocument extends EventTarget {
       .trim();
   }
 
-  set title(value: string) {
-    slots(this).titleText = value;
+  set title(value: unknown) {
+    slots(this).titleText = String(value);
     const element = titleElement();
     if (element != null) element.textContent = slots(this).titleText;
     scheduleFlush();
@@ -4486,8 +4496,8 @@ export class SNDocument extends EventTarget {
     return nativeHost()?.cookie?.(this.URL) ?? "";
   }
 
-  set cookie(value: string) {
-    nativeHost()?.setCookie?.(this.URL, value);
+  set cookie(value: unknown) {
+    nativeHost()?.setCookie?.(this.URL, String(value));
   }
 
   hasFocus(): boolean {
@@ -4535,7 +4545,8 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  createElement(name: string, options?: string | { is?: string }): SNElement {
+  createElement(given: unknown, options?: string | { is?: string }): SNElement {
+    const name = String(given);
     const customName =
       typeof options === "object" ? (options.is ?? null) : null;
     const { contentType } = slots(this);
@@ -4572,14 +4583,14 @@ export class SNDocument extends EventTarget {
     return element;
   }
 
-  createTextNode(data: string): SNText {
-    const text = createText(data);
+  createTextNode(data: unknown): SNText {
+    const text = createText(String(data));
     setOwner(text, this);
     return text;
   }
 
-  createComment(data: string): SNComment {
-    const comment = createComment(data);
+  createComment(data: unknown): SNComment {
+    const comment = createComment(String(data));
     setOwner(comment, this);
     return comment;
   }
@@ -4615,8 +4626,8 @@ export class SNDocument extends EventTarget {
     return clone;
   }
 
-  getElementById(id: string): SNElement | null {
-    return byId(id);
+  getElementById(id: unknown): SNElement | null {
+    return byId(String(id));
   }
 
   querySelector(selector: string): SNElement | null {
