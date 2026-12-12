@@ -7,6 +7,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 ### 2026-12-11: RegExp legacy accessors, detached typed arrays, `Error.stack`, and the `Iterator` constructor in Hermes
 
 - `0011` gives every legacy RegExp static accessor (`RegExp.$1` through `RegExp.$9`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`, and their short names) a setter, in V8's property order. Setting `input` or `$_` stores the value; the other setters do nothing. As in Chromium, the accessors don't check their receiver, so the test262 tests that expect getter-only accessors or a receiver check stay skipped.
+- `0012` makes an index on a detached or out-of-bounds typed array absent for `Object.getOwnPropertyDescriptor`, `in`, and `delete`, and makes defining one fail, as Chromium does. Most of it is a backport of static_h 168fed9c4862, and it unskips 18 test262 tests.
 
 ### 2026-12-11: speculation rules
 
