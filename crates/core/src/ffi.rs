@@ -900,6 +900,11 @@ fn node_of(
     } else {
         effects_of(style)
     };
+    if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
+        effects_key = hasher.finish();
+    }
     let filter_key = core.html_filter_key(node.node);
     if filter_key != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();

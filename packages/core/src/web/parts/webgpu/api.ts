@@ -1169,6 +1169,7 @@ operation(GPUDevice, "createBindGroupLayout", "GPUDevice", (base, [raw]) => {
       w.number(enumValue("GPUStorageTextureAccess", storage.access))
         .number(enumValue("GPUTextureFormat", storage.format))
         .number(enumValue("GPUTextureViewDimension", storage.viewDimension));
+    w.bool(sub(entry, "externalTexture") != null);
   }
   return child(
     GPUBindGroupLayout,
@@ -1219,6 +1220,8 @@ operation(GPUDevice, "createBindGroup", "GPUDevice", (base, [raw]) => {
           : undefined;
       const binding = num(entry, "binding");
       if (brand === "GPUSampler") return [binding, 1, idOf(resource), 0, -1];
+      if (brand === "GPUExternalTexture")
+        return [binding, 3, idOf(resource), 0, -1];
       if (brand === "GPUTextureView")
         return [binding, 2, idOf(resource), 0, -1];
       if (brand === "GPUTexture")
@@ -2234,11 +2237,75 @@ operation(
   },
 );
 
-operation(GPUDevice, "importExternalTexture", "GPUDevice", () => {
-  throw new DOMException(
-    "importExternalTexture is not supported yet.",
-    "NotSupportedError",
+type Imported = {
+  texture: object;
+  id: number;
+  frame: number;
+  isExpired: boolean;
+};
+
+const imported = new WeakMap<object, WeakMap<object, Imported>>();
+
+function setExpired(entry: Imported, isExpired: boolean): void {
+  entry.isExpired = isExpired;
+  wire().number(entry.id).bool(!isExpired);
+  call(OP.expireExternalTexture);
+}
+
+function expireLater(entry: Imported): void {
+  setTimeout(() => {
+    setExpired(entry, true);
+  }, 0);
+}
+
+operation(GPUDevice, "importExternalTexture", "GPUDevice", (base, [raw]) => {
+  const device = base as DeviceState;
+  const descriptor = raw as Dict;
+  const source = descriptor.source as object;
+  const frame = Number(
+    Reflect.get(source, "currentTime") ?? Reflect.get(source, "timestamp") ?? 0,
   );
+  let cache = imported.get(device);
+  if (cache == null) {
+    cache = new WeakMap();
+    imported.set(device, cache);
+  }
+  const cached = cache.get(source);
+  if (cached?.frame === frame) {
+    if (cached.isExpired) {
+      setExpired(cached, false);
+      expireLater(cached);
+    }
+    return cached.texture;
+  }
+  const where = "Failed to execute 'importExternalTexture' on 'GPUDevice': ";
+  const image = sourcePixels(source, where) ?? {
+    pixels: new Uint8ClampedArray(0),
+    width: 0,
+    height: 0,
+  };
+  const label = text(descriptor, "label") ?? "";
+  wire()
+    .number(device.id)
+    .number(device.queueId)
+    .string(label)
+    .number(image.width)
+    .number(image.height);
+  const id = call(
+    OP.importExternalTexture,
+    image.pixels.buffer,
+    image.pixels.byteOffset,
+    image.pixels.byteLength,
+  );
+  const entry: Imported = {
+    texture: child(GPUExternalTexture, "GPUExternalTexture", device, id, label),
+    id,
+    frame,
+    isExpired: false,
+  };
+  cache.set(source, entry);
+  expireLater(entry);
+  return entry.texture;
 });
 
 export class GPUQuerySet {

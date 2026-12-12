@@ -85,6 +85,8 @@ export const OP = {
   injectError: 71,
   copyExternalImage: 72,
   setImmediates: 73,
+  importExternalTexture: 74,
+  expireExternalTexture: 75,
 } as const;
 
 export const EVENT = {
