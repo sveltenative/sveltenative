@@ -52,6 +52,10 @@ Bytes range(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t index
 
 }
 
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_window(uint32_t canvas, void *window) {
+  sn_gpu_set_window(canvas, window);
+}
+
 extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
   auto &rt = *static_cast<jsi::Runtime *>(runtime);
   if (sn_gpu_init() == 0) return;

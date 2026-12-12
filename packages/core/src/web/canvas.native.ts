@@ -5,6 +5,10 @@ export interface Canvas {
   props: {
     canvas: Int;
     live: boolean;
+    gpu: boolean;
+    direct: boolean;
+    width: Int;
+    height: Int;
     fit: string;
     position: Array<number>;
     rendering: string;

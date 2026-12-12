@@ -22,6 +22,10 @@ import kotlinx.coroutines.withContext
 internal data class SnCanvasProps(
   val canvas: Int,
   val live: Boolean,
+  val gpu: Boolean,
+  val direct: Boolean,
+  val width: Int,
+  val height: Int,
   val fit: String,
   val position: List<Double>,
   val rendering: String,
@@ -29,13 +33,17 @@ internal data class SnCanvasProps(
   override fun write(w: NativeWriter) {
     w.int(this.canvas)
     w.bool(this.live)
+    w.bool(this.gpu)
+    w.bool(this.direct)
+    w.int(this.width)
+    w.int(this.height)
     w.string(this.fit)
     w.array(this.position) { x1 -> this.f64(x1) }
     w.string(this.rendering)
   }
 
   companion object {
-    fun read(r: NativeReader): SnCanvasProps = SnCanvasProps(canvas = r.int(), live = r.bool(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string())
+    fun read(r: NativeReader): SnCanvasProps = SnCanvasProps(canvas = r.int(), live = r.bool(), gpu = r.bool(), direct = r.bool(), width = r.int(), height = r.int(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string())
   }
 }
 
@@ -53,7 +61,7 @@ internal data class SnCanvasSize(
   }
 }
 
-internal abstract class SnCanvasSpec : NativeModule("sn.canvas", "fc55467d8d9cc53a") {
+internal abstract class SnCanvasSpec : NativeModule("sn.canvas", "cbd6936aa46c57c5") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(D)V", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
@@ -124,12 +132,16 @@ internal abstract class SnCanvasInstanceSpec : NativeObject() {
 internal value class SnCanvasChanges(val bits: Int) {
   val canvas: Boolean get() = bits and 1 != 0
   val live: Boolean get() = bits and 2 != 0
-  val fit: Boolean get() = bits and 4 != 0
-  val position: Boolean get() = bits and 8 != 0
-  val rendering: Boolean get() = bits and 16 != 0
+  val gpu: Boolean get() = bits and 4 != 0
+  val direct: Boolean get() = bits and 8 != 0
+  val width: Boolean get() = bits and 16 != 0
+  val height: Boolean get() = bits and 32 != 0
+  val fit: Boolean get() = bits and 64 != 0
+  val position: Boolean get() = bits and 128 != 0
+  val rendering: Boolean get() = bits and 256 != 0
 
   companion object {
-    val All = SnCanvasChanges(31)
+    val All = SnCanvasChanges(511)
   }
 }
 
