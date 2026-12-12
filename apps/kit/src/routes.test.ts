@@ -139,6 +139,17 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     expect(await path()).toBe("/items/abc");
   }, 15_000);
 
+  it("shows the root error page when a full load lands on an unknown path", async () => {
+    await goto("/items/7");
+    await drive("eval", [
+      'setTimeout(() => { location.href = "/nowhere"; }, 0)',
+    ]);
+    await until(async () => (await path()) === "/nowhere");
+    await shows("main h1", "Error 404");
+    await reload();
+    await shows("main h1", "Error 404");
+  });
+
   it("streams promises from server loads", async () => {
     await goto("/stream");
     expect(await text("main")).toBe("Ready Waiting");
