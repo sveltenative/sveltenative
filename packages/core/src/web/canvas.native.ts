@@ -13,7 +13,7 @@ export interface Canvas {
     position: Array<number>;
     rendering: string;
   };
-  methods: { draw(): void };
+  methods: { draw(): void; presented(): void };
 }
 
 export default defineView<Canvas>("sn.canvas", {

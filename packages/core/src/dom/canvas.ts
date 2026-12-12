@@ -3,6 +3,7 @@ import { mountView } from "#native/view.svelte";
 import {
   afterFrame,
   document,
+  endFrame,
   flush,
   hostFailed,
   hostLoaded,
@@ -56,8 +57,9 @@ class CanvasElement {
         direction: () =>
           computed(element, "direction") === "rtl" ? "rtl" : "ltr",
         color: () => computed(element, "color") || "black",
-        presented: () => {
-          this.sync();
+        presented: (isChanged) => {
+          if (isChanged) this.sync();
+          if (this.surface.isDirect) this.view?.methods.presented();
         },
       },
     );
@@ -246,6 +248,8 @@ function reflectDimension(name: "width" | "height"): PropertyDescriptor {
 export function installCanvas(): void {
   if (installed.isDone) return;
   installed.isDone = true;
+  const host = nativeHost();
+  if (host != null) host.frameEnd = endFrame;
   addImageSource((value) => {
     if (!(value instanceof SNElement)) return;
     if (slots(value).tag === "canvas") {

@@ -106,6 +106,13 @@ internal class SnCanvasView(
     detachSurface()
   }
 
+  override fun presented() {
+    val view = surface ?: return
+    val isOpaque = view.isOpaque
+    view.isOpaque = !isOpaque
+    view.isOpaque = isOpaque
+  }
+
   private fun attachSurface(id: Int) {
     if (surface != null) return
     windowCanvas = id

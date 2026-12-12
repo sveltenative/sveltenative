@@ -65,6 +65,8 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
     detach()
   }
 
+  func presented() {}
+
   private func attach(_ id: UInt32) {
     guard surface == nil else { return }
     let next = CAMetalLayer()

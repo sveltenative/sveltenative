@@ -210,6 +210,7 @@ export type Host = Backend & {
   animations?: (request: string) => string;
   text?: (request: string) => string;
   animationEvents?: () => void;
+  frameEnd?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;
   fontsChanged?: () => void;

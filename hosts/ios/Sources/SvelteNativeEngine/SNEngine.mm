@@ -1062,6 +1062,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (_cancelledFrames.contains(id)) continue;
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
+  if (!frames.empty()) enter(self, [&](jsi::Runtime &rt) { callHost(rt, "frameEnd"); });
   if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
     link.paused = YES;
 }

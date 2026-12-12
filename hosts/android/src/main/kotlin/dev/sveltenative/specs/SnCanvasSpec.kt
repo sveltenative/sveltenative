@@ -61,12 +61,12 @@ internal data class SnCanvasSize(
   }
 }
 
-internal abstract class SnCanvasSpec : NativeModule("sn.canvas", "cbd6936aa46c57c5") {
-  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(D)V", "")
+internal abstract class SnCanvasSpec : NativeModule("sn.canvas", "f9baec05ae7bb31f") {
+  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(D)V", "(D)V", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      4 -> nativeObject<SnCanvasInstanceSpec>(target)?.observe(SnCanvasInstanceObservable.Resize, active)
+      5 -> nativeObject<SnCanvasInstanceSpec>(target)?.observe(SnCanvasInstanceObservable.Resize, active)
     }
   }
 
@@ -99,6 +99,12 @@ internal abstract class SnCanvasSpec : NativeModule("sn.canvas", "cbd6936aa46c57
     val self = nativeRequire<SnCanvasInstanceSpec>(o)
     self.draw()
   }
+
+  @Keep
+  protected fun __sn4(o: Double) {
+    val self = nativeRequire<SnCanvasInstanceSpec>(o)
+    self.presented()
+  }
 }
 
 internal enum class SnCanvasInstanceObservable {
@@ -114,6 +120,8 @@ internal abstract class SnCanvasInstanceSpec : NativeObject() {
 
   abstract fun draw()
 
+  abstract fun presented()
+
   open fun observe(member: SnCanvasInstanceObservable, active: Boolean) {}
 
   fun emitResize(detail: SnCanvasSize) {
@@ -124,7 +132,7 @@ internal abstract class SnCanvasInstanceSpec : NativeObject() {
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 }
 
@@ -155,6 +163,8 @@ internal interface SnCanvasViewSpec {
   fun close() {}
 
   fun draw()
+
+  fun presented()
 }
 
 internal class SnCanvasViewModule : SnCanvasSpec()
@@ -194,4 +204,6 @@ internal class SnCanvasInstance(private val node: Int, @Suppress("UNUSED_PARAMET
   private fun mounted(): SnCanvasView = view ?: throw DOMException.invalidState("the sn.canvas view isn't mounted")
 
   override fun draw() = mounted().draw()
+
+  override fun presented() = mounted().presented()
 }
