@@ -78,6 +78,7 @@ pub enum PseudoClass {
     OutOfRange,
     Open,
     Modal,
+    Fullscreen,
     PopoverOpen,
     Granted,
     Indeterminate,
@@ -140,7 +141,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "default",
     "autofill",
     "-webkit-autofill",
-    "fullscreen",
     "picture-in-picture",
     "playing",
     "paused",
@@ -186,6 +186,7 @@ impl ToCss for PseudoClass {
             Self::OutOfRange => ":out-of-range",
             Self::Open => ":open",
             Self::Modal => ":modal",
+            Self::Fullscreen => ":fullscreen",
             Self::PopoverOpen => ":popover-open",
             Self::Granted => ":granted",
             Self::Indeterminate => ":indeterminate",
@@ -374,6 +375,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "out-of-range" => PseudoClass::OutOfRange,
             "open" => PseudoClass::Open,
             "modal" => PseudoClass::Modal,
+            "fullscreen" => PseudoClass::Fullscreen,
             "popover-open" => PseudoClass::PopoverOpen,
             "granted" => PseudoClass::Granted,
             "indeterminate" => PseudoClass::Indeterminate,
@@ -766,6 +768,7 @@ impl selectors::Element for El<'_> {
                 matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
             }
             PseudoClass::Modal => data.state.has(State::MODAL),
+            PseudoClass::Fullscreen => data.state.has(State::FULLSCREEN),
             PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
             PseudoClass::Granted => data.state.has(State::GRANTED),
             PseudoClass::Indeterminate => {

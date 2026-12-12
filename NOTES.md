@@ -19,6 +19,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `0014` makes the `Iterator` constructor native. It throws Chromium's messages when code calls it or constructs it directly. Otherwise, it creates an object from `new.target`, which lets `Reflect.construct(Iterator, [], F)` work and fall back to the `Iterator.prototype` of the realm of `F`. The es-iterator-helpers polyfill that Hermes used threw for any `new.target` that it couldn't trace back to a subclass.
 - On sn-shared and sn-android, a probe built from the four new tests gives the same output as on macOS, where each test matches Chromium line for line. `check-hermes` passes on macOS, and test262 fails 244 tests, all of which failed before (the 22 that no longer fail are the skipped `Error.prototype.stack` tests).
 
+### 2026-12-11: element fullscreen
+
+- As in Chromium, `requestFullscreen()` works on any element. `dom/fullscreen.ts` follows the Fullscreen spec and Blink's `fullscreen.cc`, including the rule that a request needs transient activation, which it consumes. The runtime denies a request for a `<dialog>`, a showing popover, a disconnected element, or an element in a frame document. Outside the HTML namespace, only an SVG `<svg>` and a MathML `<math>` can go fullscreen. A denied request rejects with a `TypeError` and fires `fullscreenerror`.
+- The fullscreen element joins the same top layer as modal dialogs and popovers, so it matches `:fullscreen`, gets Chromium's fullscreen UA rules (fixed, inset 0, 100% by 100%, `object-fit: contain`), and gets a black `::backdrop`. A request first hides the auto popovers that aren't its ancestors. Requests stack: `exitFullscreen()` pops one element, and when one is left, it fully exits. Removing the fullscreen element exits it. A close request (the Android back gesture or Escape) fully exits before any close watcher sees it.
+- As in Chromium, `fullscreenElement` changes and the promise settles first. Then `fullscreenchange` or `fullscreenerror` fires at the next animation frame, before its callbacks.
+- `sn.device` has a `fullscreen` method that hides the system bars. On Android, it hides the status and navigation bars (only the status bar for `navigationUI: "show"`), and a swipe shows them for a moment, as Chrome does. On iOS, it hides the status bar and auto-hides the home indicator.
+- A video's native fullscreen button still opens the platform's player, which counts as element fullscreen for the video. When script exits fullscreen, the player closes.
+
 ### 2026-12-11: speculation rules
 
 - When `<script type="speculationrules">` runs, `dom/speculation.ts` parses the rule set the way Chromium does: it reads list rules and document rules (`href_matches`, `selector_matches`, `and`, `or`, and `not`), validates `eagerness`, `referrer_policy`, `relative_to`, and `tag`, and ignores an invalid rule with a console warning. Removing the script removes its rules and cancels the prefetches that are no longer candidates.
@@ -89,7 +97,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `CloseWatcher` follows the HTML spec and Chromium's `close_watcher.cc`. A manager keeps watchers in groups, with one more group for each user activation. A close request gets a cancelable `cancel` event only while the page has history-action activation, which is a plain boolean since whatwg/html#11454. Modal dialogs and auto popovers register their own watchers with the same manager, so Escape and the Android back gesture close the topmost one, and a dialog's `requestClose()` goes through its watcher.
 - `document.createEvent` now creates legacy events, which the synthesized-Escape test needs.
-- The WPT `close-watcher` directory (88 tests) matches Chromium on iOS and Android in all but 2. Both variants of `y-preventDefault-consume-transient-activation` consume activation with `document.body.requestFullscreen()`, and element fullscreen only covers `<video>` so far.
+- All 88 tests in the WPT `close-watcher` directory match Chromium on iOS and Android, including both variants of `y-preventDefault-consume-transient-activation`, which consume activation with `document.body.requestFullscreen()`.
 - The Chromium oracle calls CDP's `Runtime.evaluate` with `userGesture: false` and a raw binding, because Playwright's `evaluate` and `exposeBinding` grant user activation and skew every activation test.
 
 ### 2026-12-11: canvas font stretch and caps, WebP encoding, preload none, and iOS video position

@@ -242,6 +242,7 @@ const DOCUMENT_ROOT_STATE = 131_072;
 const GRANTED_STATE = 262_144;
 const QUIRKS_STATE = 524_288;
 const LIMITED_QUIRKS_STATE = 1_048_576;
+const FULLSCREEN_STATE = 2_097_152;
 
 export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
 const documentModes = new WeakMap<SNDocument, DocumentMode>();
@@ -5547,6 +5548,8 @@ function layoutRead(): void {
   }, 0);
 }
 
+const frameTasks: Array<() => void> = [];
+
 export function beginFrame(): void {
   if (fixup.isPending) fixFocus();
   if (frames.isWatchingSkips) {
@@ -5561,7 +5564,13 @@ export function beginFrame(): void {
   const due = frames.queue.filter(({ at }) => at <= frames.index);
   frames.queue = frames.queue.filter(({ at }) => at > frames.index);
   for (const { target, event } of due) dispatch(target, event);
+  for (const task of frameTasks.splice(0)) task();
   if (frames.queue.length > 0) requestFrame();
+}
+
+export function inNextFrame(task: () => void): void {
+  frameTasks.push(task);
+  requestFrame();
 }
 
 const frameEnd: Array<() => void> = [];
@@ -8382,7 +8391,12 @@ export function dialogFocusTarget(dialog: SNElement): SNElement | null {
 }
 
 export function setTopLayer(
-  entries: Array<{ element: SNElement; isModal: boolean; isPopover: boolean }>,
+  entries: Array<{
+    element: SNElement;
+    isModal: boolean;
+    isPopover: boolean;
+    isFullscreen: boolean;
+  }>,
 ): void {
   const next = entries.map(({ element }) => element);
   const changed = new Set([...dialogs.layer, ...next]);
@@ -8390,7 +8404,8 @@ export function setTopLayer(
     const entry = entries.find((item) => item.element === element);
     const state =
       (entry?.isModal === true ? MODAL_STATE : 0) |
-      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
+      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0) |
+      (entry?.isFullscreen === true ? FULLSCREEN_STATE : 0);
     if (slots(element).layerState === state) continue;
     slots(element).layerState = state;
     emitState(element);
