@@ -3,11 +3,12 @@ import { idl } from "#web/idl";
 import type { GPUTexture } from "./api.ts";
 import type { Dict } from "./encode.ts";
 import {
+  canvasTexture,
   destroyTexture,
   isDevice,
   readTexture,
-  setTextureUsage,
   textureInfo,
+  validateCanvasTexture,
 } from "./api.ts";
 import { convert } from "./convert.ts";
 
@@ -29,7 +30,7 @@ type State = {
 const states = new WeakMap<object, State>();
 const TOKEN = Symbol("canvas");
 const FORMATS = new Set(["bgra8unorm", "rgba8unorm", "rgba16float"]);
-const COPY_SRC = 0x1;
+const TRANSIENT_ATTACHMENT = 0x20;
 
 function stateOf(value: unknown): State {
   const found =
@@ -51,6 +52,30 @@ function required(context: unknown, count: number, name: string): State {
 function drop(state: State): void {
   if (state.texture != null) destroyTexture(state.texture);
   state.texture = null;
+}
+
+function toneMappingMode(value: unknown): string {
+  const raw =
+    typeof value === "object" && value !== null
+      ? (Reflect.get(value, "mode") as unknown)
+      : undefined;
+  if (raw === undefined) return "standard";
+  const mode = String(raw);
+  if (mode !== "standard" && mode !== "extended")
+    throw new TypeError(
+      `${where("configure")}Failed to read the 'toneMapping' property from 'GPUCanvasConfiguration': Failed to read the 'mode' property from 'CanvasToneMapping': The provided value '${mode}' is not a valid enum value of type CanvasToneMappingMode.`,
+    );
+  return mode;
+}
+
+function textureDescriptor(state: State, configuration: Dict): Dict {
+  return {
+    size: [state.target.width(), state.target.height(), 1],
+    format: configuration.format,
+    usage: configuration.usage,
+    viewFormats: configuration.viewFormats,
+    label: "",
+  };
 }
 
 export class GPUCanvasContext {
@@ -77,8 +102,14 @@ export class GPUCanvasContext {
       throw new TypeError(
         `${where("configure")}Unsupported canvas texture format '${String(dict.format)}'.`,
       );
+    if (((dict.usage as number) & TRANSIENT_ATTACHMENT) !== 0)
+      throw new TypeError(
+        `${where("configure")}Unsupported TransientAttachment texture usage`,
+      );
+    dict.toneMapping = { mode: toneMappingMode(dict.toneMapping) };
     drop(state);
     state.configuration = dict;
+    validateCanvasTexture(dict.device, textureDescriptor(state, dict));
   }
 
   unconfigure(): void {
@@ -106,17 +137,10 @@ export class GPUCanvasContext {
         "InvalidStateError",
       );
     if (state.texture != null) return state.texture;
-    const device = configuration.device as {
-      createTexture: (descriptor: Dict) => GPUTexture;
-    };
-    state.texture = device.createTexture({
-      size: [state.target.width(), state.target.height(), 1],
-      format: configuration.format,
-      usage: (configuration.usage as number) | COPY_SRC,
-      viewFormats: configuration.viewFormats,
-      label: "",
-    });
-    setTextureUsage(state.texture, configuration.usage as number);
+    state.texture = canvasTexture(
+      configuration.device,
+      textureDescriptor(state, configuration),
+    );
     state.isDirty = true;
     state.target.changed();
     return state.texture;
