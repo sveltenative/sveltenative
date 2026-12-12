@@ -195,7 +195,7 @@ function nodeRealms(): Realms {
     },
     evaluate: (global, source, url) => {
       const context = contexts.get(global);
-      if (context == null) throw new TypeError("Not the global of a realm");
+      if (context == null) throw new TypeError("not the global of a realm");
       return vm.runInContext(source, context, { filename: url }) as unknown;
     },
   };
