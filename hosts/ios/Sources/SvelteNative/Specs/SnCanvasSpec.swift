@@ -84,7 +84,7 @@ protocol SnCanvasSpec: NativeModule {
 extension SnCanvasSpec {
   static var nativeName: String { "sn.canvas" }
 
-  static var nativeHash: String { "cbd6936aa46c57c5" }
+  static var nativeHash: String { "f9baec05ae7bb31f" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -115,6 +115,11 @@ extension SnCanvasSpec {
       try o.draw()
       return .void
     },
+    .sync { a in
+      let o: any SnCanvasInstanceSpec = try a.object(0, SnCanvasInstance.self)
+      try o.presented()
+      return .void
+    },
     .event { active, o in (o as? SnCanvasInstance)?.observe(.resize, active: active) },
     ]
   }
@@ -130,6 +135,7 @@ protocol SnCanvasInstanceSpec: NativeObject, NativeClass {
   func update(changed: Int, props: SnCanvasProps) throws -> SnCanvasSize
   func close() throws
   func draw() throws
+  func presented() throws
   func observe(_ member: SnCanvasInstanceObservable, active: Bool)
 }
 
@@ -146,7 +152,7 @@ extension SnCanvasInstanceSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 }
 
@@ -224,6 +230,7 @@ protocol SnCanvasViewSpec: UIView {
   func update(_ props: SnCanvasProps, changed: SnCanvasProps.Changed)
   func close()
   func draw() throws
+  func presented() throws
 }
 
 extension SnCanvasViewSpec {
@@ -234,6 +241,7 @@ extension SnCanvasViewSpec {
 protocol SnCanvasContentSpec: View {
   init(props: SnCanvasObservableProps, events: SnCanvasEvents)
   static func draw(props: SnCanvasObservableProps, events: SnCanvasEvents) throws
+  static func presented(props: SnCanvasObservableProps, events: SnCanvasEvents) throws
 }
 
 final class SnCanvasViewModule: SnCanvasSpec {
@@ -284,5 +292,9 @@ final class SnCanvasInstance: NativeObject, SnCanvasInstanceSpec {
 
   func draw() throws {
     try mounted().draw()
+  }
+
+  func presented() throws {
+    try mounted().presented()
   }
 }

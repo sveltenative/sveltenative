@@ -2258,6 +2258,7 @@ struct Host {
   void animateFrame(int64_t nanos) {
     frameRequested = false;
     running.swap(frames);
+    bool hadFrames = !running.empty();
     double timestamp = sinceOrigin(nanos);
     uint32_t flags = sn_core_tick(core, timestamp);
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
@@ -2273,6 +2274,7 @@ struct Host {
         attempt([&] { callback.call(*runtime, timestamp); });
       }
     });
+    if (hadFrames) enter([&] { callBridge("frameEnd"); });
     wake();
   }
 
