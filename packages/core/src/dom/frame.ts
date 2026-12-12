@@ -26,6 +26,7 @@ import type { DOMTokenList } from "./token-list.ts";
 import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
+import { incumbentGlobal } from "./realms.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -103,18 +104,19 @@ export const postMessage = Object.defineProperties(
       transferOf(options, transfer),
       POST_PREFIX,
     );
+    const source = incumbentGlobal();
     setTimeout(() => {
       const origin = appOrigin();
       if (targetOrigin !== "*" && targetOrigin !== origin) return;
       const opened = openMessage(bytes.buffer, ports);
       const event =
         opened == null
-          ? new MessageEvent("messageerror", { origin, source: globalThis })
+          ? new MessageEvent("messageerror", { origin, source })
           : new MessageEvent("message", {
               data: opened.data,
               origin,
               ports: opened.ports,
-              source: globalThis,
+              source,
             });
       trust(event);
       dispatch(windowTarget, event);
@@ -353,7 +355,7 @@ class Frame {
   }
 
   get contentWindow(): object {
-    return this.local?.window ?? this.window;
+    return this.local?.window?.global ?? this.window;
   }
 
   get contentDocument(): SNDocument | null {

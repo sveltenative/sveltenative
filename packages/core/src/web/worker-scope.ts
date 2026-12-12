@@ -49,6 +49,13 @@ import {
 type Handler = (...args: Array<unknown>) => unknown;
 
 class WorkerGlobalScope extends EventTarget {
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return (
+      value === globalThis ||
+      Function.prototype[Symbol.hasInstance].call(this, value)
+    );
+  }
+
   override [EVENT_OWNER](): object {
     return globalThis;
   }

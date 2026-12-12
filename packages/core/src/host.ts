@@ -242,6 +242,8 @@ export type Host = Backend & {
   scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
+  createRealm?: () => object | null;
+  evaluateInRealm?: (global: object, source: string, url: string) => unknown;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

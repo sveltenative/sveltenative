@@ -1,6 +1,9 @@
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <sveltenative.h>
 
+#include <sveltenative_units.hpp>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -196,4 +199,16 @@ JNIEXPORT jint JNICALL Java_dev_sveltenative_CanvasBridge_putImage(JNIEnv* env, 
   return static_cast<jint>(sn_canvas_put_image(static_cast<uint32_t>(id), static_cast<uint32_t>(width),
                                                static_cast<uint32_t>(height), address, static_cast<size_t>(width) * 4));
 }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_sveltenative_CanvasBridge_setWindow(JNIEnv* env, jclass, jint id, jobject surface) {
+  static std::unordered_map<jint, ANativeWindow*> windows;
+  ANativeWindow* window = surface != nullptr ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  sveltenative::setUnitWindow(static_cast<uint32_t>(id), window);
+  auto found = windows.find(id);
+  if (found != windows.end()) {
+    ANativeWindow_release(found->second);
+    windows.erase(found);
+  }
+  if (window != nullptr) windows[id] = window;
 }

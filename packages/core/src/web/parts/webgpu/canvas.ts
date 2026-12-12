@@ -3,11 +3,13 @@ import { idl } from "#web/idl";
 import type { GPUTexture } from "./api.ts";
 import type { Dict } from "./encode.ts";
 import {
+  canvasTexture,
   destroyTexture,
   isDevice,
+  presentTexture,
   readTexture,
-  setTextureUsage,
   textureInfo,
+  validateCanvasTexture,
 } from "./api.ts";
 import { convert } from "./convert.ts";
 
@@ -16,6 +18,7 @@ export type CanvasTarget = {
   width: () => number;
   height: () => number;
   publish: (pixels: Uint8ClampedArray, width: number, height: number) => void;
+  presented: (isDirect: boolean) => void;
   changed: () => void;
 };
 
@@ -24,12 +27,13 @@ type State = {
   configuration: Dict | null;
   texture: GPUTexture | null;
   isDirty: boolean;
+  front: ReturnType<typeof textureInfo> | null;
 };
 
 const states = new WeakMap<object, State>();
 const TOKEN = Symbol("canvas");
 const FORMATS = new Set(["bgra8unorm", "rgba8unorm", "rgba16float"]);
-const COPY_SRC = 0x1;
+const TRANSIENT_ATTACHMENT = 0x20;
 
 function stateOf(value: unknown): State {
   const found =
@@ -51,6 +55,30 @@ function required(context: unknown, count: number, name: string): State {
 function drop(state: State): void {
   if (state.texture != null) destroyTexture(state.texture);
   state.texture = null;
+}
+
+function toneMappingMode(value: unknown): string {
+  const raw =
+    typeof value === "object" && value !== null
+      ? (Reflect.get(value, "mode") as unknown)
+      : undefined;
+  if (raw === undefined) return "standard";
+  const mode = String(raw);
+  if (mode !== "standard" && mode !== "extended")
+    throw new TypeError(
+      `${where("configure")}Failed to read the 'toneMapping' property from 'GPUCanvasConfiguration': Failed to read the 'mode' property from 'CanvasToneMapping': The provided value '${mode}' is not a valid enum value of type CanvasToneMappingMode.`,
+    );
+  return mode;
+}
+
+function textureDescriptor(state: State, configuration: Dict): Dict {
+  return {
+    size: [state.target.width(), state.target.height(), 1],
+    format: configuration.format,
+    usage: configuration.usage,
+    viewFormats: configuration.viewFormats,
+    label: "",
+  };
 }
 
 export class GPUCanvasContext {
@@ -77,8 +105,14 @@ export class GPUCanvasContext {
       throw new TypeError(
         `${where("configure")}Unsupported canvas texture format '${String(dict.format)}'.`,
       );
+    if (((dict.usage as number) & TRANSIENT_ATTACHMENT) !== 0)
+      throw new TypeError(
+        `${where("configure")}Unsupported TransientAttachment texture usage`,
+      );
+    dict.toneMapping = { mode: toneMappingMode(dict.toneMapping) };
     drop(state);
     state.configuration = dict;
+    validateCanvasTexture(dict.device, textureDescriptor(state, dict));
   }
 
   unconfigure(): void {
@@ -106,17 +140,10 @@ export class GPUCanvasContext {
         "InvalidStateError",
       );
     if (state.texture != null) return state.texture;
-    const device = configuration.device as {
-      createTexture: (descriptor: Dict) => GPUTexture;
-    };
-    state.texture = device.createTexture({
-      size: [state.target.width(), state.target.height(), 1],
-      format: configuration.format,
-      usage: (configuration.usage as number) | COPY_SRC,
-      viewFormats: configuration.viewFormats,
-      label: "",
-    });
-    setTextureUsage(state.texture, configuration.usage as number);
+    state.texture = canvasTexture(
+      configuration.device,
+      textureDescriptor(state, configuration),
+    );
     state.isDirty = true;
     state.target.changed();
     return state.texture;
@@ -131,6 +158,7 @@ export function createCanvasContext(target: CanvasTarget): GPUCanvasContext {
     configuration: null,
     texture: null,
     isDirty: false,
+    front: null,
   });
   return context;
 }
@@ -171,29 +199,54 @@ function readPixels(
   return pixels;
 }
 
-export function presentCanvas(context: GPUCanvasContext): void {
+function publish(
+  state: State,
+  info: ReturnType<typeof textureInfo>,
+  isOpaque: boolean,
+): void {
+  const pixels = readPixels(info);
+  if (pixels == null) {
+    return;
+  }
+
+  for (let at = 0; at < pixels.length; at += 4) {
+    const alpha = pixels[at + 3] ?? 0;
+    if (isOpaque) pixels[at + 3] = 255;
+    else if (alpha !== 0 && alpha !== 255)
+      for (let channel = at; channel < at + 3; channel++)
+        pixels[channel] = Math.min(
+          255,
+          Math.round(((pixels[channel] ?? 0) * 255) / alpha),
+        );
+  }
+  state.target.publish(pixels, info.width, info.height);
+}
+
+export function presentCanvas(context: GPUCanvasContext, canvas = 0): void {
   const state = stateOf(context);
   const texture = state.texture;
   const configuration = state.configuration;
   if (texture == null || configuration == null || !state.isDirty) return;
   state.isDirty = false;
   const info = textureInfo(texture);
-  const pixels = readPixels(info);
-  if (pixels != null) {
-    const isOpaque = configuration.alphaMode !== "premultiplied";
-    for (let at = 0; at < pixels.length; at += 4) {
-      const alpha = pixels[at + 3] ?? 0;
-      if (isOpaque) pixels[at + 3] = 255;
-      else if (alpha !== 0 && alpha !== 255)
-        for (let channel = at; channel < at + 3; channel++)
-          pixels[channel] = Math.min(
-            255,
-            Math.round(((pixels[channel] ?? 0) * 255) / alpha),
-          );
-    }
-    state.target.publish(pixels, info.width, info.height);
-  }
+  const isOpaque = configuration.alphaMode !== "premultiplied";
+  const front = canvas === 0 ? 0 : presentTexture(info, canvas, isOpaque);
+  state.front = front === 0 ? null : { ...info, id: front };
+  if (canvas !== 0) state.target.presented(front !== 0);
+  if (front === 0) publish(state, info, isOpaque);
   drop(state);
+}
+
+export function publishCanvas(context: GPUCanvasContext): void {
+  const state = stateOf(context);
+  if (state.isDirty) {
+    presentCanvas(context);
+    return;
+  }
+  const { front, configuration } = state;
+  if (front == null || configuration == null) return;
+  state.front = null;
+  publish(state, front, configuration.alphaMode !== "premultiplied");
 }
 
 export function resizeCanvas(context: GPUCanvasContext): void {

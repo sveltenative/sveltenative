@@ -87,6 +87,8 @@ export const OP = {
   setImmediates: 73,
   importExternalTexture: 74,
   expireExternalTexture: 75,
+  validateTexture: 76,
+  present: 77,
 } as const;
 
 export const EVENT = {
