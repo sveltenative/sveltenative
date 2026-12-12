@@ -209,6 +209,18 @@ function installFunction(): void {
   });
   Object.defineProperty(Native.prototype, "constructor", { value: Function });
   Object.defineProperty(globalThis, "Function", { value: Function });
+  for (const made of [
+    function* () {},
+    async function () {},
+    async function* () {},
+  ]) {
+    const constructor: unknown = Reflect.get(
+      Object.getPrototypeOf(made) as object,
+      "constructor",
+    );
+    if (typeof constructor === "function")
+      Object.setPrototypeOf(constructor, Function);
+  }
   looksNative(Function, "Function");
 }
 

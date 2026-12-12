@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { parseSpec } from "./native/codegen.ts";
-import { cached, lowerAsyncGenerators, TARGET } from "./plugins.ts";
+import { cached, TARGET } from "./plugins.ts";
 import { lazyPartsModule } from "./vite-parts.ts";
 import { PARSER_PATH } from "./web/classic-script.ts";
 import { RUNTIME_PATH } from "./web/runtime-path.ts";
@@ -74,8 +74,7 @@ async function buildRuntime(
               };
         },
       },
-      lowerAsyncGenerators(),
-      ...(isRelease ? [lazyPartsModule(TARGET, [lowerAsyncGenerators()])] : []),
+      ...(isRelease ? [lazyPartsModule(TARGET)] : []),
     ],
     build: {
       write: false,
