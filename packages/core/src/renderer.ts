@@ -5553,12 +5553,21 @@ function layoutRead(): void {
 }
 
 const frameTasks: Array<() => void> = [];
+const laterTasks: Array<() => void> = [];
 
 export function beginFrame(): void {
+  didBeginFrame();
+}
+
+export function didBeginFrame(): boolean {
+  let hasRun = fixup.isPending;
   if (fixup.isPending) fixFocus();
   if (frames.isWatchingSkips) {
     const skips = askCore({ op: "skips" }) as Skips | null;
-    if (skips != null) dispatchSkips(skips);
+    if (skips != null) {
+      hasRun ||= skips.changes.length > 0;
+      dispatchSkips(skips);
+    }
   }
   if (!frames.isInside) {
     frames.isInside = true;
@@ -5568,12 +5577,14 @@ export function beginFrame(): void {
   const due = frames.queue.filter(({ at }) => at <= frames.index);
   frames.queue = frames.queue.filter(({ at }) => at > frames.index);
   for (const { target, event } of due) dispatch(target, event);
-  for (const task of frameTasks.splice(0)) task();
+  const tasks = frameTasks.splice(0);
+  for (const task of tasks) task();
   if (frames.queue.length > 0) requestFrame();
+  return hasRun || due.length > 0 || tasks.length > 0;
 }
 
 export function inNextFrame(task: () => void): void {
-  frameTasks.push(task);
+  (frames.isInside ? laterTasks : frameTasks).push(task);
   requestFrame();
 }
 
@@ -5586,6 +5597,10 @@ export function afterFrame(callback: () => void): void {
 
 export function endFrame(): void {
   frames.isInside = false;
+  if (laterTasks.length > 0) {
+    frameTasks.push(...laterTasks.splice(0));
+    requestFrame();
+  }
   for (const callback of frameEnd.splice(0)) callback();
 }
 
