@@ -3,6 +3,7 @@ import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
 import type { GLHost } from "./web/parts/webgl/context.ts";
+import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -70,6 +71,7 @@ export type Host = Backend & {
     isFinal: boolean,
   ) => ArrayBuffer;
   gl?: () => GLHost | null;
+  webgpu?: () => WebGPUHost | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -151,7 +153,7 @@ export type Host = Backend & {
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
-  mediaMatches?: (query: string) => boolean;
+  mediaMatches?: (query: string, scope: number) => boolean;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,

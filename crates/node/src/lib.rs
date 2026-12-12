@@ -353,8 +353,8 @@ impl Core {
     }
 
     #[napi]
-    pub fn media_matches(&self, query: String) -> bool {
-        self.inner.media_matches(&query)
+    pub fn media_matches(&self, query: String, scope: u32) -> bool {
+        self.inner.media_matches(&query, scope)
     }
 
     #[napi]

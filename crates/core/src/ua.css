@@ -930,3 +930,29 @@ geolocation::permission-icon {
   margin-block-end: 0px !important;
   margin-inline-start: 0px !important;
 }
+
+img[align="left" i]:-sn-quirks {
+  margin-right: 3px;
+}
+
+img[align="right" i]:-sn-quirks {
+  margin-left: 3px;
+}
+
+table:-sn-quirks {
+  white-space: normal;
+  line-height: normal;
+  font-weight: normal;
+  font-size: medium;
+  font-variant: normal;
+  font-style: normal;
+  text-align: start;
+}
+
+input:not([type="image" i]):-sn-quirks {
+  box-sizing: border-box;
+}
+
+form:-sn-quirks {
+  margin-block-end: 1em;
+}

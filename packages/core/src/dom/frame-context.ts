@@ -3,16 +3,19 @@ import {
   attachFrame,
   document,
   SNElement as ElementClass,
+  frameRootOf,
   frameViewport,
   hitElement,
   ownerOf,
   pointArguments,
   retarget,
+  setDocumentMode,
   setFrameWindow,
 } from "#renderer";
 import { dispatch, Event, EventTarget, MessageEvent, trust } from "#web/events";
 import { renderDocument } from "./document-members.ts";
-import { frameMembers, newDocument, setQuirky } from "./documents.ts";
+import { frameMembers, newDocument } from "./documents.ts";
+import { matchMediaIn } from "./window.ts";
 
 const OWN = new Set([
   "window",
@@ -34,9 +37,13 @@ const OWN = new Set([
   "scrollY",
   "pageXOffset",
   "pageYOffset",
+  "scrollTo",
+  "scroll",
+  "scrollBy",
   "closed",
   "opener",
   "getSelection",
+  "matchMedia",
   "postMessage",
   "focus",
   "blur",
@@ -81,6 +88,10 @@ export class FrameWindow extends EventTarget {
         get: (): unknown => Reflect.get(globalThis, name),
       });
     }
+  }
+
+  get #scroller(): SNElement | null {
+    return this.#context.document.scrollingElement;
   }
 
   get window(): this {
@@ -161,19 +172,31 @@ export class FrameWindow extends EventTarget {
   }
 
   get scrollX(): number {
-    return 0;
+    return this.#scroller?.scrollLeft ?? 0;
   }
 
   get scrollY(): number {
-    return 0;
+    return this.#scroller?.scrollTop ?? 0;
   }
 
   get pageXOffset(): number {
-    return 0;
+    return this.scrollX;
   }
 
   get pageYOffset(): number {
-    return 0;
+    return this.scrollY;
+  }
+
+  scrollTo(...args: Parameters<SNElement["scrollTo"]>): void {
+    this.#scroller?.scrollTo(...args);
+  }
+
+  scroll(...args: Parameters<SNElement["scrollTo"]>): void {
+    this.#scroller?.scrollTo(...args);
+  }
+
+  scrollBy(...args: Parameters<SNElement["scrollBy"]>): void {
+    this.#scroller?.scrollBy(...args);
   }
 
   get closed(): boolean {
@@ -186,6 +209,10 @@ export class FrameWindow extends EventTarget {
 
   getSelection(): unknown {
     return this.#context.document.getSelection();
+  }
+
+  matchMedia(query: unknown): unknown {
+    return matchMediaIn(String(query), frameRootOf(this.#context.document));
   }
 
   postMessage(message: unknown, options?: unknown): void {
@@ -273,7 +300,7 @@ export class FrameContext {
       );
       this.attach(next);
       renderDocument(next, srcdoc ?? "");
-      if (srcdoc != null) setQuirky(next, false);
+      if (srcdoc != null) setDocumentMode(next, "no-quirks");
       this.document = next;
       this.load();
     }, 0);

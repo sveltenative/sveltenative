@@ -8,6 +8,7 @@ import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
+import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
@@ -65,6 +66,7 @@ const host: Host = {
   worker: options,
   platform: "headless",
   canvas: canvasRun,
+  webgpu: headlessWebGPU,
   requestSync,
   natives: webNatives(),
 };

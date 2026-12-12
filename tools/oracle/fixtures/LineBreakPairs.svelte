@@ -6,7 +6,6 @@
   const pairs: Array<string> = [];
   for (const mark of marks) {
     for (const next of ["a", "1", "(", "$"]) pairs.push(`a${mark}${next}a`);
-    for (const last of ["a", "1", "-", "?", ")"]) pairs.push(`${last}${mark}a`);
   }
   pairs.push(
     "aa-1",

@@ -2395,3 +2395,41 @@ fn normal_line_height_makes_room_for_fallback_fonts() {
     assert_eq!(height(nested), Some(35.0));
     assert_eq!(height(wrapped), Some(55.0));
 }
+
+struct Primary;
+
+impl sveltenative_core::text::TextMeasurer for Primary {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        sveltenative_core::text::Measured {
+            used: [style.font_size * 0.8, style.font_size * 0.2],
+            ..Ahem.measure(text, style)
+        }
+    }
+}
+
+#[test]
+fn text_fit_scales_the_used_font_extents() {
+    let heights = |measurer: Box<dyn sveltenative_core::text::TextMeasurer>| {
+        let mut b = Builder::new();
+        b.sheet("div { font: 20px/normal Ahem; width: 100px; white-space: nowrap }");
+        let shrink = b.element(BODY, "div", &[("style", "text-fit: shrink")]);
+        b.text(shrink, "XXXXXXXXXX");
+        let grow = b.element(BODY, "div", &[("style", "text-fit: grow")]);
+        b.text(grow, "XXX");
+        let mut core = Core::new(measurer);
+        core.set_env(Env {
+            width: 400.0,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.apply(&b.words, &b.strings).expect("ops apply");
+        [shrink, grow].map(|id| core.frame(id).map(|frame| frame.height))
+    };
+    let plain = heights(Box::new(Ahem));
+    assert!(plain[0].is_some_and(|height| height < 20.0), "{plain:?}");
+    assert_eq!(heights(Box::new(Primary)), plain);
+}

@@ -965,6 +965,7 @@ class BlockingFetch {
 std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "android";
+  platform->units = {{"webgpu", "libsveltenative_gpu.so"}};
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
   platform->request = [scripts](const sveltenative::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](sveltenative::LogLevel level, const std::string& message) {
@@ -1892,9 +1893,9 @@ struct Host {
     bridge.setProperty(rt, "query", hostFunction("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return query(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
-    bridge.setProperty(rt, "mediaMatches", hostFunction("mediaMatches", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "mediaMatches", hostFunction("mediaMatches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
-      return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}));
+      return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
     }));
     bridge.setProperty(rt, "screenshot", hostFunction("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       auto executor = jsi::Function::createFromHostFunction(
@@ -2165,6 +2166,7 @@ struct Host {
     }
     workers->install(rt, bridge);
     sveltenative::installUnit(rt, bridge, "gl", "libsveltenative_gl.so");
+    sveltenative::installUnit(rt, bridge, "webgpu", "libsveltenative_gpu.so");
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);
@@ -3224,12 +3226,51 @@ JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* en
   return out;
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,
-                                                                jfloat length, jboolean closed, jfloatArray out) {
-  float intervals[2] = {0, 0};
-  uint8_t kind = sn_border_dash(dotted, thickness, length, closed, intervals);
-  env->SetFloatArrayRegion(out, 0, 2, intervals);
-  return kind;
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_PaintKt_roundedDashes(JNIEnv* env, jclass, jboolean dotted,
+                                                                          jfloat thickness, jfloatArray rect,
+                                                                          jfloatArray radii) {
+  float frame[4];
+  float corners[8];
+  env->GetFloatArrayRegion(rect, 0, 4, frame);
+  env->GetFloatArrayRegion(radii, 0, 8, corners);
+  SnRoundedDashes dashes = sn_rounded_dashes(dotted, thickness, frame, corners, 1);
+  if (dashes.kind == 0) return env->NewFloatArray(0);
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(dashes.len + 1));
+  float kind = dashes.kind;
+  env->SetFloatArrayRegion(out, 0, 1, &kind);
+  env->SetFloatArrayRegion(out, 1, static_cast<jsize>(dashes.len), dashes.data);
+  return out;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_borderLine(JNIEnv* env, jclass, jboolean dotted, jfloatArray rect,
+                                                                    jboolean horizontal, jfloatArray out) {
+  float sides[4];
+  env->GetFloatArrayRegion(rect, 0, 4, sides);
+  SnBorderLine line{};
+  if (!sn_border_line(dotted, sides, horizontal, 1, &line)) return JNI_FALSE;
+  float values[17] = {line.from[0], line.from[1], line.to[0], line.to[1], line.width, line.intervals[0],
+                      line.intervals[1], static_cast<float>(line.kind), static_cast<float>(line.dot_count)};
+  for (int dot = 0; dot < 2; dot++)
+    for (int index = 0; index < 4; index++) values[9 + dot * 4 + index] = line.dots[dot][index];
+  env->SetFloatArrayRegion(out, 0, 17, values);
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_dashedSideClips(JNIEnv* env, jclass, jint side, jfloatArray widths,
+                                                                         jintArray styles, jintArray colors) {
+  float edges[4];
+  jint codes[4];
+  jint argb[4];
+  env->GetFloatArrayRegion(widths, 0, 4, edges);
+  env->GetIntArrayRegion(styles, 0, 4, codes);
+  env->GetIntArrayRegion(colors, 0, 4, argb);
+  uint8_t bytes[4];
+  uint32_t packed[4];
+  for (int index = 0; index < 4; index++) {
+    bytes[index] = static_cast<uint8_t>(codes[index]);
+    packed[index] = static_cast<uint32_t>(argb[index]);
+  }
+  return sn_dashed_side_clips(static_cast<uint8_t>(side), edges, bytes, packed) ? JNI_TRUE : JNI_FALSE;
 }
 }
 

@@ -27,6 +27,7 @@ pub(super) struct Piece {
     pub y: f32,
     pub height: f32,
     pub from: f32,
+    pub span: [f32; 2],
     pub cut: u8,
 }
 
@@ -42,20 +43,16 @@ impl Frag {
         }
     }
 
-    pub fn pieces(&self, columns: &Columns, x: f32, y: f32, height: f32) -> Vec<Piece> {
+    pub fn pieces(
+        &self,
+        columns: &Columns,
+        x: f32,
+        y: f32,
+        height: f32,
+        clone: bool,
+    ) -> Vec<Piece> {
         let flow = y - self.origin.1;
         let base = self.origin.1 + self.shift.1;
-        let place = |segment: usize, top: f32, height: f32, cut: u8| {
-            let found = columns.segments[segment];
-            Piece {
-                segment,
-                x: x + found.dx + self.shift.0,
-                y: base + found.top + (top - found.start),
-                height,
-                from: top,
-                cut,
-            }
-        };
         if columns.segments.is_empty() {
             return vec![Piece {
                 segment: 0,
@@ -63,26 +60,71 @@ impl Frag {
                 y: y + self.shift.1,
                 height,
                 from: flow,
+                span: [flow, flow + height],
                 cut: 0,
             }];
         }
+        let content = |segment: usize, at: f32| {
+            let found = columns.segments[segment];
+            found.top + found.lead + (at - found.start)
+        };
+        let x_of = |segment: usize| x + columns.segments[segment].dx + self.shift.0;
         if let Some(pin) = self.pin {
-            return vec![place(pin, flow, height, 0)];
+            return vec![Piece {
+                segment: pin,
+                x: x_of(pin),
+                y: base + content(pin, flow),
+                height,
+                from: flow,
+                span: [flow, flow + height],
+                cut: 0,
+            }];
         }
         let range = columns.segments_of(self.item, flow, flow + height);
         let (first, last) = (*range.start(), *range.end());
+        let outer = |at: f32, edge: fn(&(f32, f32, f32, f32)) -> f32| -> f32 {
+            columns
+                .clones
+                .iter()
+                .filter(|clone| clone.0 < flow - EPSILON && clone.0 < at && at < clone.1)
+                .map(edge)
+                .sum()
+        };
         range
             .map(|segment| {
                 let found = columns.segments[segment];
-                let top = if segment == first { flow } else { found.start };
-                let bottom = if segment == last {
-                    flow + height
+                let next = columns
+                    .segments
+                    .get(segment + 1)
+                    .map_or(f32::INFINITY, |next| next.start);
+                let top = if segment == first {
+                    content(segment, flow)
                 } else {
-                    found.start + found.height
+                    found.top + outer(found.start + EPSILON, |clone| clone.2)
                 };
-                let cut = if segment > first { super::CUT_TOP } else { 0 }
-                    | if segment < last { super::CUT_BOTTOM } else { 0 };
-                place(segment, top, (bottom - top).max(0.0), cut)
+                let bottom = if segment == last {
+                    content(segment, flow + height)
+                } else {
+                    found.top + found.height - outer(next - EPSILON, |clone| clone.3)
+                };
+                let cut = if clone {
+                    0
+                } else {
+                    (if segment > first { super::CUT_TOP } else { 0 })
+                        | if segment < last { super::CUT_BOTTOM } else { 0 }
+                };
+                Piece {
+                    segment,
+                    x: x_of(segment),
+                    y: base + top,
+                    height: (bottom - top).max(0.0),
+                    from: found.start + top - found.top - found.lead,
+                    span: [
+                        if segment == first { flow } else { found.start },
+                        if segment == last { flow + height } else { next },
+                    ],
+                    cut,
+                }
             })
             .collect()
     }
@@ -94,12 +136,14 @@ pub(super) struct Segment {
     pub top: f32,
     pub height: f32,
     pub dx: f32,
+    pub lead: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Columns {
     pub segments: Vec<Segment>,
     pub items: Vec<(Vec<usize>, usize, usize)>,
+    pub clones: Vec<(f32, f32, f32, f32)>,
 }
 
 impl Columns {
@@ -141,40 +185,68 @@ struct Point_ {
     end: f32,
     forced: bool,
     avoid: bool,
+    orphan: f32,
+    lead: f32,
+    tail: f32,
+}
+
+impl Point_ {
+    fn avoided(&self, start: f32) -> bool {
+        self.avoid || self.orphan < start - EPSILON
+    }
 }
 
 #[derive(Default)]
 struct Flow {
     points: Vec<Point_>,
+    clones: Vec<(f32, f32, f32, f32)>,
     slices: Vec<(f32, f32, bool)>,
     tallest: f32,
     end: f32,
     total: f32,
 }
 
+impl Flow {
+    fn edges(&self, at: f32) -> (f32, f32) {
+        let mut edges = (0.0, 0.0);
+        for &(top, bottom, lead, tail) in &self.clones {
+            if top + EPSILON < at && at < bottom - EPSILON {
+                edges.0 += lead;
+                edges.1 += tail;
+            }
+        }
+        edges
+    }
+}
+
 struct Fill {
     columns: Vec<[f32; 2]>,
+    leads: Vec<f32>,
     shortage: f32,
     overflowed: bool,
 }
 
 fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
     let mut columns = Vec::new();
+    let mut leads = Vec::new();
     let mut shortage = f32::INFINITY;
     let mut overflowed = false;
     let mut start = 0.0f32;
+    let mut lead = 0.0f32;
     let mut short = |need: f32| {
         if need > EPSILON {
             shortage = shortage.min(need);
         }
     };
     loop {
-        let limit = start + height + EPSILON;
+        leads.push(lead);
+        let room = height - lead;
+        let limit = start + room + EPSILON;
         if flow.end <= limit || columns.len() > 1000 {
             columns.push([start, flow.end]);
             break;
         }
-        let target = start + height;
+        let target = start + room - flow.edges(start + room).1;
         if let Some(&(from, _, _)) = flow.slices.iter().find(|&&(from, to, avoid)| {
             from.max(start) < target - EPSILON && to > target + EPSILON && (!strict || !avoid)
         }) && !flow
@@ -184,6 +256,7 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
         {
             columns.push([start, target]);
             start = target;
+            lead = flow.edges(target).0;
             continue;
         }
         let after: Vec<&Point_> = flow
@@ -198,9 +271,15 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
         let good = after
             .iter()
             .take_while(|point| point.end <= limit)
-            .filter(|point| !point.avoid || point.forced)
+            .filter(|point| {
+                point.end + point.tail <= limit && (!point.avoided(start) || point.forced)
+            })
             .last();
-        let any = after.iter().take_while(|point| point.end <= limit).last();
+        let any = after
+            .iter()
+            .take_while(|point| point.end <= limit)
+            .filter(|point| point.end + point.tail <= limit)
+            .last();
         let chosen = match forced {
             Some(point) => Some(**point),
             None if strict => good.map(|point| **point),
@@ -211,18 +290,20 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
                 if !point.forced {
                     let next = after
                         .iter()
-                        .find(|next| next.end > limit && (!strict || !next.avoid))
-                        .map_or(flow.end, |next| next.end);
-                    short(next - start - height);
+                        .find(|next| {
+                            next.end + next.tail > limit && (!strict || !next.avoided(start))
+                        })
+                        .map_or(flow.end, |next| next.end + next.tail);
+                    short(next - start - room);
                 }
                 point
             }
             None => {
                 let next = after
                     .iter()
-                    .find(|point| !strict || !point.avoid || point.forced);
-                let need = next.map_or(flow.end, |point| point.end);
-                short(need - start - height);
+                    .find(|point| !strict || !point.avoided(start) || point.forced);
+                let need = next.map_or(flow.end, |point| point.end + point.tail);
+                short(need - start - room);
                 overflowed = true;
                 match next {
                     Some(point) => **point,
@@ -235,15 +316,17 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
         };
         columns.push([start, chosen.end]);
         start = chosen.pos;
+        lead = chosen.lead;
     }
     Fill {
         columns,
+        leads,
         shortage,
         overflowed,
     }
 }
 
-fn balance(flow: &Flow, count: usize, max: Option<f32>) -> (f32, Vec<[f32; 2]>) {
+fn balance(flow: &Flow, count: usize, max: Option<f32>) -> (f32, Fill) {
     let mut height =
         crate::device::ceil_unit(f64::from(flow.total) / count as f64).max(flow.tallest);
     if let Some(max) = max {
@@ -252,7 +335,7 @@ fn balance(flow: &Flow, count: usize, max: Option<f32>) -> (f32, Vec<[f32; 2]>) 
     for _ in 0..200 {
         let attempt = fill(flow, height, true);
         if attempt.columns.len() <= count && !attempt.overflowed {
-            return (height, attempt.columns);
+            return (height, attempt);
         }
         let mut step = attempt.shortage;
         if attempt.columns.len() > count {
@@ -269,11 +352,11 @@ fn balance(flow: &Flow, count: usize, max: Option<f32>) -> (f32, Vec<[f32; 2]>) 
         if let Some(max) = max
             && next > max
         {
-            return (max, fill(flow, max, false).columns);
+            return (max, fill(flow, max, false));
         }
         height = next;
     }
-    (height, fill(flow, height, false).columns)
+    (height, fill(flow, height, false))
 }
 
 pub(super) fn used_columns(
@@ -371,6 +454,9 @@ impl Layout<'_> {
                         end,
                         forced,
                         avoid: avoid || previous_after.avoids_column() || before.avoids_column(),
+                        orphan: f32::INFINITY,
+                        lead: 0.0,
+                        tail: 0.0,
                     });
                 }
                 None if before.forces_column() => {
@@ -380,6 +466,9 @@ impl Layout<'_> {
                         end: pos,
                         forced: true,
                         avoid: false,
+                        orphan: f32::INFINITY,
+                        lead: 0.0,
+                        tail: 0.0,
                     });
                 }
                 None => {}
@@ -401,13 +490,26 @@ impl Layout<'_> {
                         pos: child_top + line[1],
                         end: child_top + previous[1] + previous[3],
                         forced: false,
-                        avoid: avoid || inside || (index as u32) < orphans || after_count < widows,
+                        avoid: avoid || inside || after_count < widows,
+                        orphan: index
+                            .checked_sub(orphans as usize)
+                            .map_or(f32::NEG_INFINITY, |line| child_top + lines[line][1]),
+                        lead: 0.0,
+                        tail: 0.0,
                     });
                 }
             } else {
                 self.gather(child, child_top, avoid || inside, flow);
             }
             if !self.is_monolithic(child) {
+                if style.is_some_and(|style| style.multicol.clone) {
+                    flow.clones.push((
+                        child_top,
+                        bottom,
+                        layout.border.top + layout.padding.top,
+                        layout.border.bottom + layout.padding.bottom,
+                    ));
+                }
                 let content_end = match &node.inline {
                     Some(inline) => inline.lines.last().map(|line| line[1] + line[3]),
                     None => node
@@ -546,7 +648,6 @@ impl Layout<'_> {
         let content = (width - inline_edges).max(0.0);
         let gap = gap_of(content);
         let (count, column) = used_columns(content, multicol.width, multicol.count, gap);
-        let pitch = column + gap;
         let rtl = style.rtl;
         let taffy_style = &self.state.boxes[b].style;
         let content_box = taffy_style.box_sizing == BoxSizing::ContentBox;
@@ -613,6 +714,7 @@ impl Layout<'_> {
                     top: cursor,
                     height: margin.top + height + margin.bottom,
                     dx: 0.0,
+                    lead: 0.0,
                 });
                 cursor += margin.top + height + margin.bottom;
             } else {
@@ -620,6 +722,19 @@ impl Layout<'_> {
                 let mut flow = Flow::default();
                 self.gather(b, -content_top, false, &mut flow);
                 flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+                for point in &mut flow.points {
+                    for &(top, bottom, lead, tail) in &flow.clones {
+                        if point.end > top + EPSILON && point.pos < bottom - EPSILON {
+                            point.lead += lead;
+                            point.tail += tail;
+                        }
+                    }
+                }
+                columns
+                    .clones
+                    .extend(flow.clones.iter().map(|&(top, bottom, lead, tail)| {
+                        (top + content_top, bottom + content_top, lead, tail)
+                    }));
                 for &member in members {
                     let layout = self.state.boxes[member].layout;
                     if matches!(
@@ -633,14 +748,15 @@ impl Layout<'_> {
                     flow.total = flow.total.max(bottom + layout.margin.bottom);
                 }
                 let remaining = ceiling.map(|ceiling| (ceiling - (cursor - content_top)).max(0.0));
-                let (height, spans) = match multicol.height {
-                    Some(height) => (height, fill(&flow, height, false).columns),
+                let (height, filled) = match multicol.height {
+                    Some(height) => (height, fill(&flow, height, false)),
                     None if multicol.fill_auto && Some(index) == last_run && definite.is_some() => {
                         let height = remaining.unwrap_or(0.0);
-                        (height, fill(&flow, height, false).columns)
+                        (height, fill(&flow, height, false))
                     }
                     None => balance(&flow, count, remaining),
                 };
+                let spans = filled.columns;
                 let wraps = multicol.wraps() && multicol.height.is_some();
                 let row_gap = style
                     .row_gap
@@ -654,7 +770,8 @@ impl Layout<'_> {
                         (0, column_index)
                     };
                     rows = rows.max(row + 1);
-                    let offset = slot as f32 * pitch;
+                    let offset =
+                        crate::device::round_unit(slot as f32 * (content + gap) / count as f32);
                     columns.segments.push(Segment {
                         start: span[0] + content_top,
                         top: cursor + row as f32 * (height + row_gap),
@@ -664,6 +781,7 @@ impl Layout<'_> {
                         } else {
                             offset
                         },
+                        lead: filled.leads.get(column_index).copied().unwrap_or(0.0),
                     });
                 }
                 self.rules(
@@ -785,7 +903,12 @@ mod tests {
                 pos: index as f32 * 10.0,
                 end: index as f32 * 10.0,
                 forced: false,
-                avoid: index < orphans || count - index < widows,
+                avoid: count - index < widows,
+                orphan: index
+                    .checked_sub(orphans)
+                    .map_or(f32::NEG_INFINITY, |line| line as f32 * 10.0),
+                lead: 0.0,
+                tail: 0.0,
             });
         }
         flow
@@ -793,21 +916,21 @@ mod tests {
 
     #[test]
     fn balances_lines_evenly() {
-        let (height, columns) = balance(&lines(10, 1, 1), 3, None);
+        let (height, Fill { columns, .. }) = balance(&lines(10, 1, 1), 3, None);
         assert_eq!(height, 40.0);
         assert_eq!(columns, vec![[0.0, 40.0], [40.0, 80.0], [80.0, 100.0]]);
     }
 
     #[test]
     fn honors_orphans_and_widows() {
-        let (height, columns) = balance(&lines(5, 2, 2), 2, None);
+        let (height, Fill { columns, .. }) = balance(&lines(5, 2, 2), 2, None);
         assert_eq!(height, 30.0);
         assert_eq!(columns, vec![[0.0, 30.0], [30.0, 50.0]]);
     }
 
     #[test]
     fn stops_at_the_available_height() {
-        let (height, columns) = balance(&lines(10, 1, 1), 2, Some(30.0));
+        let (height, Fill { columns, .. }) = balance(&lines(10, 1, 1), 2, Some(30.0));
         assert_eq!(height, 30.0);
         assert_eq!(columns.len(), 4);
     }
@@ -820,7 +943,7 @@ mod tests {
             total: 96.0,
             ..Flow::default()
         };
-        let (height, columns) = balance(&flow, 3, None);
+        let (height, Fill { columns, .. }) = balance(&flow, 3, None);
         assert_eq!(height, 32.0);
         assert_eq!(columns, vec![[0.0, 32.0], [32.0, 64.0], [64.0, 96.0]]);
     }

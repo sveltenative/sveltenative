@@ -84,6 +84,14 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "media",
+    globals: ["Audio"],
+    elements: ["video", "audio"],
+    purposes: [],
+    native: {},
+    units: { android: "decoders" },
+  },
+  {
     name: "gl",
     globals: ["WebGLRenderingContext", "WebGL2RenderingContext"],
     elements: [],
@@ -91,5 +99,21 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { ios: "SvelteNativeGL", android: "gl" },
+  },
+  {
+    name: "webgpu",
+    globals: [
+      "navigator.gpu",
+      "GPUBufferUsage",
+      "GPUColorWrite",
+      "GPUMapMode",
+      "GPUShaderStage",
+      "GPUTextureUsage",
+    ],
+    elements: [],
+    contexts: ["webgpu"],
+    purposes: [],
+    native: {},
+    units: { ios: "SvelteNativeGPU", android: "gpu" },
   },
 ];

@@ -10,6 +10,7 @@ import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
+import { headlessGL, headlessWebGPU } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
@@ -231,6 +232,8 @@ export class HeadlessHost {
     const host: Host = {
       platform: "headless",
       canvas: canvasRun,
+      gl: headlessGL,
+      webgpu: headlessWebGPU,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(this.page != null && { url: this.page }),
@@ -314,7 +317,7 @@ export class HeadlessHost {
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
-      mediaMatches: (query) => core.mediaMatches(query),
+      mediaMatches: (query, scope) => core.mediaMatches(query, scope),
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);
         if (id == null) return;

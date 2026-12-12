@@ -341,6 +341,22 @@ typedef struct {
 
 typedef struct {
   uint8_t kind;
+  const float *data;
+  size_t len;
+} SnRoundedDashes;
+
+typedef struct {
+  float from[2];
+  float to[2];
+  float width;
+  float intervals[2];
+  uint8_t kind;
+  uint8_t dot_count;
+  float dots[2][4];
+} SnBorderLine;
+
+typedef struct {
+  uint8_t kind;
   SnColor color;
   float start[2];
   float end[2];
@@ -536,7 +552,7 @@ bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float d
 
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
-bool sn_core_media_matches(SnCore *core, SnStr query);
+bool sn_core_media_matches(SnCore *core, SnStr query, uint32_t scope);
 
 SnFontFaces sn_core_font_faces(SnCore *core);
 
@@ -583,7 +599,22 @@ size_t sn_font_palette(SnStr program,
                        uint32_t *out,
                        size_t capacity);
 
-uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
+SnRoundedDashes sn_rounded_dashes(bool dotted,
+                                  float thickness,
+                                  const float *rect,
+                                  const float *radii,
+                                  float scale);
+
+bool sn_dashed_side_clips(uint8_t side,
+                          const float *widths,
+                          const uint8_t *styles,
+                          const uint32_t *colors);
+
+bool sn_border_line(bool dotted,
+                    const float *rect,
+                    bool horizontal,
+                    float scale,
+                    SnBorderLine *out);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
 
