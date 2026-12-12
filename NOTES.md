@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: element fullscreen
+
+- As in Chromium, `requestFullscreen()` works on any element. `dom/fullscreen.ts` follows the Fullscreen spec and Blink's `fullscreen.cc`, including the rule that a request needs transient activation, which it consumes. The runtime denies a request for a `<dialog>`, a showing popover, a disconnected element, or an element in a frame document. Outside the HTML namespace, only an SVG `<svg>` and a MathML `<math>` can go fullscreen. A denied request rejects with a `TypeError` and fires `fullscreenerror`.
+- The fullscreen element joins the same top layer as modal dialogs and popovers, so it matches `:fullscreen`, gets Chromium's fullscreen UA rules (fixed, inset 0, 100% by 100%, `object-fit: contain`), and gets a black `::backdrop`. A request first hides the auto popovers that aren't its ancestors. Requests stack: `exitFullscreen()` pops one element, and when one is left, it fully exits. Removing the fullscreen element exits it. A close request (the Android back gesture or Escape) fully exits before any close watcher sees it.
+- As in Chromium, `fullscreenElement` changes and the promise settles first. Then `fullscreenchange` or `fullscreenerror` fires at the next animation frame, before its callbacks.
+- `sn.device` has a `fullscreen` method that hides the system bars. On Android, it hides the status and navigation bars (only the status bar for `navigationUI: "show"`), and a swipe shows them for a moment, as Chrome does. On iOS, it hides the status bar and auto-hides the home indicator.
+- A video's native fullscreen button still opens the platform's player, which counts as element fullscreen for the video. When script exits fullscreen, the player closes.
+
 ### 2026-12-11: speculation rules
 
 - When `<script type="speculationrules">` runs, `dom/speculation.ts` parses the rule set the way Chromium does: it reads list rules and document rules (`href_matches`, `selector_matches`, `and`, `or`, and `not`), validates `eagerness`, `referrer_policy`, `relative_to`, and `tag`, and ignores an invalid rule with a console warning. Removing the script removes its rules and cancels the prefetches that are no longer candidates.
