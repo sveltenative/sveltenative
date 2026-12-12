@@ -4804,6 +4804,16 @@ export function createdIn<T>(owner: SNDocument | null, run: () => T): T {
   }
 }
 
+export function scriptable<T>(run: () => T): T {
+  const previous = insertion.isScriptable;
+  insertion.isScriptable = true;
+  try {
+    return run();
+  } finally {
+    insertion.isScriptable = previous;
+  }
+}
+
 export function isMainDocumentNode(node: object): boolean {
   return ownerOf(node) === roots().document;
 }
@@ -4897,14 +4907,8 @@ selectionHooks.fragment = (start, markup) => {
           reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
         )
       : element;
-  if (slots(owner).contentType === "text/html") {
-    insertion.isScriptable = true;
-    try {
-      return parseHTML(context, markup);
-    } finally {
-      insertion.isScriptable = false;
-    }
-  }
+  if (slots(owner).contentType === "text/html")
+    return scriptable(() => parseHTML(context, markup));
   return parseXMLFragment(
     context,
     markup,
@@ -7111,7 +7115,11 @@ export function listedControls(form: SNElement): Array<SNElement> {
 function formControls(form: SNElement): Array<SNElement> {
   const root = rootOf(form);
   const scope =
-    root instanceof SNElement || root instanceof SNFragment ? root : html;
+    root instanceof SNElement || root instanceof SNFragment
+      ? root
+      : root instanceof SNDocument
+        ? root.documentElement
+        : html;
   return [...descendants(scope)].filter(
     (element) => formOwner(element) === form && isListed(element),
   );

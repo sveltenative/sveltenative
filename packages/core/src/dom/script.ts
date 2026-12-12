@@ -20,6 +20,7 @@ import {
   linkModule,
   registerImportMap,
 } from "#web/modules";
+import { documentRealms } from "./realms.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
@@ -56,13 +57,18 @@ function fire(element: SNElement, type: string): void {
   dispatch(element, event);
 }
 
-function evaluate(element: SNElement, source: string, url: string): void {
+function evaluate(
+  element: SNElement,
+  source: string,
+  url: string,
+  realm: object | null,
+): void {
   const previous = state.current;
   state.current = element.getRootNode() instanceof SNDocument ? element : null;
   try {
     const context = scriptContext();
     during("", () => {
-      runClassicScript(source, url, context);
+      runClassicScript(source, url, context, realm);
     });
   } catch (error) {
     report(error);
@@ -71,7 +77,11 @@ function evaluate(element: SNElement, source: string, url: string): void {
   }
 }
 
-async function fetchAndRun(element: SNElement, url: string): Promise<void> {
+async function fetchAndRun(
+  element: SNElement,
+  url: string,
+  realm: object | null,
+): Promise<void> {
   let source: string;
   try {
     const response = await fetch(url);
@@ -81,7 +91,7 @@ async function fetchAndRun(element: SNElement, url: string): Promise<void> {
     fire(element, "error");
     return;
   }
-  evaluate(element, source, url);
+  evaluate(element, source, url, realm);
   fire(element, "load");
 }
 
@@ -182,7 +192,10 @@ function prepare(element: SNElement): void {
   const type = kind(element);
   if (type == null) return;
   pending.delete(element);
-  if (!isMainDocumentNode(element)) return;
+  if (!isMainDocumentNode(element)) {
+    prepareInFrame(element, type, src, source);
+    return;
+  }
   if (type === "importmap" || type === "speculationrules") {
     prepareData(element, type, src, source);
     return;
@@ -198,10 +211,30 @@ function prepare(element: SNElement): void {
   }
   if (element.hasAttribute("nomodule")) return;
   if (src != null) {
-    void fetchAndRun(element, element.src);
+    void fetchAndRun(element, element.src, null);
     return;
   }
-  evaluate(element, source, document.URL);
+  evaluate(element, source, document.URL, null);
+}
+
+function prepareInFrame(
+  element: SNElement,
+  type: "classic" | "module" | "importmap" | "speculationrules",
+  src: string | null,
+  source: string,
+): void {
+  const owner = element.ownerDocument;
+  const realm = owner == null ? undefined : documentRealms.get(owner);
+  if (
+    type !== "classic" ||
+    realm == null ||
+    owner == null ||
+    element.getRootNode() !== owner ||
+    element.hasAttribute("nomodule")
+  )
+    return;
+  if (src != null) void fetchAndRun(element, element.src, realm);
+  else evaluate(element, source, owner.URL, realm);
 }
 
 function connectedScripts(): Array<SNElement> {
@@ -232,7 +265,9 @@ export function installScripts(): void {
     currentScript: {
       configurable: true,
       enumerable: true,
-      get: () => state.current,
+      get(this: SNDocument) {
+        return state.current?.ownerDocument === this ? state.current : null;
+      },
     },
   });
   scriptHooks.inserted = runInserted;

@@ -353,7 +353,7 @@ class Frame {
   }
 
   get contentWindow(): object {
-    return this.local?.window ?? this.window;
+    return this.local?.window?.global ?? this.window;
   }
 
   get contentDocument(): SNDocument | null {
