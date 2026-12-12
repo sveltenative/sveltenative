@@ -246,6 +246,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
+  platform->units = {{"webgpu", "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""

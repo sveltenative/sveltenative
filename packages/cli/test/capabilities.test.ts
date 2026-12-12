@@ -130,6 +130,12 @@ it("links the GPU unit only for an app that uses navigator.gpu", async () => {
   });
 }, 60_000);
 
+it("links the GPU unit for an app that uses navigator.gpu only in a worker", async () => {
+  const app = await build("webgpu-worker");
+  expect(app.linked.families).toEqual(["webgpu"]);
+  expect(app.linked.units.ios).toEqual(["SvelteNativeGPU"]);
+}, 60_000);
+
 it("links the Android video decoders only for an app that uses media elements", async () => {
   const app = await build("media");
   expect(app.linked.families).toEqual(["media"]);

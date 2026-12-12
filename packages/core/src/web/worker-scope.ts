@@ -25,6 +25,7 @@ import {
   STORAGE,
 } from "./messaging.ts";
 import { evaluateModule, inlineModule, linkModule } from "./modules.ts";
+import { part } from "./parts.ts";
 import { relayEvent } from "./relay.ts";
 import { URL } from "./url/url.ts";
 import {
@@ -226,6 +227,24 @@ for (const [key, value] of workerNavigatorFields) {
   };
   Object.defineProperty(get, "name", { value: `get ${key}` });
   Object.defineProperty(WorkerNavigator.prototype, key, {
+    get,
+    enumerable: true,
+    configurable: true,
+  });
+}
+const loadGPU = native.webgpu;
+if (loadGPU != null) {
+  const get = function (this: object): unknown {
+    if (!navigators.has(this)) throw illegal();
+    const webgpu = part("webgpu");
+    const gpuHost = loadGPU();
+    if (gpuHost != null) webgpu.setHost(gpuHost);
+    return webgpu.gpu(
+      settings.platform === "android" ? "rgba8unorm" : "bgra8unorm",
+    );
+  };
+  Object.defineProperty(get, "name", { value: "get gpu" });
+  Object.defineProperty(WorkerNavigator.prototype, "gpu", {
     get,
     enumerable: true,
     configurable: true,
