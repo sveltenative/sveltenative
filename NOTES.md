@@ -82,7 +82,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `CloseWatcher` follows the HTML spec and Chromium's `close_watcher.cc`. A manager keeps watchers in groups, with one more group for each user activation. A close request gets a cancelable `cancel` event only while the page has history-action activation, which is a plain boolean since whatwg/html#11454. Modal dialogs and auto popovers register their own watchers with the same manager, so Escape and the Android back gesture close the topmost one, and a dialog's `requestClose()` goes through its watcher.
 - `document.createEvent` now creates legacy events, which the synthesized-Escape test needs.
-- The WPT `close-watcher` directory (88 tests) matches Chromium on iOS and Android in all but 2. Both variants of `y-preventDefault-consume-transient-activation` consume activation with `document.body.requestFullscreen()`, and element fullscreen only covers `<video>` so far.
+- All 88 tests in the WPT `close-watcher` directory match Chromium on iOS and Android, including both variants of `y-preventDefault-consume-transient-activation`, which consume activation with `document.body.requestFullscreen()`.
 - The Chromium oracle calls CDP's `Runtime.evaluate` with `userGesture: false` and a raw binding, because Playwright's `evaluate` and `exposeBinding` grant user activation and skew every activation test.
 
 ### 2026-12-11: canvas font stretch and caps, WebP encoding, preload none, and iOS video position
