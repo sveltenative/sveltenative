@@ -1,5 +1,5 @@
 import type { Canvas } from "#web/canvas.native";
-import { mountView } from "#native/view.svelte";
+import { mountView } from "#native/view";
 import {
   afterFrame,
   document,
@@ -69,7 +69,7 @@ class CanvasElement {
   sync(): void {
     const { element } = this;
     const id = this.surface.id;
-    if (id === 0 || !element.isConnected || !CanvasView.attach.supported) {
+    if (id === 0 || !element.isConnected || !CanvasView.supported) {
       this.view?.close();
       this.view = null;
       byId.delete(id);

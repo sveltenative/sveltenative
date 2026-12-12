@@ -1,8 +1,8 @@
 import type { DeviceSystem } from "@nativium/core/internal/headless";
-import { installWindow, render } from "@nativium/core/headless";
 import { internals, nodeIdOf } from "@nativium/core/internal/headless";
 import { didHostKey, hostInput } from "@nativium/core/internal/renderer";
 import manifest from "@nativium/core/package.json" with { type: "json" };
+import { installWindow, render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PlatformTools } from "#platform-probes";

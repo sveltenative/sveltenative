@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-12: packages per framework, and Svelte on the engine's document
+
+- `@nativium/core` and `@nativium/vite` no longer depend on a framework. `@nativium/svelte` and `@nativium/sveltekit` hold everything that does, and a React or Vue integration would sit beside them. They use only `@nativium/vite/integration` and `@nativium/core/integration`: `onSettle` registers a framework's flush, and `onObserve` makes `Observed` properties reactive.
+- Svelte no longer runs through its experimental custom renderer. Components compile with `generate: "client"`, as for a browser, and `mount(App, { target: document.body })` runs against the engine's DOM. This removed the preprocessor shims for `bind:`, transitions, `{@html}`, `svelte:window`, and CSS injection, along with the `start` entry point.
+- The plain document replaced the custom renderer because it was faster on the feed. Release builds, medians of six alternating pairs per platform, in ms, custom renderer first. iOS: cold start 54.15 and 45.85, mount of 20 37.70 and 34.90, append of 20 36.35 and 32.95, like 15.80 and 15.50, replace 45.70 and 44.80, unmount of 200 24.60 and 24.00. Android: 84.45 and 84.10, 39.50 and 34.65, 39.85 and 36.00, 15.55 and 15.10, 41.50 and 38.40, 23.50 and 22.10.
+- `nativium()` goes last in `plugins`, because the worker transform has to see compiled JavaScript instead of `.svelte` source. The Svelte integration throws when the order is wrong.
+- Svelte delegates `contextmenu` to the root, so the engine couldn't tell which elements have a context menu for a screen reader. The integration patches Svelte's `delegated()` to add a no-op `contextmenu` listener on the element itself.
+- `@sveltejs/kit` is excluded from dependency optimization in the native environment. Prebundling it made a second `HttpError` class, which turned `error(418)` into a 500.
+- `defineView` in `@nativium/core/native` returns `{ supported, mount }`. The one in `@nativium/svelte/native` wraps it in a component and an attachment, which the integration generates from the spec.
+
 ### 2026-12-11: fullscreen event order and frame tasks
 
 - Chromium resolves the `requestFullscreen()` promise first and fires `fullscreenchange` in a later rendering update. The runtime fired the event first in the headless host and on Android, while on iOS it followed Chromium's order.
@@ -1861,7 +1871,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - SvelteKit's router handling of GET forms is untested on native.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
-- Editing `@nativium/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
+- Editing `@nativium/core` source while a device is connected can leave Kit's root and a route on different renderer instances until the dev server restarts.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Android ticks every animation on the main thread, because it has no public RenderThread animator for a view's transform or opacity.
 - On iOS, a `transform` or `opacity` animation runs on the main thread when its element has a CPU filter or a backdrop filter, and a `transform` animation does too when the element or its parent has `transform-style: preserve-3d`.

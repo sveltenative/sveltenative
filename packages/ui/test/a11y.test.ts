@@ -1,6 +1,6 @@
 import "./setup.ts";
 import type { HeadlessAXNode } from "@nativium/core/headless";
-import { render, walk } from "@nativium/core/headless";
+import { render, walk } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import A11y from "./fixtures/A11y.svelte";
 

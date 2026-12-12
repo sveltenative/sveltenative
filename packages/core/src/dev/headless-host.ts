@@ -19,7 +19,7 @@ import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
-import { workerRuntime } from "#vite-workers";
+import { workerRuntime } from "#script-build";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 const native = binding as {

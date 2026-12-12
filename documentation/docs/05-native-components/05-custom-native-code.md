@@ -10,7 +10,7 @@ You write a module as a TypeScript interface (the module's spec) in a file whose
 
 ```ts
 /// file: src/device.native.ts
-import { defineModule, type Event, type Int } from "@nativium/core/native";
+import { defineModule, type Event, type Int } from "@nativium/svelte/native";
 
 export type ImpactStyle = "light" | "medium" | "heavy";
 
@@ -28,6 +28,9 @@ export default defineModule<Device>("Device", {
   web: () => import("./device.web.ts"),
 });
 ```
+
+> [!NOTE]
+> `@nativium/svelte/native` exports everything in [`@nativium/core/native`](nativium-core-native), with a `defineView` that returns a Svelte component. An app without Svelte imports from `@nativium/core/native`, whose `defineView` returns an object with a `mount` function.
 
 The default export is the module. A method that returns a Promise is asynchronous; any other method returns its value synchronously. `Event<Detail>` declares an event, and doc comments carry over into the generated Swift and Kotlin.
 
@@ -236,8 +239,8 @@ A spec can declare a class with `declare class`. JavaScript then gets a real cla
 
 ```ts
 /// file: src/device.native.ts
-import type { Event, Observed } from "@nativium/core/native";
-import { defineModule, NativeObject } from "@nativium/core/native";
+import type { Event, Observed } from "@nativium/svelte/native";
+import { defineModule, NativeObject } from "@nativium/svelte/native";
 
 export declare class Recorder extends NativeObject {
   readonly level: Observed<number>;
@@ -324,7 +327,7 @@ A module is available in [Web Workers](workers) only when its spec opts in with 
 
 ```ts
 /// file: src/hasher.native.ts
-import { defineModule } from "@nativium/core/native";
+import { defineModule } from "@nativium/svelte/native";
 
 export interface Hasher {
   /** Hashes bytes and returns the hex digest. */
@@ -348,7 +351,7 @@ A module declares the permissions it needs in `permissions`, which maps each per
 
 ```ts
 /// file: src/contacts.native.ts
-import { defineModule } from "@nativium/core/native";
+import { defineModule } from "@nativium/svelte/native";
 
 export interface Contacts {
   /**
@@ -371,7 +374,7 @@ For each permission in `ios.purposes` (such as `{ "contacts": "NSContactsUsageDe
 
 On the web, a module's `web` implementation can answer with its own `permissionState` and `requestPermission` methods; without them, the runtime treats its permissions as granted.
 
-`@nativium/core/native` also exports three functions that work with these names and with the web's own:
+`@nativium/svelte/native` also exports three functions that work with these names and with the web's own:
 
 - `permissionDetails(name)` returns the state together with `canAsk`, `limited`, `provisional`, `precise`, and `background`
 - `requestPermission(name)` asks for a permission without calling the API that needs it and returns the new state
@@ -383,8 +386,8 @@ A native view is a spec too. You declare it in a `.native.ts` file with `defineV
 
 ```ts
 /// file: src/slider.native.ts
-import type { Bindable, Event } from "@nativium/core/native";
-import { defineView } from "@nativium/core/native";
+import type { Bindable, Event } from "@nativium/svelte/native";
+import { defineView } from "@nativium/svelte/native";
 
 export interface SliderChange {
   value: number;
@@ -613,7 +616,7 @@ A module's web implementation is optional. The `web` option of `defineModule` po
 
 ```ts
 /// file: src/device.web.ts
-import type { WebModule } from "@nativium/core/native";
+import type { WebModule } from "@nativium/svelte/native";
 import type { Device } from "./device.native.ts";
 
 export default {
@@ -675,7 +678,7 @@ Because there's no native code on the web, `defineView` requires a `web` compone
 
 ```ts
 /// file: src/App.test.ts
-import { render } from "@nativium/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

@@ -1,3 +1,4 @@
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import {
   afterAll,
@@ -9,7 +10,6 @@ import {
   it,
 } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import { render } from "@nativium/core/headless";
 import { blobProbes } from "./fixtures/blob-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
 

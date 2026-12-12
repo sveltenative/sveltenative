@@ -1,10 +1,10 @@
 import type {
   AppConfig,
-  Capabilities,
   KotlinView,
   Spec,
   SwiftView,
 } from "@nativium/core/internal/specs";
+import type { Capabilities } from "@nativium/vite/integration";
 import {
   FAMILIES,
   generateKotlin,

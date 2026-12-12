@@ -1,10 +1,10 @@
+import { intlSource } from "@nativium/vite/internal/intl";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { formatPattern, intervalPattern, SAMPLE_ENDS } from "#intl-data";
-import { intlSource } from "#vite-intl";
 import { factsFrom, rawDate } from "./intl-host.ts";
 
 const DATE = new Date(Date.UTC(2026, 11, 10, 9, 30, 5));

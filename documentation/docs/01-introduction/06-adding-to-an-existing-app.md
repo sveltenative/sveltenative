@@ -4,14 +4,14 @@ title: Adding to an existing app
 
 Nativium runs an existing Svelte 5 app on iOS and Android without a rewrite, as long as it's built with Vite. The web version keeps working as before. The steps for a plain Svelte app come first, then the ones for SvelteKit.
 
-Install the runtime and the command line:
+Install the Svelte integration, the Vite plugin, and the command line:
 
 ```sh
-pnpm add @nativium/core
-pnpm add -D nativium
+pnpm add @nativium/svelte
+pnpm add -D nativium @nativium/vite
 ```
 
-With pnpm, `pnpm add` fails until you allow or deny the postinstall script of `core-js`, which `@nativium/core` depends on. Because Nativium doesn't need that script, deny it in `pnpm-workspace.yaml`:
+With pnpm, `pnpm add` fails until you allow or deny the postinstall script of `core-js`, which Nativium depends on. Because Nativium doesn't need that script, deny it in `pnpm-workspace.yaml`:
 
 ```yaml
 /// file: pnpm-workspace.yaml
@@ -21,56 +21,47 @@ allowBuilds:
 
 ## A Svelte app
 
-Replace the Svelte plugin in your Vite config with Nativium's, which includes it:
+In your Vite config, import `svelte` from `@nativium/svelte/vite` instead of `@sveltejs/vite-plugin-svelte`, and add `nativium` after it:
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [...nativium({ app: { name: "Notes", id: "com.example.notes" } })],
+  plugins: [
+    svelte(),
+    nativium({ app: { name: "Notes", id: "com.example.notes" } }),
+  ],
 });
 ```
 
-The `app` option names the release app (see [project structure](project-structure#viteconfigts)).
+`svelte` applies the options of the Svelte plugin it replaces (such as `preprocess` and `compilerOptions`) to both the web and native builds. The `app` option of `nativium` names the release app (see [project structure](project-structure#viteconfigts)).
 
-Then mount the root component with `start` instead of `mount`:
-
-```ts
-/// file: src/main.ts
-import { start } from "@nativium/core";
-import App from "./App.svelte";
-
-start(App);
-```
-
-Keep any other imports your entry has, such as a global stylesheet (`import "./app.css"`).
-
-On the web, `start` mounts into `document.body`. If your app mounts into an element such as `#app` and its styles depend on that element, move those styles to `body` or to a wrapper inside `App.svelte`.
-
-Native builds start from `/src/main.ts`, but if your entry lives elsewhere, pass it as `entry`:
+Your entry stays as it is. The native build starts from `/src/main.ts`, but if your entry lives elsewhere, pass it as `entry`:
 
 ```ts
 nativium({ entry: "/src/index.ts" });
 ```
 
-Keep `viewport-fit=cover` in the viewport meta tag of `index.html`, so that [safe areas](units-and-safe-areas#safe-areas) match on the web.
+The native build also copies the content of `<body>` from `index.html`, which means that an app that mounts into an element such as `#app` finds that element on a device. Keep `viewport-fit=cover` in the viewport meta tag, so that [safe areas](units-and-safe-areas#safe-areas) match on the web.
 
 ## A SvelteKit app
 
-Nativium works with SvelteKit 3 too. Replace the `sveltekit` plugin with `nativium`, and pass your SvelteKit config to its `kit` option:
+Nativium works with SvelteKit 3 too. Install `@nativium/sveltekit`, import `sveltekit` from it instead of `@sveltejs/kit/vite`, and add `nativium` after it:
 
 ```ts
 /// file: vite.config.ts
+import { sveltekit } from "@nativium/sveltekit/vite";
+import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
-import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
+    sveltekit({ adapter: adapter() }),
     nativium({
-      kit: { adapter: adapter() },
       app: {
         name: "Notes",
         id: "com.example.notes",
@@ -111,12 +102,5 @@ Existing apps usually need changes in these places:
 - code that calls a browser API the native DOM doesn't have yet (see [web APIs](web-apis))
 - libraries that do either of those inside `node_modules`, where the warnings don't reach
 - Bits UI components, which draw with native controls once you add `@nativium/ui` (see [Bits UI on native](bits-ui))
-
-> [!NOTE]
-> `nativium()` replaces the `svelte()` plugin, so pass the Svelte options you gave `svelte()` (such as `preprocess` and `compilerOptions`) to its `svelte` option instead. They apply to both the web and native builds:
->
-> ```js
-> nativium({ svelte: { compilerOptions: { runes: true } } });
-> ```
 
 [Known differences](known-differences) lists what still behaves differently from a browser.

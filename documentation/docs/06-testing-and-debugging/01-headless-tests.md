@@ -6,7 +6,7 @@ The _headless host_ runs your components against the real Rust core inside Node,
 
 ```ts
 /// file: src/App.test.ts
-import { render } from "@nativium/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 
@@ -32,24 +32,28 @@ Add Vitest to your app:
 pnpm add -D vitest
 ```
 
-Vitest reads your `vite.config.ts`. The Nativium plugin in that file already handles what a test run needs: it compiles your components for the native renderer and resolves packages the way the native build does. You can run your tests with `pnpm vitest` without a separate config.
+Vitest reads your `vite.config.ts`. The plugins in that file already handle what a test run needs: they compile your components for the headless host and resolve packages the way the native build does. You can run your tests with `pnpm vitest` without a separate config.
 
 Bits UI and the libraries it uses read `window` when they load, which Node doesn't have. If your tests render Bits UI components, install the harness's `window` in a setup file, so that it exists before any component loads:
 
 ```ts
 /// file: src/test-setup.ts
-import { installWindow } from "@nativium/core/headless";
+import { installWindow } from "@nativium/svelte/headless";
 
 installWindow();
 ```
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: [...nativium({ app: { name: "my-app", id: "com.example.myapp" } })],
+  plugins: [
+    svelte(),
+    nativium({ app: { name: "my-app", id: "com.example.myapp" } }),
+  ],
   test: { setupFiles: ["src/test-setup.ts"] },
 });
 ```
@@ -70,7 +74,7 @@ export default defineConfig({
 - `dragAt(path)` moves a touch along a path of points, starting on whatever the core hit-tests at the first point (a resize grip included)
 - `tab()` and `blur()` move focus
 
-Every one of these settles before it returns: Svelte flushes its updates, the renderer hands its changes to the core, and the harness loads images and runs animation frames until nothing is left to do. You can assert right away.
+Every one of these settles before it returns: Svelte flushes its updates, the DOM hands its changes to the core, and the harness loads images and runs animation frames until nothing is left to do. You can assert right away.
 
 ## Asking the core
 
@@ -128,3 +132,21 @@ Because `fetch` is Node's own, stub it in tests that load data (`vi.stubGlobal("
 Because the harness renders one app at a time and shares one core across renders, call `destroy()` at the end of each test. Text never matches a device's, as above. Because nothing is drawn, there are no screenshots, and the platform's own views and screen readers aren't involved. To test those, run the app on a device and [drive it](driving-a-device).
 
 Nativium's own tests use the same harness. Each app in the repo has its tests next to its components. The [Chromium oracle](chromium-oracle) uses the harness to compare the core's layout with Chromium's.
+
+## Without Svelte
+
+`render` comes from the Svelte integration. To test an app that doesn't use Svelte, call `launch` from `@nativium/core/headless` with a function that starts the app. The function receives `document.body`, and it can return a function that stops the app:
+
+```ts
+/// file: src/app.test.ts
+import { launch } from "@nativium/core/headless";
+import { expect, it } from "vitest";
+import { start } from "./app.ts";
+
+it("counts taps", async () => {
+  const app = launch((body) => start(body));
+  app.tap(app.byTag("button"));
+  expect(app.text(app.byTag("button"))).toBe("Count: 1");
+  await app.destroy();
+});
+```

@@ -128,7 +128,7 @@ const results = await Promise.all([
         "diff",
         "--no-index",
         "--exit-code",
-        "packages/core/schema.json",
+        "packages/vite/schema.json",
         schema,
       ],
     },

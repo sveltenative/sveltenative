@@ -1,5 +1,6 @@
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,7 +14,7 @@ const server = await createServer({
   configFile: false,
   mode: "development",
   logLevel: "error",
-  plugins: [nativium({ entry: "/main.js" })],
+  plugins: [svelte(), nativium({ entry: "/main.js" })],
   server: { port: 0 },
 });
 await server.listen();

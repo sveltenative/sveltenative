@@ -54,16 +54,22 @@ function slug(name: string): string {
 }
 
 function packageJson(name: string, { kit, tailwind, ui }: Options): string {
-  const runtime = ["@nativium/core", "svelte"];
+  const runtime = ["@nativium/svelte", "svelte"];
   const tools = [
     "nativium",
+    "@nativium/vite",
     "@types/node",
     "svelte-check",
     "typescript",
     "vite",
   ];
   if (ui) runtime.push("@nativium/ui", "bits-ui");
-  if (kit) tools.push("@sveltejs/kit", "@sveltejs/adapter-node");
+  if (kit)
+    tools.push(
+      "@nativium/sveltekit",
+      "@sveltejs/kit",
+      "@sveltejs/adapter-node",
+    );
   if (tailwind) tools.push("tailwindcss", "@tailwindcss/vite");
   return `${JSON.stringify(
     {
@@ -95,15 +101,21 @@ function viteConfig(name: string, { kit, tailwind }: Options): string {
     ...(kit ? ['origin: "https://example.com"'] : []),
   ];
   const imports = [
+    kit
+      ? 'import { sveltekit } from "@nativium/sveltekit/vite";'
+      : 'import { svelte } from "@nativium/svelte/vite";',
+    'import { nativium } from "@nativium/vite";',
     ...(kit ? ['import adapter from "@sveltejs/adapter-node";'] : []),
-    'import { nativium } from "@nativium/core/vite";',
     ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";'] : []),
     'import { defineConfig } from "vite";',
   ];
-  const plugin = kit
-    ? `nativium({\n      kit: { adapter: adapter() },\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
-    : `...nativium({ app: { ${app.join(", ")} } })`;
-  const plugins = [...(tailwind ? ["tailwindcss()"] : []), plugin];
+  const plugins = [
+    ...(tailwind ? ["tailwindcss()"] : []),
+    kit ? "sveltekit({ adapter: adapter() })" : "svelte()",
+    kit
+      ? `nativium({\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
+      : `nativium({ app: { ${app.join(", ")} } })`,
+  ];
   return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
 }
 
@@ -152,7 +164,7 @@ function files(name: string, options: Options): Record<string, File> {
     ).replace("%name%", () =>
       name.replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
     ),
-    "src/main.ts": `${options.tailwind ? 'import "./app.css";\n' : ""}import { start } from "@nativium/core";\nimport App from "./App.svelte";\n\nstart(App);\n`,
+    "src/main.ts": `${options.tailwind ? 'import "./app.css";\n' : ""}import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n`,
     "src/App.svelte": page,
   };
 }

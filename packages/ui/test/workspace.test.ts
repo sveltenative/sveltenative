@@ -1,4 +1,5 @@
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import {
   mkdirSync,
   mkdtempSync,
@@ -31,7 +32,7 @@ it("maps bits-ui to the native components for a workspace package that does not 
     root: app,
     configFile: false,
     logLevel: "silent",
-    plugins: [nativium()],
+    plugins: [svelte(), nativium()],
     server: { middlewareMode: true, hmr: false, ws: false },
   });
   try {

@@ -1,6 +1,5 @@
 import "./setup.ts";
 import type { HeadlessAXNode } from "@nativium/core/headless";
-import { render, walk } from "@nativium/core/headless";
 import {
   internals,
   nodeIdOf,
@@ -8,6 +7,7 @@ import {
   stats,
 } from "@nativium/core/internal/headless";
 import { nativeViews } from "@nativium/core/internal/native";
+import { render, walk } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import Overlays from "./fixtures/Overlays.svelte";
 

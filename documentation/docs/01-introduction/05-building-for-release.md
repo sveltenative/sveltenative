@@ -27,11 +27,15 @@ The `app` option of the Vite plugin describes the release app:
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [...nativium({ app: { name: "Todos", id: "com.example.todos" } })],
+  plugins: [
+    svelte(),
+    nativium({ app: { name: "Todos", id: "com.example.todos" } }),
+  ],
 });
 ```
 
@@ -64,14 +68,15 @@ A SvelteKit release app sets `origin` to its deployed server:
 
 ```ts
 /// file: vite.config.ts
+import { sveltekit } from "@nativium/sveltekit/vite";
+import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
-import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
+    sveltekit({ adapter: adapter() }),
     nativium({
-      kit: { adapter: adapter() },
       app: {
         name: "Todos",
         id: "com.example.todos",
@@ -145,29 +150,36 @@ Put native settings in the options of `nativium()`. Every build writes them into
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: nativium({
-    permissions: { geolocation: "Show stores near you" },
-    native: {
-      ios: {
-        info: { ITSAppUsesNonExemptEncryption: false },
-        entitlements: {
-          "com.apple.developer.associated-domains": ["applinks:example.com"],
+  plugins: [
+    svelte(),
+    nativium({
+      permissions: { geolocation: "Show stores near you" },
+      native: {
+        ios: {
+          info: { ITSAppUsesNonExemptEncryption: false },
+          entitlements: {
+            "com.apple.developer.associated-domains": ["applinks:example.com"],
+          },
+          extensions: [
+            {
+              kind: "notification-service",
+              sources: "ios/NotificationService",
+            },
+          ],
         },
-        extensions: [
-          { kind: "notification-service", sources: "ios/NotificationService" },
-        ],
+        android: {
+          dependencies: ["com.example:sdk:4.2.0"],
+          manifest: { metaData: { "com.example.sdk.key": "public-key" } },
+          blockedPermissions: ["android.permission.READ_PHONE_STATE"],
+        },
       },
-      android: {
-        dependencies: ["com.example:sdk:4.2.0"],
-        manifest: { metaData: { "com.example.sdk.key": "public-key" } },
-        blockedPermissions: ["android.permission.READ_PHONE_STATE"],
-      },
-    },
-  }),
+    }),
+  ],
 });
 ```
 
@@ -195,7 +207,7 @@ export default defineConfig({
 - `resources`, Android resource folders
 - `blockedPermissions`, permissions to remove from the final manifest, even if a library asks for them
 
-A library sets the same keys in the `nativium` field of its `package.json`. The build checks that field against the JSON schema in `@nativium/core/schema.json`, and an unknown key or a value of the wrong type fails the build with an error that gives the path to it. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails with an error that names both of them and the key.
+A library sets the same keys in the `nativium` field of its `package.json`. The build checks that field against the JSON schema in `@nativium/vite/schema.json`, and an unknown key or a value of the wrong type fails the build with an error that gives the path to it. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails with an error that names both of them and the key.
 
 The build adds what a web API needs on each platform (a permission or a purpose string, for example) only when the app uses that API. It looks for the APIs that the app's code uses, such as `navigator.geolocation`, and writes what it finds to `.nativium/capabilities.json`. If an API needs a purpose string on iOS and `permissions` lacks one, the build fails with an error that lists where the app uses the API. Permission names are the web's (`geolocation`, `camera`, and `microphone`). To translate a purpose string, pass an object of locales instead, such as `{ en: "Show stores near you", fr: "Afficher les magasins proches" }`.
 

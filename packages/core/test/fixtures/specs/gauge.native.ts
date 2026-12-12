@@ -27,7 +27,6 @@ export interface Gauge {
   };
 }
 
-export const { attach: gauge, Component: GaugeView } = defineView<Gauge>(
-  "Gauge",
-  { web: async () => import("./WebGauge.svelte") },
-);
+export default defineView<Gauge>("Gauge", {
+  web: async () => import("./web-gauge.ts"),
+});

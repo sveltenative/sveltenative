@@ -7,6 +7,8 @@
   },
   "dependencies": {
     "@nativium/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "svelte": "^5.60.2"
   },
   "devDependencies": {

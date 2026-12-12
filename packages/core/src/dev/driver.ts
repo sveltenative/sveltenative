@@ -1,4 +1,3 @@
-import { flushSync } from "svelte";
 import type { Rect } from "#a11y";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
@@ -6,6 +5,7 @@ import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
 import { hasHistoryEntry } from "#dom/window";
+import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
 import {
@@ -80,7 +80,7 @@ function timeline(action: () => void): void {
 }
 
 function settle(): void {
-  flushSync();
+  flushFrameworks();
   flush();
 }
 

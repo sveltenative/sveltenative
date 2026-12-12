@@ -1,5 +1,5 @@
+import { scanCapabilities } from "@nativium/vite/internal/capabilities";
 import { afterEach, expect, it } from "vitest";
-import { scanCapabilities } from "#native/capabilities";
 import {
   FAMILY_REPORTER,
   hasFamily,

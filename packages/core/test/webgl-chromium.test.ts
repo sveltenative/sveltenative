@@ -1,3 +1,4 @@
+import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
@@ -5,7 +6,6 @@ import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessGL } from "#headless-gl";
 import * as webgl from "#web/parts/webgl";
-import { render } from "@nativium/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 installWindow();

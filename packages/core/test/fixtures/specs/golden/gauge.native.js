@@ -1,5 +1,4 @@
-import * as view$ from "./gauge.native.ts.view.svelte";
-import * as web$ from "./WebGauge.svelte";
+import * as web$ from "./web-gauge.ts";
 import type { Bindable, Event, Int } from "@nativium/core/native";
 import { defineView } from "@nativium/core/native";
 
@@ -29,9 +28,9 @@ export interface Gauge {
   };
 }
 
-export const { attach: gauge, Component: GaugeView } = defineView<Gauge>(
-  "Gauge",
-  { web: web$ }, desc$(), view$);
+export default defineView<Gauge>("Gauge", {
+  web: web$,
+}, desc$());
 
 var GaugeInstance;
 const GaugeTone$ = ["calm","loud"];

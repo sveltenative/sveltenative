@@ -1,4 +1,4 @@
-import { defineModule } from "@nativium/core/native";
+import { defineModule } from "@nativium/svelte/native";
 
 /** The address book. */
 export interface Contacts {

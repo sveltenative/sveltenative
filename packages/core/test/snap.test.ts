@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { dom } from "#headless-internals";
 import { document } from "#renderer";
-import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 type Snap = Event & {

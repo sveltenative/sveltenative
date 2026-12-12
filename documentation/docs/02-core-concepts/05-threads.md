@@ -6,7 +6,7 @@ Your app's JavaScript runs on the platform's main thread, the same thread that U
 
 ## What the main thread buys you
 
-When the user taps, the host calls your handler directly and waits for it to return before it does anything else. Svelte applies your state changes, the renderer hands the resulting changes to the core in one synchronous call, and the host draws the result in the same pass:
+When the user taps, the host calls your handler directly and waits for it to return before it does anything else. Svelte applies your state changes to the DOM, and the resulting changes go to the core in one synchronous call. The host draws the result in the same pass:
 
 ```svelte
 <script lang="ts">

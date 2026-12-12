@@ -33,9 +33,15 @@ const BINDINGS = [
   "win32-x64-msvc",
 ];
 const PREBUILT = new Set(["win32-arm64-msvc", "win32-x64-msvc"]);
-const SOURCES = ["core", "ui", "cli", "create"].map((name) =>
-  path.join(root, "packages", name),
-);
+const SOURCES = [
+  "core",
+  "vite",
+  "svelte",
+  "sveltekit",
+  "ui",
+  "cli",
+  "create",
+].map((name) => path.join(root, "packages", name));
 const NATIVE = [
   path.join(root, "hosts", "ios"),
   path.join(root, "hosts", "android"),

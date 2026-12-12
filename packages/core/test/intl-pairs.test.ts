@@ -1,8 +1,8 @@
+import { INTL_MODULE, intlPolyfills } from "@nativium/vite/internal/intl";
 import { createContext, runInContext, Script } from "node:vm";
 import { build } from "vite";
 import { expect, it } from "vitest";
-import { INTL_MODULE, intlPolyfills } from "#vite-intl";
-import { workerRuntime } from "#vite-workers";
+import { workerRuntime } from "#script-build";
 import { iosHost } from "./intl-host.ts";
 
 const ENTRY = "\0nativium:intl-pairs";

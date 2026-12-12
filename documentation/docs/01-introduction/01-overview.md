@@ -2,13 +2,15 @@
 title: Overview
 ---
 
-Nativium compiles Svelte components, written with HTML elements, CSS, and TypeScript...
+Nativium runs apps written with HTML elements, CSS, and TypeScript...
 
 ```svelte src=./examples/Counter.svelte run twoslash
 
 ```
 
-...into native iOS and Android apps, and into a web app, from one codebase.
+...as native iOS and Android apps, and as a web app, from one codebase.
+
+The example is a Svelte component, but Nativium doesn't depend on Svelte: it gives your app a `document` and a `window`, which is all that a framework needs to render. These docs use Svelte in their examples, through the `@nativium/svelte` integration.
 
 On iOS and Android, that `<button>` is a UIKit view or an Android view, which the core lays out by the same rules Chromium uses, with the text drawn by the platform's own engine. On the web, it's an ordinary `<button>`.
 
@@ -29,31 +31,30 @@ Most of your UI is plain HTML elements. For the controls that people expect to l
 
 ## How it works
 
-### The renderer
+### The document
 
-Svelte's experimental [custom renderer](https://svelte.dev/docs/svelte/custom-renderers) lets compiled components target something other than the DOM. You add Nativium to a Vite project with its plugin, which compiles each of your components twice, once for the web and once for the native renderer...
+On a device, your app runs against a `document` and a `window`, just as it would in a browser. Svelte doesn't need a renderer of its own for this, so a device runs the same kind of compiled output that a browser does. To set up a Vite project, add the `svelte` plugin to compile your components and the `nativium` plugin to build the native app next to the web app...
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: nativium() });
+export default defineConfig({ plugins: [svelte(), nativium()] });
 ```
 
-...and you mount your root component with `start`, which renders to the DOM in the web build and to the native renderer on a device:
+...and you mount your root component the way any Svelte app does:
 
 ```ts
 /// file: src/main.ts
-import { start } from "@nativium/core";
+import { mount } from "svelte";
 import App from "./App.svelte";
 
-start(App);
+mount(App, { target: document.body });
 ```
 
-On a device, the renderer keeps a light copy of the element tree in JavaScript, which Svelte reads as it walks the tree. It writes every change into a binary buffer and hands it to the core at the end of each update, synchronously.
-
-Where the custom renderer still has gaps (`bind:` on elements, transitions, and `{@html}`, for example), the plugin rewrites that part of a component before Svelte compiles it, so you write those features the usual way.
+On a device, the DOM is a light tree in JavaScript, which your code and Svelte read without leaving the engine. It writes every change into a binary buffer and hands the buffer to the core at the end of each update, synchronously.
 
 ### Hermes
 

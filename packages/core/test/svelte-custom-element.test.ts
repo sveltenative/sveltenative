@@ -1,10 +1,10 @@
 import "#dom/html-element";
+import { render } from "@nativium/svelte/headless";
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
 import type { AXNode } from "#a11y";
 import { walk } from "#a11y";
 import { installWindow } from "#dom/window";
-import { render } from "@nativium/core/headless";
 
 installWindow();
 const { default: GreetingUser } =

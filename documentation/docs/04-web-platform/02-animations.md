@@ -120,7 +120,7 @@ A scroll-driven animation reports `currentTime`, `startTime`, and its computed t
 
 ## Svelte transitions
 
-The custom renderer that Nativium builds on doesn't support transitions yet, so the Vite plugin restores them when it compiles a component. You write `transition:`, `in:`, `out:`, and `animate:` as usual, and Svelte's own transition code runs them:
+You write `transition:`, `in:`, `out:`, and `animate:` as usual, and Svelte's own transition code runs them on a device:
 
 ```svelte
 <script lang="ts">

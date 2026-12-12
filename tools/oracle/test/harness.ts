@@ -6,7 +6,8 @@ import {
   removeStyle,
   styles,
 } from "@nativium/core/internal/renderer";
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { Buffer } from "node:buffer";
 import {
   mkdirSync,
@@ -154,6 +155,7 @@ export async function startOracle({
     logLevel: "error",
     mode: "development",
     plugins: [
+      svelte(),
       nativium(),
       {
         name: "oracle",

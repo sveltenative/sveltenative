@@ -42,7 +42,7 @@ if (handoff == null) {
       .filter((snapshot) => snapshot != null);
     expect(
       JSON.parse(readFileSync(warnedFile, "utf8")),
-      "run pnpm web-gaps to regenerate packages/core/src/web-support.json",
+      "run pnpm web-gaps to regenerate packages/vite/src/web-support.json",
     ).toEqual(warned(snapshots));
   });
 

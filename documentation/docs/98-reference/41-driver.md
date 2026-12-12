@@ -134,7 +134,7 @@ nativium drive clock [pause | resume | advance <ms> | now]
 
 ## perf
 
-Prints statistics about recent flushes from the renderer to the core.
+Prints statistics about recent flushes from the DOM to the core.
 
 ```sh
 nativium drive perf

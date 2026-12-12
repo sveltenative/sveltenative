@@ -1,5 +1,5 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import { render } from "@nativium/core/headless";
 import {
   openPermissionSettings,
   permissionDetails,
