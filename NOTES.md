@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: fullscreen event order and frame tasks
+
+- Chromium resolves the `requestFullscreen()` promise first and fires `fullscreenchange` in a later rendering update. The runtime fired the event first in the headless host and on Android, while on iOS it followed Chromium's order.
+- The `requestAnimationFrame` wrapper and the renderer's own frame callback both call `beginFrame()`, so a task that `inNextFrame()` queued while a frame ran used to run in that same frame. Now a task queued inside a frame waits until `endFrame()`, which moves it to the next frame.
+- The Android host ran every animation frame callback in one entry and ran a microtask checkpoint only after the last one. It now enters once per callback, the way the iOS host already did, because HTML's "clean up after running script" requires it.
+- The wrapper around `requestAnimationFrame` calls `beginFrame()` before it runs the page's callback, in the same host call, so microtasks that an event listener queued at the start of the frame had to wait until after that callback. When the start of the frame dispatched an event or ran a task, the wrapper now runs the callback in a microtask queued after the listener's.
+- On sn-shared and sn-android-2, a probe that taps a button to call `requestFullscreen()` logs the promise, then `fullscreenchange`, then the listener's microtask, which is Chromium's order.
+
 ### 2026-12-11: scripts in frames, each in its own realm
 
 - Hosts expose Hermes realms (patches `0007` and `0008`) as `createRealm()` and `evaluateInRealm(global, source, url)` in the shared C++ host. The headless host backs them with Node `vm` contexts. Each `FrameWindow` gets a realm when it's created and keeps that realm for the window's life, which spans the initial `about:blank` document and the `srcdoc` that replaces it.

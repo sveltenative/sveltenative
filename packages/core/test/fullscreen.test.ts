@@ -77,6 +77,34 @@ describe("element fullscreen", () => {
     await app.destroy();
   });
 
+  it("resolves the request before it fires fullscreenchange, as Chromium does", async () => {
+    const { app, activate } = setup();
+    const element = box("a");
+    const order: Array<string> = [];
+    document.addEventListener("fullscreenchange", () => {
+      order.push("change");
+      queueMicrotask(() => {
+        order.push("change microtask");
+      });
+    });
+    activate();
+    const request = element.requestFullscreen();
+    requestAnimationFrame(() => {
+      order.push("frame");
+      requestAnimationFrame(() => {
+        order.push("frame");
+      });
+    });
+    await request;
+    order.push("resolved");
+    await frame();
+    await frame();
+    const change = order.indexOf("change");
+    expect(order.indexOf("resolved")).toBeLessThan(change);
+    expect(order[change + 1]).toBe("change microtask");
+    await app.destroy();
+  });
+
   it("stacks elements, pops one per exit, and exits when the element is removed", async () => {
     const { app, activate, events } = setup();
     const first = box("a");

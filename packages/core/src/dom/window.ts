@@ -6,7 +6,7 @@ import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { profile } from "#profile";
 import {
-  beginFrame,
+  didBeginFrame,
   didRequestClose,
   document,
   elementById,
@@ -1263,10 +1263,13 @@ export function installWindow(): void {
   if (!framed.has(frame)) {
     const startingFrame = (callback: FrameRequestCallback): number =>
       frame((time) => {
-        beginFrame();
-        runScript("FrameRequestCallback", "user-callback", callback, [
-          relativeTime(time),
-        ]);
+        const run = (): void => {
+          runScript("FrameRequestCallback", "user-callback", callback, [
+            relativeTime(time),
+          ]);
+        };
+        if (didBeginFrame()) queueMicrotask(run);
+        else run();
       });
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);

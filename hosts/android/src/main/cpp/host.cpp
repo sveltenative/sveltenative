@@ -2262,17 +2262,15 @@ struct Host {
     uint32_t flags = sn_core_tick(core, timestamp);
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     if (flags & TICK_CHANGED) sync(true);
-    enter([&] {
-      int32_t last = 0;
-      for (;;) {
-        auto next = running.upper_bound(last);
-        if (next == running.end()) break;
-        last = next->first;
-        jsi::Function callback = std::move(next->second);
-        running.erase(next);
-        attempt([&] { callback.call(*runtime, timestamp); });
-      }
-    });
+    int32_t last = 0;
+    for (;;) {
+      auto next = running.upper_bound(last);
+      if (next == running.end()) break;
+      last = next->first;
+      jsi::Function callback = std::move(next->second);
+      running.erase(next);
+      enter([&] { callback.call(*runtime, timestamp); });
+    }
     wake();
   }
 
