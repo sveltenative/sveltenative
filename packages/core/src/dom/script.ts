@@ -18,9 +18,11 @@ import {
   fetchModule,
   inlineModule,
   linkModule,
+  mainModules,
+  modulesOf,
   registerImportMap,
 } from "#web/modules";
-import { documentRealms, inRealm } from "./realms.ts";
+import { documentLoads, documentRealms, inRealm } from "./realms.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
@@ -45,6 +47,7 @@ const JAVASCRIPT = new Set([
 const SCRIPT_KINDS = new Set(["module", "importmap", "speculationrules"]);
 
 const pending = watchElements("script");
+const moduleChains = new WeakMap<SNDocument, Promise<void>>();
 const claimed = new Set<SNElement>();
 const state: { current: SNElement | null; isInstalled: boolean } = {
   current: null,
@@ -101,11 +104,13 @@ async function moduleGraph(
   src: string | null,
   source: string,
   context: string,
+  realm: object | null,
+  url: string,
 ): Promise<ModuleRecord> {
-  if (src != null) return fetchModule(src);
-  const url = document.URL;
+  const map = realm == null ? mainModules : modulesOf(realm);
+  if (src != null) return fetchModule(src, null, map);
   await Promise.resolve();
-  return inlineModule(source, url, context);
+  return inlineModule(source, url, context, map);
 }
 
 async function reportRejection(evaluation: Promise<void>): Promise<void> {
@@ -121,18 +126,30 @@ async function runModule(
   src: string | null,
   source: string,
   context: string,
+  realm: object | null = null,
+  after: Promise<void> | null = null,
 ): Promise<void> {
   let record: ModuleRecord;
   try {
-    record = await moduleGraph(src, source, context);
+    record = await moduleGraph(
+      src,
+      source,
+      context,
+      realm,
+      element.ownerDocument?.baseURI ?? document.baseURI,
+    );
     await linkModule(record);
   } catch (error) {
     if (error instanceof FetchFailure) fire(element, "error");
     else report(error);
     return;
+  } finally {
+    if (after != null) await after;
   }
   try {
-    const evaluation = evaluateModule(record);
+    const evaluation = inRealm(realm, (): Promise<void> | null =>
+      evaluateModule(record),
+    );
     if (evaluation != null) void reportRejection(evaluation);
   } catch (error) {
     report(error);
@@ -219,6 +236,56 @@ function prepare(element: SNElement): void {
   evaluate(element, source, document.URL, null);
 }
 
+async function nextTask(): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function delayLoad(owner: SNDocument, run: Promise<void>): void {
+  const delays = documentLoads.get(owner);
+  if (delays == null) documentLoads.set(owner, [run]);
+  else delays.push(run);
+}
+
+function frameImportMap(
+  element: SNElement,
+  owner: SNDocument,
+  realm: object,
+  src: string | null,
+  source: string,
+): void {
+  if (src != null) {
+    fire(element, "error");
+    return;
+  }
+  try {
+    registerImportMap(source, owner.baseURI, modulesOf(realm));
+  } catch (error) {
+    report(error);
+  }
+}
+
+function frameModule(
+  element: SNElement,
+  owner: SNDocument,
+  realm: object,
+  src: string | null,
+  source: string,
+): void {
+  const isAsync = element.hasAttribute("async");
+  const run = runModule(
+    element,
+    src == null ? null : element.src,
+    source,
+    "",
+    realm,
+    isAsync ? null : (moduleChains.get(owner) ?? nextTask()),
+  );
+  if (!isAsync) moduleChains.set(owner, run);
+  delayLoad(owner, run);
+}
+
 function prepareInFrame(
   element: SNElement,
   type: "classic" | "module" | "importmap" | "speculationrules",
@@ -227,16 +294,13 @@ function prepareInFrame(
 ): void {
   const owner = element.ownerDocument;
   const realm = owner == null ? undefined : documentRealms.get(owner);
-  if (
-    type !== "classic" ||
-    realm == null ||
-    owner == null ||
-    element.getRootNode() !== owner ||
-    element.hasAttribute("nomodule")
-  )
-    return;
-  if (src != null) void fetchAndRun(element, element.src, realm);
-  else evaluate(element, source, owner.URL, realm);
+  if (realm == null || owner == null || element.getRootNode() !== owner) return;
+  if (type === "importmap") frameImportMap(element, owner, realm, src, source);
+  else if (type === "module") frameModule(element, owner, realm, src, source);
+  else if (type === "classic" && !element.hasAttribute("nomodule")) {
+    if (src != null) delayLoad(owner, fetchAndRun(element, element.src, realm));
+    else evaluate(element, source, owner.URL, realm);
+  }
 }
 
 function connectedScripts(): Array<SNElement> {

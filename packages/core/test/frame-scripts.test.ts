@@ -141,3 +141,31 @@ it("gives each side of a frame's messages the other side's window as their sourc
       .toSorted((left, right) => left.localeCompare(right));
   });
 });
+
+it("runs module scripts in the frame's realm with the frame's import map", async () => {
+  await compare(async () => {
+    const log: Array<unknown> = [];
+    Reflect.set(globalThis, "frameLog", log);
+    const frame = document.createElement("iframe");
+    const lib =
+      "data:text/javascript,export default [1, 2]; export const kind = 'lib';";
+    frame.srcdoc = [
+      `<!doctype html><script type=importmap>{"imports":{"lib":"${lib}"}}</script>`,
+      "<script type=module>import list, { kind } from 'lib'; parent.frameLog.push(['module', kind, Array.isArray(list), Object.getPrototypeOf(list) === Array.prototype, Object.is(Array, parent.Array), typeof this, import.meta.url, document.currentScript]);</script>",
+      "<script>parent.frameLog.push(['classic', document.readyState]); import('lib').then((m) => parent.frameLog.push(['dynamic', m.kind]));",
+      "document.addEventListener('readystatechange', () => parent.frameLog.push(['readystatechange', document.readyState]));",
+      "addEventListener('DOMContentLoaded', (event) => parent.frameLog.push(['DOMContentLoaded', document.readyState, event.target === document]));</script>",
+      "<script type=module>parent.frameLog.push(['second module', document.readyState]);</script>",
+    ].join("");
+    await new Promise((resolve) => {
+      frame.addEventListener("load", () => {
+        log.push(["iframe load", frame.contentDocument?.readyState]);
+        resolve(null);
+      });
+      document.body.append(frame);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    frame.remove();
+    return log;
+  });
+});
