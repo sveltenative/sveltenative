@@ -46,6 +46,7 @@ typedef struct {
 } SNWorkerNatives;
 
 FOUNDATION_EXPORT void SNSetWorkerNatives(SNWorkerNatives natives);
+FOUNDATION_EXPORT void SNSetCanvasWindow(uint32_t canvas, void *_Nullable window);
 
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>

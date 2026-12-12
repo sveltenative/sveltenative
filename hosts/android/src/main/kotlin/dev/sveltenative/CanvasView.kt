@@ -5,17 +5,21 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathIterator
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Looper
 import android.text.TextPaint
 import android.view.Choreographer
-import android.view.View
+import android.view.Surface
+import android.view.TextureView
+import android.widget.FrameLayout
 import dev.sveltenative.specs.SnCanvasChanges
 import dev.sveltenative.specs.SnCanvasEvents
 import dev.sveltenative.specs.SnCanvasProps
@@ -29,8 +33,15 @@ import kotlin.math.roundToInt
 internal class SnCanvasView(
   context: Context,
   @Suppress("UNUSED_PARAMETER") events: SnCanvasEvents,
-) : View(context), Choreographer.FrameCallback, SnCanvasViewSpec {
+) : FrameLayout(context), Choreographer.FrameCallback, SnCanvasViewSpec, TextureView.SurfaceTextureListener {
   private var canvas = 0
+  private var surface: TextureView? = null
+  private var window: Surface? = null
+  private var windowCanvas = 0
+  private var pixelWidth = 0
+  private var pixelHeight = 0
+  private var isDirect = false
+  private val transform = Matrix()
   private var version = 0L
   private var bitmap: Bitmap? = null
   private var buffer: ByteBuffer? = null
@@ -49,12 +60,14 @@ internal class SnCanvasView(
     set(value) {
       field = value
       invalidate()
+      placeSurface()
     }
 
   var position = listOf(0.5, 0.5)
     set(value) {
       field = value
       invalidate()
+      placeSurface()
     }
 
   var rendering = "auto"
@@ -64,15 +77,90 @@ internal class SnCanvasView(
       invalidate()
     }
 
+  init {
+    setWillNotDraw(false)
+  }
+
   override fun update(props: SnCanvasProps, changed: SnCanvasChanges) {
     if (changed.live) isLive = props.live
     if (changed.fit) fit = props.fit
     if (changed.position) position = props.position
     if (changed.rendering) rendering = props.rendering
+    if (changed.canvas || changed.gpu || changed.width || changed.height) {
+      pixelWidth = props.width
+      pixelHeight = props.height
+      if (changed.canvas) detachSurface()
+      if (props.gpu) attachSurface(props.canvas) else detachSurface()
+      surface?.surfaceTexture?.setDefaultBufferSize(max(pixelWidth, 1), max(pixelHeight, 1))
+      placeSurface()
+    }
+    if (changed.direct) {
+      isDirect = props.direct
+      invalidate()
+    }
     if (changed.canvas) show(props.canvas)
   }
 
-  override fun close() = stop()
+  override fun close() {
+    stop()
+    detachSurface()
+  }
+
+  private fun attachSurface(id: Int) {
+    if (surface != null) return
+    windowCanvas = id
+    val view = TextureView(context)
+    view.isOpaque = false
+    view.surfaceTextureListener = this
+    addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    surface = view
+  }
+
+  private fun detachSurface() {
+    val view = surface ?: return
+    releaseWindow()
+    view.surfaceTextureListener = null
+    removeView(view)
+    surface = null
+  }
+
+  private fun releaseWindow() {
+    val current = window ?: return
+    CanvasBridge.setWindow(windowCanvas, null)
+    current.release()
+    window = null
+  }
+
+  override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+    texture.setDefaultBufferSize(max(pixelWidth, 1), max(pixelHeight, 1))
+    val next = Surface(texture)
+    window = next
+    CanvasBridge.setWindow(windowCanvas, next)
+    placeSurface()
+  }
+
+  override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = placeSurface()
+
+  override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+    releaseWindow()
+    return true
+  }
+
+  override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    super.onLayout(changed, left, top, right, bottom)
+    placeSurface()
+  }
+
+  private fun placeSurface() {
+    val view = surface ?: return
+    if (pixelWidth <= 0 || pixelHeight <= 0 || width <= 0 || height <= 0) return
+    fitted(pixelWidth.toFloat(), pixelHeight.toFloat())
+    transform.setScale(target.width() / width, target.height() / height)
+    transform.postTranslate(target.left, target.top)
+    view.setTransform(transform)
+  }
 
   fun show(id: Int) {
     canvas = id
@@ -138,6 +226,7 @@ internal class SnCanvasView(
   }
 
   override fun onDraw(canvas: Canvas) {
+    if (isDirect && surface != null) return
     val image = bitmap ?: return
     fitted(image.width.toFloat(), image.height.toFloat())
     canvas.save()
@@ -178,6 +267,8 @@ internal object CanvasBridge {
   @JvmStatic external fun info(id: Int, out: LongArray): Boolean
 
   @JvmStatic external fun read(id: Int, target: ByteBuffer): Long
+
+  @JvmStatic external fun setWindow(id: Int, surface: Surface?)
 
   @JvmStatic external fun install()
 

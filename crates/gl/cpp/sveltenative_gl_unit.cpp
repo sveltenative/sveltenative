@@ -36,8 +36,8 @@ void installContext(jsi::Runtime &rt, jsi::Object &target) {
   define(rt, target, "resolve", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     return static_cast<double>(sn_gl_resolve(number<uint32_t>(rt, args, count, 0)));
   });
-  define(rt, target, "present", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
-    return sn_gl_present(number<uint32_t>(rt, args, count, 0)) != 0;
+  define(rt, target, "present", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+    return sn_gl_present(number<uint32_t>(rt, args, count, 0), number<uint32_t>(rt, args, count, 1)) != 0;
   });
   define(rt, target, "clearDrawingBuffer", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
     sn_gl_clear_drawing_buffer(number<uint32_t>(rt, args, count, 0));
@@ -68,6 +68,10 @@ void installContext(jsi::Runtime &rt, jsi::Object &target) {
 
 }
 
+}
+
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_window(uint32_t canvas, void *window) {
+  sn_gl_set_window(canvas, window);
 }
 
 extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
