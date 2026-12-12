@@ -29,6 +29,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Proof: on sn-android (an Android 17 arm64 emulator), `clip.mp4` (H.264), `clip.webm` (VP9), and `clip-av1.mp4` (AV1) all reached `readyState` 4 and played with correct frames. H.264 moved from `c2.goldfish.h264.decoder` to `c2.android.avc.decoder`, VP9 moved from `c2.goldfish.vp9.decoder` to libvpx, and AV1 went straight to dav1d. Chrome on the same emulator played all three clips and created no `MediaCodec`.
 - Prior art checked: Chromium's decoder selection in `media_codec_video_decoder.cc` and `MediaCodecUtil.isSoftwareCodec`, Media3's decoder module READMEs (dav1d replaced libgav1 in 1.9.0), expo-video, and react-native-video. expo-video and react-native-video both use a plain `DefaultRenderersFactory` with decoder fallback and ship no software video decoder.
 
+### 2026-12-11: eval globals and temporal dead zone messages in Hermes
+
+- `0009` in `hermes/patches` makes a `var` or function that `eval` code declares at the top level a configurable property of the global object, so `delete` removes it, as EvalDeclarationInstantiation requires and Chromium does. Hermes made it non-configurable instead, the way a script's `var` stays non-configurable, and under `eval-code` and `global-code` the patch passes 23 more test262 tests.
+- `0010` names the binding in a temporal dead zone error: `Cannot access 'x' before initialization` instead of `accessing an uninitialized variable`, which covers reads through an import cycle. `ThrowIfEmpty` carries the name as a string operand, which moves the bytecode version to 100 and grows the counter app's bytecode by 0.25 percent (8.6 KB of 3.4 MB).
+- `0010` also uses Chromium's messages when a derived class constructor uses `this` before `super()`, calls `super()` twice, or returns a primitive.
+- When code reads a global `let`, `const`, or `class` binding before its initialization, Chromium says `x is not defined` unless the code belongs to the script that declared the binding, and direct `eval` code counts as part of its caller's script. Because each realm now records the script that declared each binding, Hermes gives the same message.
+- On sn-shared and sn-android, a probe of these cases (closures, `eval`, the `Function` constructor, derived constructors, inline scripts, and an import cycle) gives the same output as Chromium, except that the import cycle didn't run on Android (see Deferred bugs). `check-hermes` passes on macOS, while test262 fails the same 266 tests as before.
+
 ### 2026-12-11: realms in Hermes
 
 - `0007` in `hermes/patches` adds realms to Hermes. One runtime can now hold more than one global object, each with its own intrinsics, builtins, and global lexical scope (the same way a V8 context or a JavaScriptCore global object does). Objects pass between realms synchronously and keep their identity. This is the engine part of same-origin frames that run scripts, where `frame.contentWindow.Array !== Array`. The `contentDocument` line in Known differences stays until frames run scripts.
@@ -1733,6 +1741,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
+
+- In `sveltenative dev` on sn-android, module scripts fail because `__sveltenative/script-parser.js` doesn't load from the dev server (`did not load`).
 - The element-timing and largest-contentful-paint WPT tests for MathML elements wait for the MathML layout batch.
 - The layout-instability `sub-frame` test waits for sub-frames (batch 13).
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
