@@ -108,8 +108,15 @@ async function goto(target: string): Promise<void> {
 }
 
 async function reload(): Promise<void> {
-  await drive("eval", ["setTimeout(() => location.reload(), 0)"]);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await drive("eval", [
+    "globalThis.reloading = true; setTimeout(() => location.reload(), 0)",
+  ]);
+  await until(
+    async () =>
+      (await drive("eval", [
+        'document.readyState === "complete" && globalThis.reloading !== true',
+      ])) === true,
+  );
 }
 
 function count(fragment: string): number {

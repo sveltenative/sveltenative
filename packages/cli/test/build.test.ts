@@ -30,21 +30,15 @@ const counter = fileURLToPath(
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
 
-async function until(isReady: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (isReady()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("timed out");
-}
-
 async function serve(
   bundle: string,
   requests: Array<string> = [],
+  onRequest: (pathname: string) => void = () => {},
 ): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     requests.push(url.pathname);
+    onRequest(url.pathname);
     const file = path.join(bundle, url.pathname);
     if (existsSync(file) && statSync(file).isFile()) {
       response.end(readFileSync(file));
@@ -71,7 +65,10 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     true,
   );
   const requests: Array<string> = [];
-  const { server, port } = await serve(app.bundle, requests);
+  const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
+  const { server, port } = await serve(app.bundle, requests, (pathname) => {
+    if (pathname.startsWith("/images/")) resolve();
+  });
   const probe = path.join(app.bundle, "strict-probe.js");
   writeFileSync(
     probe,
@@ -80,14 +77,10 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
     await host.start();
-    await until(
-      () =>
-        Number(host.evaluate('document.querySelectorAll("article").length')) >=
-        20,
-    );
-    await until(() =>
-      requests.some((request) => request.startsWith("/images/")),
-    );
+    await imageRequested;
+    expect(
+      Number(host.evaluate('document.querySelectorAll("article").length')),
+    ).toBeGreaterThanOrEqual(20);
     expect(requests).toContain("/api/posts/0.json");
     expect(host.evaluate("globalThis.strictProbe")).toBe(true);
   } finally {
