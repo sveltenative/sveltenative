@@ -20,6 +20,7 @@ import {
 import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
@@ -208,8 +209,20 @@ function runTasks(): void {
   task?.run();
 }
 
+const SESSION_EVENTS = new Set([
+  "playing",
+  "pause",
+  "ended",
+  "emptied",
+  "durationchange",
+  "ratechange",
+  "seeked",
+  "volumechange",
+]);
+
 function fire(target: SNElement, type: string, isBubbling = false): void {
   target.dispatchEvent(new Event(type, { bubbles: isBubbling }));
+  if (SESSION_EVENTS.has(type)) mediaPlaybackChanged(target, type);
 }
 
 function resolved(url: string): string {
