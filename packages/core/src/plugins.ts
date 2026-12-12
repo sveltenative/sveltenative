@@ -44,6 +44,7 @@ import {
 import { templateOf } from "./template.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 import { lazyParts } from "./vite-parts.ts";
+import { buildNative, topLevelAwait } from "./vite-tla.ts";
 import {
   emitWorkers,
   originalMetaURL,
@@ -832,12 +833,16 @@ function native(
           },
         },
         optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
+        ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
         builder: {
           async buildApp(builder) {
             const names = kit == null ? ["client", NATIVE] : [];
             for (const name of names) {
               const environment = builder.environments[name];
-              if (environment != null) await builder.build(environment);
+              if (environment != null)
+                await (name === NATIVE
+                  ? buildNative(builder, environment)
+                  : builder.build(environment));
             }
           },
         },
@@ -933,7 +938,7 @@ function native(
       async handler(builder) {
         const environment = builder.environments[NATIVE];
         if (kit != null && environment != null)
-          await builder.build(environment);
+          await buildNative(builder, environment);
       },
     },
     buildStart() {
@@ -1023,6 +1028,7 @@ export function nativePlugins({
         ...workerPlugins(workers),
         inlineCss(),
         lowerSyntax(),
+        topLevelAwait(),
         capabilities.plugin,
       ],
       NATIVE,

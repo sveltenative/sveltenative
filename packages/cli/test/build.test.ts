@@ -27,6 +27,7 @@ const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
 const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),
 );
+const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
 
@@ -83,6 +84,50 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     ).toBeGreaterThanOrEqual(20);
     expect(requests).toContain("/api/posts/0.json");
     expect(host.evaluate("globalThis.strictProbe")).toBe(true);
+  } finally {
+    host.close();
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 180_000);
+
+it("runs top-level await in Chromium's module order and compiles a worker that awaits", async () => {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(tla, { outDir: out });
+  const { server, port } = await serve(app.bundle);
+  const probe = path.join(app.bundle, "strict-probe.js");
+  writeFileSync(
+    probe,
+    `${readFileSync(path.join(app.bundle, "main.js"), "utf8")}${STRICT_PROBE}`,
+  );
+  const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
+  try {
+    await host.start();
+    await until(() =>
+      String(host.evaluate("JSON.stringify(globalThis.tlaOrder)")).includes(
+        "lazy 4",
+      ),
+    );
+    expect(
+      JSON.parse(String(host.evaluate("JSON.stringify(globalThis.tlaOrder)"))),
+    ).toEqual([
+      "slow start",
+      "sibling",
+      "slow end",
+      "main",
+      "lazy start",
+      "lazy end",
+      "lazy 4",
+    ]);
+    expect(host.evaluate("globalThis.strictProbe")).toBe(true);
+    expect(
+      readdirSync(app.bundle, { recursive: true, encoding: "utf8" }),
+    ).toEqual(
+      expect.arrayContaining([
+        "main.hbc",
+        expect.stringMatching(/worker-\w+\.hbc$/),
+      ]),
+    );
   } finally {
     host.close();
     server.close();
