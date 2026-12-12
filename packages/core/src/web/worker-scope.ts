@@ -1,6 +1,7 @@
+import type { ModuleRecord } from "./modules.ts";
 import { runClassicScript, setParserURL } from "./classic-script.ts";
-import { transferList } from "./clone.ts";
 import "./common.ts";
+import { transferList } from "./clone.ts";
 import { define } from "./define.ts";
 import {
   dispatch,
@@ -24,7 +25,12 @@ import {
   setRuntimeURL,
   STORAGE,
 } from "./messaging.ts";
-import { evaluateModule, inlineModule, linkModule } from "./modules.ts";
+import {
+  evaluateModule,
+  fetchModule,
+  inlineModule,
+  linkModule,
+} from "./modules.ts";
 import { part } from "./parts.ts";
 import { relayEvent } from "./relay.ts";
 import { URL } from "./url/url.ts";
@@ -83,10 +89,10 @@ function reportError(error: unknown): void {
 
 const held: { messages: Array<() => void> | null } = { messages: null };
 
-async function runModule(source: string, url: string): Promise<void> {
+async function runModule(load: () => Promise<ModuleRecord>): Promise<void> {
   held.messages = [];
   try {
-    const record = inlineModule(source, url);
+    const record = await load();
     await linkModule(record);
     try {
       await evaluateModule(record);
@@ -103,14 +109,22 @@ async function runModule(source: string, url: string): Promise<void> {
   }
 }
 
+function isBundled(url: string): boolean {
+  return new URL(url).pathname.includes("/__sveltenative/");
+}
+
 function didRunScript(url: string, context = ""): boolean {
   const isModule = settings.type === "module";
+  if (isModule && /^https?:/u.test(url) && !isBundled(url)) {
+    void runModule(async () => fetchModule(url));
+    return true;
+  }
   const source =
     !isModule || url.startsWith("blob:") || url.startsWith("data:")
       ? native.read?.(url)
       : null;
   if (source == null) return native.load?.(url) === true;
-  if (isModule) void runModule(source, url);
+  if (isModule) void runModule(async () => inlineModule(source, url));
   else runClassicScript(source, url, context);
   return true;
 }
