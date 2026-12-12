@@ -1,4 +1,5 @@
 import type { SNElement } from "#renderer";
+import type { Event } from "#web/events";
 import { document, onFlush } from "#renderer";
 import { URLPattern } from "#web/parts/urlpattern/url-pattern";
 import Storage from "#web/storage.native";
@@ -350,7 +351,8 @@ function watchViewport(): void {
 }
 
 function pressed(event: Event): void {
-  if (event instanceof PointerEvent) state.pointerY = event.clientY;
+  const y: unknown = Reflect.get(event, "clientY");
+  if (typeof y === "number" && event.type === "pointerdown") state.pointerY = y;
   const target = event.target as SNElement | null;
   const link = target?.closest(LINKS) as Link | null | undefined;
   if (link == null) return;
