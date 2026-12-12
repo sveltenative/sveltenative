@@ -49,18 +49,13 @@ import {
 type Handler = (...args: Array<unknown>) => unknown;
 
 class WorkerGlobalScope extends EventTarget {
-  static override [Symbol.hasInstance](value: unknown): boolean {
-    return (
-      value === globalThis ||
-      Function.prototype[Symbol.hasInstance].call(this, value)
-    );
-  }
-
   override [EVENT_OWNER](): object {
     return globalThis;
   }
 }
 class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+idl(WorkerGlobalScope, {}, "WorkerGlobalScope");
+idl(DedicatedWorkerGlobalScope, {}, "DedicatedWorkerGlobalScope");
 
 const scope = new DedicatedWorkerGlobalScope();
 const href = new URL(settings.url);
@@ -164,9 +159,7 @@ const languages = Object.freeze(
   settings.languages.length > 0 ? [...settings.languages] : ["en-US"],
 );
 
-try {
-  Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype);
-} catch {}
+Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype);
 
 Object.assign(globalThis, {
   self: globalThis,
