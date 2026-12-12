@@ -483,6 +483,7 @@ export class HeadlessData {
 export interface HeadlessDevice {
   readonly vibrations: Array<Array<number>>;
   isAwake;
+  fullscreen: "off" | "hidden" | "navigation";
   locked: string | null;
   badge: number | "flag";
   battery: HeadlessBattery;
