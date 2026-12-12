@@ -1642,7 +1642,24 @@ impl Layout<'_> {
             return [0.0, 0.0];
         };
         let slice = &inline.text[start as usize..end as usize];
-        self.state.fonts.used(item.aux, slice, style, self.measurer)
+        let fit = self.fit;
+        if fit.font == 1.0 {
+            let used = self.state.fonts.used(item.aux, slice, style, self.measurer);
+            return if fit.total == 1.0 {
+                used
+            } else {
+                used.map(|value| crate::device::scale_unit(value, fit.total))
+            };
+        }
+        let mut scaled = style.clone();
+        scaled.font_size *= fit.font;
+        let font = self.state.fonts.id(&scaled, self.measurer);
+        let used = self.state.fonts.used(font, slice, &scaled, self.measurer);
+        if fit.paint == 1.0 {
+            used
+        } else {
+            used.map(|value| crate::device::scale_unit(value, fit.paint))
+        }
     }
 
     fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
