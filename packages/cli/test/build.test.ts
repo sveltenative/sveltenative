@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   bundleApp,
   compile,
@@ -103,10 +103,13 @@ it("runs top-level await in Chromium's module order and compiles a worker that a
   const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
     await host.start();
-    await until(() =>
-      String(host.evaluate("JSON.stringify(globalThis.tlaOrder)")).includes(
-        "lazy 4",
-      ),
+    await vi.waitFor(
+      () => {
+        expect(
+          String(host.evaluate("JSON.stringify(globalThis.tlaOrder)")),
+        ).toContain("lazy 4");
+      },
+      { timeout: 60_000, interval: 25 },
     );
     expect(
       JSON.parse(String(host.evaluate("JSON.stringify(globalThis.tlaOrder)"))),
