@@ -34,6 +34,7 @@ macro_rules! procs {
 procs! {
     create_instance: WGPUProcCreateInstance = "wgpuCreateInstance",
     instance_process_events: WGPUProcInstanceProcessEvents = "wgpuInstanceProcessEvents",
+    instance_release: WGPUProcInstanceRelease = "wgpuInstanceRelease",
     instance_request_adapter: WGPUProcInstanceRequestAdapter = "wgpuInstanceRequestAdapter",
     instance_wait_any: WGPUProcInstanceWaitAny = "wgpuInstanceWaitAny",
     instance_get_wgsl_language_features: WGPUProcInstanceGetWGSLLanguageFeatures = "wgpuInstanceGetWGSLLanguageFeatures",
@@ -130,6 +131,10 @@ procs! {
     queue_submit: WGPUProcQueueSubmit = "wgpuQueueSubmit",
     queue_write_buffer: WGPUProcQueueWriteBuffer = "wgpuQueueWriteBuffer",
     queue_write_texture: WGPUProcQueueWriteTexture = "wgpuQueueWriteTexture",
+    device_create_external_texture: WGPUProcDeviceCreateExternalTexture = "wgpuDeviceCreateExternalTexture",
+    external_texture_expire: WGPUProcExternalTextureExpire = "wgpuExternalTextureExpire",
+    external_texture_refresh: WGPUProcExternalTextureRefresh = "wgpuExternalTextureRefresh",
+    external_texture_release: WGPUProcExternalTextureRelease = "wgpuExternalTextureRelease",
     compute_pass_encoder_set_immediates: WGPUProcComputePassEncoderSetImmediates = "wgpuComputePassEncoderSetImmediates",
     render_pass_encoder_set_immediates: WGPUProcRenderPassEncoderSetImmediates = "wgpuRenderPassEncoderSetImmediates",
     render_bundle_encoder_set_immediates: WGPUProcRenderBundleEncoderSetImmediates = "wgpuRenderBundleEncoderSetImmediates",
@@ -188,6 +193,7 @@ pub(crate) enum Kind {
     ComputePassEncoder,
     ComputePipeline,
     Device,
+    ExternalTexture,
     PipelineLayout,
     QuerySet,
     Queue,
@@ -203,7 +209,7 @@ pub(crate) enum Kind {
 
 pub(crate) struct Shared {
     pub procs: Procs,
-    pub instance: WGPUInstance,
+    main: std::thread::ThreadId,
 }
 
 unsafe impl Send for Shared {}
@@ -215,17 +221,58 @@ pub(crate) fn shared() -> Option<&'static Shared> {
     SHARED.get().and_then(Option::as_ref)
 }
 
-#[derive(Default)]
 pub(crate) struct State {
     objects: Vec<Option<(Kind, *mut c_void)>>,
     free: Vec<u32>,
+    instance: WGPUInstance,
     pub events: Writer,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        let Some(shared) = shared() else { return };
+        if self.instance.is_null() || std::thread::current().id() == shared.main {
+            return;
+        }
+        for (kind, handle) in self.objects.drain(..).flatten() {
+            unsafe { release_handle(&shared.procs, kind, handle) };
+        }
+        unsafe { shared.procs.instance_release.unwrap()(self.instance) };
+    }
+}
+
+fn create_instance(procs: &Procs) -> WGPUInstance {
+    let features = [WGPUInstanceFeatureName_TimedWaitAny];
+    let descriptor = WGPUInstanceDescriptor {
+        nextInChain: core::ptr::null_mut(),
+        requiredFeatureCount: features.len(),
+        requiredFeatures: features.as_ptr(),
+        requiredLimits: core::ptr::null(),
+    };
+    match procs.create_instance {
+        Some(create) => unsafe { create(&descriptor) },
+        None => core::ptr::null_mut(),
+    }
+}
+
+pub(crate) fn instance() -> WGPUInstance {
+    let Some(shared) = shared() else {
+        return core::ptr::null_mut();
+    };
+    STATE.with_borrow_mut(|state| {
+        if state.instance.is_null() {
+            state.instance = create_instance(&shared.procs);
+        }
+        state.instance
+    })
 }
 
 thread_local! {
     pub(crate) static STATE: RefCell<State> = RefCell::new(State {
         objects: vec![None],
-        ..State::default()
+        free: Vec::new(),
+        instance: core::ptr::null_mut(),
+        events: Writer::default(),
     });
 }
 
@@ -272,7 +319,10 @@ pub fn release(id: u32) {
     }) else {
         return;
     };
-    let p = &shared.procs;
+    unsafe { release_handle(&shared.procs, kind, handle) };
+}
+
+unsafe fn release_handle(p: &Procs, kind: Kind, handle: *mut c_void) {
     unsafe {
         match kind {
             Kind::Adapter => p.adapter_release.unwrap()(handle),
@@ -284,6 +334,7 @@ pub fn release(id: u32) {
             Kind::ComputePassEncoder => p.compute_pass_encoder_release.unwrap()(handle),
             Kind::ComputePipeline => p.compute_pipeline_release.unwrap()(handle),
             Kind::Device => p.device_release.unwrap()(handle),
+            Kind::ExternalTexture => p.external_texture_release.unwrap()(handle),
             Kind::PipelineLayout => p.pipeline_layout_release.unwrap()(handle),
             Kind::QuerySet => p.query_set_release.unwrap()(handle),
             Kind::Queue => p.queue_release.unwrap()(handle),
@@ -305,25 +356,23 @@ pub unsafe fn init(get_proc_address: WGPUProcGetProcAddress) -> bool {
     SHARED
         .get_or_init(|| {
             let procs = unsafe { Procs::load(get_proc_address)? };
-            let features = [WGPUInstanceFeatureName_TimedWaitAny];
-            let descriptor = WGPUInstanceDescriptor {
-                nextInChain: core::ptr::null_mut(),
-                requiredFeatureCount: features.len(),
-                requiredFeatures: features.as_ptr(),
-                requiredLimits: core::ptr::null(),
-            };
-            let instance = unsafe { procs.create_instance?(&descriptor) };
+            let instance = create_instance(&procs);
             if instance.is_null() {
                 return None;
             }
-            Some(Shared { procs, instance })
+            STATE.with_borrow_mut(|state| state.instance = instance);
+            Some(Shared {
+                procs,
+                main: std::thread::current().id(),
+            })
         })
         .is_some()
+        && !instance().is_null()
 }
 
 pub fn poll(out: &mut [u8]) -> usize {
     let Some(shared) = shared() else { return 0 };
-    unsafe { shared.procs.instance_process_events.unwrap()(shared.instance) };
+    unsafe { shared.procs.instance_process_events.unwrap()(instance()) };
     STATE.with_borrow_mut(|state| state.events.drain_into(out))
 }
 

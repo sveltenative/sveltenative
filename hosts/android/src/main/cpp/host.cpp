@@ -965,6 +965,7 @@ class BlockingFetch {
 std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "android";
+  platform->units = {{"webgpu", "libsveltenative_gpu.so"}};
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
   platform->request = [scripts](const sveltenative::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](sveltenative::LogLevel level, const std::string& message) {

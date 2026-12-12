@@ -77,6 +77,8 @@ pub const READ_TEXTURE: u32 = 70;
 pub const INJECT_ERROR: u32 = 71;
 pub const COPY_EXTERNAL_IMAGE: u32 = 72;
 pub const SET_IMMEDIATES: u32 = 73;
+pub const IMPORT_EXTERNAL_TEXTURE: u32 = 74;
+pub const EXPIRE_EXTERNAL_TEXTURE: u32 = 75;
 
 pub const EVENT_ADAPTER: f64 = 1.0;
 pub const EVENT_DEVICE: f64 = 2.0;
@@ -695,7 +697,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                     compatibleSurface: core::ptr::null_mut(),
                 };
                 p.instance_request_adapter.unwrap()(
-                    shared.instance,
+                    crate::instance(),
                     &options,
                     WGPURequestAdapterCallbackInfo {
                         nextInChain: core::ptr::null_mut(),
@@ -711,10 +713,24 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 let adapter = get(r.u32(), Kind::Adapter);
                 let mut info: WGPUAdapterInfo = zeroed();
                 if p.adapter_get_info.unwrap()(adapter, &mut info) == WGPUStatus_Success {
-                    w.str(&text(info.vendor));
-                    w.str(&text(info.architecture));
-                    w.str(&text(info.device));
-                    w.str(&text(info.description));
+                    if cfg!(target_os = "ios") {
+                        let name: String = text(info.device)
+                            .split(' ')
+                            .next()
+                            .unwrap_or_default()
+                            .chars()
+                            .filter(char::is_ascii_alphanumeric)
+                            .map(|c| c.to_ascii_lowercase())
+                            .collect();
+                        for _ in 0..4 {
+                            w.str(&name);
+                        }
+                    } else {
+                        w.str(&text(info.vendor));
+                        w.str(&text(info.architecture));
+                        w.str(&text(info.device));
+                        w.str(&text(info.description));
+                    }
                     w.f64(f64::from(info.subgroupMinSize));
                     w.f64(f64::from(info.subgroupMaxSize));
                     w.f64(f64::from(info.adapterType));
@@ -750,7 +766,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
             }
             WGSL_FEATURES => {
                 let mut features: WGPUSupportedWGSLLanguageFeatures = zeroed();
-                p.instance_get_wgsl_language_features.unwrap()(shared.instance, &mut features);
+                p.instance_get_wgsl_language_features.unwrap()(crate::instance(), &mut features);
                 let list = if features.features.is_null() {
                     &[][..]
                 } else {
@@ -955,6 +971,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 let label = label(&mut r);
                 let count = r.usize();
                 let mut entries = Vec::with_capacity(count);
+                let mut chains: Vec<Box<WGPUExternalTextureBindingLayout>> = Vec::new();
                 for _ in 0..count {
                     let mut entry: WGPUBindGroupLayoutEntry = zeroed();
                     entry.binding = r.u32();
@@ -976,6 +993,16 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                         entry.storageTexture.access = r.u32();
                         entry.storageTexture.format = r.u32();
                         entry.storageTexture.viewDimension = r.u32();
+                    }
+                    if r.bool() != 0 {
+                        let mut chain = Box::new(WGPUExternalTextureBindingLayout {
+                            chain: WGPUChainedStruct {
+                                next: core::ptr::null_mut(),
+                                sType: WGPUSType_ExternalTextureBindingLayout,
+                            },
+                        });
+                        entry.nextInChain = (&raw mut *chain).cast();
+                        chains.push(chain);
                     }
                     entries.push(entry);
                 }
@@ -1014,6 +1041,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 let layout = get(r.u32(), Kind::BindGroupLayout);
                 let count = r.usize();
                 let mut entries = Vec::with_capacity(count);
+                let mut chains: Vec<Box<WGPUExternalTextureBindingEntry>> = Vec::new();
                 for _ in 0..count {
                     let mut entry: WGPUBindGroupEntry = zeroed();
                     entry.binding = r.u32();
@@ -1024,6 +1052,17 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                     match kind {
                         0 => entry.buffer = get(id, Kind::Buffer),
                         1 => entry.sampler = get(id, Kind::Sampler),
+                        3 => {
+                            let mut chain = Box::new(WGPUExternalTextureBindingEntry {
+                                chain: WGPUChainedStruct {
+                                    next: core::ptr::null_mut(),
+                                    sType: WGPUSType_ExternalTextureBindingEntry,
+                                },
+                                externalTexture: get(id, Kind::ExternalTexture),
+                            });
+                            entry.nextInChain = (&raw mut *chain).cast();
+                            chains.push(chain);
+                        }
                         _ => entry.textureView = get(id, Kind::TextureView),
                     }
                     entries.push(entry);
@@ -1837,6 +1876,18 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 0.0
             }
             READ_TEXTURE => read_texture(shared, &mut r, data),
+            IMPORT_EXTERNAL_TEXTURE => import_external_texture(shared, &mut r, data),
+            EXPIRE_EXTERNAL_TEXTURE => {
+                let texture = get(r.u32(), Kind::ExternalTexture);
+                if !texture.is_null() {
+                    if r.bool() != 0 {
+                        p.external_texture_refresh.unwrap()(texture);
+                    } else {
+                        p.external_texture_expire.unwrap()(texture);
+                    }
+                }
+                0.0
+            }
             COPY_EXTERNAL_IMAGE => copy_external_image(shared, &mut r, data),
             _ => 0.0,
         }
@@ -1928,6 +1979,86 @@ unsafe fn copy_external_image(shared: &crate::Shared, r: &mut Reader, data: &[u8
     1.0
 }
 
+unsafe fn import_external_texture(shared: &crate::Shared, r: &mut Reader, data: &[u8]) -> f64 {
+    let p = &shared.procs;
+    let device = get(r.u32(), Kind::Device);
+    let queue = get(r.u32(), Kind::Queue);
+    let label = label(r);
+    let width = r.u32();
+    let height = r.u32();
+    if device.is_null() || queue.is_null() {
+        return 0.0;
+    }
+    let size = WGPUExtent3D {
+        width: width.max(1),
+        height: height.max(1),
+        depthOrArrayLayers: 1,
+    };
+    unsafe {
+        let descriptor = WGPUTextureDescriptor {
+            nextInChain: core::ptr::null_mut(),
+            label: view(""),
+            usage: WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding,
+            dimension: WGPUTextureDimension_2D,
+            size,
+            format: WGPUTextureFormat_RGBA8Unorm,
+            mipLevelCount: 1,
+            sampleCount: 1,
+            viewFormatCount: 0,
+            viewFormats: core::ptr::null(),
+        };
+        let texture = p.device_create_texture.unwrap()(device, &descriptor);
+        if width > 0 && height > 0 {
+            let destination = WGPUTexelCopyTextureInfo {
+                texture,
+                mipLevel: 0,
+                origin: WGPUOrigin3D { x: 0, y: 0, z: 0 },
+                aspect: WGPUTextureAspect_All,
+            };
+            let layout = WGPUTexelCopyBufferLayout {
+                offset: 0,
+                bytesPerRow: width * 4,
+                rowsPerImage: height,
+            };
+            p.queue_write_texture.unwrap()(
+                queue,
+                &destination,
+                data.as_ptr().cast(),
+                data.len(),
+                &layout,
+                &size,
+            );
+        }
+        let plane = p.texture_create_view.unwrap()(texture, core::ptr::null());
+        let transfer = [1.0f32, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let gamut = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let extent = WGPUExtent2D {
+            width: size.width,
+            height: size.height,
+        };
+        let external = WGPUExternalTextureDescriptor {
+            nextInChain: core::ptr::null_mut(),
+            label,
+            plane0: plane,
+            plane1: core::ptr::null_mut(),
+            cropOrigin: WGPUOrigin2D { x: 0, y: 0 },
+            cropSize: extent,
+            apparentSize: extent,
+            doYuvToRgbConversionOnly: 1,
+            yuvToRgbConversionMatrix: core::ptr::null(),
+            srcTransferFunctionParameters: transfer.as_ptr(),
+            dstTransferFunctionParameters: transfer.as_ptr(),
+            gamutConversionMatrix: gamut.as_ptr(),
+            mirrored: 0,
+            rotation: WGPUExternalTextureRotation_Rotate0Degrees,
+        };
+        let handle = p.device_create_external_texture.unwrap()(device, &external);
+        p.texture_view_release.unwrap()(plane);
+        p.texture_release.unwrap()(texture);
+        f64::from(insert(Kind::ExternalTexture, handle))
+    }
+}
+
 unsafe fn read_texture(shared: &crate::Shared, r: &mut Reader, data: &mut [u8]) -> f64 {
     let p = &shared.procs;
     let device = get(r.u32(), Kind::Device);
@@ -1995,7 +2126,7 @@ unsafe fn read_texture(shared: &crate::Shared, r: &mut Reader, data: &mut [u8]) 
             future,
             completed: 0,
         };
-        p.instance_wait_any.unwrap()(shared.instance, 1, &mut wait, u64::MAX);
+        p.instance_wait_any.unwrap()(crate::instance(), 1, &mut wait, u64::MAX);
         let mut ok = status == WGPUMapAsyncStatus_Success;
         if ok {
             for y in 0..height as usize {
