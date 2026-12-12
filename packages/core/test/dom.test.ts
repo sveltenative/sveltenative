@@ -23,7 +23,7 @@ import { BroadcastChannel, MessagePort } from "#web/messaging";
 import { TextDecoderStream, TextEncoderStream } from "#web/streams";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { probes } from "./fixtures/dom-probes.ts";
 import { errorProbes } from "./fixtures/error-probes.ts";

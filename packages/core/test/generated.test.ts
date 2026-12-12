@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { AXNode } from "#a11y";
 import { walk } from "#a11y";
 import { internals, nodeIdOf, pseudo } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Generated from "./fixtures/Generated.svelte";
 
 type App = ReturnType<typeof render>;

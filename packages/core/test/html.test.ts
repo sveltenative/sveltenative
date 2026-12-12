@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { document } from "#renderer";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Html from "./fixtures/Html.svelte";
 
 function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {

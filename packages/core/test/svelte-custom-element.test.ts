@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AXNode } from "#a11y";
 import { walk } from "#a11y";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 
 installWindow();
 const { default: GreetingUser } =

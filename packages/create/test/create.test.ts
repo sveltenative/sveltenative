@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { create } from "create-sveltenative";
+import { create } from "create-nativium";
 
 const root = mkdtempSync(path.join(tmpdir(), "sn-create-"));
 
@@ -41,12 +41,12 @@ it("creates the files that the project structure page lists", () => {
     "vite.config.ts",
   ]);
   expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
-    `import { sveltenative } from "@sveltenative/core/vite";
+    `import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    ...sveltenative({ app: { name: "my-app", id: "com.example.myapp" } }),
+    ...nativium({ app: { name: "my-app", id: "com.example.myapp" } }),
   ],
 });
 `,
@@ -57,14 +57,14 @@ it("writes a SvelteKit config with the plugins on their own lines", () => {
   const app = scaffold("todos", { kit: true, tailwind: true, ui: true });
   expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
     `import adapter from "@sveltejs/adapter-node";
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
     tailwindcss(),
-    sveltenative({
+    nativium({
       kit: { adapter: adapter() },
       app: {
         name: "todos",

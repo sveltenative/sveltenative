@@ -246,13 +246,13 @@ class Frame {
       );
     if (this.view == null) return;
     this.run(
-      `__sveltenative.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
+      `__nativium.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
     );
   }
 
   private navigate(url: string): void {
     const next = new URL(url, document.URL).href;
-    this.run(`__sveltenative.navigate(${JSON.stringify(next)})`);
+    this.run(`__nativium.navigate(${JSON.stringify(next)})`);
   }
 
   private run(script: string): void {
@@ -350,7 +350,7 @@ class Frame {
   async read(): Promise<unknown> {
     const { view } = this;
     if (view == null || !this.isReady) return null;
-    const text = await view.methods.evaluate("__sveltenative.read()");
+    const text = await view.methods.evaluate("__nativium.read()");
     return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
@@ -399,7 +399,7 @@ class Frame {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
       this.run(
-        `__sveltenative.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
+        `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
       );
     }
     this.sent = next;

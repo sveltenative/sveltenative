@@ -120,7 +120,7 @@ A scroll-driven animation reports `currentTime`, `startTime`, and its computed t
 
 ## Svelte transitions
 
-The custom renderer that Svelte Native builds on doesn't support transitions yet, so the Vite plugin restores them when it compiles a component. You write `transition:`, `in:`, `out:`, and `animate:` as usual, and Svelte's own transition code runs them:
+The custom renderer that Nativium builds on doesn't support transitions yet, so the Vite plugin restores them when it compiles a component. You write `transition:`, `in:`, `out:`, and `animate:` as usual, and Svelte's own transition code runs them:
 
 ```svelte
 <script lang="ts">
@@ -157,7 +157,7 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 }
 ```
 
-`matchMedia` answers the same query and fires `change` when the setting changes. Svelte's `prefersReducedMotion` from `svelte/motion` works too, since it reads the same query. It's the easiest way to tone down a transition (the save button above uses it to fade without moving). On Android, native sheets, dialogs, and popups also skip their own animations when the setting is on. To try it without changing the device's settings, run [`sveltenative drive prefer reducedMotion=true`](driver#prefer).
+`matchMedia` answers the same query and fires `change` when the setting changes. Svelte's `prefersReducedMotion` from `svelte/motion` works too, since it reads the same query. It's the easiest way to tone down a transition (the save button above uses it to fade without moving). On Android, native sheets, dialogs, and popups also skip their own animations when the setting is on. To try it without changing the device's settings, run [`nativium drive prefer reducedMotion=true`](driver#prefer).
 
 ## Limits
 

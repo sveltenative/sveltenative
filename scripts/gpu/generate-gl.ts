@@ -436,10 +436,10 @@ function cppHeader(entries: Array<Entry>): string {
 
 function cppGlue(entries: Array<Entry>): string {
   const lines = [
-    '#include "sveltenative_gl_glue.hpp"',
-    '#include "sveltenative_gl_abi.h"',
+    '#include "nativium_gl_glue.hpp"',
+    '#include "nativium_gl_abi.h"',
     "",
-    "namespace sveltenative::gl {",
+    "namespace nativium::gl {",
     "",
     "void installGenerated(jsi::Runtime &rt, jsi::Object &target) {",
   ];
@@ -505,7 +505,7 @@ function napiGlue(entries: Array<Entry>): string {
     "",
     "use napi::bindgen_prelude::*;",
     "use napi_derive::napi;",
-    "use sveltenative_gl::abi::*;",
+    "use nativium_gl::abi::*;",
     "",
     "use crate::{bytes, strings};",
     "",
@@ -748,7 +748,7 @@ const entries = parse();
 const outputs: Record<string, string> = {
   "crates/gl/src/api.rs": rustApi(entries),
   "crates/gl/src/abi.rs": rustAbi(entries),
-  "crates/gl/include/sveltenative_gl_abi.h": cppHeader(entries),
+  "crates/gl/include/nativium_gl_abi.h": cppHeader(entries),
   "crates/gl/cpp/gl_glue_generated.cpp": cppGlue(entries),
   "crates/gpu-node/src/gl.rs": napiGlue(entries),
   "packages/core/src/web/parts/webgl/native.ts": typescript(entries),

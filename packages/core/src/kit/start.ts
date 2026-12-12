@@ -168,7 +168,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
 
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   const env = { ...payload, env: await publicEnv(payload) };
-  Object.assign(globalThis, { __sveltenative_kit: env });
+  Object.assign(globalThis, { __nativium_kit: env });
   servePrefetches();
   const started = cacheData(payload.version, async () => {
     const client = await kit.client();
@@ -193,7 +193,7 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   started();
   const { goto } = await kit.client();
   Object.assign(globalThis, {
-    __sveltenative_router: {
+    __nativium_router: {
       goto: async (url: string): Promise<boolean> => {
         try {
           await goto(url);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Foreign from "./fixtures/Foreign.svelte";
 
 const MARKUP =

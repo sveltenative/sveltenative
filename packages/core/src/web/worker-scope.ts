@@ -112,7 +112,7 @@ async function runModule(load: () => Promise<ModuleRecord>): Promise<void> {
 }
 
 function isBundled(url: string): boolean {
-  return new URL(url).pathname.includes("/__sveltenative/");
+  return new URL(url).pathname.includes("/__nativium/");
 }
 
 function didRunScript(url: string, context = ""): boolean {

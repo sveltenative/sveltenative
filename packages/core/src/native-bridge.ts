@@ -7,7 +7,7 @@ export function nodeIdOf(element: object | null): number | null {
   return element instanceof SNElement ? slots(element).nodeId : null;
 }
 
-export const VIEW_ATTRIBUTE = "data-sveltenative-view";
+export const VIEW_ATTRIBUTE = "data-nativium-view";
 
 const listeners = new Map<number, NativeListener>();
 const views = new Map<number, NativeView>();

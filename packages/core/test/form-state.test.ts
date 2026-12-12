@@ -4,7 +4,7 @@ import { afterAll, expect, inject, it } from "vitest";
 import { restoreFormState, saveFormState } from "#dom/form-state";
 import { installWindow } from "#dom/window";
 import { deserialize, serialize } from "#web/clone";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 function build(): void {

@@ -2,14 +2,14 @@
 title: Building for release
 ---
 
-`sveltenative build` builds your app as a release app for iOS or Android. Run it from your app's folder:
+`nativium build` builds your app as a release app for iOS or Android. Run it from your app's folder:
 
 ```sh
-pnpm sveltenative build ios
-pnpm sveltenative build android
+pnpm nativium build ios
+pnpm nativium build android
 ```
 
-An app made with `pnpm create sveltenative` has the same commands as its `build:ios` and `build:android` scripts. The [command line reference](cli) lists every option.
+An app made with `pnpm create nativium` has the same commands as its `build:ios` and `build:android` scripts. The [command line reference](cli) lists every option.
 
 A build runs a Vite production build of the native bundle, compiles it to Hermes bytecode, generates a native project, and builds that project with Xcode or Gradle. At launch, the release app loads the bytecode without a dev server and without parsing any JavaScript.
 
@@ -19,7 +19,7 @@ A build runs a Vite production build of the native bundle, compiles it to Hermes
 - for iOS, a Mac with Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 - for Android, the Android SDK and JDK 21 (you can point `JAVA_HOME` to another version, since Gradle finds JDK 21 on its own)
 
-The Hermes compiler comes with `@sveltenative/cli`. Because the iOS and Android hosts come prebuilt in `@sveltenative/ios` and `@sveltenative/android`, a build needs neither Rust nor the Android NDK. The Android host brings its own Gradle wrapper. The first Android build downloads Hermes and the AndroidX libraries from Maven Central.
+The Hermes compiler comes with `nativium`. Because the iOS and Android hosts come prebuilt in `@nativium/ios` and `@nativium/android`, a build needs neither Rust nor the Android NDK. The Android host brings its own Gradle wrapper. The first Android build downloads Hermes and the AndroidX libraries from Maven Central.
 
 ## The `app` option
 
@@ -27,20 +27,18 @@ The `app` option of the Vite plugin describes the release app:
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [
-    ...sveltenative({ app: { name: "Todos", id: "com.example.todos" } }),
-  ],
+  plugins: [...nativium({ app: { name: "Todos", id: "com.example.todos" } })],
 });
 ```
 
 - `name` is the name under the app's icon. It defaults to the `name` in `package.json`, and with everything except letters and digits stripped out, it also names the files the build writes (`Todos.app`, for example)
 - `id` is the bundle identifier on iOS and the application ID on Android. It defaults to `com.example.` followed by the name in lowercase
 - `origin` is the app's page origin, which defaults to `https://localhost` (explained in the next section)
-- `icon` is the path to a square PNG for the app icon (1024 by 1024 pixels), which defaults to the Svelte Native logo on white
+- `icon` is the path to a square PNG for the app icon (1024 by 1024 pixels), which defaults to the Nativium logo on white
 - `splash` sets the launch screen, with `image` (a PNG, which defaults to the icon) centered on `background` (a `#rrggbb` color, which defaults to white)
 
 The `version` in `package.json` becomes the app's version (`CFBundleShortVersionString` on iOS and `versionName` on Android). The build number is the major version times 1,000,000, plus the minor version times 1,000, plus the patch version. For example, `1.2.3` becomes build `1002003`. Because a prerelease tag doesn't change the build number, each build you upload to a store needs a new version.
@@ -67,12 +65,12 @@ A SvelteKit release app sets `origin` to its deployed server:
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltenative({
+    nativium({
       kit: { adapter: adapter() },
       app: {
         name: "Todos",
@@ -90,7 +88,7 @@ An installed app keeps calling your server long after you deploy a new version o
 
 ## iOS
 
-`sveltenative build ios` makes an `.app` that targets iOS 26 and later:
+`nativium build ios` makes an `.app` that targets iOS 26 and later:
 
 - by default, an unsigned `.app` for devices in `dist/ios/device`
 - with `--simulator`, an `.app` for the iOS simulator in `dist/ios/simulator`
@@ -106,52 +104,52 @@ The build compiles for `arm64` only, so a simulator build runs on a Mac with App
 
 ## Android
 
-`sveltenative build android` makes an `.apk` and an `.aab` in `dist/android`, for Android 9 (API 28) and later. Both hold the `arm64-v8a` and `x86_64` libraries, with R8 shrinking the app's code. You upload the `.aab` to Google Play, and the `.apk` installs with `adb install`.
+`nativium build android` makes an `.apk` and an `.aab` in `dist/android`, for Android 9 (API 28) and later. Both hold the `arm64-v8a` and `x86_64` libraries, with R8 shrinking the app's code. You upload the `.aab` to Google Play, and the `.apk` installs with `adb install`.
 
 The build signs both with the debug key by default, which is fine for testing but not for Google Play. To sign with your own key, set these Gradle properties:
 
 ```properties
 /// file: ~/.gradle/gradle.properties
-sveltenativeKeystore=/Users/you/keys/upload.jks
-sveltenativeKeystorePassword=*****
-sveltenativeKeyAlias=upload
-sveltenativeKeyPassword=*****
+nativiumKeystore=/Users/you/keys/upload.jks
+nativiumKeystorePassword=*****
+nativiumKeyAlias=upload
+nativiumKeyPassword=*****
 ```
 
-Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `sveltenativeKeystore` as an absolute path.
+Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `nativiumKeystore` as an absolute path.
 
 ## Testing a release build
 
-A release build doesn't load the driver, so `sveltenative drive` and `sveltenative verify` can't reach it. To test the release app itself, build it with `--driver`, start `sveltenative dev`, and launch the app with the dev server's address. On the iOS simulator, pass the address as a launch argument:
+A release build doesn't load the driver, so `nativium drive` and `nativium verify` can't reach it. To test the release app itself, build it with `--driver`, start `nativium dev`, and launch the app with the dev server's address. On the iOS simulator, pass the address as a launch argument:
 
 ```sh
-pnpm sveltenative build ios --simulator --driver
+pnpm nativium build ios --simulator --driver
 xcrun simctl install booted dist/ios/simulator/Todos.app
-xcrun simctl launch booted com.example.todos -sveltenativeServer http://localhost:5173/
+xcrun simctl launch booted com.example.todos -nativiumServer http://localhost:5173/
 ```
 
 On an Android emulator, forward the port first, then pass the address as an intent extra:
 
 ```sh
-pnpm sveltenative build android --driver
+pnpm nativium build android --driver
 adb install dist/android/Todos.apk
 adb reverse tcp:5173 tcp:5173
-adb shell am start -n com.example.todos/dev.sveltenative.SvelteNativeActivity --es sveltenativeServer http://localhost:5173/
+adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativiumServer http://localhost:5173/
 ```
 
-The app then shows up in `sveltenative devices`. Don't ship a `--driver` build, since it also allows local networking on iOS and cleartext traffic on Android.
+The app then shows up in `nativium devices`. Don't ship a `--driver` build, since it also allows local networking on iOS and cleartext traffic on Android.
 
 ## Native settings
 
-Put native settings in the options of `sveltenative()`. Every build writes them into the generated projects, so you never edit those by hand:
+Put native settings in the options of `nativium()`. Every build writes them into the generated projects, so you never edit those by hand:
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: sveltenative({
+  plugins: nativium({
     permissions: { geolocation: "Show stores near you" },
     native: {
       ios: {
@@ -197,16 +195,16 @@ export default defineConfig({
 - `resources`, Android resource folders
 - `blockedPermissions`, permissions to remove from the final manifest, even if a library asks for them
 
-A library sets the same keys in the `sveltenative` field of its `package.json`. The build checks that field against the JSON schema in `@sveltenative/core/schema.json`, and an unknown key or a value of the wrong type fails the build with an error that gives the path to it. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails with an error that names both of them and the key.
+A library sets the same keys in the `nativium` field of its `package.json`. The build checks that field against the JSON schema in `@nativium/core/schema.json`, and an unknown key or a value of the wrong type fails the build with an error that gives the path to it. When the build merges the app's settings with those of its dependencies, lists combine and objects merge key by key. If two of them set one value differently, the build fails with an error that names both of them and the key.
 
-The build adds what a web API needs on each platform (a permission or a purpose string, for example) only when the app uses that API. It looks for the APIs that the app's code uses, such as `navigator.geolocation`, and writes what it finds to `.sveltenative/capabilities.json`. If an API needs a purpose string on iOS and `permissions` lacks one, the build fails with an error that lists where the app uses the API. Permission names are the web's (`geolocation`, `camera`, and `microphone`). To translate a purpose string, pass an object of locales instead, such as `{ en: "Show stores near you", fr: "Afficher les magasins proches" }`.
+The build adds what a web API needs on each platform (a permission or a purpose string, for example) only when the app uses that API. It looks for the APIs that the app's code uses, such as `navigator.geolocation`, and writes what it finds to `.nativium/capabilities.json`. If an API needs a purpose string on iOS and `permissions` lacks one, the build fails with an error that lists where the app uses the API. Permission names are the web's (`geolocation`, `camera`, and `microphone`). To translate a purpose string, pass an object of locales instead, such as `{ en: "Show stores near you", fr: "Afficher les magasins proches" }`.
 
 If the app reaches an API in a way that the build can't see (by building its name at runtime, for example), add the API to `capabilities.include`. To leave one out, add it to `capabilities.exclude`. A release build throws a `NotSupportedError` when the app uses an API that it didn't link. In development, everything is linked, and the dev server warns the first time the app uses an API that a release build would leave out.
 
 For anything else, `hooks.ios` and `hooks.android` receive the project that the build is about to write (the XcodeGen spec on iOS, and the manifest and Gradle settings on Android) and can change it:
 
 ```ts
-sveltenative({
+nativium({
   hooks: {
     ios: (project) => {
       project.options.createIntermediateGroups = true;
@@ -217,7 +215,7 @@ sveltenative({
 
 ## The generated projects
 
-Every build generates the native projects in `.sveltenative/ios` (an XcodeGen spec that uses the iOS host as a Swift package) and `.sveltenative/android` (a Gradle build that includes the Android host). They're build output, like `dist`. Every build overwrites them, which means a change you make there lasts only until the next build. Add `.sveltenative/` to your `.gitignore` (an app made with `pnpm create sveltenative` already has it).
+Every build generates the native projects in `.nativium/ios` (an XcodeGen spec that uses the iOS host as a Swift package) and `.nativium/android` (a Gradle build that includes the Android host). They're build output, like `dist`. Every build overwrites them, which means a change you make there lasts only until the next build. Add `.nativium/` to your `.gitignore` (an app made with `pnpm create nativium` already has it).
 
 ## Limits
 

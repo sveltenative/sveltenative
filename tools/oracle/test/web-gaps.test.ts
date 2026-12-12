@@ -12,7 +12,7 @@ import {
   warnedFile,
 } from "#gaps/shared";
 
-const handoff = process.env.SVELTENATIVE_WEB_GAPS;
+const handoff = process.env.NATIVIUM_WEB_GAPS;
 const areas = Object.keys(CORE) as Array<Area>;
 
 async function probe(

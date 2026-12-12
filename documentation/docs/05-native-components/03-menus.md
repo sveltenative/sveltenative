@@ -2,7 +2,7 @@
 title: Menus
 ---
 
-`DropdownMenu`, `ContextMenu`, and `Select` open the platform's own menus, which are `UIMenu` on iOS and `PopupMenu` on Android. You write the menu as Bits UI markup. When it opens, `@sveltenative/ui` reads the items from your content and hands them to the platform:
+`DropdownMenu`, `ContextMenu`, and `Select` open the platform's own menus, which are `UIMenu` on iOS and `PopupMenu` on Android. You write the menu as Bits UI markup. When it opens, `@nativium/ui` reads the items from your content and hands them to the platform:
 
 ```svelte
 <script lang="ts">
@@ -37,7 +37,7 @@ A tap on the trigger opens the menu beside it, and choosing an item calls its `o
 
 ## What becomes a menu item
 
-`@sveltenative/ui` builds the native menu from these parts of your content:
+`@nativium/ui` builds the native menu from these parts of your content:
 
 - `Item`, with its text as the title (`textValue` replaces the title and `disabled` dims the item)
 - `CheckboxItem` and `RadioGroup` with `RadioItem`, which show a check mark on the chosen items

@@ -16,7 +16,7 @@ function nativeSchema(): string {
     skipTypeCheck: true,
   }).createSchema("NativeConfig");
   return `${JSON.stringify(
-    { ...schema, title: "package.json#sveltenative" },
+    { ...schema, title: "package.json#nativium" },
     null,
     2,
   )}\n`;

@@ -34,11 +34,11 @@ async function emitted(): Promise<Map<string, string>> {
 
 it("loads the web streams and EventSource polyfills in a worker on first use", async () => {
   const files = await emitted();
-  const runtime = files.get("__sveltenative/worker-runtime.js") ?? "";
+  const runtime = files.get("__nativium/worker-runtime.js") ?? "";
   expect(runtime).not.toContain("can only be used on a ReadableStream");
   const loads: Array<string> = [];
   const context = createContext({ TextEncoder, TextDecoder });
-  Reflect.set(context, "__sveltenative", {
+  Reflect.set(context, "__nativium", {
     load: (url: string) => {
       if (url === WORKER) return true;
       loads.push(url);
@@ -55,7 +55,7 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
       url: WORKER,
       name: "",
       type: "classic",
-      runtime: "https://localhost/__sveltenative/worker-runtime.js",
+      runtime: "https://localhost/__nativium/worker-runtime.js",
       port: 1,
       languages: ["en-US"],
       intl: false,
@@ -71,7 +71,7 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
       context,
     ) as Promise<string>),
   ).toBe("streamed");
-  expect(loads).toEqual(["https://localhost/__sveltenative/streams.js"]);
+  expect(loads).toEqual(["https://localhost/__nativium/streams.js"]);
   expect(
     runInContext(
       `[typeof Object.getOwnPropertyDescriptor(globalThis, "ReadableStream").value, new Response("x").body instanceof ReadableStream, "from" in ReadableStream]`,
@@ -80,8 +80,8 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
   ).toEqual(["function", true, false]);
   expect(runInContext(`typeof EventSource`, context)).toBe("function");
   expect(loads).toEqual([
-    "https://localhost/__sveltenative/streams.js",
-    "https://localhost/__sveltenative/eventsource.js",
+    "https://localhost/__nativium/streams.js",
+    "https://localhost/__nativium/eventsource.js",
   ]);
   expect(
     await (runInContext(
@@ -96,17 +96,15 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
     "CryptoKey",
     "Failed to construct 'CryptoKey': Illegal constructor",
   ]);
-  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
-  expect(files.get("__sveltenative/subtle.js")).toContain(
-    "__sveltenativeShared",
-  );
+  expect(loads.at(-1)).toBe("https://localhost/__nativium/subtle.js");
+  expect(files.get("__nativium/subtle.js")).toContain("__nativiumShared");
   expect(
     runInContext(
       `[String(performance), performance.now() >= 0, typeof PerformanceTiming]`,
       context,
     ),
   ).toEqual(["[object Performance]", true, "undefined"]);
-  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/subtle.js");
+  expect(loads.at(-1)).toBe("https://localhost/__nativium/subtle.js");
   expect(
     runInContext(
       `[performance.mark("a").name, PerformanceObserver.supportedEntryTypes.join(), performance.getEntriesByType("mark").length, (() => { try { performance.measure("m", "navigationStart"); } catch (error) { return error.message; } })()]`,
@@ -118,7 +116,7 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
     1,
     "Failed to execute 'measure' on 'Performance': When converting a mark name ('navigationStart') to a timestamp given a name that is a read only attribute in the PerformanceTiming interface, the global object has to be a Window object.",
   ]);
-  expect(loads.at(-1)).toBe("https://localhost/__sveltenative/timing.js");
+  expect(loads.at(-1)).toBe("https://localhost/__nativium/timing.js");
   expect(
     runInContext(
       `Object.getOwnPropertyNames(globalThis).filter((key) => /^[A-Z]/.test(key) && typeof globalThis[key] === "function" && Object.hasOwn(globalThis[key], "prototype") && globalThis[key].name !== key)`,

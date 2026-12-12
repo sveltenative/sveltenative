@@ -2,7 +2,7 @@
 title: Custom native code
 ---
 
-When HTML and `@sveltenative/ui` don't cover what you need, you can write the native part yourself. A _native module_ is a set of functions and events (haptics, a share sheet, or a vendor SDK) that your components call from JavaScript. A _native view_ is a UIKit, SwiftUI, Android View, or Compose view that sits in your layout like an element.
+When HTML and `@nativium/ui` don't cover what you need, you can write the native part yourself. A _native module_ is a set of functions and events (haptics, a share sheet, or a vendor SDK) that your components call from JavaScript. A _native view_ is a UIKit, SwiftUI, Android View, or Compose view that sits in your layout like an element.
 
 ## Native modules
 
@@ -10,7 +10,7 @@ You write a module as a TypeScript interface (the module's spec) in a file whose
 
 ```ts
 /// file: src/device.native.ts
-import { defineModule, type Event, type Int } from "@sveltenative/core/native";
+import { defineModule, type Event, type Int } from "@nativium/core/native";
 
 export type ImpactStyle = "light" | "medium" | "heavy";
 
@@ -93,7 +93,7 @@ On iOS, your module implements the generated protocol, named after the module wi
 
 ```swift
 /// file: ios/DeviceModule.swift
-import SvelteNative
+import Nativium
 import UIKit
 
 final class DeviceModule: DeviceSpec {
@@ -129,9 +129,9 @@ On Android, it extends the generated class:
 /// file: android/com/example/DeviceModule.kt
 package com.example
 
-import dev.sveltenative.specs.DeviceObservable
-import dev.sveltenative.specs.DeviceSpec
-import dev.sveltenative.specs.ImpactStyle
+import dev.nativium.specs.DeviceObservable
+import dev.nativium.specs.DeviceSpec
+import dev.nativium.specs.ImpactStyle
 
 class DeviceModule : DeviceSpec() {
   override fun haptic(style: ImpactStyle) = vibrate(style)
@@ -236,8 +236,8 @@ A spec can declare a class with `declare class`. JavaScript then gets a real cla
 
 ```ts
 /// file: src/device.native.ts
-import type { Event, Observed } from "@sveltenative/core/native";
-import { defineModule, NativeObject } from "@sveltenative/core/native";
+import type { Event, Observed } from "@nativium/core/native";
+import { defineModule, NativeObject } from "@nativium/core/native";
 
 export declare class Recorder extends NativeObject {
   readonly level: Observed<number>;
@@ -275,7 +275,7 @@ On iOS, a class with the same name implements the generated protocol and extends
 
 ```swift
 /// file: ios/Recorder.swift
-import SvelteNative
+import Nativium
 
 final class Recorder: NativeObject, RecorderSpec {
   init(name: String) {
@@ -300,8 +300,8 @@ On Android, a class with the same name extends the generated class. Kotlin has n
 /// file: android/com/example/Recorder.kt
 package com.example
 
-import dev.sveltenative.BlobRef
-import dev.sveltenative.specs.RecorderSpec
+import dev.nativium.BlobRef
+import dev.nativium.specs.RecorderSpec
 
 class Recorder(name: String) : RecorderSpec() {
   override val level: Double get() = 0.0
@@ -324,7 +324,7 @@ A module is available in [Web Workers](workers) only when its spec opts in with 
 
 ```ts
 /// file: src/hasher.native.ts
-import { defineModule } from "@sveltenative/core/native";
+import { defineModule } from "@nativium/core/native";
 
 export interface Hasher {
   /** Hashes bytes and returns the hex digest. */
@@ -348,7 +348,7 @@ A module declares the permissions it needs in `permissions`, which maps each per
 
 ```ts
 /// file: src/contacts.native.ts
-import { defineModule } from "@sveltenative/core/native";
+import { defineModule } from "@nativium/core/native";
 
 export interface Contacts {
   /**
@@ -367,11 +367,11 @@ The generated Swift protocol and Kotlin class get two more methods, `permissionS
 
 The web's permission list also includes these names: `navigator.permissions.query({ name: "contacts" })` answers from `permissionState`. Each `PermissionStatus` fires `change` when a request changes the state, or when the app comes back to the foreground with a different state. Because the TypeScript types of `PermissionName` can't be extended, you cast the name (`"contacts" as PermissionName`).
 
-For each permission in `ios.purposes` (such as `{ "contacts": "NSContactsUsageDescription" }`), the package's `package.json` names the `Info.plist` key. The build writes the purpose string under that key, which an app can replace through `permissions` in `sveltenative()`. On Android, the package lists the permission in `android.manifest.permissions`.
+For each permission in `ios.purposes` (such as `{ "contacts": "NSContactsUsageDescription" }`), the package's `package.json` names the `Info.plist` key. The build writes the purpose string under that key, which an app can replace through `permissions` in `nativium()`. On Android, the package lists the permission in `android.manifest.permissions`.
 
 On the web, a module's `web` implementation can answer with its own `permissionState` and `requestPermission` methods; without them, the runtime treats its permissions as granted.
 
-`@sveltenative/core/native` also exports three functions that work with these names and with the web's own:
+`@nativium/core/native` also exports three functions that work with these names and with the web's own:
 
 - `permissionDetails(name)` returns the state together with `canAsk`, `limited`, `provisional`, `precise`, and `background`
 - `requestPermission(name)` asks for a permission without calling the API that needs it and returns the new state
@@ -383,8 +383,8 @@ A native view is a spec too. You declare it in a `.native.ts` file with `defineV
 
 ```ts
 /// file: src/slider.native.ts
-import type { Bindable, Event } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Bindable, Event } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface SliderChange {
   value: number;
@@ -479,7 +479,7 @@ On iOS, you can write the view in SwiftUI or UIKit. In SwiftUI, the view conform
 
 ```swift
 /// file: ios/SliderContent.swift
-import SvelteNative
+import Nativium
 import SwiftUI
 
 struct SliderContent: SliderContentSpec {
@@ -510,7 +510,7 @@ A UIKit view is a `UIView` subclass that conforms to `SliderViewSpec`. Along wit
 
 ```swift
 /// file: ios/SliderView.swift
-import SvelteNative
+import Nativium
 import UIKit
 
 final class SliderView: UISlider, SliderViewSpec {
@@ -555,10 +555,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import dev.sveltenative.specs.SliderChange
-import dev.sveltenative.specs.SliderContentSpec
-import dev.sveltenative.specs.SliderEvents
-import dev.sveltenative.specs.SliderProps
+import dev.nativium.specs.SliderChange
+import dev.nativium.specs.SliderContentSpec
+import dev.nativium.specs.SliderEvents
+import dev.nativium.specs.SliderProps
 
 object SliderContent : SliderContentSpec {
   @Composable
@@ -585,12 +585,12 @@ Write one implementation of each view per platform. Props, events, and methods a
 
 The CLI finds every `.native.ts` file in your app's `src` folder and generates its native code. It compiles the Swift files in `ios/` and the Kotlin files in `android/` into the app, finds the code that implements each spec, and registers it at startup. If a spec has no implementation on a platform it targets, the build fails for that platform. A Compose view also turns on the Compose compiler.
 
-Other settings go in a `sveltenative` field of your `package.json`, with the keys that `native` takes in `sveltenative()` (see [Native settings](building-for-release#native-settings)). `ios.sources` and `android.sources` use a folder other than `ios` or `android`:
+Other settings go in a `nativium` field of your `package.json`, with the keys that `native` takes in `nativium()` (see [Native settings](building-for-release#native-settings)). `ios.sources` and `android.sources` use a folder other than `ios` or `android`:
 
 ```json
 /// file: package.json
 {
-  "sveltenative": {
+  "nativium": {
     "android": {
       "manifest": { "permissions": ["android.permission.VIBRATE"] },
       "dependencies": ["androidx.compose.material3:material3:1.5.0"]
@@ -605,7 +605,7 @@ If you'd rather write your own app delegate or activity, register the specs befo
 
 ## The dev app
 
-Because the generic dev app can't contain your native code, an app with native code gets a dev app of its own. `sveltenative dev ios android` builds it the first time, and rebuilds it whenever the native files or the specs change, before it launches the app. Changes to your components still reload instantly, as before.
+Because the generic dev app can't contain your native code, an app with native code gets a dev app of its own. `nativium dev ios android` builds it the first time, and rebuilds it whenever the native files or the specs change, before it launches the app. Changes to your components still reload instantly, as before.
 
 ## On the web
 
@@ -613,7 +613,7 @@ A module's web implementation is optional. The `web` option of `defineModule` po
 
 ```ts
 /// file: src/device.web.ts
-import type { WebModule } from "@sveltenative/core/native";
+import type { WebModule } from "@nativium/core/native";
 import type { Device } from "./device.native.ts";
 
 export default {
@@ -675,7 +675,7 @@ Because there's no native code on the web, `defineView` requires a `web` compone
 
 ```ts
 /// file: src/App.test.ts
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

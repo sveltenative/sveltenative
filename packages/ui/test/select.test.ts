@@ -1,6 +1,6 @@
 import "./setup.ts";
-import { render } from "@sveltenative/core/headless";
-import { nodeIdOf } from "@sveltenative/core/internal/headless";
+import { render } from "@nativium/core/headless";
+import { nodeIdOf } from "@nativium/core/internal/headless";
 import { afterEach, expect, it } from "vitest";
 import Select from "./fixtures/Select.svelte";
 

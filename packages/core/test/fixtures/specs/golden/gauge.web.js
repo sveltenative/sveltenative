@@ -1,7 +1,7 @@
 import * as view$ from "./gauge.native.ts.view.svelte";
 import * as web$ from "./WebGauge.svelte";
-import type { Bindable, Event, Int } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Bindable, Event, Int } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface GaugeChange {
   level: number;

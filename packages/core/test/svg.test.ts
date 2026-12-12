@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { internals, nodeIdOf } from "#headless-internals";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Icon from "./fixtures/Icon.svelte";
 
 describe("svg", () => {

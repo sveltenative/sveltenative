@@ -243,7 +243,7 @@ function rewriteHtml(
     `<SN__Html html={${sourceOf(source, tag.expression)}} />`,
   );
   const line =
-    'import { Html as SN__Html } from "@sveltenative/core/internal/html";';
+    'import { Html as SN__Html } from "@nativium/core/internal/html";';
   if (!imports.includes(line)) imports.unshift(line);
 }
 

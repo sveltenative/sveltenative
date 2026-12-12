@@ -435,12 +435,12 @@ function webApis(): string {
 function cli(): string {
   const lines = [];
   for (const [name, command] of Object.entries(COMMANDS)) {
-    const usage = ["sveltenative", name, command.args]
+    const usage = ["nativium", name, command.args]
       .filter((part) => part !== "")
       .join(" ");
     lines.push(
       "",
-      `## sveltenative ${name}`,
+      `## nativium ${name}`,
       "",
       command.summary,
       "",
@@ -463,7 +463,7 @@ function cli(): string {
 function driver(): string {
   const lines = [];
   for (const [name, operation] of Object.entries(OPERATIONS)) {
-    const usage = ["sveltenative drive", name, operation.args]
+    const usage = ["nativium drive", name, operation.args]
       .filter((part) => part !== "")
       .join(" ");
     lines.push(

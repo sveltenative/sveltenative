@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { scrollState } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Form from "./fixtures/Form.svelte";
 import Toggles from "./fixtures/Toggles.svelte";
 

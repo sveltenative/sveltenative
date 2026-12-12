@@ -3,7 +3,7 @@ import type { AXNode, ReaderTree } from "#a11y";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
 import { a11yChanges, nodeIdOf } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import A11y from "./fixtures/A11y.svelte";
 import Actions from "./fixtures/Actions.svelte";
 import Reading from "./fixtures/Reading.svelte";

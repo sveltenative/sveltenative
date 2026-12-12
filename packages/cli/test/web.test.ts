@@ -1,5 +1,5 @@
-import { Controller } from "@sveltenative/core/internal/dev";
-import { sveltenative } from "@sveltenative/core/vite";
+import { Controller } from "@nativium/core/internal/dev";
+import { nativium } from "@nativium/core/vite";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it } from "vitest";
@@ -10,7 +10,7 @@ const server = await createServer({
   configFile: false,
   mode: "development",
   logLevel: "error",
-  plugins: [sveltenative({ entry: "/main.js" })],
+  plugins: [nativium({ entry: "/main.js" })],
   server: { port: 0 },
 });
 await server.listen();

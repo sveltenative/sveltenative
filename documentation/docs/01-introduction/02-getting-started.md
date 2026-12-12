@@ -2,10 +2,10 @@
 title: Getting started
 ---
 
-The quickest way to start is `pnpm create sveltenative`, which scaffolds a new app with TypeScript, Vite, and the `sveltenative` command line:
+The quickest way to start is `pnpm create nativium`, which scaffolds a new app with TypeScript, Vite, and the `nativium` command line:
 
 ```sh
-pnpm create sveltenative my-app
+pnpm create nativium my-app
 cd my-app
 pnpm install
 pnpm dev
@@ -27,7 +27,7 @@ pnpm dev:ios
 pnpm dev:android
 ```
 
-Each command starts the dev server and opens your app in the Svelte Native _dev app_ on that device, which loads your code from the server. The first time you run a command, and again after you update Svelte Native, it builds the dev app from the native hosts that come with `@sveltenative/cli` and installs it, which takes about a minute. To run the app on both platforms from one server, use `pnpm sveltenative dev ios android`. Saving a component updates every connected device and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
+Each command starts the dev server and opens your app in the Nativium _dev app_ on that device, which loads your code from the server. The first time you run a command, and again after you update Nativium, it builds the dev app from the native hosts that come with `nativium` and installs it, which takes about a minute. To run the app on both platforms from one server, use `pnpm nativium dev ios android`. Saving a component updates every connected device and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
 
 You'll need:
 
@@ -41,15 +41,15 @@ You don't need Rust or the Android NDK, since the hosts come prebuilt.
 
 ## Options
 
-`pnpm create sveltenative` takes three flags, which you can combine:
+`pnpm create nativium` takes three flags, which you can combine:
 
 ```sh
-pnpm create sveltenative my-app --kit --tailwind --ui
+pnpm create nativium my-app --kit --tailwind --ui
 ```
 
 - `--kit` creates a [SvelteKit](sveltekit-on-native) app instead of a plain Svelte app
 - `--tailwind` adds Tailwind CSS (see [styling](styling))
-- `--ui` adds `@sveltenative/ui`, which draws [Bits UI components](bits-ui) with native controls
+- `--ui` adds `@nativium/ui`, which draws [Bits UI components](bits-ui) with native controls
 
 [Project structure](project-structure) walks through the files it creates.
 

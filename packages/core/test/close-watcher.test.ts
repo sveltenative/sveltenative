@@ -3,7 +3,7 @@ import { CloseWatcher } from "#dom/close-watchers";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { AbortController } from "#web/events";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Dialogs from "./fixtures/Dialogs.svelte";
 
 type Options = ConstructorParameters<typeof CloseWatcher>[0];

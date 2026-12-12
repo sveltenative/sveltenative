@@ -251,9 +251,9 @@ export type Host = Backend & {
 };
 
 export function host(): Host {
-  const found = (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
+  const found = (globalThis as typeof globalThis & { __nativium?: Host })
+    .__nativium;
   if (found == null)
-    throw new Error("no native host: globalThis.__sveltenative is missing");
+    throw new Error("no native host: globalThis.__nativium is missing");
   return found;
 }

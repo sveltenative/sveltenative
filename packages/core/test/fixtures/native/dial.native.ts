@@ -1,5 +1,5 @@
-import type { Bindable, Event } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Bindable, Event } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface DialChange {
   value: number;

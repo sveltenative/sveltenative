@@ -1,4 +1,4 @@
-import { start } from "@sveltenative/core";
+import { start } from "@nativium/core";
 import App from "./App.svelte";
 import "./workers.ts";
 

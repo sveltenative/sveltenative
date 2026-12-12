@@ -51,7 +51,7 @@ export function defineView<Spec extends ViewSpec>(
 ): NativeView<Spec> {
   if (component == null)
     throw new Error(
-      `defineView("${name}") must be called in a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+      `defineView("${name}") must be called in a *.native.ts file, which the Nativium Vite plugin compiles`,
     );
   const show = webView<Spec>(name, options.web);
   const attach: ViewAttachment<Spec> = Object.assign(show, {

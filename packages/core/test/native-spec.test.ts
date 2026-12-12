@@ -23,14 +23,14 @@ function load(name: string): NonNullable<ReturnType<typeof parseSpec>> {
 function parse(code: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
-    `import { defineModule, type Event, type Int } from "@sveltenative/core/native";\n${code}`,
+    `import { defineModule, type Event, type Int } from "@nativium/core/native";\n${code}`,
   );
 }
 
 function view(body: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
-    `import { defineView, type Bindable, type Event } from "@sveltenative/core/native";\nexport interface V { ${body} }\nexport const { Component } = defineView<V>("V", { web: async () => import("./V.svelte") });`,
+    `import { defineView, type Bindable, type Event } from "@nativium/core/native";\nexport interface V { ${body} }\nexport const { Component } = defineView<V>("V", { web: async () => import("./V.svelte") });`,
   );
 }
 

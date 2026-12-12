@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { FontFace, FontFaceSetLoadEvent } from "#dom/fonts";
 import { document } from "#renderer";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 it("loads @font-face rules through document.fonts with Chromium's statuses and events", async () => {

@@ -7,7 +7,7 @@ import type { SyntaxFailure } from "./syntax-error.ts";
 import { looksNative } from "./idl.ts";
 import { installStackFrames } from "./stack.ts";
 
-export const PARSER_PATH = "/__sveltenative/script-parser.js";
+export const PARSER_PATH = "/__nativium/script-parser.js";
 
 export type ScriptTools = {
   analyze: (source: string) => ScriptAnalysis | null;
@@ -51,7 +51,7 @@ function parserURL(): string {
 }
 
 function nativeHost(): Host | undefined {
-  return Reflect.get(globalThis, "__sveltenative") as Host | undefined;
+  return Reflect.get(globalThis, "__nativium") as Host | undefined;
 }
 
 export function loadScriptTools(): ScriptTools | null {
@@ -61,7 +61,7 @@ export function loadScriptTools(): ScriptTools | null {
   if (native.scriptTools == null) native.load?.(parserURL());
   if (native.scriptTools == null && !state.isWarned) {
     state.isWarned = true;
-    console.warn(`[sveltenative] ${parserURL()} did not load`);
+    console.warn(`[nativium] ${parserURL()} did not load`);
   }
   return native.scriptTools ?? null;
 }

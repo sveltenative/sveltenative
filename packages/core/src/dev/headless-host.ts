@@ -410,7 +410,7 @@ export class HeadlessHost {
         if (isCurrent()) host.receive?.(event.data);
       }, this.latency);
     });
-    const globals: Record<string, unknown> = { __sveltenative: host };
+    const globals: Record<string, unknown> = { __nativium: host };
     const report = (error: unknown): void => {
       (globals.console as Console).error("Uncaught", error);
     };
@@ -430,7 +430,7 @@ export class HeadlessHost {
     process.on("unhandledRejection", this.onRejection);
     this.context = context;
     vm.runInContext(source, context, {
-      filename: this.script ?? "sveltenative-client.js",
+      filename: this.script ?? "nativium-client.js",
     });
   }
 

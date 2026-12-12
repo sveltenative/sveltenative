@@ -6,7 +6,7 @@ The _headless host_ runs your components against the real Rust core inside Node,
 
 ```ts
 /// file: src/App.test.ts
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 
@@ -32,26 +32,24 @@ Add Vitest to your app:
 pnpm add -D vitest
 ```
 
-Vitest reads your `vite.config.ts`. The Svelte Native plugin in that file already handles what a test run needs: it compiles your components for the native renderer and resolves packages the way the native build does. You can run your tests with `pnpm vitest` without a separate config.
+Vitest reads your `vite.config.ts`. The Nativium plugin in that file already handles what a test run needs: it compiles your components for the native renderer and resolves packages the way the native build does. You can run your tests with `pnpm vitest` without a separate config.
 
 Bits UI and the libraries it uses read `window` when they load, which Node doesn't have. If your tests render Bits UI components, install the harness's `window` in a setup file, so that it exists before any component loads:
 
 ```ts
 /// file: src/test-setup.ts
-import { installWindow } from "@sveltenative/core/headless";
+import { installWindow } from "@nativium/core/headless";
 
 installWindow();
 ```
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: [
-    ...sveltenative({ app: { name: "my-app", id: "com.example.myapp" } }),
-  ],
+  plugins: [...nativium({ app: { name: "my-app", id: "com.example.myapp" } })],
   test: { setupFiles: ["src/test-setup.ts"] },
 });
 ```
@@ -83,7 +81,7 @@ Because the core answers these, they're the same values a device would use:
 - `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
 - `focused()` returns the focused element
 - `a11y()` returns the accessibility tree, and `focusOrder()` the order that Tab follows
-- `surfaces()` lists the native sheets, dialogs, popovers, and menus that `@sveltenative/ui` has presented. `dismiss()` and `select(title)` act on the topmost one
+- `surfaces()` lists the native sheets, dialogs, popovers, and menus that `@nativium/ui` has presented. `dismiss()` and `select(title)` act on the topmost one
 
 ```ts
 it("keeps the toolbar on one line", async () => {
@@ -99,7 +97,7 @@ it("keeps the toolbar on one line", async () => {
 
 Every platform measures text with its own engine, so a headless test can't match a device's text widths. Instead, the headless host uses Ahem-style metrics: every character is a square exactly as wide as the font size (whatever the `font-family`), with an ascent of 0.8 em and a descent of 0.2 em. Text in a 16px font is 16px per character: "Buy milk" is 128px wide and 16px tall.
 
-Layout assertions come out exact and the same on every machine, but a test can't tell you whether a label fits on a device. For that, use [`sveltenative verify`](verifying-an-app), which flags elements that overflow the screen.
+Layout assertions come out exact and the same on every machine, but a test can't tell you whether a label fits on a device. For that, use [`nativium verify`](verifying-an-app), which flags elements that overflow the screen.
 
 ## Options
 
@@ -117,7 +115,7 @@ const app = render(App, {
 - `viewport` sets the size in `px` (390 by 844 by default), and optionally the text size (`fontScale`), dark mode, reduced motion, and the safe-area insets
 - `profile` picks the phone browser that platform-shaped behavior follows (editing, selection, form controls such as date inputs, and the keyboard): `"android"`, the default, for Chrome on Android, or `"ios"` for Safari on iOS
 - `localStorage` is the storage behind `localStorage`, which lets you start a test with saved data and read what the app wrote
-- `data` is the storage behind IndexedDB and Cache Storage. When you pass the same [`HeadlessData`](sveltenative-core-headless#headlessdata) to a second `render`, the app relaunches with its data.
+- `data` is the storage behind IndexedDB and Cache Storage. When you pass the same [`HeadlessData`](nativium-core-headless#headlessdata) to a second `render`, the app relaunches with its data.
 - `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded
 - `modules` and `views` hold stubs for [custom native code](custom-native-code#testing), which replace the web implementations that the harness runs otherwise
 
@@ -129,4 +127,4 @@ Because `fetch` is Node's own, stub it in tests that load data (`vi.stubGlobal("
 
 Because the harness renders one app at a time and shares one core across renders, call `destroy()` at the end of each test. Text never matches a device's, as above. Because nothing is drawn, there are no screenshots, and the platform's own views and screen readers aren't involved. To test those, run the app on a device and [drive it](driving-a-device).
 
-Svelte Native's own tests use the same harness. Each app in the repo has its tests next to its components. The [Chromium oracle](chromium-oracle) uses the harness to compare the core's layout with Chromium's.
+Nativium's own tests use the same harness. Each app in the repo has its tests next to its components. The [Chromium oracle](chromium-oracle) uses the harness to compare the core's layout with Chromium's.

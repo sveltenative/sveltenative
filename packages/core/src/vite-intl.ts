@@ -12,7 +12,7 @@ import { GAP_PLATFORMS, gapPack, numberingSystems } from "./vite-intl-gaps.ts";
 
 export type IntlOptions = false | { locales?: Array<string> };
 
-export const INTL_MODULE = "virtual:sveltenative/intl";
+export const INTL_MODULE = "virtual:nativium/intl";
 const RESOLVED = `\0${INTL_MODULE}`;
 const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
@@ -49,7 +49,7 @@ async function standalone(file: string): Promise<string> {
     build: {
       write: false,
       minify: false,
-      lib: { entry: file, formats: ["iife"], name: "__sveltenative_intl" },
+      lib: { entry: file, formats: ["iife"], name: "__nativium_intl" },
       rolldownOptions: { output: { strict: true } },
     },
   });
@@ -281,7 +281,7 @@ async function collect(
       (locale) =>
         !locales.includes(locale) && languages.has(locale.split("-", 1)[0]),
     );
-  const needs = `const locales = ${JSON.stringify(locales)};\nconst needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; const device = globalThis.__sveltenative?.languages ?? []; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };`;
+  const needs = `const locales = ${JSON.stringify(locales)};\nconst needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; const device = globalThis.__nativium?.languages ?? []; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };`;
   return {
     imports,
     payload: `${needs}\nconst payload = { canonicalize, checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify(gapLocales())}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, zoneIds: ${JSON.stringify(zoneIds(directoryOf("intl-datetimeformat")))}, zoneList: ${JSON.stringify(Intl.supportedValuesOf("timeZone"))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
@@ -300,7 +300,7 @@ export async function intlSource(requested: Array<string>): Promise<string> {
   ].join("\n");
 }
 
-const LAZY = "\0sveltenative:intl-lazy";
+const LAZY = "\0nativium:intl-lazy";
 
 async function lazyScript(
   requested: Array<string>,
@@ -311,14 +311,14 @@ async function lazyScript(
   const source = [
     ...imports,
     payload,
-    `globalThis.__sveltenativeIntl = payload;`,
+    `globalThis.__nativiumIntl = payload;`,
   ].join("\n");
   const output = await build({
     configFile: false,
     logLevel: "silent",
     plugins: [
       {
-        name: "sveltenative:intl-lazy",
+        name: "nativium:intl-lazy",
         resolveId: (id) => (id === LAZY ? id : null),
         load: (id) => (id === LAZY ? source : null),
       },
@@ -355,7 +355,7 @@ export function intlPolyfills(
     return options.locales ?? appLocales(root);
   };
   return {
-    name: "sveltenative:intl",
+    name: "nativium:intl",
     configResolved(config) {
       root = config.root;
       isBuild = config.command === "build";

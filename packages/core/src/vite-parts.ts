@@ -19,7 +19,7 @@ const PART_NAMES = [
   "webgl",
   "webgpu",
 ];
-const ENTRY = "\0sveltenative:part";
+const ENTRY = "\0nativium:part";
 
 type Built = { code: Map<string, string>; shared: Array<string> };
 
@@ -44,12 +44,12 @@ async function buildPart(
     logLevel: "silent",
     plugins: [
       {
-        name: "sveltenative:part-entry",
+        name: "nativium:part-entry",
         resolveId: (id) => (id === ENTRY ? id : null),
         load: (id) => (id === ENTRY ? entry : null),
       },
       {
-        name: "sveltenative:part-shared",
+        name: "nativium:part-shared",
         enforce: "pre",
         async resolveId(id, importer, options) {
           if (importer == null || id === ENTRY) return null;
@@ -119,7 +119,7 @@ const current: { built: Promise<Built> | null } = { built: null };
 export function lazyParts(target: string): Plugin {
   let isLoaded = false;
   return {
-    name: "sveltenative:lazy-parts",
+    name: "nativium:lazy-parts",
     apply: "build",
     buildStart() {
       isLoaded = false;
@@ -146,7 +146,7 @@ export function lazyParts(target: string): Plugin {
 
 export function lazyPartsModule(target: string): Plugin {
   return {
-    name: "sveltenative:lazy-parts-module",
+    name: "nativium:lazy-parts-module",
     async load(id) {
       if (id !== PARTS_MODULE) return null;
       current.built ??= buildParts(target);

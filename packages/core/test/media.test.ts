@@ -1,10 +1,10 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { grantActivation } from "#web/events";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Media from "./fixtures/media/Media.svelte";
 
 installWindow();

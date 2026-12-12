@@ -68,7 +68,7 @@ export function defineView<Spec extends ViewSpec>(
 ): NativeView<Spec> {
   if (component == null || descriptor?.view == null)
     throw new Error(
-      `defineView("${name}") must be called in a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+      `defineView("${name}") must be called in a *.native.ts file, which the Nativium Vite plugin compiles`,
     );
   const { view } = descriptor;
   let Native: (new (node: number, props: Props) => Instance) | null = null;

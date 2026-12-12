@@ -2,10 +2,10 @@
 title: Bits UI on native
 ---
 
-`@sveltenative/ui` is [Bits UI](https://bits-ui.com) for native apps, with the same parts and props. On iOS and Android, its dialogs, sheets, menus, and popovers are the platform's own; on the web, it renders Bits UI itself. Install it next to `bits-ui` (and `vaul-svelte`, if you use its drawer):
+`@nativium/ui` is [Bits UI](https://bits-ui.com) for native apps, with the same parts and props. On iOS and Android, its dialogs, sheets, menus, and popovers are the platform's own; on the web, it renders Bits UI itself. Install it next to `bits-ui` (and `vaul-svelte`, if you use its drawer):
 
 ```sh
-pnpm add @sveltenative/ui bits-ui
+pnpm add @nativium/ui bits-ui
 ```
 
 Then keep writing Bits UI:
@@ -32,31 +32,31 @@ On a device, `Dialog.Content` appears as a native sheet on iOS and a Material ca
 
 ## The `ui` option
 
-You don't need to change your imports, since the Vite plugin aliases them. When `@sveltenative/ui` is installed, the native build resolves `bits-ui` and `vaul-svelte` to the native components of `@sveltenative/ui`, while the web build resolves both to the real packages.
+You don't need to change your imports, since the Vite plugin aliases them. When `@nativium/ui` is installed, the native build resolves `bits-ui` and `vaul-svelte` to the native components of `@nativium/ui`, while the web build resolves both to the real packages.
 
 Because the alias covers imports in your own source files and in workspace packages, the shadcn-svelte components in `src/lib/components/ui` get the native versions without any edits. Packages installed in `node_modules` keep the real Bits UI.
 
-It's on by default, since it changes nothing on the web or in an app without `@sveltenative/ui`. You can turn it off with the `ui` option...
+It's on by default, since it changes nothing on the web or in an app without `@nativium/ui`. You can turn it off with the `ui` option...
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: sveltenative({ ui: false }) });
+export default defineConfig({ plugins: nativium({ ui: false }) });
 ```
 
-...and import from `@sveltenative/ui` where you want the native components, which picks the right version for each build:
+...and import from `@nativium/ui` where you want the native components, which picks the right version for each build:
 
 ```ts
-import { Dialog, Drawer } from "@sveltenative/ui";
+import { Dialog, Drawer } from "@nativium/ui";
 ```
 
 In a SvelteKit app, `ui` goes beside [`kit`](sveltekit-on-native) in the same call.
 
 ## What's native
 
-`@sveltenative/ui` is the second of the [tiers of UI](tiers-of-ui), where these components are native on both platforms:
+`@nativium/ui` is the second of the [tiers of UI](tiers-of-ui), where these components are native on both platforms:
 
 - `Dialog` and `AlertDialog`, and `Drawer` from `vaul-svelte`, as [dialogs and sheets](dialogs-and-sheets)
 - `DropdownMenu`, `ContextMenu`, and `Select`, as [menus](menus)

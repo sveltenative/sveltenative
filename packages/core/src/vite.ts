@@ -19,27 +19,23 @@ async function kitMode(
   return kitPlugins(kit, options);
 }
 
-type SvelteNativeOptions = AppConfig & {
+type NativiumOptions = AppConfig & {
   ui?: boolean;
   intl?: IntlOptions;
   app?: AppOptions;
 };
 
-export function sveltenative(
-  options?: SvelteNativeOptions & {
+export function nativium(
+  options?: NativiumOptions & {
     entry?: string;
     svelte?: Parameters<typeof svelte>[0];
     kit?: never;
   },
 ): Array<Plugin>;
-export function sveltenative(
-  options: SvelteNativeOptions & {
-    kit: KitOptions;
-    entry?: never;
-    svelte?: never;
-  },
+export function nativium(
+  options: NativiumOptions & { kit: KitOptions; entry?: never; svelte?: never },
 ): Promise<Array<Plugin>>;
-export function sveltenative({
+export function nativium({
   entry,
   svelte: svelteOptions,
   kit,
@@ -47,7 +43,7 @@ export function sveltenative({
   intl = {},
   app = {},
   ...config
-}: SvelteNativeOptions & {
+}: NativiumOptions & {
   entry?: string;
   svelte?: Parameters<typeof svelte>[0];
   kit?: KitOptions;
@@ -55,7 +51,7 @@ export function sveltenative({
   if (kit != null) {
     if (svelteOptions != null || entry != null)
       throw new Error(
-        "sveltenative() takes `svelte` and `entry` only without `kit`; in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`, as you would to sveltekit()",
+        "nativium() takes `svelte` and `entry` only without `kit`; in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`, as you would to sveltekit()",
       );
     return kitMode(kit, { ui, intl, app, config });
   }

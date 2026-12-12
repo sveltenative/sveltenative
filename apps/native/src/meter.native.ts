@@ -1,5 +1,5 @@
-import type { Event, Int } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Event, Int } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface MeterPing {
   level: number;

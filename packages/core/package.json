@@ -1,11 +1,11 @@
 {
-  "name": "@sveltenative/core",
+  "name": "@nativium/core",
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "packages/core"
   },
   "engines": {
@@ -14,13 +14,13 @@
   "exports": {
     "./package.json": "./package.json",
     ".": {
-      "sveltenative": "./src/start-native.ts",
+      "nativium": "./src/start-native.ts",
       "default": "./src/start-web.ts"
     },
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
     "./native": {
-      "sveltenative": "./src/native.svelte.ts",
+      "nativium": "./src/native.svelte.ts",
       "default": "./src/native-web.ts"
     },
     "./internal/renderer": "./src/renderer.ts",
@@ -90,14 +90,14 @@
     "#*": "./src/*.ts"
   },
   "optionalDependencies": {
-    "@sveltenative/core-darwin-arm64": "workspace:*",
-    "@sveltenative/core-darwin-x64": "workspace:*",
-    "@sveltenative/core-linux-arm64-gnu": "workspace:*",
-    "@sveltenative/core-linux-arm64-musl": "workspace:*",
-    "@sveltenative/core-linux-x64-gnu": "workspace:*",
-    "@sveltenative/core-linux-x64-musl": "workspace:*",
-    "@sveltenative/core-win32-arm64-msvc": "workspace:*",
-    "@sveltenative/core-win32-x64-msvc": "workspace:*"
+    "@nativium/core-darwin-arm64": "workspace:*",
+    "@nativium/core-darwin-x64": "workspace:*",
+    "@nativium/core-linux-arm64-gnu": "workspace:*",
+    "@nativium/core-linux-arm64-musl": "workspace:*",
+    "@nativium/core-linux-x64-gnu": "workspace:*",
+    "@nativium/core-linux-x64-musl": "workspace:*",
+    "@nativium/core-win32-arm64-msvc": "workspace:*",
+    "@nativium/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
     "schema.json",

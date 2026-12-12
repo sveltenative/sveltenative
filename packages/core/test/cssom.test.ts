@@ -2,7 +2,7 @@ import { StyleSheet } from "@emotion/sheet";
 import { afterEach, expect, it, vi } from "vitest";
 import { installWindow } from "#dom/window";
 import { flush, nativeHost, onFlush } from "#renderer";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 render(Counter);
