@@ -8,6 +8,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `0011` gives every legacy RegExp static accessor (`RegExp.$1` through `RegExp.$9`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`, and their short names) a setter, in V8's property order. Setting `input` or `$_` stores the value; the other setters do nothing. As in Chromium, the accessors don't check their receiver, so the test262 tests that expect getter-only accessors or a receiver check stay skipped.
 - `0012` makes an index on a detached or out-of-bounds typed array absent for `Object.getOwnPropertyDescriptor`, `in`, and `delete`, and makes defining one fail, as Chromium does. Most of it is a backport of static_h 168fed9c4862, and it unskips 18 test262 tests.
+- `0013` gives `Error.stack` V8's shape. Every error gets its own non-enumerable `stack` accessor, which keeps a value that code sets. `Error.prototype` has no `stack`. `Error.stackTraceLimit` (10 by default) limits the frames, and the first line uses the message that the error was created with. test262's tests for the `Error.prototype.stack` proposal are skipped, because they expect the proposal's shape instead of V8's.
 
 ### 2026-12-11: speculation rules
 
