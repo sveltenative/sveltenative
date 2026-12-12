@@ -1,6 +1,7 @@
 import type { SNElement } from "#renderer";
 import type { Event } from "#web/events";
 import { document, onFlush } from "#renderer";
+import { setUserAgentHeader } from "#web/fetch";
 import { URLPattern } from "#web/parts/urlpattern/url-pattern";
 import Storage from "#web/storage.native";
 
@@ -265,14 +266,17 @@ function prefetch(
   const key = target.url(new URL(href)).href;
   const linkPolicy = isPolicy(link?.referrerPolicy) ? link.referrerPolicy : "";
   void (async () => {
-    const response = await target.fetch(key, {
-      headers: {
-        "Sec-Purpose": "prefetch",
-        "Sec-Speculation-Tags": tag == null ? "null" : JSON.stringify(tag),
-      },
+    const request = new Request(key, {
       referrerPolicy: policy || linkPolicy,
       signal: abort.signal,
     });
+    setUserAgentHeader(request, "sec-purpose", "prefetch");
+    setUserAgentHeader(
+      request,
+      "sec-speculation-tags",
+      tag == null ? "null" : JSON.stringify(tag),
+    );
+    const response = await target.fetch(request);
     const body = await response.text();
     if (!response.ok || abort.signal.aborted || !Storage.supported) return;
     const stored: Stored = {

@@ -95,16 +95,80 @@ function executing(method: string, owner: string): string {
 }
 
 const headerLists = slotted<Map<string, Array<string>>>();
+const guarded = new WeakSet<Headers>();
+const FORBIDDEN_REQUEST_HEADERS = new Set([
+  "accept-charset",
+  "accept-encoding",
+  "access-control-request-headers",
+  "access-control-request-method",
+  "connection",
+  "content-length",
+  "cookie",
+  "cookie2",
+  "date",
+  "dnt",
+  "expect",
+  "host",
+  "keep-alive",
+  "origin",
+  "referer",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+  "via",
+]);
+const METHOD_OVERRIDES = new Set([
+  "x-http-method",
+  "x-http-method-override",
+  "x-method-override",
+]);
+const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
+
+function isForbiddenRequestHeader(name: string, value: string): boolean {
+  if (
+    FORBIDDEN_REQUEST_HEADERS.has(name) ||
+    name.startsWith("proxy-") ||
+    name.startsWith("sec-")
+  )
+    return true;
+  if (!METHOD_OVERRIDES.has(name)) return false;
+  for (const method of value.split(","))
+    if (FORBIDDEN_METHODS.has(method.trim().toUpperCase())) return true;
+  return false;
+}
+
+function isDropped(headers: Headers, name: string, value: string): boolean {
+  return guarded.has(headers) && isForbiddenRequestHeader(name, value);
+}
 
 function addHeader(
-  list: Map<string, Array<string>>,
+  headers: Headers,
   name: string,
   value: string,
   context: string,
 ): void {
   const key = headerName(name, context);
   const normalized = headerValue(value, context);
+  if (isDropped(headers, key, normalized)) return;
+  const list = headerLists.slot(headers);
   list.set(key, [...(list.get(key) ?? []), normalized]);
+}
+
+function fillHeaders(
+  headers: Headers,
+  init: HeadersInit,
+  context: string,
+): void {
+  const entries =
+    init instanceof Headers
+      ? init.entries()
+      : Array.isArray(init)
+        ? init
+        : Object.entries(init);
+  for (const [name, value] of entries) addHeader(headers, name, value, context);
 }
 
 function* headerEntries(
@@ -123,32 +187,18 @@ function* headerEntries(
 
 export class Headers {
   constructor(init?: HeadersInit) {
-    const list = new Map<string, Array<string>>();
-    headerLists.slots.set(this, list);
-    if (init == null) return;
-    const entries =
-      init instanceof Headers
-        ? init.entries()
-        : Array.isArray(init)
-          ? init
-          : Object.entries(init);
-    for (const [name, value] of entries)
-      addHeader(list, name, value, "Failed to construct 'Headers': ");
+    headerLists.slots.set(this, new Map());
+    if (init != null)
+      fillHeaders(this, init, "Failed to construct 'Headers': ");
   }
 
   append(name: string, value: string): void {
-    addHeader(
-      headerLists.slot(this),
-      name,
-      value,
-      executing("append", "Headers"),
-    );
+    addHeader(this, name, value, executing("append", "Headers"));
   }
 
   delete(name: string): void {
-    headerLists
-      .slot(this)
-      .delete(headerName(name, executing("delete", "Headers")));
+    const key = headerName(name, executing("delete", "Headers"));
+    if (!isDropped(this, key, "")) headerLists.slot(this).delete(key);
   }
 
   get(name: string): string | null {
@@ -168,9 +218,11 @@ export class Headers {
   }
 
   set(name: string, value: string): void {
-    const list = headerLists.slot(this);
     const context = executing("set", "Headers");
-    list.set(headerName(name, context), [headerValue(value, context)]);
+    const key = headerName(name, context);
+    const normalized = headerValue(value, context);
+    if (!isDropped(this, key, normalized))
+      headerLists.slot(this).set(key, [normalized]);
   }
 
   entries(): IterableIterator<[string, string]> {
@@ -502,6 +554,40 @@ type RequestSlot = BodySlot & {
 };
 
 const requests = slotted<RequestSlot>();
+const userAgentHeaders = new WeakMap<object, Array<[string, string]>>();
+
+export function setUserAgentHeader(
+  request: object,
+  name: string,
+  value: string,
+): void {
+  userAgentHeaders.set(request, [
+    ...(userAgentHeaders.get(request) ?? []),
+    [name, value],
+  ]);
+}
+
+function inheritUserAgentHeaders(from: unknown, to: Request): void {
+  const extra =
+    typeof from === "object" && from != null
+      ? userAgentHeaders.get(from)
+      : undefined;
+  if (extra != null) userAgentHeaders.set(to, extra);
+}
+
+function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
+  const headers = new Headers();
+  guarded.add(headers);
+  if (from != null && !isInitGiven(init)) {
+    const list = headerLists.slot(headers);
+    for (const [name, values] of headerLists.slot(from.headers))
+      list.set(name, [...values]);
+    return headers;
+  }
+  const source = init.headers ?? from?.headers;
+  if (source != null) fillHeaders(headers, source, CONSTRUCT_REQUEST);
+  return headers;
+}
 
 export class Request {
   constructor(input: string | URL | Request, init: RequestInit = {}) {
@@ -526,7 +612,7 @@ export class Request {
       stream = from.stream.pipeThrough(new (part("streams").TransformStream)());
       payload = payloads.get(input as Request) ?? null;
     }
-    const headers = new Headers(init.headers ?? from?.headers);
+    const headers = requestHeaders(init, from);
     const method = init.method ?? from?.method ?? "GET";
     const slot: RequestSlot = {
       owner: "Request",
@@ -549,6 +635,7 @@ export class Request {
       headers.set("content-type", type);
     checkMode(this, init);
     captureBlob(this, input instanceof Request ? input : null);
+    inheritUserAgentHeaders(input, this);
     if (stream != null && (slot.method === "GET" || slot.method === "HEAD"))
       throw new TypeError(
         `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
@@ -642,6 +729,7 @@ export class Request {
     copied.stream = stream;
     copied.referrer = slot.referrer;
     copied.referrerPolicy = slot.referrerPolicy;
+    inheritUserAgentHeaders(this, copy);
     if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
     if (payload != null) payloads.set(copy, payload);
@@ -1330,6 +1418,8 @@ function withReferer(flow: Flow, current: URL, headers: Headers): Headers {
 
 function hopOf(flow: Flow, current: URL): Hop {
   const headers = withReferer(flow, current, new Headers(flow.headers));
+  const extra = userAgentHeaders.get(flow.request) ?? [];
+  for (const [name, value] of extra) headers.set(name, value);
   const sent = headers.get("referer");
   flow.referrer = sent == null ? null : new URL(sent);
   if (

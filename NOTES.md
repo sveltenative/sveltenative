@@ -4,12 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
-### 2026-12-11: Referer
+### 2026-12-11: Referer and forbidden request headers
 
 - `fetch` sets `Referer` on every hop in JavaScript, preflights included, because neither URLSession nor OkHttp adds one. The CORS differential test logs the header for each request, so that every policy, a custom `referrer`, a long referrer, preflights, and redirects are checked against Chromium.
 - The referrer carries over between hops, as in Chromium's network stack: once a cross-origin hop trims it to the origin, a later hop back to the first origin still sends only the origin. A `Referrer-Policy` header on a redirect replaces the policy, and with several valid tokens, the last one wins.
 - The client's policy comes from the last valid `<meta name="referrer">` in the document, with Chromium's legacy keywords (`never`, `always`, `default`, and `origin-when-crossorigin`). Chromium keeps the policy of a meta element after it's removed; we read the metas at request time, so removing one reverts its policy.
 - Only an `http` or `https` page sends a referrer. If the referrer is longer than 4096 characters, it falls back to its origin. Because `localhost`, `*.localhost`, and loopback addresses count as trustworthy, the dev server's `http` page isn't treated as a downgrade.
+- A `Request`'s headers drop forbidden request headers as Chromium's do: the Fetch standard's list plus `User-Agent`, any `Sec-` or `Proxy-` name, and the method override headers when they name `CONNECT`, `TRACE`, or `TRACK`. `append`, `set`, and `delete` ignore them after validating the name and value. Headers that the runtime adds itself (such as the `Sec-Purpose` of a prefetch) live outside the header list and join each hop at send time, so they don't count toward CORS and don't trigger a preflight. The CORS differential test checks the header lists and the sent `Origin` and `Referer` against Chromium.
 
 ### 2026-12-11: element fullscreen
 
@@ -25,7 +26,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Only a URL the runtime loads itself gets prefetched, so a cross-origin URL, which opens in the system browser, is skipped. A same-origin full navigation restarts the app at the new URL, and in a SvelteKit app the only thing it fetches is the route's `__data.json`. So the prefetch fetches that data URL without the `x-sveltekit-invalidated` mask (the server answers it the same as a fresh start), with `Sec-Purpose: prefetch` and `Sec-Speculation-Tags`. A successful response waits in session storage across the engine restart. The next document's start takes it, once, within Chromium's 10-minute prefetch lifetime, and drops the rest after it starts. Because an app without SvelteKit loads nothing from the network on a navigation, it prefetches nothing.
 - Eagerness follows Chrome on Android: `immediate` prefetches right away, `eager` when a matching link has been in the viewport for 50 ms, `moderate` prefetches the largest visible link nearest the last pointer down 500 ms after scrolling stops. Every eagerness also prefetches on pointer or touch down. The limits are Chrome's mobile ones (50 for `immediate`, 6 for `eager` and `moderate`, and 2 for `conservative`). The oldest prefetch is the first one canceled.
 - The runtime parses prerender rules and declines them, as Chromium does in an embedder whose `WebContents` can't prerender (Android WebView): the `PreloadingEligibility` reason is `kPreloadingUnsupportedByWebContents`. They don't fall back to a prefetch.
-- A prefetch uses the rule's `referrer_policy` if the rule sets one, and the link's `referrerpolicy` otherwise. Our `fetch` still lets page script set forbidden headers such as `Sec-Purpose`, which Chromium drops.
+- If the rule sets one, a prefetch uses the rule's `referrer_policy`; otherwise it uses the link's `referrerpolicy`. It sends `Sec-Purpose` and `Sec-Speculation-Tags` as headers that the runtime adds, which page script can't set.
 
 ### 2026-12-11: the core renders about:blank and srcdoc frames
 
