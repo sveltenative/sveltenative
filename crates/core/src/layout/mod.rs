@@ -3702,6 +3702,18 @@ impl<'a> Layout<'a> {
                     queue(self.state, child, &mut work);
                 }
             }
+            let host = self.state.boxes[p].up;
+            if self.state.boxes[p].element.is_none()
+                && let Some(host_box) = self.state.boxes.get(host)
+                && let Some(element) = host_box.element
+                && let Some(content) = self.frame_content(host, host_box.layout)
+                && index
+                    .get(&element)
+                    .and_then(|&at| render.get(at))
+                    .is_some_and(|node| node.content != content)
+            {
+                queue(self.state, host, &mut work);
+            }
         }
         if top == HTML
             && let Some(html) = self.state.box_of(HTML)
@@ -4075,6 +4087,21 @@ impl<'a> Layout<'a> {
         true
     }
 
+    fn frame_content(&self, b: usize, used: taffy::Layout) -> Option<[f32; 2]> {
+        let [inner] = self.state.boxes[b].children[..] else {
+            return None;
+        };
+        let element = self.tree.element(self.state.boxes[b].element?)?;
+        if self.state.boxes[inner].element.is_some() || element.svg || element.tag != "iframe" {
+            return None;
+        }
+        let inner = self.state.boxes[inner].layout;
+        Some([
+            used.size.width - used.border.left - used.border.right + inner.scroll_width(),
+            used.size.height - used.border.top - used.border.bottom + inner.scroll_height(),
+        ])
+    }
+
     fn box_node(
         &self,
         b: usize,
@@ -4101,6 +4128,8 @@ impl<'a> Layout<'a> {
         };
         let content = if element == HTML {
             [viewport[0].max(w), viewport[1].max(h)]
+        } else if let Some(content) = self.frame_content(b, used) {
+            content
         } else {
             let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
             [
@@ -4191,8 +4220,12 @@ impl<'a> Layout<'a> {
             match frag.as_ref() {
                 Some(frag) => {
                     let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let clone = node
+                        .element
+                        .and_then(|element| self.style(element))
+                        .is_some_and(|style| style.multicol.clone);
                     let pieces = columns.map_or_else(Vec::new, |columns| {
-                        frag.pieces(columns, x, y, used.size.height)
+                        frag.pieces(columns, x, y, used.size.height, clone)
                     });
                     if let Some(element) = node.element {
                         let base = self.box_node(b, used, element, x, y, viewport_content);
@@ -4212,8 +4245,8 @@ impl<'a> Layout<'a> {
                                 .iter()
                                 .filter(|line| {
                                     let top = flow + line[1];
-                                    top >= piece.from - 0.01
-                                        && (last || top < piece.from + piece.height - 0.01)
+                                    top >= piece.span[0] - 0.01
+                                        && (last || top < piece.span[1] - 0.01)
                                 })
                                 .map(|&[lx, ly, lw, lh]| [lx, flow + ly - piece.from, lw, lh])
                                 .collect();
@@ -4231,7 +4264,7 @@ impl<'a> Layout<'a> {
                             let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
                                 frag.with_pin(pin)
-                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0)
+                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0, false)
                                     .into_iter()
                                     .next()
                             });

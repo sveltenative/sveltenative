@@ -843,26 +843,31 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
             fill(out, middle, a1, second);
         }
         style @ (BorderStyle::Dotted | BorderStyle::Dashed) => {
-            let (b0, b1) = if inline { (x0, x1) } else { (y0, y1) };
             let dotted = style == BorderStyle::Dotted;
-            match crate::paint::border_dash(dotted, thickness, b1 - b0, false) {
-                Some(dash) => {
-                    let middle = a0 + thickness / 2.0;
-                    let inset = if dash.round { thickness / 2.0 } else { 0.0 };
-                    out.push(EdgePaint {
-                        kind: if dash.round { 2 } else { 1 },
-                        rect: if inline {
-                            [b0 + inset, middle, b1 - inset, middle]
-                        } else {
-                            [middle, b0 + inset, middle, b1 - inset]
-                        },
-                        width: thickness,
-                        intervals: dash.intervals,
-                        color,
-                    });
-                }
-                None => fill(out, a0, a1, color),
+            let scale = crate::device::scale();
+            let Some((line, dash)) =
+                crate::paint::border_line(dotted, [x0, y0, x1, y1], inline, scale)
+                    .and_then(|line| line.dash.map(|dash| (line, dash)))
+            else {
+                fill(out, a0, a1, color);
+                return;
+            };
+            for rect in line.dots {
+                out.push(EdgePaint {
+                    kind: 0,
+                    rect,
+                    width: 0.0,
+                    intervals: [0.0; 2],
+                    color,
+                });
             }
+            out.push(EdgePaint {
+                kind: if dash.round { 2 } else { 1 },
+                rect: [line.from[0], line.from[1], line.to[0], line.to[1]],
+                width: line.width,
+                intervals: dash.intervals,
+                color,
+            });
         }
         _ => fill(out, a0, a1, color),
     }

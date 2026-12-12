@@ -119,6 +119,7 @@ impl State {
     pub const GRANTED: u32 = 262144;
     pub const QUIRKS: u32 = 524288;
     pub const LIMITED_QUIRKS: u32 = 1048576;
+    pub const FULLSCREEN: u32 = 2097152;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0

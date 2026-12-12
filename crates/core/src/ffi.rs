@@ -900,6 +900,11 @@ fn node_of(
     } else {
         effects_of(style)
     };
+    if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
+        effects_key = hasher.finish();
+    }
     let filter_key = core.html_filter_key(node.node);
     if filter_key != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2501,7 +2506,7 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
     }) else {
         return empty;
     };
-    let mut area = [0.0, 0.0, frame.width, frame.height];
+    let mut area = [0.0; 4];
     let (clips, clip_count) = core.table_paint(id).map_or((std::ptr::null(), 0), |table| {
         (table.clips.as_ptr(), table.clips.len())
     });
@@ -2628,7 +2633,12 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
             resolution: 1.0,
         };
         match image {
-            paint::Image::None => {}
+            paint::Image::None => {
+                layer.origin = [0.0; 4];
+                layer.size = [-1.0; 2];
+                layer.tile = [0.0; 4];
+                layer.step = [0.0; 2];
+            }
             paint::Image::Url(url) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(url);
@@ -2843,24 +2853,128 @@ pub unsafe extern "C" fn sn_font_palette(
     colors.len()
 }
 
+/// The dashes or dots of a rounded dashed or dotted border, laid along its center path the way
+/// Skia measures and dashes it. `kind` is 0 when the border draws solid, 1 for dashes, and 2 for
+/// dots. `data` holds `len` floats: each piece is a point count followed by that many x, y pairs,
+/// a polyline for a dash or a single center for a dot. It stays valid until the next call on the
+/// same thread.
+#[repr(C)]
+pub struct SnRoundedDashes {
+    pub kind: u8,
+    pub data: *const f32,
+    pub len: usize,
+}
+
+thread_local! {
+    static ROUNDED_DASHES: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// # Safety
-/// `out` must point to two writable floats. Computes Chromium's dash intervals for a dashed or
-/// dotted border side of `thickness` along a path of `length`. Returns 0 when the side draws
-/// solid, 1 for butt-capped dashes, and 2 for round-capped dots; `out` gets the on and off
-/// lengths.
+/// `rect` must point to four floats (x, y, width, height of the border's center path) and `radii`
+/// to eight (the path's corner radii, x then y, from the top left clockwise), in units that
+/// `scale` turns into device pixels. `thickness` is the side's border width in the same units.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_border_dash(
+pub unsafe extern "C" fn sn_rounded_dashes(
     dotted: bool,
     thickness: f32,
-    length: f32,
-    closed: bool,
-    out: *mut f32,
-) -> u8 {
-    let Some(dash) = paint::border_dash(dotted, thickness, length, closed) else {
-        return 0;
+    rect: *const f32,
+    radii: *const f32,
+    scale: f32,
+) -> SnRoundedDashes {
+    let rect = unsafe { std::ptr::read(rect.cast::<[f32; 4]>()) };
+    let radii = unsafe { std::ptr::read(radii.cast::<[f32; 8]>()) };
+    let Some(dashes) = paint::rounded_dashes(dotted, thickness, rect, radii, scale) else {
+        return SnRoundedDashes {
+            kind: 0,
+            data: std::ptr::null(),
+            len: 0,
+        };
     };
-    unsafe { std::ptr::copy_nonoverlapping(dash.intervals.as_ptr(), out, 2) };
-    if dash.round { 2 } else { 1 }
+    ROUNDED_DASHES.with_borrow_mut(|data| {
+        data.clear();
+        for piece in &dashes.pieces {
+            data.push(piece.len() as f32);
+            data.extend(piece.iter().flatten());
+        }
+        SnRoundedDashes {
+            kind: if dashes.round { 2 } else { 1 },
+            data: data.as_ptr(),
+            len: data.len(),
+        }
+    })
+}
+
+/// # Safety
+/// `widths` and `colors` must point to four values each and `styles` to four bytes, in top,
+/// right, bottom, left order; `colors` are ARGB and `styles` use the render node's border style
+/// codes. Returns whether Chromium clips the straight dashed or dotted `side` to its corner
+/// miters, which it does only where an adjacent side differs in color or style.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_dashed_side_clips(
+    side: u8,
+    widths: *const f32,
+    styles: *const u8,
+    colors: *const u32,
+) -> bool {
+    let four = |pointer: *const f32| unsafe { std::ptr::read(pointer.cast::<[f32; 4]>()) };
+    paint::dashed_side_clips(
+        usize::from(side),
+        four(widths),
+        unsafe { std::ptr::read(styles.cast::<[u8; 4]>()) },
+        unsafe { std::ptr::read(colors.cast::<[u32; 4]>()) },
+    )
+}
+
+/// A straight dashed or dotted border side as Chromium strokes it: a line from `from` to `to`,
+/// `width` wide, dashed by `intervals` with butt caps (`kind` 1), round caps (`kind` 2), or solid
+/// (`kind` 0), plus up to two filled `dots` (x, y, width, height) that pin dots to the ends.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SnBorderLine {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub width: f32,
+    pub intervals: [f32; 2],
+    pub kind: u8,
+    pub dot_count: u8,
+    pub dots: [[f32; 4]; 2],
+}
+
+/// # Safety
+/// `out` must point to a writable `SnBorderLine`. `rect` is the side's strip of the border box
+/// (left, top, right, bottom) in units that `scale` turns into device pixels; the result is in
+/// the same units. Returns false when the side draws nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_border_line(
+    dotted: bool,
+    rect: *const f32,
+    horizontal: bool,
+    scale: f32,
+    out: *mut SnBorderLine,
+) -> bool {
+    let rect = unsafe { std::slice::from_raw_parts(rect, 4) };
+    let Some(line) = paint::border_line(
+        dotted,
+        [rect[0], rect[1], rect[2], rect[3]],
+        horizontal,
+        scale,
+    ) else {
+        return false;
+    };
+    let mut result = SnBorderLine {
+        from: line.from,
+        to: line.to,
+        width: line.width,
+        intervals: line.dash.map_or([0.0; 2], |dash| dash.intervals),
+        kind: line.dash.map_or(0, |dash| if dash.round { 2 } else { 1 }),
+        dot_count: line.dots.len() as u8,
+        ..SnBorderLine::default()
+    };
+    for (slot, dot) in result.dots.iter_mut().zip(line.dots) {
+        *slot = dot;
+    }
+    unsafe { out.write(result) };
+    true
 }
 
 /// # Safety

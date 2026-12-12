@@ -83,6 +83,7 @@ pub(super) struct InlineBox {
     opacity: f32,
     shift: Len,
     rise: [Option<Len>; 2],
+    clone: bool,
 }
 
 type Exclusion = (bool, [f32; 4], Option<super::exclusion::Outline>);
@@ -186,6 +187,26 @@ impl Inline {
             .iter()
             .find(|lead| lead.0 == start.byte && (lead.2 || !paragraph))
             .map_or(0.0, |lead| lead.1)
+    }
+
+    fn cloned_edges(&self, piece: usize, basis: f32) -> f32 {
+        let Some(at) = self.pieces.get(piece) else {
+            return 0.0;
+        };
+        let item = self.items[at.item as usize];
+        let mut b = item.owner;
+        if item.kind == ItemKind::Open && b != NONE {
+            b = self.boxes[usize::from(b)].parent;
+        }
+        let mut total = 0.0;
+        while b != 0 && b != NONE {
+            let inline_box = &self.boxes[usize::from(b)];
+            if inline_box.clone {
+                total += inline_box.start_edge(basis);
+            }
+            b = inline_box.parent;
+        }
+        total
     }
 
     fn squeeze(&self, piece: usize) -> f32 {
@@ -590,6 +611,7 @@ impl Layout<'_> {
             opacity,
             shift,
             rise,
+            clone: !is_root && style.multicol.clone,
         }
     }
 
@@ -1642,7 +1664,24 @@ impl Layout<'_> {
             return [0.0, 0.0];
         };
         let slice = &inline.text[start as usize..end as usize];
-        self.state.fonts.used(item.aux, slice, style, self.measurer)
+        let fit = self.fit;
+        if fit.font == 1.0 {
+            let used = self.state.fonts.used(item.aux, slice, style, self.measurer);
+            return if fit.total == 1.0 {
+                used
+            } else {
+                used.map(|value| crate::device::scale_unit(value, fit.total))
+            };
+        }
+        let mut scaled = style.clone();
+        scaled.font_size *= fit.font;
+        let font = self.state.fonts.id(&scaled, self.measurer);
+        let used = self.state.fonts.used(font, slice, &scaled, self.measurer);
+        if fit.paint == 1.0 {
+            used
+        } else {
+            used.map(|value| crate::device::scale_unit(value, fit.paint))
+        }
     }
 
     fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
@@ -2203,7 +2242,7 @@ impl Layout<'_> {
         stop: Option<usize>,
     ) -> (LineSpan, Option<(usize, f32)>) {
         let count = inline.pieces.len();
-        let indent = indent - inline.lead(cut);
+        let indent = indent - inline.lead(cut) + inline.cloned_edges(cut.piece as usize, basis);
         let mut squeezed = false;
         let mut run = Run::new();
         if indent != 0.0 {
@@ -3854,6 +3893,15 @@ impl Layout<'_> {
         let mut texts = vec![false; boxes];
         for unit in &units {
             let item = inline.items[unit.item as usize];
+            let mut b = item.owner;
+            while b != 0 && b != NONE {
+                let inline_box = &inline.boxes[usize::from(b)];
+                if inline_box.clone {
+                    open_on[usize::from(b)] = true;
+                    close_on[usize::from(b)] = true;
+                }
+                b = inline_box.parent;
+            }
             match item.kind {
                 ItemKind::Open => open_on[item.aux as usize] = true,
                 ItemKind::Close => close_on[item.aux as usize] = true,

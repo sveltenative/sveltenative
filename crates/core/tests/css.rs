@@ -416,6 +416,116 @@ fn paint_reaches_the_host() {
     }
 }
 
+#[test]
+fn every_size_dependent_paint_follows_a_resize() {
+    use sveltenative_core::ffi::{
+        SnNode, SnPaint, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    type Read = Option<fn(&SnNode) -> Vec<u64>>;
+    let cases: [(&str, Read); 10] = [
+        (
+            "background: linear-gradient(red calc(100% - 10px), transparent 0)",
+            None,
+        ),
+        ("background: radial-gradient(red, blue)", None),
+        ("background: conic-gradient(red, blue)", None),
+        ("box-shadow: 0 2px 4px red", None),
+        ("filter: blur(2px)", None),
+        ("backdrop-filter: blur(2px)", None),
+        (
+            "border-radius: 50%",
+            Some(|node| {
+                node.border_radius
+                    .iter()
+                    .map(|radius| u64::from(radius.to_bits()))
+                    .collect()
+            }),
+        ),
+        ("clip-path: inset(10%)", Some(|node| vec![node.clip])),
+        ("clip-path: circle(50%)", Some(|node| vec![node.clip])),
+        (
+            "mask-image: radial-gradient(black, transparent)",
+            Some(|node| vec![node.mask]),
+        ),
+    ];
+    let geometry = |paint: &SnPaint| unsafe {
+        let mut values = paint.area.to_vec();
+        for layer in std::slice::from_raw_parts(paint.layers, paint.layer_count) {
+            values.extend(layer.origin);
+            values.extend(layer.size);
+            values.extend(layer.tile);
+            values.extend(layer.step);
+            values.extend(layer.start);
+            values.extend(layer.end);
+            values.extend(layer.center);
+            values.extend(layer.radius);
+            values.push(layer.angle);
+        }
+        for shadow in std::slice::from_raw_parts(paint.shadows, paint.shadow_count) {
+            values.extend([shadow.x, shadow.y, shadow.blur, shadow.spread]);
+        }
+        let filters = paint.filter_count + paint.backdrop_count;
+        for filter in std::slice::from_raw_parts(paint.filters, filters) {
+            values.push(filter.amount);
+        }
+        values.into_iter().map(f32::to_bits).collect::<Vec<u32>>()
+    };
+    for (paint, read) in cases {
+        let tall = format!("width: 100px; height: 50px; {paint}");
+        let short = format!("width: 100px; height: 30px; {paint}");
+        let strings = [
+            str_of(""),
+            str_of("div"),
+            str_of("style"),
+            str_of(&tall),
+            str_of(&short),
+        ];
+        let create = [
+            op::CREATE_ELEMENT,
+            2,
+            1,
+            op::SET_ATTR,
+            2,
+            2,
+            3,
+            op::INSERT,
+            BODY,
+            2,
+            op::NONE,
+        ];
+        let resize = [op::SET_ATTR, 2, 2, 4];
+        unsafe {
+            let core = sn_core_new(std::ptr::null_mut(), measure);
+            let sent = |words: &[u32]| {
+                assert!(sn_core_apply(
+                    core,
+                    words.as_ptr(),
+                    words.len(),
+                    strings.as_ptr(),
+                    strings.len()
+                ));
+                let changes = sn_core_changes(core);
+                let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+                let node = *nodes.iter().find(|node| node.id == 2).expect("box");
+                (node, geometry(&sn_core_paint(core, 2)))
+            };
+            let (tall, tall_paint) = sent(&create);
+            let (short, short_paint) = sent(&resize);
+            if tall.effects_key == short.effects_key {
+                assert_eq!(tall_paint, short_paint, "{paint}");
+            }
+            match read {
+                Some(read) => {
+                    assert!(read(&tall).iter().any(|value| *value != 0), "{paint}");
+                    assert_ne!(read(&tall), read(&short), "{paint}");
+                }
+                None => assert_ne!(tall.effects, 0, "{paint}"),
+            }
+            sn_core_free(core);
+        }
+    }
+}
+
 fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
     use sveltenative_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
@@ -2284,4 +2394,42 @@ fn normal_line_height_makes_room_for_fallback_fonts() {
     assert_eq!(height(fixed), Some(20.0));
     assert_eq!(height(nested), Some(35.0));
     assert_eq!(height(wrapped), Some(55.0));
+}
+
+struct Primary;
+
+impl sveltenative_core::text::TextMeasurer for Primary {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        sveltenative_core::text::Measured {
+            used: [style.font_size * 0.8, style.font_size * 0.2],
+            ..Ahem.measure(text, style)
+        }
+    }
+}
+
+#[test]
+fn text_fit_scales_the_used_font_extents() {
+    let heights = |measurer: Box<dyn sveltenative_core::text::TextMeasurer>| {
+        let mut b = Builder::new();
+        b.sheet("div { font: 20px/normal Ahem; width: 100px; white-space: nowrap }");
+        let shrink = b.element(BODY, "div", &[("style", "text-fit: shrink")]);
+        b.text(shrink, "XXXXXXXXXX");
+        let grow = b.element(BODY, "div", &[("style", "text-fit: grow")]);
+        b.text(grow, "XXX");
+        let mut core = Core::new(measurer);
+        core.set_env(Env {
+            width: 400.0,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.apply(&b.words, &b.strings).expect("ops apply");
+        [shrink, grow].map(|id| core.frame(id).map(|frame| frame.height))
+    };
+    let plain = heights(Box::new(Ahem));
+    assert!(plain[0].is_some_and(|height| height < 20.0), "{plain:?}");
+    assert_eq!(heights(Box::new(Primary)), plain);
 }

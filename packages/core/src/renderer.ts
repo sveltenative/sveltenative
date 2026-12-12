@@ -242,6 +242,7 @@ const DOCUMENT_ROOT_STATE = 131_072;
 const GRANTED_STATE = 262_144;
 const QUIRKS_STATE = 524_288;
 const LIMITED_QUIRKS_STATE = 1_048_576;
+const FULLSCREEN_STATE = 2_097_152;
 
 export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
 const documentModes = new WeakMap<SNDocument, DocumentMode>();
@@ -2982,12 +2983,12 @@ export class SNElement extends SNNode {
   }
 
   get scrollTop(): number {
-    bridge.flush();
-    return slots(scrollerOf(this)).scrollPosition.y;
+    return scrollPositionOf(this).y;
   }
 
   set scrollTop(y: number) {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     scrollWith(
       scroller,
       { x: slots(scroller).scrollPosition.x, y },
@@ -2996,12 +2997,12 @@ export class SNElement extends SNNode {
   }
 
   get scrollLeft(): number {
-    bridge.flush();
-    return slots(scrollerOf(this)).scrollPosition.x;
+    return scrollPositionOf(this).x;
   }
 
   set scrollLeft(x: number) {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     scrollWith(
       scroller,
       { x, y: slots(scroller).scrollPosition.y },
@@ -3014,6 +3015,7 @@ export class SNElement extends SNNode {
     y = 0,
   ): void {
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     if (typeof x === "number") {
       scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
       return;
@@ -3038,6 +3040,7 @@ export class SNElement extends SNNode {
   scrollBy(x: number | { left?: number; top?: number } = {}, y = 0): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
     const scroller = scrollerOf(this);
+    if (scroller == null) return;
     const dx = delta.left ?? 0;
     const dy = delta.top ?? 0;
     const { x: left, y: top } = slots(scroller).scrollPosition;
@@ -5429,8 +5432,18 @@ function roots(): {
   return { html, body, head, document };
 }
 
-function scrollerOf(element: SNElement): SNElement {
-  return element === body ? html : element;
+function scrollerOf(element: SNElement): SNElement | null {
+  if (element === body) return html;
+  if (hostedFrames.has(element)) return null;
+  const owner = ownerOf(element);
+  const host = frameHosts.get(owner);
+  return host != null && element === viewportElement(owner) ? host : element;
+}
+
+function scrollPositionOf(element: SNElement): { x: number; y: number } {
+  bridge.flush();
+  const scroller = scrollerOf(element);
+  return scroller == null ? { x: 0, y: 0 } : slots(scroller).scrollPosition;
 }
 
 function lengthOf(value: string, basis: number): number {
@@ -5535,6 +5548,8 @@ function layoutRead(): void {
   }, 0);
 }
 
+const frameTasks: Array<() => void> = [];
+
 export function beginFrame(): void {
   if (fixup.isPending) fixFocus();
   if (frames.isWatchingSkips) {
@@ -5549,7 +5564,13 @@ export function beginFrame(): void {
   const due = frames.queue.filter(({ at }) => at <= frames.index);
   frames.queue = frames.queue.filter(({ at }) => at > frames.index);
   for (const { target, event } of due) dispatch(target, event);
+  for (const task of frameTasks.splice(0)) task();
   if (frames.queue.length > 0) requestFrame();
+}
+
+export function inNextFrame(task: () => void): void {
+  frameTasks.push(task);
+  requestFrame();
 }
 
 const frameEnd: Array<() => void> = [];
@@ -5578,7 +5599,9 @@ function queueEvent(target: EventTarget, event: Event, at: number): void {
 }
 
 function scrollTarget(scroller: SNElement): EventTarget {
-  return scroller === roots().html ? roots().document : scroller;
+  return scroller === roots().html
+    ? roots().document
+    : (hostedFrames.get(scroller) ?? scroller);
 }
 
 function queueScroll(
@@ -5699,10 +5722,20 @@ export function viewportElement(owner: SNDocument): SNElement | null {
 }
 
 function scrollSize(element: SNElement): [number, number, number, number] {
+  if (hostedFrames.has(element)) return [0, 0, 0, 0];
   const owner = ownerOf(element);
-  const isViewport =
-    frameHosts.has(owner) && element === viewportElement(owner);
-  return contentSize(isViewport ? owner.documentElement : element);
+  const host = frameHosts.get(owner);
+  if (host == null || element !== viewportElement(owner))
+    return contentSize(element);
+  const [width, height, x, y] = contentSize(host);
+  const [clientWidth, clientHeight] = clientSize(host);
+  const [innerWidth = 0, innerHeight = 0] = frameViewport(owner).slice(2);
+  return [
+    width - clientWidth + innerWidth,
+    height - clientHeight + innerHeight,
+    x,
+    y,
+  ];
 }
 
 function clientSize(element: SNElement): [width: number, height: number] {
@@ -8358,7 +8391,12 @@ export function dialogFocusTarget(dialog: SNElement): SNElement | null {
 }
 
 export function setTopLayer(
-  entries: Array<{ element: SNElement; isModal: boolean; isPopover: boolean }>,
+  entries: Array<{
+    element: SNElement;
+    isModal: boolean;
+    isPopover: boolean;
+    isFullscreen: boolean;
+  }>,
 ): void {
   const next = entries.map(({ element }) => element);
   const changed = new Set([...dialogs.layer, ...next]);
@@ -8366,7 +8404,8 @@ export function setTopLayer(
     const entry = entries.find((item) => item.element === element);
     const state =
       (entry?.isModal === true ? MODAL_STATE : 0) |
-      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
+      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0) |
+      (entry?.isFullscreen === true ? FULLSCREEN_STATE : 0);
     if (slots(element).layerState === state) continue;
     slots(element).layerState = state;
     emitState(element);
