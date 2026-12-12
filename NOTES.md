@@ -11,6 +11,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The session follows the audible media element the way Chromium's does. `navigator.mediaSession`, `MediaMetadata`, and `ChapterInformation` match Chromium's interfaces and errors. On iOS it fills `MPNowPlayingInfoCenter` and handles `MPRemoteCommandCenter`. On Android it drives an `android.media.session.MediaSession` with a media-style notification. A tapped control runs the page's action handler, or plays and pauses the media when the page has none. MediaPlayer calls the iOS artwork closure on its own queue, so the closure is built outside the main actor; a closure built inside it crashed the app.
 - Prior art checked: Blink's `vtt_parser.cc`, `vtt_cue.cc`, `cue_timeline.cc`, `text_track.cc`, `automatic_track_selection.cc`, and `text_track_container.cc`, Chromium's behavior probed with Playwright, and Media3's and AVKit's own subtitle views. Because their styling and timing follow the platforms instead of Chromium, the hosts don't use them.
 
+### 2026-12-11: RegExp legacy accessors, detached typed arrays, `Error.stack`, and the `Iterator` constructor in Hermes
+
+- `0011` gives every legacy RegExp static accessor (`RegExp.$1` through `RegExp.$9`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`, and their short names) a setter, in V8's property order. Setting `input` or `$_` stores the value; the other setters do nothing. As in Chromium, the accessors don't check their receiver, so the test262 tests that expect getter-only accessors or a receiver check stay skipped.
+- `0012` makes an index on a detached or out-of-bounds typed array absent for `Object.getOwnPropertyDescriptor`, `in`, and `delete`, and makes defining one fail, as Chromium does. Most of it is a backport of static_h 168fed9c4862, and it unskips 18 test262 tests.
+- `0013` gives `Error.stack` V8's shape. Every error gets its own non-enumerable `stack` accessor, which keeps a value that code sets. `Error.prototype` has no `stack`. `Error.stackTraceLimit` (10 by default) limits the frames, and the first line uses the message that the error was created with. test262's tests for the `Error.prototype.stack` proposal are skipped, because they expect the proposal's shape instead of V8's.
+- `0014` makes the `Iterator` constructor native. It throws Chromium's messages when code calls it or constructs it directly. Otherwise, it creates an object from `new.target`, which lets `Reflect.construct(Iterator, [], F)` work and fall back to the `Iterator.prototype` of the realm of `F`. The es-iterator-helpers polyfill that Hermes used threw for any `new.target` that it couldn't trace back to a subclass.
+- On sn-shared and sn-android, a probe built from the four new tests gives the same output as on macOS, where each test matches Chromium line for line. `check-hermes` passes on macOS, and test262 fails 244 tests, all of which failed before (the 22 that no longer fail are the skipped `Error.prototype.stack` tests).
+
 ### 2026-12-11: speculation rules
 
 - When `<script type="speculationrules">` runs, `dom/speculation.ts` parses the rule set the way Chromium does: it reads list rules and document rules (`href_matches`, `selector_matches`, `and`, `or`, and `not`), validates `eagerness`, `referrer_policy`, `relative_to`, and `tag`, and ignores an invalid rule with a console warning. Removing the script removes its rules and cancels the prefetches that are no longer candidates.
@@ -50,7 +58,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `0010` names the binding in a temporal dead zone error: `Cannot access 'x' before initialization` instead of `accessing an uninitialized variable`, which covers reads through an import cycle. `ThrowIfEmpty` carries the name as a string operand, which moves the bytecode version to 100 and grows the counter app's bytecode by 0.25 percent (8.6 KB of 3.4 MB).
 - `0010` also uses Chromium's messages when a derived class constructor uses `this` before `super()`, calls `super()` twice, or returns a primitive.
 - When code reads a global `let`, `const`, or `class` binding before its initialization, Chromium says `x is not defined` unless the code belongs to the script that declared the binding, and direct `eval` code counts as part of its caller's script. Because each realm now records the script that declared each binding, Hermes gives the same message.
-- On sn-shared and sn-android, a probe of these cases (closures, `eval`, the `Function` constructor, derived constructors, inline scripts, and an import cycle) gives the same output as Chromium, except that the import cycle didn't run on Android (see Deferred bugs). `check-hermes` passes on macOS, while test262 fails the same 266 tests as before.
+- On sn-shared and sn-android, a probe of these cases (closures, `eval`, the `Function` constructor, derived constructors, inline scripts, and an import cycle) gives the same output as Chromium, except that the import cycle didn't run on Android in that run, because the dev server didn't serve the script parser for module scripts there. `check-hermes` passes on macOS, while test262 fails the same 266 tests as before.
 
 ### 2026-12-11: realms in Hermes
 
@@ -1761,7 +1769,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
-- In `sveltenative dev` on sn-android, module scripts fail because `__sveltenative/script-parser.js` doesn't load from the dev server (`did not load`).
 - The element-timing and largest-contentful-paint WPT tests for MathML elements wait for the MathML layout batch.
 - The layout-instability `sub-frame` test waits for sub-frames (batch 13).
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
