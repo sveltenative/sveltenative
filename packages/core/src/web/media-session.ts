@@ -560,7 +560,12 @@ for (const [name, length] of [
     value: length,
   });
 
-export function mediaPlaybackChanged(media: Controlled, type: string): void {
+function isControlled(value: object): value is Controlled {
+  return "paused" in value && typeof Reflect.get(value, "play") === "function";
+}
+
+export function mediaPlaybackChanged(media: object, type: string): void {
+  if (!isControlled(media)) return;
   if ((type === "playing" || type === "volumechange") && isAudible(media))
     state.media = media;
   if (state.media !== media) return;
