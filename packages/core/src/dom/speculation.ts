@@ -1,16 +1,18 @@
 import type { SNElement } from "#renderer";
 import type { Event } from "#web/events";
 import { document, onFlush } from "#renderer";
+import { setUserAgentHeader } from "#web/fetch";
 import { URLPattern } from "#web/parts/urlpattern/url-pattern";
 import Storage from "#web/storage.native";
 
 type Eagerness = "immediate" | "eager" | "moderate" | "conservative";
-type Link = SNElement & { href: string };
+type Link = SNElement & { href: string; referrerPolicy: string };
 type Rule = {
   urls: Array<string>;
   where: ((link: Link) => boolean) | null;
   eagerness: Eagerness;
   tag: string | null;
+  policy: ReferrerPolicy;
 };
 type Stored = {
   time: number;
@@ -37,7 +39,7 @@ const RULE_KEYS = new Set([
   "expects_no_vary_search",
   "tag",
 ]);
-const POLICIES = new Set([
+const POLICIES = new Set<unknown>([
   "",
   "no-referrer",
   "no-referrer-when-downgrade",
@@ -48,6 +50,10 @@ const POLICIES = new Set([
   "strict-origin-when-cross-origin",
   "unsafe-url",
 ]);
+
+function isPolicy(value: unknown): value is ReferrerPolicy {
+  return typeof value === "string" && POLICIES.has(value);
+}
 const LIMITS: Record<Eagerness, number> = {
   immediate: 50,
   eager: 6,
@@ -170,16 +176,17 @@ function parseRule(value: unknown, base: string, setTag: string | null): Rule {
   const tag = tagOf(value.tag) ?? setTag;
   const eagerness = eagernessOf(value, source);
   const policy = value.referrer_policy ?? "";
-  if (typeof policy !== "string" || !POLICIES.has(policy))
+  if (!isPolicy(policy))
     throw new TypeError("A rule has an invalid referrer policy.");
   if (source === "list")
-    return { urls: listURLs(value, base), where: null, eagerness, tag };
+    return { urls: listURLs(value, base), where: null, eagerness, tag, policy };
   if (source === "document" && value.urls == null)
     return {
       urls: [],
       where: predicate(value.where ?? { and: [] }, base),
       eagerness,
       tag,
+      policy,
     };
   throw new TypeError("A rule must be a list rule or a document rule.");
 }
@@ -243,7 +250,11 @@ function cancel(href: string): void {
     Storage.setSession(NAMESPACE, state.target.url(new URL(href)).href, null);
 }
 
-function prefetch(href: string, { eagerness, tag }: Rule): void {
+function prefetch(
+  href: string,
+  { eagerness, tag, policy }: Rule,
+  link: Link | null = null,
+): void {
   const { target } = state;
   if (target == null || started.has(href) || !isEligible(href)) return;
   const same = [...started].filter(
@@ -253,14 +264,19 @@ function prefetch(href: string, { eagerness, tag }: Rule): void {
   const abort = new AbortController();
   started.set(href, { eagerness, abort });
   const key = target.url(new URL(href)).href;
+  const linkPolicy = isPolicy(link?.referrerPolicy) ? link.referrerPolicy : "";
   void (async () => {
-    const response = await target.fetch(key, {
-      headers: {
-        "Sec-Purpose": "prefetch",
-        "Sec-Speculation-Tags": tag == null ? "null" : JSON.stringify(tag),
-      },
+    const request = new Request(key, {
+      referrerPolicy: policy || linkPolicy,
       signal: abort.signal,
     });
+    setUserAgentHeader(request, "sec-purpose", "prefetch");
+    setUserAgentHeader(
+      request,
+      "sec-speculation-tags",
+      tag == null ? "null" : JSON.stringify(tag),
+    );
+    const response = await target.fetch(request);
     const body = await response.text();
     if (!response.ok || abort.signal.aborted || !Storage.supported) return;
     const stored: Stored = {
@@ -339,14 +355,14 @@ function watchViewport(): void {
   later(50, () => {
     for (const link of links()) {
       const rule = ruleFor(link, "eager");
-      if (rule != null && isInViewport(link)) prefetch(link.href, rule);
+      if (rule != null && isInViewport(link)) prefetch(link.href, rule, link);
     }
   });
   later(500, () => {
     if (state.pointerY == null) return;
     const link = moderateTarget(state.pointerY);
     const rule = link == null ? null : ruleFor(link, "moderate");
-    if (link != null && rule != null) prefetch(link.href, rule);
+    if (link != null && rule != null) prefetch(link.href, rule, link);
   });
 }
 
@@ -359,7 +375,7 @@ function pressed(event: Event): void {
   for (const eagerness of ["eager", "moderate", "conservative"] as const) {
     const rule = ruleFor(link, eagerness);
     if (rule != null) {
-      prefetch(link.href, rule);
+      prefetch(link.href, rule, link);
       return;
     }
   }
@@ -370,7 +386,7 @@ function startImmediate(rule: Rule, page: Array<Link>): void {
   for (const url of rule.urls) prefetch(url, rule);
   const { where } = rule;
   if (where != null)
-    for (const link of page) if (where(link)) prefetch(link.href, rule);
+    for (const link of page) if (where(link)) prefetch(link.href, rule, link);
 }
 
 function candidatesOf(page: Array<Link>): Set<string> {

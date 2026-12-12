@@ -7,13 +7,21 @@ import UIKit
 struct SnCanvasProps: Sendable, Equatable {
   var canvas: Int
   var live: Bool
+  var gpu: Bool
+  var direct: Bool
+  var width: Int
+  var height: Int
   var fit: String
   var position: [Double]
   var rendering: String
 
-  init(canvas: Int, live: Bool, fit: String, position: [Double], rendering: String) {
+  init(canvas: Int, live: Bool, gpu: Bool, direct: Bool, width: Int, height: Int, fit: String, position: [Double], rendering: String) {
     self.canvas = canvas
     self.live = live
+    self.gpu = gpu
+    self.direct = direct
+    self.width = width
+    self.height = height
     self.fit = fit
     self.position = position
     self.rendering = rendering
@@ -24,6 +32,10 @@ extension SnCanvasProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
     self.canvas = try r.int()
     self.live = try r.bool()
+    self.gpu = try r.bool()
+    self.direct = try r.bool()
+    self.width = try r.int()
+    self.height = try r.int()
     self.fit = try r.string()
     self.position = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.rendering = try r.string()
@@ -32,6 +44,10 @@ extension SnCanvasProps: NativeRecord {
   func write(to w: inout NativeWriter) throws {
     try w.int(self.canvas)
     w.bool(self.live)
+    w.bool(self.gpu)
+    w.bool(self.direct)
+    try w.int(self.width)
+    try w.int(self.height)
     w.string(self.fit)
     try w.array(self.position) { (w: inout NativeWriter, x) throws in w.f64(x) }
     w.string(self.rendering)
@@ -68,7 +84,7 @@ protocol SnCanvasSpec: NativeModule {
 extension SnCanvasSpec {
   static var nativeName: String { "sn.canvas" }
 
-  static var nativeHash: String { "fc55467d8d9cc53a" }
+  static var nativeHash: String { "cbd6936aa46c57c5" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -140,10 +156,14 @@ extension SnCanvasProps {
 
     static let canvas = Changed(rawValue: 1)
     static let live = Changed(rawValue: 2)
-    static let fit = Changed(rawValue: 4)
-    static let position = Changed(rawValue: 8)
-    static let rendering = Changed(rawValue: 16)
-    static let all = Changed(rawValue: 31)
+    static let gpu = Changed(rawValue: 4)
+    static let direct = Changed(rawValue: 8)
+    static let width = Changed(rawValue: 16)
+    static let height = Changed(rawValue: 32)
+    static let fit = Changed(rawValue: 64)
+    static let position = Changed(rawValue: 128)
+    static let rendering = Changed(rawValue: 256)
+    static let all = Changed(rawValue: 511)
   }
 }
 
@@ -152,6 +172,10 @@ extension SnCanvasProps {
 final class SnCanvasObservableProps {
   var canvas: Int
   var live: Bool
+  var gpu: Bool
+  var direct: Bool
+  var width: Int
+  var height: Int
   var fit: String
   var position: [Double]
   var rendering: String
@@ -159,6 +183,10 @@ final class SnCanvasObservableProps {
   init(_ props: SnCanvasProps) {
     canvas = props.canvas
     live = props.live
+    gpu = props.gpu
+    direct = props.direct
+    width = props.width
+    height = props.height
     fit = props.fit
     position = props.position
     rendering = props.rendering
@@ -167,6 +195,10 @@ final class SnCanvasObservableProps {
   func update(_ props: SnCanvasProps, changed: SnCanvasProps.Changed) {
     if changed.contains(.canvas) { canvas = props.canvas }
     if changed.contains(.live) { live = props.live }
+    if changed.contains(.gpu) { gpu = props.gpu }
+    if changed.contains(.direct) { direct = props.direct }
+    if changed.contains(.width) { width = props.width }
+    if changed.contains(.height) { height = props.height }
     if changed.contains(.fit) { fit = props.fit }
     if changed.contains(.position) { position = props.position }
     if changed.contains(.rendering) { rendering = props.rendering }

@@ -68,11 +68,6 @@ pub fn resolve(ctx: u32) -> u32 {
 }
 
 #[napi]
-pub fn present(ctx: u32) -> bool {
-    sveltenative_gl::present(ctx)
-}
-
-#[napi]
 pub fn clear_drawing_buffer(ctx: u32) {
     sveltenative_gl::clear_drawing_buffer(ctx);
 }

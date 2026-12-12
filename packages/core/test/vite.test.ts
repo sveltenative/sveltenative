@@ -2,7 +2,7 @@ import type { ConfigPluginContext, Plugin, UserConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
-import { lowerAsyncGenerators, scoped } from "#plugins";
+import { scoped } from "#plugins";
 import { templateOf } from "#template";
 import { sveltenative } from "#vite";
 import { emitWorkers, workerRuntime } from "#vite-workers";
@@ -249,21 +249,3 @@ it("keeps class fields and private members native for Hermes V1", async () => {
   expect(code).toMatch(/this\.#\w+/);
   expect(code).not.toContain("classPrivateFieldInitSpec");
 }, 60_000);
-
-it("lowers only the modules that hold async generators, which Hermes V1 lacks", async () => {
-  const transform = Reflect.get(lowerAsyncGenerators(), "transform") as (
-    code: string,
-    id: string,
-  ) => Promise<{ code: string } | null>;
-  const lowered = await transform(
-    "export class Feed { #items = [1]; async *[Symbol.asyncIterator]() { yield* this.#items; } }",
-    "/feed.js",
-  );
-  expect(lowered?.code).not.toMatch(/async\s*\*/);
-  expect(
-    await transform(
-      "export async function load() { for await (const x of []) return x; }",
-      "/load.js",
-    ),
-  ).toBeNull();
-});

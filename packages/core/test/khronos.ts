@@ -144,7 +144,6 @@ export function khronosCase(root: string, page: string): string {
     ),
   ].join("");
   return `new Promise((resolve) => {
-  const stuck = (window.__khronosStuck ??= new Set());
   const before = new Set(Object.getOwnPropertyNames(globalThis));
   window._didNotifyFinishedToHarness = false;
   window.jsTestIsAsync = false;
@@ -178,9 +177,7 @@ export function khronosCase(root: string, page: string): string {
     clearTimeout(timer);
     for (const [name, original] of Object.entries(timers)) window[name] = original;
     for (const name of Object.getOwnPropertyNames(globalThis))
-      if (!before.has(name) && !Reflect.deleteProperty(globalThis, name))
-        stuck.add(name);
-    for (const name of stuck) globalThis[name] = undefined;
+      if (!before.has(name)) Reflect.deleteProperty(globalThis, name);
     resolve(JSON.stringify(results));
   };
   window.webglTestHarness = {

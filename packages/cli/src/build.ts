@@ -107,6 +107,7 @@ function compileFile(source: string, flags: Array<string>): void {
       "-w",
       "-Xes6-block-scoping",
       "-Xenable-tdz",
+      "-Xasync-generators",
       "-emit-binary",
       "-output-source-map",
       ...flags,

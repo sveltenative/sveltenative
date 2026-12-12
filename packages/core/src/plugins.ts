@@ -46,6 +46,7 @@ import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 import { lazyParts } from "./vite-parts.ts";
 import {
   emitWorkers,
+  originalMetaURL,
   serveWorkers,
   workerEntryOf,
   workerPlugins,
@@ -78,8 +79,6 @@ type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
 export const TARGET = "es2024";
-const ASYNC_GENERATOR_TARGET = "es2017";
-const ASYNC_GENERATOR = /\basync\s*(?:function\s*)?\*/;
 const EXT = path.extname(import.meta.filename);
 const RENDERER = normalizePath(
   fileURLToPath(new URL(`renderer${EXT}`, import.meta.url)),
@@ -337,38 +336,6 @@ function webViewScripts(): Plugin {
         { target: WEB_VIEW_TARGET, lang: "js" },
       );
       return `export default ${JSON.stringify(code)};`;
-    },
-  };
-}
-
-function hasAsyncGenerator(code: string, id: string): boolean {
-  if (!ASYNC_GENERATOR.test(code)) return false;
-  let isFound = false;
-  const visit = (node: { async: boolean; generator: boolean }): void => {
-    if (node.async && node.generator) isFound = true;
-  };
-  new Visitor({ FunctionDeclaration: visit, FunctionExpression: visit }).visit(
-    parseSync(id, code).program,
-  );
-  return isFound;
-}
-
-export function lowerAsyncGenerators(): Plugin {
-  return {
-    name: "sveltenative:async-generators",
-    enforce: "post",
-    async transform(code, id) {
-      if (!SCRIPT.test(id)) return null;
-      const file = `${id.split("?", 1)[0] ?? id}.js`;
-      if (!hasAsyncGenerator(code, file)) return null;
-      const result = await transformWithOxc(code, file, {
-        target: ASYNC_GENERATOR_TARGET,
-        lang: "js",
-        sourcemap: true,
-      });
-      return result.map == null
-        ? { code: result.code }
-        : { code: result.code, map: result.map };
     },
   };
 }
@@ -731,7 +698,6 @@ async function buildDevClient(): Promise<string> {
   const output = await build({
     configFile: false,
     logLevel: "silent",
-    plugins: [lowerAsyncGenerators()],
     build: {
       write: false,
       target: TARGET,
@@ -825,10 +791,12 @@ function native(
   detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
+  const project = { root: "" };
   const hub = new Hub(
     () => ({
       channel: "start",
       entry,
+      root: project.root,
       driver: path.posix.join("/@fs", DRIVER),
       globals: path.posix.join("/@fs", GLOBALS),
     }),
@@ -863,6 +831,7 @@ function native(
             ],
           },
         },
+        optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
         builder: {
           async buildApp(builder) {
             const names = kit == null ? ["client", NATIVE] : [];
@@ -905,6 +874,7 @@ function native(
                               ? "module.exports = {};"
                               : null,
                         },
+                        originalMetaURL,
                         {
                           name: "sveltenative:runtime-shims",
                           transform: (code, id) => {
@@ -976,6 +946,7 @@ function native(
     },
     configureServer(server) {
       logger = server.config.logger;
+      project.root = normalizePath(server.config.root);
       workers.serve = serveWorkers(
         server,
         searchForWorkspaceRoot(server.config.root),
@@ -1045,13 +1016,12 @@ export function nativePlugins({
       [
         ...(ui ? [uiAliases()] : []),
         intlPolyfills(intl, TARGET),
-        lazyParts(TARGET, [lowerAsyncGenerators()]),
+        lazyParts(TARGET),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
         ...workerPlugins(workers),
         inlineCss(),
-        lowerAsyncGenerators(),
         lowerSyntax(),
         capabilities.plugin,
       ],

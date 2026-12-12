@@ -79,6 +79,8 @@ pub const COPY_EXTERNAL_IMAGE: u32 = 72;
 pub const SET_IMMEDIATES: u32 = 73;
 pub const IMPORT_EXTERNAL_TEXTURE: u32 = 74;
 pub const EXPIRE_EXTERNAL_TEXTURE: u32 = 75;
+pub const VALIDATE_TEXTURE: u32 = 76;
+pub const PRESENT: u32 = 77;
 
 pub const EVENT_ADAPTER: f64 = 1.0;
 pub const EVENT_DEVICE: f64 = 2.0;
@@ -196,6 +198,15 @@ unsafe extern "C" fn work_done(
         w.f64(token(userdata1));
         w.f64(f64::from(status));
     });
+}
+
+pub(crate) unsafe extern "C" fn scope_ignored(
+    _: WGPUPopErrorScopeStatus,
+    _: WGPUErrorType,
+    _: WGPUStringView,
+    _: *mut c_void,
+    _: *mut c_void,
+) {
 }
 
 unsafe extern "C" fn scope_done(
@@ -783,7 +794,11 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 let token = r.f64();
                 let adapter = get(r.u32(), Kind::Adapter);
                 let label = label(&mut r);
-                let features: Vec<WGPUFeatureName> = (0..r.usize()).map(|_| r.u32()).collect();
+                let mut features: Vec<WGPUFeatureName> = (0..r.usize()).map(|_| r.u32()).collect();
+                if p.adapter_has_feature.unwrap()(adapter, WGPUFeatureName_DawnInternalUsages) != 0
+                {
+                    features.push(WGPUFeatureName_DawnInternalUsages);
+                }
                 let mut limits = Limits::new(u32::MAX);
                 limits.read(&mut r);
                 let queue_label = r.str();
@@ -895,7 +910,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 p.buffer_destroy.unwrap()(get(r.u32(), Kind::Buffer));
                 0.0
             }
-            CREATE_TEXTURE => {
+            CREATE_TEXTURE | VALIDATE_TEXTURE => {
                 let device = get(r.u32(), Kind::Device);
                 let label = label(&mut r);
                 let usage = r.u64();
@@ -905,8 +920,20 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 let mip_level_count = r.u32();
                 let sample_count = r.u32();
                 let view_formats = texture_format_list(&mut r);
+                let is_canvas = r.bool() != 0;
+                let mut internal = WGPUDawnTextureInternalUsageDescriptor {
+                    chain: WGPUChainedStruct {
+                        next: core::ptr::null_mut(),
+                        sType: WGPUSType_DawnTextureInternalUsageDescriptor,
+                    },
+                    internalUsage: WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding,
+                };
                 let descriptor = WGPUTextureDescriptor {
-                    nextInChain: core::ptr::null_mut(),
+                    nextInChain: if is_canvas && op == CREATE_TEXTURE {
+                        (&raw mut internal).cast()
+                    } else {
+                        core::ptr::null_mut()
+                    },
                     label,
                     usage,
                     dimension,
@@ -917,6 +944,10 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                     viewFormatCount: view_formats.len(),
                     viewFormats: view_formats.as_ptr(),
                 };
+                if op == VALIDATE_TEXTURE {
+                    p.device_validate_texture_descriptor.unwrap()(device, &descriptor);
+                    return 0.0;
+                }
                 f64::from(insert(
                     Kind::Texture,
                     p.device_create_texture.unwrap()(device, &descriptor),
@@ -1889,6 +1920,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 0.0
             }
             COPY_EXTERNAL_IMAGE => copy_external_image(shared, &mut r, data),
+            PRESENT => crate::present::present(&mut r),
             _ => 0.0,
         }
     };
@@ -2084,8 +2116,20 @@ unsafe fn read_texture(shared: &crate::Shared, r: &mut Reader, data: &mut [u8]) 
             size,
             mappedAtCreation: 0,
         };
+        p.device_push_error_scope.unwrap()(device, WGPUErrorFilter_Validation);
         let buffer = p.device_create_buffer.unwrap()(device, &descriptor);
-        let encoder = p.device_create_command_encoder.unwrap()(device, core::ptr::null());
+        let mut internal = WGPUDawnEncoderInternalUsageDescriptor {
+            chain: WGPUChainedStruct {
+                next: core::ptr::null_mut(),
+                sType: WGPUSType_DawnEncoderInternalUsageDescriptor,
+            },
+            useInternalUsages: 1,
+        };
+        let encoder_descriptor = WGPUCommandEncoderDescriptor {
+            nextInChain: (&raw mut internal).cast(),
+            label: view(""),
+        };
+        let encoder = p.device_create_command_encoder.unwrap()(device, &encoder_descriptor);
         let source = WGPUTexelCopyTextureInfo {
             texture,
             mipLevel: 0,
@@ -2108,6 +2152,16 @@ unsafe fn read_texture(shared: &crate::Shared, r: &mut Reader, data: &mut [u8]) 
         p.command_encoder_copy_texture_to_buffer.unwrap()(encoder, &source, &destination, &extent);
         let commands = p.command_encoder_finish.unwrap()(encoder, core::ptr::null());
         p.queue_submit.unwrap()(queue, 1, &commands);
+        p.device_pop_error_scope.unwrap()(
+            device,
+            WGPUPopErrorScopeCallbackInfo {
+                nextInChain: core::ptr::null_mut(),
+                mode: WGPUCallbackMode_AllowProcessEvents,
+                callback: Some(scope_ignored),
+                userdata1: core::ptr::null_mut(),
+                userdata2: core::ptr::null_mut(),
+            },
+        );
         let mut status: WGPUMapAsyncStatus = 0;
         let future = p.buffer_map_async.unwrap()(
             buffer,
