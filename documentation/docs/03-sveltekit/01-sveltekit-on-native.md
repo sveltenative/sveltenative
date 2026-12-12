@@ -2,17 +2,17 @@
 title: SvelteKit on native
 ---
 
-A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions it uses on the web. You swap SvelteKit's Vite plugin for `sveltenative` and pass the same config to its `kit` option:
+A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions it uses on the web. You swap SvelteKit's Vite plugin for `nativium` and pass the same config to its `kit` option:
 
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltenative({
+    nativium({
       kit: { adapter: adapter() },
       app: {
         name: "Todos",
@@ -24,7 +24,7 @@ export default defineConfig({
 });
 ```
 
-`sveltenative` calls `sveltekit()` with `kit` for the web build, which leaves the web app unchanged. It also adds a native build, which compiles the client half of your app for the native renderer.
+`nativium` calls `sveltekit()` with `kit` for the web build, which leaves the web app unchanged. It also adds a native build, which compiles the client half of your app for the native renderer.
 
 ## Where the code runs
 
@@ -33,10 +33,10 @@ On the web, SvelteKit splits your app between the server and the browser. On a d
 - server `load` functions, form actions, `+server.ts` endpoints, and `hooks.server.ts` run on the server, in Node
 - universal `load` functions, `hooks.client.ts`, SvelteKit's client-side router, and your components run on the device, on Hermes
 
-In development, the server is the Vite dev server that `sveltenative dev` starts. The device loads your app from it and talks to it over HTTP, the way a browser would:
+In development, the server is the Vite dev server that `nativium dev` starts. The device loads your app from it and talks to it over HTTP, the way a browser would:
 
 ```sh
-pnpm sveltenative dev ios
+pnpm nativium dev ios
 ```
 
 In a [release build](building-for-release), the app's code is bundled into the app as bytecode. The server is your deployed SvelteKit app at `app.origin`. Route data, form actions, and API routes go there over the network, just as they would from a browser that had loaded your site.
@@ -55,9 +55,9 @@ There's no `src/main.ts` in a SvelteKit app. Instead, the plugin generates the n
 - copies the `__data.json` files of [prerendered](https://svelte.dev/docs/kit/page-options#prerender) routes into the native bundle, so that those routes load without the network
 - gives the native build the same `version.name` as the web build, so that the app can tell when the server [moves on](#updates)
 
-The other options work as they do in any Svelte Native app: `app` names the release app and sets its origin, `ui` swaps Bits UI imports for [native components](bits-ui), and `intl` controls the `Intl` polyfills that the plugin adds for Hermes. Put `preprocess` and `compilerOptions` inside `kit`, as you would for `sveltekit()`, since the plugin's `svelte` option is only for apps without SvelteKit.
+The other options work as they do in any Nativium app: `app` names the release app and sets its origin, `ui` swaps Bits UI imports for [native components](bits-ui), and `intl` controls the `Intl` polyfills that the plugin adds for Hermes. Put `preprocess` and `compilerOptions` inside `kit`, as you would for `sveltekit()`, since the plugin's `svelte` option is only for apps without SvelteKit.
 
-`vite build` builds the web app with your adapter as usual, then writes the native bundle to `dist/native`. `sveltenative build ios` and `sveltenative build android` run that build and turn the bundle into an app.
+`vite build` builds the web app with your adapter as usual, then writes the native bundle to `dist/native`. `nativium build ios` and `nativium build android` run that build and turn the bundle into an app.
 
 ## Updates
 

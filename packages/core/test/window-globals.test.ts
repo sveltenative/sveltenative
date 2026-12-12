@@ -1,7 +1,7 @@
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 const app = render(Counter);

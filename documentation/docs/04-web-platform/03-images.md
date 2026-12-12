@@ -66,7 +66,7 @@ Gradients and `url()` images in `background-image` draw on every platform, with 
 The headless host has no image decoder. Instead, it reads the natural size from the header of a PNG, GIF, WebP, or JPEG file, or from the root element of an SVG file. By default, the [headless test harness](headless-tests) reads `data:` URLs this way. Its `images` option gives any other `src` a natural size:
 
 ```ts
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Feed from "./Feed.svelte";
 
 const app = render(Feed, { images: () => [1200, 800] });

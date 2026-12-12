@@ -2,10 +2,10 @@
 title: Tiers of UI
 ---
 
-Svelte Native gives you three kinds of UI to build with, which we call _tiers_:
+Nativium gives you three kinds of UI to build with, which we call _tiers_:
 
 - Tier 1: HTML elements, which the core lays out and each platform draws with its own views
-- Tier 2: `@sveltenative/ui`, which presents the platform's own dialogs, sheets, popovers, and menus behind the Bits UI API, and renders Bits UI itself on the web
+- Tier 2: `@nativium/ui`, which presents the platform's own dialogs, sheets, popovers, and menus behind the Bits UI API, and renders Bits UI itself on the web
 - Tier 3: any native view or API you write in Swift or Kotlin and call from your components
 
 Most of an app is Tier 1. We recommend starting there and moving up only for a control that users expect the platform to draw.
@@ -38,13 +38,13 @@ Everything you write as markup is Tier 1:
 
 On a device, the core lays out each element by the same rules Chromium uses. UIKit or Android Views draw the result. The text field is a real `UITextField` or `EditText`, so the keyboard, selection, and autofill work as users expect, and form controls behave as they do in mobile Safari and Chrome. On the web, the same markup is ordinary DOM. You can find each element's defaults in the [HTML elements](html-elements) reference.
 
-Tier 1 isn't limited to markup you write yourself. A library component made of HTML elements (a Bits UI combobox, for example) runs on a device too, because Svelte Native implements the DOM APIs those components use.
+Tier 1 isn't limited to markup you write yourself. A library component made of HTML elements (a Bits UI combobox, for example) runs on a device too, because Nativium implements the DOM APIs those components use.
 
-## Tier 2: `@sveltenative/ui`
+## Tier 2: `@nativium/ui`
 
-Some controls only feel right when the platform draws them (a sheet the user can drag down, a context menu, or a picker). `@sveltenative/ui` mirrors [Bits UI](bits-ui) part for part and presents the native control on iOS and Android.
+Some controls only feel right when the platform draws them (a sheet the user can drag down, a context menu, or a picker). `@nativium/ui` mirrors [Bits UI](bits-ui) part for part and presents the native control on iOS and Android.
 
-You don't import it directly. When `@sveltenative/ui` is a dependency of your app, the Vite plugin resolves `bits-ui` and `vaul-svelte` to it in the native build, which keeps your imports the same:
+You don't import it directly. When `@nativium/ui` is a dependency of your app, the Vite plugin resolves `bits-ui` and `vaul-svelte` to it in the native build, which keeps your imports the same:
 
 ```svelte
 <!--- file: EditProfile.svelte --->
@@ -76,7 +76,7 @@ These parts have native versions:
 
 Every other part comes straight from Bits UI and renders HTML, which makes it Tier 1. `Combobox` stays that way on purpose, since neither platform has a native pattern that fits both. [Dialogs and sheets](dialogs-and-sheets), [menus](menus), and [popovers and tooltips](popovers-and-tooltips) cover each control.
 
-If you'd rather keep Bits UI's HTML versions on a device too, turn the aliasing off with `sveltenative({ ui: false })`.
+If you'd rather keep Bits UI's HTML versions on a device too, turn the aliasing off with `nativium({ ui: false })`.
 
 ## Tier 3: native views and APIs
 

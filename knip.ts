@@ -31,7 +31,7 @@ export default {
   workspaces: {
     ".": {
       entry: ["scripts/*.ts", "documentation/docs/**/examples/*.svelte"],
-      ignoreDependencies: ["@sveltejs/package", "@sveltenative/ui"],
+      ignoreDependencies: ["@sveltejs/package", "@nativium/ui"],
     },
     "apps/kit": {
       entry: [
@@ -42,12 +42,12 @@ export default {
       ignoreUnresolved: [/^\$app\//],
     },
     "apps/lab": {
-      ignoreDependencies: ["@sveltenative/ui"],
+      ignoreDependencies: ["@nativium/ui"],
       ignoreIssues: { "src/lib/components/ui/**": ["exports"] },
     },
     "packages/cli": {
       entry: ["test/fixtures/**/main.js"],
-      ignoreDependencies: ["@sveltenative/android", "@sveltenative/ios"],
+      ignoreDependencies: ["@nativium/android", "@nativium/ios"],
     },
     "packages/core": {
       entry: [

@@ -3,7 +3,7 @@ import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { FormData } from "#web/form-data";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import {
   customElementHelpers,

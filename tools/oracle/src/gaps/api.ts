@@ -1,5 +1,5 @@
 import type { Definition, Member } from "webidl2";
-import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { HeadlessHost } from "@nativium/core/internal/dev";
 import {
   mkdirSync,
   readdirSync,
@@ -69,10 +69,10 @@ const INTERFACES = new Set(["interface", "namespace", "callback interface"]);
 const ENGINE_ONLY = new Set(["WebAssembly"]);
 const APP = {
   "main.ts":
-    'import { start } from "@sveltenative/core";\nimport App from "./App.svelte";\n\nstart(App);\n',
+    'import { start } from "@nativium/core";\nimport App from "./App.svelte";\n\nstart(App);\n',
   "App.svelte": "<p>gaps</p>\n",
   "vite.config.ts":
-    'import { sveltenative } from "@sveltenative/core/vite";\n\nexport default { plugins: [sveltenative({ entry: "/main.ts" })] };\n',
+    'import { nativium } from "@nativium/core/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
 };
 const cache: { definitions?: Array<Definition> } = {};
 

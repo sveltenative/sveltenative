@@ -774,7 +774,7 @@ function eventPath(
 }
 
 const ACTIVATION_LIFESPAN = 5000;
-const ACTIVATION = Symbol.for("sveltenative.activation");
+const ACTIVATION = Symbol.for("nativium.activation");
 
 type Activation = {
   last: number;

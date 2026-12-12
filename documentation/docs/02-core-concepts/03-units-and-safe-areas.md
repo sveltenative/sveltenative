@@ -51,7 +51,7 @@ html {
 
 When the user changes the text size while your app is running, the core restyles and lays out the whole tree again. Media queries in `em` or `rem` measure against the initial font size, as in a browser, so at larger text sizes an `em` breakpoint sits at a wider viewport.
 
-To try a text size without opening the device's settings, use the driver's [`prefer`](driver#prefer) op (`font-scale=2`, for example). [`sveltenative verify`](verifying-an-app) also checks each device at the largest text size.
+To try a text size without opening the device's settings, use the driver's [`prefer`](driver#prefer) op (`font-scale=2`, for example). [`nativium verify`](verifying-an-app) also checks each device at the largest text size.
 
 ## `lh` and `rlh`
 
@@ -89,7 +89,7 @@ The four insets are `safe-area-inset-top`, `safe-area-inset-right`, `safe-area-i
 
 `env()` works anywhere a value can go, including inside `calc()` and in custom properties, because the core resolves it after `var()`. For any other name, the core uses the fallback, which means `env(keyboard-inset-height, 0px)` is `0px` on a device.
 
-Inside a native sheet or dialog from [`@sveltenative/ui`](tiers-of-ui), `env()` reports that sheet's own insets rather than the screen's.
+Inside a native sheet or dialog from [`@nativium/ui`](tiers-of-ui), `env()` reports that sheet's own insets rather than the screen's.
 
 On the web, a browser reports these insets only when the page opts in. To get them, add `viewport-fit=cover` to the viewport meta tag in your `index.html`:
 

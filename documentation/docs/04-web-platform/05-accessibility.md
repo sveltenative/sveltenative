@@ -54,7 +54,7 @@ Screen reader gestures map onto web behavior:
 
 The screen reader offers Reply and Archive as actions on the message, so that screen reader users can reach them without swiping to the buttons.
 
-VoiceOver follows focus when it moves. When a sheet or dialog from [`@sveltenative/ui`](dialogs-and-sheets) opens, VoiceOver moves into it.
+VoiceOver follows focus when it moves. When a sheet or dialog from [`@nativium/ui`](dialogs-and-sheets) opens, VoiceOver moves into it.
 
 ## Keyboard focus
 
@@ -76,15 +76,15 @@ The driver has three operations for checking by hand:
 - [`prefer`](driver#prefer) turns on the largest text size or reduced motion without touching the device's settings
 
 ```sh
-pnpm sveltenative drive reader --on ios
+pnpm nativium drive reader --on ios
 ```
 
-[`sveltenative verify`](verifying-an-app) runs these checks for you on every device, in light and dark mode, at the largest text size, and at tablet width. It reports each control with no accessible name. It also reports each place where the screen reader's tree disagrees with the core's tree, whether in an element's kind, name, state, list, or actions, or in the order that swiping forward and back moves through the elements.
+[`nativium verify`](verifying-an-app) runs these checks for you on every device, in light and dark mode, at the largest text size, and at tablet width. It reports each control with no accessible name. It also reports each place where the screen reader's tree disagrees with the core's tree, whether in an element's kind, name, state, list, or actions, or in the order that swiping forward and back moves through the elements.
 
 In [headless tests](headless-tests), `app.a11y()` returns the core's tree, so that you can assert on it directly:
 
 ```ts
-import { render, walk } from "@sveltenative/core/headless";
+import { render, walk } from "@nativium/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

@@ -191,8 +191,7 @@ function labelOf(element: SNElement): string | null {
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (slots(current).attributes.has("data-sveltenative-surface"))
-      return current;
+    if (slots(current).attributes.has("data-nativium-surface")) return current;
     current = slots(current).parent;
   }
   return null;
@@ -626,8 +625,7 @@ type Router = { goto: (url: string) => Promise<boolean> };
 
 function router(): Router | null {
   return (
-    (Reflect.get(globalThis, "__sveltenative_router") as Router | undefined) ??
-    null
+    (Reflect.get(globalThis, "__nativium_router") as Router | undefined) ?? null
   );
 }
 

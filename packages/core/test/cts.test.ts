@@ -7,7 +7,7 @@ import { describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { DOMException } from "#web/events";
 import * as webgpu from "#web/parts/webgpu";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 const ROOT = process.env.SN_CTS ?? "";

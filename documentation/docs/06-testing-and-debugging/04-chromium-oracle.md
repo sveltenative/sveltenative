@@ -2,7 +2,7 @@
 title: Chromium oracle
 ---
 
-Any native difference is a bug, because within the CSS that Svelte Native supports, Chromium emulating a phone is correct by definition for layout, CSS, paint, the DOM, and events. The _oracle_ is how the project holds itself to that. It renders the same Svelte component in two places: the Rust core, through the [headless host](headless-tests), and plain DOM in headless Chromium. It compares every element.
+Any native difference is a bug, because within the CSS that Nativium supports, Chromium emulating a phone is correct by definition for layout, CSS, paint, the DOM, and events. The _oracle_ is how the project holds itself to that. It renders the same Svelte component in two places: the Rust core, through the [headless host](headless-tests), and plain DOM in headless Chromium. It compares every element.
 
 ## What it compares
 

@@ -200,15 +200,12 @@ importers:
       '@antfu/eslint-config':
         specifier: ^10.0.0
         version: 10.0.0(@typescript-eslint/typescript-estree@8.75.0(typescript@6.0.3))(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint-plugin-erasable-syntax-only@0.7.3(@typescript-eslint/parser@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint-plugin-slop@0.1.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-sonarjs@4.2.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-svelte@3.24.1(eslint@10.16.0(jiti@2.7.0))(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(eslint@10.16.0(jiti@2.7.0))(svelte-eslint-parser@1.13.0(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(typescript@6.0.3)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))
+      '@nativium/ui':
+        specifier: workspace:*
+        version: link:packages/ui
       '@sveltejs/package':
         specifier: 3.0.3
         version: 3.0.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)
-      '@sveltenative/cli':
-        specifier: workspace:*
-        version: link:packages/cli
-      '@sveltenative/ui':
-        specifier: workspace:*
-        version: link:packages/ui
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -245,6 +242,9 @@ importers:
       mdn-data:
         specifier: 2.38.1
         version: 2.38.1
+      nativium:
+        specifier: workspace:*
+        version: link:packages/cli
       opentype.js:
         specifier: ^2.0.0
         version: 2.0.0
@@ -281,33 +281,33 @@ importers:
 
   apps/counter:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/feed:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/kit:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
@@ -320,16 +320,16 @@ importers:
       '@sveltejs/kit':
         specifier: 3.4.1
         version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/lab:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@sveltenative/ui':
+      '@nativium/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       bits-ui:
@@ -357,39 +357,39 @@ importers:
         specifier: 1.0.0-next.7
         version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
     devDependencies:
-      '@sveltenative/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
 
   apps/native:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/todo:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
@@ -418,19 +418,19 @@ importers:
       '@jridgewell/remapping':
         specifier: 2.3.5
         version: 2.3.5
-      '@sveltenative/android':
+      '@nativium/android':
         specifier: workspace:*
         version: link:../../hosts/android
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../core
-      '@sveltenative/ios':
+      '@nativium/ios':
         specifier: workspace:*
         version: link:../../hosts/ios
       ajv:
         specifier: 8.20.0
         version: 8.20.0
-      create-sveltenative:
+      create-nativium:
         specifier: workspace:*
         version: link:../create
       cross-spawn:
@@ -577,28 +577,28 @@ importers:
         version: 7.4.1
     linkDirectory: false
     optionalDependencies:
-      '@sveltenative/core-darwin-arm64':
+      '@nativium/core-darwin-arm64':
         specifier: workspace:*
         version: link:../../crates/node/npm/darwin-arm64
-      '@sveltenative/core-darwin-x64':
+      '@nativium/core-darwin-x64':
         specifier: workspace:*
         version: link:../../crates/node/npm/darwin-x64
-      '@sveltenative/core-linux-arm64-gnu':
+      '@nativium/core-linux-arm64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-arm64-gnu
-      '@sveltenative/core-linux-arm64-musl':
+      '@nativium/core-linux-arm64-musl':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-arm64-musl
-      '@sveltenative/core-linux-x64-gnu':
+      '@nativium/core-linux-x64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-gnu
-      '@sveltenative/core-linux-x64-musl':
+      '@nativium/core-linux-x64-musl':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-musl
-      '@sveltenative/core-win32-arm64-msvc':
+      '@nativium/core-win32-arm64-msvc':
         specifier: workspace:*
         version: link:../../crates/node/npm/win32-arm64-msvc
-      '@sveltenative/core-win32-x64-msvc':
+      '@nativium/core-win32-x64-msvc':
         specifier: workspace:*
         version: link:../../crates/node/npm/win32-x64-msvc
     publishDirectory: dist
@@ -640,7 +640,7 @@ importers:
 
   packages/ui:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../core
       bits-ui:
@@ -657,7 +657,7 @@ importers:
 
   tools/oracle:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:

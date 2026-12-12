@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document, flush } from "#renderer";
 import { resetActivation } from "#web/events";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import Pickers from "./fixtures/Pickers.svelte";
 

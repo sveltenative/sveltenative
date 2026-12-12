@@ -1,4 +1,4 @@
-import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { HeadlessHost } from "@nativium/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -20,7 +20,7 @@ import {
   compile,
   hermesc,
   idSegment,
-} from "@sveltenative/cli/internal/build";
+} from "nativium/internal/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
@@ -183,7 +183,7 @@ it("compiles the main, Intl, worker runtime, and worker scripts as strict byteco
       expect.arrayContaining([
         "main.hbc",
         "intl.hbc",
-        path.join("__sveltenative", "worker-runtime.hbc"),
+        path.join("__nativium", "worker-runtime.hbc"),
         expect.stringMatching(/items-worker-\w+\.hbc$/),
       ]),
     );
@@ -261,21 +261,21 @@ it("compiles listed workers with async break checks", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
   try {
     writeFileSync(path.join(bundle, "main.js"), "globalThis.main = 1;\n");
-    mkdirSync(path.join(bundle, "__sveltenative"));
+    mkdirSync(path.join(bundle, "__nativium"));
     mkdirSync(path.join(bundle, "assets"));
     writeFileSync(
       path.join(bundle, "assets", "spin.js"),
       "for (;;) globalThis.count = (globalThis.count ?? 0) + 1;\n",
     );
     writeFileSync(
-      path.join(bundle, "__sveltenative", "workers.json"),
+      path.join(bundle, "__nativium", "workers.json"),
       JSON.stringify(["assets/spin.js"]),
     );
     compile(bundle);
     expect(existsSync(path.join(bundle, "assets", "spin.js"))).toBe(false);
-    expect(
-      existsSync(path.join(bundle, "__sveltenative", "workers.json")),
-    ).toBe(false);
+    expect(existsSync(path.join(bundle, "__nativium", "workers.json"))).toBe(
+      false,
+    );
     const dump = (file: string): string =>
       execFileSync(hermesc(), ["-dump-bytecode", file], { encoding: "utf8" });
     expect(dump(path.join(bundle, "assets", "spin.hbc"))).toContain(

@@ -1,12 +1,9 @@
-import type { NativeApi } from "@sveltenative/core/internal/dev";
-import type {
-  AppConfig,
-  Capabilities,
-} from "@sveltenative/core/internal/specs";
+import type { NativeApi } from "@nativium/core/internal/dev";
+import type { AppConfig, Capabilities } from "@nativium/core/internal/specs";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
-import { CAPABILITIES_FILE } from "@sveltenative/core/internal/specs";
+import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
+import { CAPABILITIES_FILE } from "@nativium/core/internal/specs";
 import {
   existsSync,
   readdirSync,
@@ -45,7 +42,7 @@ export type Shell = {
 export type App = Shell & { bundle: string };
 
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
-const PLUGIN = "sveltenative:native";
+const PLUGIN = "nativium:native";
 const HERMESC: Partial<Record<string, string>> = {
   darwin: "osx-bin/hermesc",
   linux: "linux64-bin/hermesc",
@@ -96,7 +93,7 @@ export function hermesc(): string {
   );
 }
 
-const WORKERS = "__sveltenative/workers.json";
+const WORKERS = "__nativium/workers.json";
 
 function compileFile(source: string, flags: Array<string>): void {
   const output = source.replace(/\.js$/, ".hbc");
@@ -128,7 +125,7 @@ function linkFamilies(bundle: string, families: Array<string>): void {
   const main = path.join(bundle, "main.js");
   writeFileSync(
     main,
-    `"use strict";globalThis[Symbol.for("sveltenative.families")] = ${JSON.stringify(families)};\n${readFileSync(main, "utf8")}`,
+    `"use strict";globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(families)};\n${readFileSync(main, "utf8")}`,
   );
   const map = `${main}.map`;
   if (!existsSync(map)) return;
@@ -207,7 +204,7 @@ export async function devShell(
   const linked = link(root, { config });
   return {
     root,
-    name: "Svelte Native",
+    name: "Nativium",
     product: "DevApp",
     id: devAppId(root, platform, linked),
     version: "1.0",
@@ -237,7 +234,7 @@ export async function bundleApp(
     ...(outDir != null && {
       plugins: [
         {
-          name: "sveltenative:out-dir",
+          name: "nativium:out-dir",
           enforce: "post",
           config: () => ({
             environments: {
@@ -253,9 +250,7 @@ export async function bundleApp(
   const native = builder.environments.native;
   const api = plugin?.api as NativeApi | undefined;
   if (api == null || native == null)
-    throw new Error(
-      "the Vite config has no Svelte Native plugin; add `sveltenative()`",
-    );
+    throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
   await builder.buildApp();
   const options = api.app;
   const capabilities = JSON.parse(
@@ -301,7 +296,7 @@ export async function build(
   options: { simulator: boolean; team: string | undefined; driver: boolean },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
-    throw new Error("usage: sveltenative build <ios|android>");
+    throw new Error("usage: nativium build <ios|android>");
   const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
   return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
 }

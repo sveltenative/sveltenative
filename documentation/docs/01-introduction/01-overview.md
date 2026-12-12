@@ -2,7 +2,7 @@
 title: Overview
 ---
 
-Svelte Native compiles Svelte components, written with HTML elements, CSS, and TypeScript...
+Nativium compiles Svelte components, written with HTML elements, CSS, and TypeScript...
 
 ```svelte src=./examples/Counter.svelte run twoslash
 
@@ -13,11 +13,11 @@ Svelte Native compiles Svelte components, written with HTML elements, CSS, and T
 On iOS and Android, that `<button>` is a UIKit view or an Android view, which the core lays out by the same rules Chromium uses, with the text drawn by the platform's own engine. On the web, it's an ordinary `<button>`.
 
 > [!NOTE]
-> Svelte Native is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
+> Nativium is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
 
 ## What to expect
 
-A few principles shape how Svelte Native behaves:
+A few principles shape how Nativium behaves:
 
 - HTML and CSS are the vocabulary: templates use standard elements, styled with `class`, `style`, and `<style>`, and Tailwind works because it's just CSS. There are no style props and no native-named elements
 - the browser is the spec: within the supported subset of HTML and CSS, Chromium's engine is correct. Any native difference is a bug. Layout, CSS, painting, the DOM, and events match Chromium on a phone. Editing, text selection, form controls, and the keyboard behave as in each platform's own browser (Chrome on Android, Safari on iOS)
@@ -25,27 +25,27 @@ A few principles shape how Svelte Native behaves:
 - text input, gestures, scrolling, and cancelable events never wait on an asynchronous round trip
 - nothing works on only one of iOS, Android, and the web, because they move together
 
-Most of your UI is plain HTML elements. For the controls that people expect to look native (sheets, dialogs, popovers, and menus), `@sveltenative/ui` presents the platform's own versions with the same API as [Bits UI](https://bits-ui.com), and renders Bits UI itself on the web.
+Most of your UI is plain HTML elements. For the controls that people expect to look native (sheets, dialogs, popovers, and menus), `@nativium/ui` presents the platform's own versions with the same API as [Bits UI](https://bits-ui.com), and renders Bits UI itself on the web.
 
 ## How it works
 
 ### The renderer
 
-Svelte's experimental [custom renderer](https://svelte.dev/docs/svelte/custom-renderers) lets compiled components target something other than the DOM. You add Svelte Native to a Vite project with its plugin, which compiles each of your components twice, once for the web and once for the native renderer...
+Svelte's experimental [custom renderer](https://svelte.dev/docs/svelte/custom-renderers) lets compiled components target something other than the DOM. You add Nativium to a Vite project with its plugin, which compiles each of your components twice, once for the web and once for the native renderer...
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: sveltenative() });
+export default defineConfig({ plugins: nativium() });
 ```
 
 ...and you mount your root component with `start`, which renders to the DOM in the web build and to the native renderer on a device:
 
 ```ts
 /// file: src/main.ts
-import { start } from "@sveltenative/core";
+import { start } from "@nativium/core";
 import App from "./App.svelte";
 
 start(App);

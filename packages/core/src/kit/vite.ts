@@ -23,7 +23,7 @@ export type KitOptions = Record<string, unknown> & {
   compilerOptions?: CompileOptions;
 };
 
-const ENTRY = "virtual:sveltenative/kit-entry";
+const ENTRY = "virtual:nativium/kit-entry";
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const EXT = path.extname(import.meta.filename);
@@ -57,7 +57,7 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
   let appTemplate = "";
   let isBuild = false;
   return {
-    name: "sveltenative:kit-entry",
+    name: "nativium:kit-entry",
     configResolved(resolved) {
       isBuild = resolved.command === "build";
       const outDir = path.resolve(
@@ -84,7 +84,7 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
         const count = code.split(VERSION_RELOAD).length - 1;
         if (count === 0) {
           this.warn(
-            "this SvelteKit version reloads the page on version skew in a way Svelte Native doesn't recognize, so an app whose server moved on may reload in a loop",
+            "this SvelteKit version reloads the page on version skew in a way Nativium doesn't recognize, so if the server has moved on, the app may reload in a loop",
           );
           return null;
         }
@@ -102,7 +102,7 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
       )
         return null;
       return {
-        code: code.replaceAll(KIT_GLOBAL, "globalThis.__sveltenative_kit"),
+        code: code.replaceAll(KIT_GLOBAL, "globalThis.__nativium_kit"),
         map: null,
       };
     },
@@ -188,7 +188,7 @@ export async function kitPlugins(
         ...scoped([entryPlugin(kitRoot, { ...config, version })], "native"),
       ],
       define: {
-        __SVELTEKIT_PAYLOAD__: "globalThis.__sveltenative_kit",
+        __SVELTEKIT_PAYLOAD__: "globalThis.__nativium_kit",
         __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",
         __SVELTEKIT_APP_VERSION_FILE__: JSON.stringify(
           `${appDir}/version.json`,

@@ -2,7 +2,7 @@
 title: Web APIs
 ---
 
-On iOS and Android, your components run on Hermes rather than in a browser, so there's no real `document` or `window`. Svelte Native gives them a _DOM facade_ instead, which is JavaScript over the core and the host. It covers the element tree, events, `fetch`, storage, and the other web APIs that components and libraries reach for. In the web build, all of these are the browser's own.
+On iOS and Android, your components run on Hermes rather than in a browser. There's no real `document` or `window`. Nativium gives them a _DOM facade_ instead, which is JavaScript over the core and the host. It covers the element tree, events, `fetch`, storage, and the other web APIs that components and libraries reach for. In the web build, all of these are the browser's own.
 
 Where the facade has an API, it behaves as it does in Chromium, except for the known exceptions below.
 
@@ -44,7 +44,7 @@ On `window`, you'll find `matchMedia` (which answers from the device and fires `
 
 Clicking an `<a download>` whose target is a `blob:` URL, a `data:` URL, or a URL on the app's origin opens the platform's save dialog (the document picker on iOS, the system's file creator on Android). The file name comes from the `download` attribute first, then the response's `Content-Disposition` header, then the URL. A link to another origin opens as a normal link, as in Chromium. `navigator.hardwareConcurrency` reports the device's CPU core count.
 
-`navigator.userAgent`, `appVersion`, `platform`, and `vendor` report what the platform's mobile browser reports, in the window and in workers. On Android, that's Chrome's reduced user agent (`Mozilla/5.0 (Linux; Android 10; K) … Chrome/145.0.0.0 Mobile Safari/537.36`) with the major version of the device's WebView, and `navigator.userAgentData` gives Chrome's brands, `mobile: true`, and, from `getHighEntropyValues()`, the Android version, the device model, and the full WebView version. On iOS, it's Safari's user agent, with the OS version that WebKit reports (iOS 26 reports `18_6`) and `Version/` set to the iOS version. There's no `userAgentData`, as in Safari. Both end with a `SvelteNative/<version>` token, so a server can tell your app from the browser.
+`navigator.userAgent`, `appVersion`, `platform`, and `vendor` report what the platform's mobile browser reports, in the window and in workers. On Android, that's Chrome's reduced user agent (`Mozilla/5.0 (Linux; Android 10; K) … Chrome/145.0.0.0 Mobile Safari/537.36`) with the major version of the device's WebView, and `navigator.userAgentData` gives Chrome's brands, `mobile: true`, and, from `getHighEntropyValues()`, the Android version, the device model, and the full WebView version. On iOS, it's Safari's user agent, with the OS version that WebKit reports (iOS 26 reports `18_6`) and `Version/` set to the iOS version. There's no `userAgentData`, as in Safari. Both end with a `Nativium/<version>` token, so a server can tell your app from the browser.
 
 Some of it is thinner than a browser's:
 
@@ -218,11 +218,11 @@ Apart from dates, the plugin gets locale data from its `intl` option:
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: sveltenative({ intl: { locales: ["en", "tr"] } }),
+  plugins: nativium({ intl: { locales: ["en", "tr"] } }),
 });
 ```
 

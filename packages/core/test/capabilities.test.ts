@@ -78,7 +78,7 @@ it("throws NotSupportedError for a family a release build didn't link", () => {
   expect(hasFamily("notifications")).toBe(true);
   expect(() => useFamily("notifications")).not.toThrow();
   expect(() => useFamily("geolocation")).toThrow(
-    /add "geolocation" to capabilities\.include in sveltenative\(\)/,
+    /add "geolocation" to capabilities\.include in nativium\(\)/,
   );
   try {
     useFamily("geolocation");

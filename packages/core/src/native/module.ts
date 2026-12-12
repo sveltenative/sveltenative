@@ -1002,7 +1002,7 @@ export function defineModule<Spec>(
 ): NativeModule<Spec> {
   if (descriptor == null)
     throw new Error(
-      `defineModule("${name}") must be the default export of a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+      `defineModule("${name}") must be the default export of a *.native.ts file, which the Nativium Vite plugin compiles`,
     );
   const target: Record<string, unknown> = {};
   let created: ModuleState | null = null;

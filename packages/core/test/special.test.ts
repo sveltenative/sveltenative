@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { rewriteBindings } from "#bind";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Special from "./fixtures/Special.svelte";
 
 installWindow();

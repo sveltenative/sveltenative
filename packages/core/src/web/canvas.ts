@@ -329,7 +329,7 @@ const SAFARI_LABELS = new Set([
 ]);
 
 function encodedType(requested: string, bytes: Uint8Array): string {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { platform?: string }
     | undefined;
   if (host?.platform === "ios" && SAFARI_LABELS.has(requested))

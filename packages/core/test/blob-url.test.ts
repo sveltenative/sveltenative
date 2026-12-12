@@ -8,8 +8,8 @@ import {
   inject,
   it,
 } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
-import { render } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
+import { render } from "@nativium/core/headless";
 import { blobProbes } from "./fixtures/blob-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
 

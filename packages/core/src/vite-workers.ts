@@ -33,11 +33,11 @@ type Emitter = {
   }) => string;
 };
 
-const WORKER_ENTRY = "sveltenative:worker-entry";
+const WORKER_ENTRY = "nativium:worker-entry";
 const RUNTIME_FILE = RUNTIME_PATH.slice(1);
 const PARSER_FILE = PARSER_PATH.slice(1);
-const MANIFEST_FILE = "__sveltenative/workers.json";
-const WORKER_PATH = "/__sveltenative/worker";
+const MANIFEST_FILE = "__nativium/workers.json";
+const WORKER_PATH = "/__nativium/worker";
 
 const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
@@ -61,7 +61,7 @@ async function buildRuntime(
     logLevel: "silent",
     plugins: [
       {
-        name: "sveltenative:worker-specs",
+        name: "nativium:worker-specs",
         enforce: "pre",
         transform(code, id) {
           const file = id.split("?", 1)[0] ?? id;
@@ -196,7 +196,7 @@ function nameOf(file: string): string {
 const META_URL = /\bimport\.meta\.url\b/gu;
 
 export const originalMetaURL: Rolldown.Plugin = {
-  name: "sveltenative:original-meta-url",
+  name: "nativium:original-meta-url",
   transform: (code, id) => {
     if (!id.includes("/node_modules/") || !code.includes("import.meta.url"))
       return null;
@@ -228,9 +228,9 @@ async function workerURL(
     file,
     isTest ? "development" : config.mode,
   );
-  const fileName = `__sveltenative/worker/${nameOf(file)}-${hashOf(bundle.code)}.js`;
+  const fileName = `__nativium/worker/${nameOf(file)}-${hashOf(bundle.code)}.js`;
   if (isTest) {
-    const out = path.join(config.cacheDir, "sveltenative-workers", fileName);
+    const out = path.join(config.cacheDir, "nativium-workers", fileName);
     mkdirSync(path.dirname(out), { recursive: true });
     writeFileSync(out, bundle.code);
     return pathToFileURL(out).href;
@@ -297,7 +297,7 @@ const vitestHooks = {
 export function workerPlugins(context: WorkerFiles): Array<Plugin> {
   return [
     {
-      name: "sveltenative:worker-import",
+      name: "nativium:worker-import",
       enforce: "pre",
       async load(id) {
         const [file = id, query = ""] = id.split("?", 2);
@@ -314,7 +314,7 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
       },
     },
     {
-      name: "sveltenative:worker-url",
+      name: "nativium:worker-url",
       ...vitestHooks,
       async transform(code, id) {
         if (!code.includes("Worker") || !code.includes("import.meta"))

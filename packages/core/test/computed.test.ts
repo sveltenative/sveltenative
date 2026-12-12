@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { getComputedStyle } from "#dom/window";
 import { own } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Computed from "./fixtures/Computed.svelte";
 
 function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {

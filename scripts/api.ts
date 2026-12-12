@@ -25,8 +25,8 @@ const {
 export const ENTRIES: Array<Entry> = [
   {
     key: "core",
-    specifier: "@sveltenative/core",
-    page: "11-sveltenative-core.md",
+    specifier: "@nativium/core",
+    page: "11-nativium-core.md",
     builds: [
       "packages/core/src/start-native.ts",
       "packages/core/src/start-web.ts",
@@ -34,14 +34,14 @@ export const ENTRIES: Array<Entry> = [
   },
   {
     key: "vite",
-    specifier: "@sveltenative/core/vite",
-    page: "10-sveltenative-core-vite.md",
+    specifier: "@nativium/core/vite",
+    page: "10-nativium-core-vite.md",
     builds: ["packages/core/src/vite.ts"],
   },
   {
     key: "native",
-    specifier: "@sveltenative/core/native",
-    page: "12-sveltenative-core-native.md",
+    specifier: "@nativium/core/native",
+    page: "12-nativium-core-native.md",
     builds: [
       "packages/core/src/native.svelte.ts",
       "packages/core/src/native-web.ts",
@@ -49,8 +49,8 @@ export const ENTRIES: Array<Entry> = [
   },
   {
     key: "headless",
-    specifier: "@sveltenative/core/headless",
-    page: "13-sveltenative-core-headless.md",
+    specifier: "@nativium/core/headless",
+    page: "13-nativium-core-headless.md",
     builds: ["packages/core/src/headless.ts"],
   },
 ];

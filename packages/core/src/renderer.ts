@@ -6016,7 +6016,7 @@ export function scrollports(
   const out: Array<[SNElement, DOMRectLike]> = [];
   let current = slots(element).parent;
   while (current !== body && current !== html && current instanceof SNElement) {
-    if (slots(current).attributes.has("data-sveltenative-surface")) return out;
+    if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
       SCROLLING.has(computedOf(current, "overflow-x")) ||
       SCROLLING.has(computedOf(current, "overflow-y"))
@@ -10835,7 +10835,7 @@ export default createRenderer<{
   embed({ parent }) {
     if (parent instanceof SNElement || parent instanceof SNFragment)
       return { container: parent };
-    throw new TypeError("content can only mount into Svelte Native nodes");
+    throw new TypeError("content can only mount into Nativium nodes");
   },
 });
 

@@ -2,7 +2,7 @@ import "#dom/html-element";
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 
 installWindow();
 const { default: Libraries } =

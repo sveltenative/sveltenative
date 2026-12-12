@@ -2,7 +2,7 @@
 title: Project structure
 ---
 
-`pnpm create sveltenative my-app` creates these files for a Svelte Native app, which is a Vite project:
+`pnpm create nativium my-app` creates these files for a Nativium app, which is a Vite project:
 
 ```tree
 my-app/
@@ -25,13 +25,13 @@ The entry point mounts the root component:
 
 ```ts
 /// file: src/main.ts
-import { start } from "@sveltenative/core";
+import { start } from "@nativium/core";
 import App from "./App.svelte";
 
 start(App);
 ```
 
-`start` resolves to a different module on each side. On the web it calls Svelte's `mount` with `document.body` as the target. On iOS and Android it mounts the component with Svelte Native's renderer, which turns elements into native views. You don't need to branch on the platform yourself. To start from another file, pass `entry` to the Vite plugin (it defaults to `/src/main.ts`).
+`start` resolves to a different module on each side. On the web it calls Svelte's `mount` with `document.body` as the target. On iOS and Android it mounts the component with Nativium's renderer, which turns elements into native views. You don't need to branch on the platform yourself. To start from another file, pass `entry` to the Vite plugin (it defaults to `/src/main.ts`).
 
 A SvelteKit app has no `main.ts`, since SvelteKit generates its own entry.
 
@@ -41,21 +41,19 @@ This is the page the web version loads. Native apps don't read it: they start fr
 
 ## vite.config.ts
 
-The Vite config adds Svelte Native's plugins, which compile each component twice, once for the web and once for native:
+The Vite config adds Nativium's plugins, which compile each component twice, once for the web and once for native:
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [
-    ...sveltenative({ app: { name: "my-app", id: "com.example.myapp" } }),
-  ],
+  plugins: [...nativium({ app: { name: "my-app", id: "com.example.myapp" } })],
 });
 ```
 
-In a SvelteKit app, `sveltenative` replaces SvelteKit's `sveltekit` plugin, and its `kit` option takes the same SvelteKit config.
+In a SvelteKit app, `nativium` replaces SvelteKit's `sveltekit` plugin, and its `kit` option takes the same SvelteKit config.
 
 The `app` option describes the release app:
 
@@ -67,7 +65,7 @@ The `app` option describes the release app:
 
 ## package.json
 
-The scripts wrap the `sveltenative` [command line](cli):
+The scripts wrap the `nativium` [command line](cli):
 
 - `dev`, `dev:ios`, and `dev:android` start the dev server and connect devices (see [devices and simulators](devices-and-simulators))
 - `build` runs `vite build`
@@ -76,13 +74,13 @@ The scripts wrap the `sveltenative` [command line](cli):
 
 ## pnpm-workspace.yaml
 
-This file holds the pnpm settings for the app. It turns off the postinstall script of `core-js`, which `@sveltenative/core` depends on. Without that setting, `pnpm install` fails, because pnpm refuses to install a package whose build script you haven't allowed or denied.
+This file holds the pnpm settings for the app. It turns off the postinstall script of `core-js`, which `@nativium/core` depends on. Without that setting, `pnpm install` fails, because pnpm refuses to install a package whose build script you haven't allowed or denied.
 
 ## Generated folders
 
 `.gitignore` already lists these folders, which get created as you work:
 
-- `.sveltenative/` holds the address of the running dev server, the dev app projects that `sveltenative dev` builds (in `.sveltenative/dev-ios` and `.sveltenative/dev-android`), and the native projects that a release build generates (in `.sveltenative/ios` and `.sveltenative/android`)
+- `.nativium/` holds the address of the running dev server, the dev app projects that `nativium dev` builds (in `.nativium/dev-ios` and `.nativium/dev-android`), and the native projects that a release build generates (in `.nativium/ios` and `.nativium/android`)
 - `dist/` holds build output (`dist/web` and `dist/native` from `vite build`) and the release apps in `dist/ios` and `dist/android`
 
-There's no Xcode or Android Studio project to check in. Each release build generates one from the `app` options, so we recommend treating `.sveltenative/` as disposable.
+There's no Xcode or Android Studio project to check in. Each release build generates one from the `app` options, so we recommend treating `.nativium/` as disposable.

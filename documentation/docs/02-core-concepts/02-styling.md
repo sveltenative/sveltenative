@@ -2,7 +2,7 @@
 title: Styling
 ---
 
-You style a Svelte Native component the way you style any Svelte component, with `class`, `style`, and `<style>`:
+You style a Nativium component the way you style any Svelte component, with `class`, `style`, and `<style>`:
 
 ```svelte
 <!--- file: TodoItem.svelte --->
@@ -58,15 +58,15 @@ As in Chromium, form controls and the root background stay light until the page 
 
 ## Tailwind
 
-Tailwind works on a device because it's just CSS. The core applies the stylesheet that Tailwind generates, just as it applies any other. Add its Vite plugin next to Svelte Native's...
+Tailwind works on a device because it's just CSS. The core applies the stylesheet that Tailwind generates, just as it applies any other. Add its Vite plugin next to Nativium's...
 
 ```ts
 /// file: vite.config.ts
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/core/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: [tailwindcss(), ...sveltenative()] });
+export default defineConfig({ plugins: [tailwindcss(), ...nativium()] });
 ```
 
 ...import Tailwind in a stylesheet (`src/app.css` here):
@@ -79,7 +79,7 @@ export default defineConfig({ plugins: [tailwindcss(), ...sveltenative()] });
 
 ```ts
 /// file: src/main.ts
-import { start } from "@sveltenative/core";
+import { start } from "@nativium/core";
 import App from "./App.svelte";
 import "./app.css";
 

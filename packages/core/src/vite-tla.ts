@@ -2,8 +2,8 @@ import type { BuildEnvironment, ESTree, Plugin, ViteBuilder } from "vite";
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "vite";
 
-const NAME = "sveltenative:top-level-await";
-const ALL = "__sveltenative_all";
+const NAME = "nativium:top-level-await";
+const ALL = "__nativium_all";
 const SOURCE_MAP_URL = /\n\/\/# sourceMappingURL=[^\n]*\n?$/u;
 
 type Api = { isAsync: boolean };

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { internals, nodeIdOf } from "#headless-internals";
 import { document, hostInput } from "#renderer";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 
 it("keeps a text field's selection in sync with the native field both ways", async () => {

@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/core/headless";
 import {
   openPermissionSettings,
   permissionDetails,
   requestPermission,
-} from "@sveltenative/core/native";
+} from "@nativium/core/native";
 import Contacts from "./fixtures/native/contacts.native.ts";
 import Native from "./fixtures/native/Native.svelte";
 

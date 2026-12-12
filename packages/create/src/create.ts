@@ -20,7 +20,7 @@ export const FLAGS: Record<keyof typeof OPTIONS, { summary: string }> = {
   tailwind: { summary: "Adds Tailwind CSS." },
   ui: {
     summary:
-      "Adds `@sveltenative/ui`, which draws Bits UI components with native controls.",
+      "Adds `@nativium/ui`, which draws Bits UI components with native controls.",
   },
 };
 
@@ -34,7 +34,8 @@ const manifest = JSON.parse(
 ) as { version: string; devDependencies: Record<string, string> };
 
 function version(name: string): string {
-  if (name.startsWith("@sveltenative/")) return `^${manifest.version}`;
+  if (name === "nativium" || name.startsWith("@nativium/"))
+    return `^${manifest.version}`;
   const found = manifest.devDependencies[name];
   if (found == null) throw new Error(`no version for ${name}`);
   return found;
@@ -53,15 +54,15 @@ function slug(name: string): string {
 }
 
 function packageJson(name: string, { kit, tailwind, ui }: Options): string {
-  const runtime = ["@sveltenative/core", "svelte"];
+  const runtime = ["@nativium/core", "svelte"];
   const tools = [
-    "@sveltenative/cli",
+    "nativium",
     "@types/node",
     "svelte-check",
     "typescript",
     "vite",
   ];
-  if (ui) runtime.push("@sveltenative/ui", "bits-ui");
+  if (ui) runtime.push("@nativium/ui", "bits-ui");
   if (kit) tools.push("@sveltejs/kit", "@sveltejs/adapter-node");
   if (tailwind) tools.push("tailwindcss", "@tailwindcss/vite");
   return `${JSON.stringify(
@@ -71,12 +72,12 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
       version: "0.1.0",
       private: true,
       scripts: {
-        dev: "sveltenative dev",
-        "dev:ios": "sveltenative dev ios",
-        "dev:android": "sveltenative dev android",
+        dev: "nativium dev",
+        "dev:ios": "nativium dev ios",
+        "dev:android": "nativium dev android",
         build: "vite build",
-        "build:ios": "sveltenative build ios",
-        "build:android": "sveltenative build android",
+        "build:ios": "nativium build ios",
+        "build:android": "nativium build android",
         check: kit ? "svelte-kit sync && svelte-check" : "svelte-check",
       },
       dependencies: dependencies(runtime),
@@ -95,13 +96,13 @@ function viteConfig(name: string, { kit, tailwind }: Options): string {
   ];
   const imports = [
     ...(kit ? ['import adapter from "@sveltejs/adapter-node";'] : []),
-    'import { sveltenative } from "@sveltenative/core/vite";',
+    'import { nativium } from "@nativium/core/vite";',
     ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";'] : []),
     'import { defineConfig } from "vite";',
   ];
   const plugin = kit
-    ? `sveltenative({\n      kit: { adapter: adapter() },\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
-    : `...sveltenative({ app: { ${app.join(", ")} } })`;
+    ? `nativium({\n      kit: { adapter: adapter() },\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
+    : `...nativium({ app: { ${app.join(", ")} } })`;
   const plugins = [...(tailwind ? ["tailwindcss()"] : []), plugin];
   return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
 }
@@ -126,8 +127,7 @@ const TSCONFIG = {
 function files(name: string, options: Options): Record<string, File> {
   const page = { from: options.ui ? "page-ui.svelte" : "page.svelte" };
   const shared = {
-    ".gitignore":
-      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.sveltenative/\n",
+    ".gitignore": "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.nativium/\n",
     "package.json": packageJson(name, options),
     "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
     "vite.config.ts": viteConfig(name, options),
@@ -152,7 +152,7 @@ function files(name: string, options: Options): Record<string, File> {
     ).replace("%name%", () =>
       name.replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
     ),
-    "src/main.ts": `${options.tailwind ? 'import "./app.css";\n' : ""}import { start } from "@sveltenative/core";\nimport App from "./App.svelte";\n\nstart(App);\n`,
+    "src/main.ts": `${options.tailwind ? 'import "./app.css";\n' : ""}import { start } from "@nativium/core";\nimport App from "./App.svelte";\n\nstart(App);\n`,
     "src/App.svelte": page,
   };
 }

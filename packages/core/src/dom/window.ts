@@ -182,7 +182,7 @@ type Saved = {
   isTraversal: boolean;
 };
 
-const SESSION_HISTORY = "sveltenative:history";
+const SESSION_HISTORY = "nativium:history";
 
 function connected(): Host {
   const host = nativeHost();

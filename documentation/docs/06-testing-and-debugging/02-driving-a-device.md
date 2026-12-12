@@ -2,10 +2,10 @@
 title: Driving a device
 ---
 
-During development, every device runs your app from the same Vite dev server. The `sveltenative` command can drive any of them (tap, type, scroll, take a screenshot, or read the layout). Start the server with the devices you want:
+During development, every device runs your app from the same Vite dev server. The `nativium` command can drive any of them (tap, type, scroll, take a screenshot, or read the layout). Start the server with the devices you want:
 
 ```sh
-pnpm sveltenative dev ios android web
+pnpm nativium dev ios android web
 ```
 
 Each platform you name connects one _device_:
@@ -19,23 +19,23 @@ The dev app loads your code from the server, so you don't rebuild anything nativ
 
 ## Finding the devices
 
-Leave the dev server running and use a second terminal for everything else. `sveltenative dev` writes its address to `.sveltenative/dev.json`. The other commands read it from there, which lets them find the server from anywhere in your app:
+Leave the dev server running and use a second terminal for everything else. `nativium dev` writes its address to `.nativium/dev.json`. The other commands read it from there, which lets them find the server from anywhere in your app:
 
 ```sh
-pnpm sveltenative devices
+pnpm nativium devices
 ```
 
 This lists each connected device by its name and platform. A simulator or emulator connects under its own name, the web page as `chromium`, and the headless host as `headless`.
 
 ## Running operations
 
-`sveltenative drive` sends one operation to a device and prints the result:
+`nativium drive` sends one operation to a device and prints the result:
 
 ```sh
-pnpm sveltenative drive tap "text=Add" --on ios
-pnpm sveltenative drive type input "Buy milk\n" --on ios
-pnpm sveltenative drive tree main --on ios
-pnpm sveltenative drive screenshot --on ios --out add.png
+pnpm nativium drive tap "text=Add" --on ios
+pnpm nativium drive type input "Buy milk\n" --on ios
+pnpm nativium drive tree main --on ios
+pnpm nativium drive screenshot --on ios --out add.png
 ```
 
 `--on` takes a platform (`ios`, `android`, `web`, or `headless`) or one device: a simulator by name or UDID, or an emulator by its AVD name or serial. If you have only one device connected, you can leave it out. A selector is either a CSS selector (matched by the core's own selector engine) or `text=` followed by an element's exact text.
@@ -57,8 +57,8 @@ Some devices can't answer every operation. The headless host, for example, has n
 When something looks wrong on one platform, compare it with another. Because the core computes styles the same way everywhere, `styles` should agree across devices. The same goes for `layout` wherever text doesn't decide a size (each platform measures text with its own engine). A difference points to where the problem is:
 
 ```sh
-pnpm sveltenative drive styles .card padding font-size --on ios
-pnpm sveltenative drive styles .card padding font-size --on web
+pnpm nativium drive styles .card padding font-size --on ios
+pnpm nativium drive styles .card padding font-size --on web
 ```
 
 If the computed values match but the screenshots don't, the difference is in how a platform draws, rather than in your CSS. [Known differences](known-differences) may already list it.

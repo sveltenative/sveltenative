@@ -4,7 +4,7 @@ import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import { scoped } from "#plugins";
 import { templateOf } from "#template";
-import { sveltenative } from "#vite";
+import { nativium } from "#vite";
 import { emitWorkers, workerRuntime } from "#vite-workers";
 
 it.each([
@@ -28,7 +28,7 @@ it.each([
       root: fileURLToPath(new URL(root, import.meta.url)),
       configFile: false,
       logLevel: "silent",
-      plugins: [sveltenative({ svelte: options })],
+      plugins: [nativium({ svelte: options })],
       server: { middlewareMode: true, hmr: false, ws: false },
     });
     try {
@@ -81,9 +81,7 @@ it("runs a scoped plugin's environment config hook only for its environment", as
 it("rejects Svelte options and an entry beside kit", () => {
   for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
     expect(() => {
-      void sveltenative({ kit: {}, ...options } as Parameters<
-        typeof sveltenative
-      >[0]);
+      void nativium({ kit: {}, ...options } as Parameters<typeof nativium>[0]);
     }).toThrow(
       "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
     );
@@ -93,9 +91,9 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
   const cwd = process.cwd();
   process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
   try {
-    const plugins = await sveltenative({ kit: {} });
+    const plugins = await nativium({ kit: {} });
     const entry = plugins.find(
-      (plugin) => plugin.name === "sveltenative:kit-entry",
+      (plugin) => plugin.name === "nativium:kit-entry",
     );
     const applies = (name: string): unknown =>
       entry?.applyToEnvironment?.({
@@ -114,10 +112,8 @@ it("stubs Node built-ins in a Kit app's native build, as the web client build do
   const root = fileURLToPath(new URL("../../../apps/kit", import.meta.url));
   process.chdir(root);
   try {
-    const plugins = await sveltenative({ kit: {} });
-    const native = plugins.find(
-      (plugin) => plugin.name === "sveltenative:native",
-    );
+    const plugins = await nativium({ kit: {} });
+    const native = plugins.find((plugin) => plugin.name === "nativium:native");
     const hook = native?.config;
     if (typeof hook !== "function") throw new TypeError("no config hook");
     const config = (await Reflect.apply(hook, {}, [
@@ -190,8 +186,8 @@ it("reads the document attributes and the mount target from the app template", (
 
 it("gives the native document the html and body attributes of index.html", async () => {
   const root = fileURLToPath(new URL("fixtures/document", import.meta.url));
-  const plugin = sveltenative().find(
-    (candidate) => candidate.name === "sveltenative:native-source",
+  const plugin = nativium().find(
+    (candidate) => candidate.name === "nativium:native-source",
   );
   const { configResolved, transform } = plugin ?? {};
   if (typeof configResolved !== "function" || typeof transform !== "function")
@@ -212,8 +208,8 @@ it("gives the native document the html and body attributes of index.html", async
     .filter((line) => line.startsWith("for "))
     .join("\n");
   const run = Reflect.apply(Function, null, [
-    "__sveltenative_html",
-    "__sveltenative_body",
+    "__nativium_html",
+    "__nativium_body",
     statements,
   ]) as (html: object, body: object) => void;
   run(element("html"), element("body"));
@@ -236,11 +232,11 @@ it("ships the worker runtime in every release build", async () => {
     { assets: new Map(), workers: new Set(), serve: (file) => file },
   );
   expect(files).toEqual([
-    "__sveltenative/script-parser.js",
-    "__sveltenative/script-parser.js.map",
-    "__sveltenative/worker-runtime.js",
-    "__sveltenative/worker-runtime.js.map",
-    "__sveltenative/workers.json",
+    "__nativium/script-parser.js",
+    "__nativium/script-parser.js.map",
+    "__nativium/worker-runtime.js",
+    "__nativium/worker-runtime.js.map",
+    "__nativium/workers.json",
   ]);
 }, 60_000);
 

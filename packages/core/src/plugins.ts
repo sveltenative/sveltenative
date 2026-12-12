@@ -115,11 +115,11 @@ const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NO_IMPORT =
-  "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
+  "var __nativium_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
 const EACH_IS_ANIMATED = 8;
 const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
-  "sveltenative",
+  "nativium",
   "svelte-custom-renderer",
   "browser",
   "svelte",
@@ -326,7 +326,7 @@ const WEB_VIEW_QUERY = "?web-view";
 
 function webViewScripts(): Plugin {
   return {
-    name: "sveltenative:web-view-scripts",
+    name: "nativium:web-view-scripts",
     enforce: "pre",
     async load(id) {
       if (!id.endsWith(WEB_VIEW_QUERY)) return null;
@@ -343,7 +343,7 @@ function webViewScripts(): Plugin {
 
 function lowerSyntax(): Plugin {
   return {
-    name: "sveltenative:lower",
+    name: "nativium:lower",
     apply: "serve",
     enforce: "post",
     async transform(code, id) {
@@ -464,10 +464,10 @@ function documentAttributes(file: string): string {
       ? ""
       : `for (const [name, value] of Object.entries(${JSON.stringify(attributes)})) ${element}.setAttribute(name, value);\n`;
   const statements =
-    set("__sveltenative_html", html) + set("__sveltenative_body", body);
+    set("__nativium_html", html) + set("__nativium_body", body);
   return statements === ""
     ? ""
-    : `import { html as __sveltenative_html, body as __sveltenative_body } from ${JSON.stringify(RENDERER)};\n${statements}`;
+    : `import { html as __nativium_html, body as __nativium_body } from ${JSON.stringify(RENDERER)};\n${statements}`;
 }
 
 function nativeSource(entry: string): Plugin {
@@ -476,7 +476,7 @@ function nativeSource(entry: string): Plugin {
   let isBuild = false;
   let hasDriver = false;
   return {
-    name: "sveltenative:native-source",
+    name: "nativium:native-source",
     enforce: "pre",
     configResolved(config) {
       entryFile = normalizePath(path.join(config.root, entry));
@@ -515,7 +515,7 @@ function nativeSpecs(): Plugin {
   let isTest = false;
   let isDev = true;
   return {
-    name: "sveltenative:native-specs",
+    name: "nativium:native-specs",
     enforce: "pre",
     config(_, env) {
       isTest = env.mode === "test";
@@ -563,7 +563,7 @@ function nativeSpecs(): Plugin {
 
 function nativeModules(): Plugin {
   return {
-    name: "sveltenative:native-modules",
+    name: "nativium:native-modules",
     enforce: "pre",
     async resolveId(id, importer, options) {
       if (
@@ -576,7 +576,7 @@ function nativeModules(): Plugin {
           ...options,
           skipSelf: true,
         });
-      if (id === "@sveltenative/core/internal/renderer")
+      if (id === "@nativium/core/internal/renderer")
         return this.resolve(RENDERER, importer, { ...options, skipSelf: true });
       if (
         (id === "svelte" || id.startsWith("svelte/")) &&
@@ -599,7 +599,7 @@ function nativeModules(): Plugin {
         skipSelf: true,
       });
       if (resolved == null) return null;
-      return `\0sveltenative-css:${resolved.id}.js`;
+      return `\0nativium-css:${resolved.id}.js`;
     },
     load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
@@ -608,8 +608,8 @@ function nativeModules(): Plugin {
           .map(([key, value]) => `${JSON.stringify(key)}: ${String(value)}`);
         return `Object.assign(globalThis, { ${defines.join(", ")} });\nexport * from ${JSON.stringify(VITE_CLIENT)};`;
       }
-      if (!id.startsWith("\0sveltenative-css:")) return null;
-      const file = id.slice("\0sveltenative-css:".length, -".js".length);
+      if (!id.startsWith("\0nativium-css:")) return null;
+      const file = id.slice("\0nativium-css:".length, -".js".length);
       return [
         `import css from ${JSON.stringify(`${file}?inline`)};`,
         `import { addStyle, removeStyle } from ${JSON.stringify(RENDERER)};`,
@@ -622,15 +622,15 @@ function nativeModules(): Plugin {
 }
 
 const UI_ALIASES = new Map([
-  ["bits-ui", "@sveltenative/ui/internal/bits"],
-  ["vaul-svelte", "@sveltenative/ui/internal/vaul"],
+  ["bits-ui", "@nativium/ui/internal/bits"],
+  ["vaul-svelte", "@nativium/ui/internal/vaul"],
 ]);
 
 function uiAliases(): Plugin {
   let uiRoot: string | null = null;
   let manifest = "";
   return {
-    name: "sveltenative:ui",
+    name: "nativium:ui",
     enforce: "pre",
     configResolved(config) {
       manifest = path.join(config.root, "package.json");
@@ -638,7 +638,7 @@ function uiAliases(): Plugin {
         uiRoot = normalizePath(
           path.join(
             path.dirname(
-              createRequire(manifest).resolve("@sveltenative/ui/package.json"),
+              createRequire(manifest).resolve("@nativium/ui/package.json"),
             ),
             "src",
           ),
@@ -664,7 +664,7 @@ function uiAliases(): Plugin {
 
 function inlineCss(): Plugin {
   return {
-    name: "sveltenative:inline-css",
+    name: "nativium:inline-css",
     enforce: "post",
     transform(code, id) {
       const [file = id, query = ""] = id.split("?", 2);
@@ -691,7 +691,7 @@ function withoutDynamicImports(code: string): string {
   const descending = starts.toSorted((a, b) => b - a);
   let out = code;
   for (const start of descending)
-    out = `${out.slice(0, start)}__sveltenative_import${out.slice(start + "import".length)}`;
+    out = `${out.slice(0, start)}__nativium_import${out.slice(start + "import".length)}`;
   return out;
 }
 
@@ -743,9 +743,9 @@ async function serveDevClient(
   }
 }
 
-const UNBUNDLED = ["svelte", "@sveltejs/kit", "@sveltenative/core"];
+const UNBUNDLED = ["svelte", "@sveltejs/kit", "@nativium/core"];
 
-const ABSENT_CSSSTYLE = "\0sveltenative:absent-cssstyle";
+const ABSENT_CSSSTYLE = "\0nativium:absent-cssstyle";
 
 function isSvelteLibrary(json: Record<string, unknown>): boolean {
   return (
@@ -808,7 +808,7 @@ function native(
     detected,
   );
   return {
-    name: "sveltenative:native",
+    name: "nativium:native",
     api,
     async config(userConfig, env) {
       if (env.mode === "test") {
@@ -871,7 +871,7 @@ function native(
                     rolldownOptions: {
                       plugins: [
                         {
-                          name: "sveltenative:without-cssstyle",
+                          name: "nativium:without-cssstyle",
                           resolveId: (id) =>
                             id === "cssstyle" ? ABSENT_CSSSTYLE : null,
                           load: (id) =>
@@ -881,7 +881,7 @@ function native(
                         },
                         originalMetaURL,
                         {
-                          name: "sveltenative:runtime-shims",
+                          name: "nativium:runtime-shims",
                           transform: (code, id) => {
                             const shimmed = shimRuntime(id, code);
                             return shimmed === code ? null : shimmed;
@@ -996,7 +996,7 @@ export function nativePlugins({
     ...svelteOptions,
     compilerOptions: {
       ...svelteOptions.compilerOptions,
-      experimental: { customRenderer: "@sveltenative/core/internal/renderer" },
+      experimental: { customRenderer: "@nativium/core/internal/renderer" },
     },
     dynamicCompileOptions: ({ code }) => ({
       generate: "client",
@@ -1009,7 +1009,7 @@ export function nativePlugins({
   for (const plugin of nativeSvelte) inlineStyles(plugin);
   return [
     {
-      name: "sveltenative:command",
+      name: "nativium:command",
       config(_, env) {
         isServe = env.command === "serve" && env.mode !== "test";
       },

@@ -148,7 +148,7 @@ export function scanCapabilities(code: string, file: string): Array<Use> {
   return uses;
 }
 
-export const CAPABILITIES_FILE = ".sveltenative/capabilities.json";
+export const CAPABILITIES_FILE = ".nativium/capabilities.json";
 const CORE = normalizePath(path.resolve(import.meta.dirname, ".."));
 
 function lineAt(
@@ -231,12 +231,12 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
   let root = "";
   let isWorker = false;
   const plugin: Plugin = {
-    name: "sveltenative:capabilities",
+    name: "nativium:capabilities",
     enforce: "post",
     configResolved(config) {
       root = config.root;
       isWorker = config.plugins.some(
-        (item) => item.name === "sveltenative:worker-entry",
+        (item) => item.name === "nativium:worker-entry",
       );
     },
     transform(code, id) {

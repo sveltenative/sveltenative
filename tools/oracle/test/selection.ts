@@ -1,5 +1,5 @@
-import { installWindow, render } from "@sveltenative/core/headless";
-import { nativeHost } from "@sveltenative/core/internal/renderer";
+import { installWindow, render } from "@nativium/core/headless";
+import { nativeHost } from "@nativium/core/internal/renderer";
 import { afterAll, expect } from "vitest";
 import {
   isolatedFixture,

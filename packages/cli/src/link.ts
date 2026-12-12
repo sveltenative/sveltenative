@@ -4,7 +4,7 @@ import type {
   KotlinView,
   Spec,
   SwiftView,
-} from "@sveltenative/core/internal/specs";
+} from "@nativium/core/internal/specs";
 import {
   FAMILIES,
   generateKotlin,
@@ -12,7 +12,7 @@ import {
   KOTLIN_PACKAGE,
   parseSpec,
   pascal,
-} from "@sveltenative/core/internal/specs";
+} from "@nativium/core/internal/specs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Merged, Source } from "./config.ts";
@@ -214,7 +214,7 @@ export function hasNativeCode(linked: Linked): boolean {
 type Manifest = {
   name?: string;
   dependencies?: Record<string, string>;
-  sveltenative?: unknown;
+  nativium?: unknown;
 };
 
 function read(file: string): Manifest {
@@ -334,7 +334,7 @@ function linkPackage(
   const file = path.join(directory, "package.json");
   const own = read(file);
   const native =
-    own.sveltenative == null ? undefined : nativeConfig(own.sveltenative, file);
+    own.nativium == null ? undefined : nativeConfig(own.nativium, file);
   if (native == null && !isRoot) return null;
   const specs = moduleSpecs(directory);
   if (native == null && specs.length === 0) return null;

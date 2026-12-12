@@ -103,7 +103,7 @@ async function withHost(
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(["en"]));
   try {
-    Reflect.set(globalThis, "__sveltenative", { languages, intlData });
+    Reflect.set(globalThis, "__nativium", { languages, intlData });
     Object.defineProperty(Intl, "DateTimeFormat", {
       value: deficient(),
       writable: true,
@@ -112,7 +112,7 @@ async function withHost(
     await import(pathToFileURL(file).href);
     run();
   } finally {
-    Reflect.deleteProperty(globalThis, "__sveltenative");
+    Reflect.deleteProperty(globalThis, "__nativium");
     Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
     if (saved != null) Reflect.defineProperty(Intl, "DateTimeFormat", saved);
     if (toLocaleString != null)
