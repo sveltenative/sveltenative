@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-11: RegExp legacy accessors, detached typed arrays, `Error.stack`, and the `Iterator` constructor in Hermes
+
+- `0011` gives every legacy RegExp static accessor (`RegExp.$1` through `RegExp.$9`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`, and their short names) a setter, in V8's property order. Setting `input` or `$_` stores the value; the other setters do nothing. As in Chromium, the accessors don't check their receiver, so the test262 tests that expect getter-only accessors or a receiver check stay skipped.
+
 ### 2026-12-11: speculation rules
 
 - When `<script type="speculationrules">` runs, `dom/speculation.ts` parses the rule set the way Chromium does: it reads list rules and document rules (`href_matches`, `selector_matches`, `and`, `or`, and `not`), validates `eagerness`, `referrer_policy`, `relative_to`, and `tag`, and ignores an invalid rule with a console warning. Removing the script removes its rules and cancels the prefetches that are no longer candidates.
