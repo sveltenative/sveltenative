@@ -108,3 +108,36 @@ it("compiles inline handlers in the frame's realm and scope", async () => {
     return result;
   });
 });
+
+it("gives each side of a frame's messages the other side's window as their source", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = [
+      "<!doctype html><script>",
+      "addEventListener('message', (event) => {",
+      "event.source.postMessage(['echo', event.data, event.source === parent, event.source === top, parent.window === parent, parent.parent === parent], '*');",
+      "setTimeout(() => parent.postMessage(['later'], '*'));",
+      "});",
+      "parent.postMessage('ready', '*');",
+      "</script>",
+    ].join("");
+    const received: Array<unknown> = [];
+    const done = new Promise((resolve) => {
+      addEventListener("message", function listen(event) {
+        received.push([event.data, event.source === frame.contentWindow]);
+        if (received.length === 1)
+          frame.contentWindow?.postMessage("ping", "*");
+        else if (received.length === 3) {
+          removeEventListener("message", listen);
+          resolve(null);
+        }
+      });
+    });
+    document.body.append(frame);
+    await done;
+    frame.remove();
+    return received
+      .map((entry) => JSON.stringify(entry))
+      .toSorted((left, right) => left.localeCompare(right));
+  });
+});

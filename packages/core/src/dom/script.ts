@@ -20,7 +20,7 @@ import {
   linkModule,
   registerImportMap,
 } from "#web/modules";
-import { documentRealms } from "./realms.ts";
+import { documentRealms, inRealm } from "./realms.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
@@ -68,7 +68,9 @@ function evaluate(
   try {
     const context = scriptContext();
     during("", () => {
-      runClassicScript(source, url, context, realm);
+      inRealm(realm, () => {
+        runClassicScript(source, url, context, realm);
+      });
     });
   } catch (error) {
     report(error);

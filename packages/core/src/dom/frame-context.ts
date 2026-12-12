@@ -28,7 +28,12 @@ import {
 } from "#web/events";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
-import { documentRealms } from "./realms.ts";
+import {
+  addRealm,
+  documentRealms,
+  incumbentGlobal,
+  schedulers,
+} from "./realms.ts";
 import { matchMediaIn, WINDOW_EVENTS } from "./window.ts";
 
 const OWN = new Set([
@@ -71,13 +76,9 @@ const EVENT_TARGET = [
   "dispatchEvent",
 ];
 const RUNTIME_GLOBALS = new Set([
-  "setTimeout",
   "clearTimeout",
-  "setInterval",
   "clearInterval",
-  "setImmediate",
   "clearImmediate",
-  "queueMicrotask",
   "print",
 ]);
 
@@ -138,6 +139,7 @@ function readThrough(global: object, name: string): PropertyDescriptor {
 function realmWindow(frame: FrameWindow): object | null {
   const global = realmHost()?.create() ?? null;
   if (global == null) return null;
+  addRealm(global);
   const descriptors: PropertyDescriptorMap = {};
   for (const event of WINDOW_EVENTS.split(" "))
     descriptors[`on${event}`] = {
@@ -154,6 +156,7 @@ function realmWindow(frame: FrameWindow): object | null {
       (RUNTIME_GLOBALS.has(name) || !Reflect.has(global, name))
     )
       descriptors[name] = readThrough(global, name);
+  Object.assign(descriptors, schedulers(global));
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
   Object.defineProperties(global, descriptors);
@@ -318,12 +321,9 @@ export class FrameWindow extends EventTarget {
     if (target != null && target !== "*" && target !== "/" && target !== origin)
       return;
     const data: unknown = structuredClone(message);
+    const source = incumbentGlobal();
     setTimeout(() => {
-      const event = new MessageEvent("message", {
-        data,
-        origin,
-        source: globalThis,
-      });
+      const event = new MessageEvent("message", { data, origin, source });
       trust(event);
       dispatch(this, event);
     }, 0);
