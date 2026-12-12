@@ -24,6 +24,17 @@ import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
+import {
+  addTextTrackTo,
+  displayCues,
+  displayHooks,
+  installTextTracks,
+  textTrackInterfaces,
+  textTracksEmptied,
+  textTracksOf,
+  textTracksSeeked,
+  timeMarchesOn,
+} from "./text-tracks.ts";
 
 type View = NonNullable<ReturnType<typeof mountView<MediaSpec>>>;
 
@@ -221,6 +232,23 @@ const SESSION_EVENTS = new Set([
 ]);
 
 function fire(target: SNElement, type: string, isBubbling = false): void {
+  switch (type) {
+    case "seeked": {
+      textTracksSeeked(target);
+      break;
+    }
+    case "timeupdate":
+    case "playing":
+    case "pause": {
+      timeMarchesOn(target);
+      break;
+    }
+    case "emptied": {
+      textTracksEmptied(target);
+      break;
+    }
+    // No default
+  }
   target.dispatchEvent(new Event(type, { bubbles: isBubbling }));
   if (SESSION_EVENTS.has(type)) mediaPlaybackChanged(target, type);
 }
@@ -399,6 +427,7 @@ class Media {
       ...(slots(element).tag === "video" && element.isConnected
         ? presentation(element)
         : { fit: "contain", position: [0.5, 0.5], rendering: "auto" }),
+      cues: slots(element).tag === "video" ? displayCues(element) : [],
     };
   }
 
@@ -1076,6 +1105,11 @@ function defineProperties(): void {
     load: { value: (media) => media.load(true) },
     play: { value: async (media) => media.play() },
     pause: { value: (media) => media.pause() },
+    textTracks: { get: (media) => textTracksOf(media.element) },
+    addTextTrack: {
+      value: (media, ...args: Array<unknown>) =>
+        addTextTrackTo(media.element, args),
+    },
     canPlayType: { value: (_media, type: string) => playability(type) },
     requestVideoFrameCallback: {
       value: (media, callback: (now: number, metadata: object) => void) =>
@@ -1126,6 +1160,8 @@ export function installMedia(): void {
   installed.isDone = true;
   defineProperties();
   defineDocument();
+  installTextTracks();
+  displayHooks.changed = (element) => states.get(element)?.push();
   addImageSource((value) => {
     if (!(value instanceof SNElement) || slots(value).tag !== "video") return;
     const frame = mediaOf(value).frame();
@@ -1175,4 +1211,9 @@ function syncMedia(): void {
     }
 }
 
-export const mediaWindowGlobals = { Audio, MediaError, TimeRanges };
+export const mediaWindowGlobals = {
+  Audio,
+  MediaError,
+  TimeRanges,
+  ...textTrackInterfaces,
+};
