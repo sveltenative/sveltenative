@@ -33,13 +33,14 @@
 
 namespace sveltenative {
 
-inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false) {
   return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
                                                  .withEnableAsyncGenerators(true)
                                                  .withGlobalLexicalScope(true)
+                                                 .withSettableGlobalPrototype(isWorker)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
 }
@@ -444,7 +445,7 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = makeRuntime();
+      auto runtime = makeRuntime(true);
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();

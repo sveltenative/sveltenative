@@ -196,7 +196,7 @@ function installFunction(): void {
       Object.getPrototypeOf(made) as object,
       "constructor",
     );
-    if (typeof constructor === "function")
+    if (typeof constructor === "function" && constructor !== Function)
       Object.setPrototypeOf(constructor, Function);
   }
   looksNative(Function, "Function");
