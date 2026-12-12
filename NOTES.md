@@ -1314,6 +1314,10 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 - iOS sets the strip as the contents of the mask layer, which Core Animation stretches on the GPU. Android pads the strip with its own value on the flat axis, so that the bitmap shader stretches it without fading at the edges.
 - Before this change, a scroll-driven mask on a 374 by 844 scroller at 3x rebuilt an 11 MB RGBA image on every frame while its custom property moved: the core expanded the alpha, the iOS host converted it pixel by pixel, and Core Animation copied it again. On the proof app's terms page, a 6,000 px scroll on iOS had a p95 of 37 to 46 ms and 14 to 17 dropped frames before the change. After it, the p95 is 17 to 26 ms, with 4 to 6 dropped frames. On Android, the scroll had 33 ms and 11 to 12 dropped frames before the change. After it, the scroll had 16.7 ms and 0 to 4 dropped frames.
 
+### 2026-12-11: background paint after a resize
+
+- A node's effects key used to come from its style alone, so a box that changed size without a style change kept its old background geometry on both hosts: tiles, gradient points, and the painting area stayed at the old size. In the proof app, the sticky header's gradient kept its expanded height after the header collapsed and covered the bar above it. Because the key now includes the box size whenever the box has background images, the hosts refetch the paint after a resize.
+
 ### 2026-12-11: custom property changes restyle only their readers
 
 - When a parent's custom properties change and nothing else it passes down does, a child takes the new values without a cascade if its declarations neither read nor set a changed name. Its own children follow the same rule. Each computed style keeps a 128-bit filter (`VarRefs`) of the unregistered custom property names that its declarations read or set. A registered property that doesn't inherit stops at the child. A change to a registered property that inherits still recascades the subtree. Chromium recalculates every descendant in this case (726 elements per frame in a trace of the same page) and keeps each one cheap through its matched-properties cache.
