@@ -14,6 +14,7 @@ import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { parseSpec } from "./native/codegen.ts";
 import { cached, TARGET } from "./plugins.ts";
 import { lazyPartsModule } from "./vite-parts.ts";
+import { buildNative } from "./vite-tla.ts";
 import { PARSER_PATH } from "./web/classic-script.ts";
 import { RUNTIME_PATH } from "./web/runtime-path.ts";
 
@@ -152,7 +153,7 @@ async function bundleWorker(
   const environment = builder.environments.native;
   if (environment == null)
     throw new Error("the worker build has no native environment");
-  const output = await builder.build(environment);
+  const output = await buildNative(builder, environment);
   const results = Array.isArray(output) ? output : [output];
   const items = results.flatMap((result) =>
     "output" in result ? result.output : [],
