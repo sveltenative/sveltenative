@@ -85,6 +85,7 @@ internal class SnMediaView(
     ).build()
   private val texture = TextureView(context)
   private val posterView = ImageView(context)
+  private val cueOverlay = CueOverlay(context)
   private val controls = PlayerControlView(context)
   private val main = Handler(Looper.getMainLooper())
   private val transform = Matrix()
@@ -180,6 +181,7 @@ internal class SnMediaView(
     posterView.scaleType = ImageView.ScaleType.FIT_CENTER
     posterView.visibility = GONE
     addView(posterView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    addView(cueOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     controls.player = player
     controls.showTimeoutMs = 3000
     controls.visibility = GONE
@@ -199,6 +201,7 @@ internal class SnMediaView(
     if (changed.rate) rate = props.rate.toFloat()
     if (changed.fit) fit = props.fit
     if (changed.position) position = props.position
+    if (changed.cues) cueOverlay.cues = props.cues
     if (changed.src) load(props.src)
     if (changed.playing) wantsPlaying = props.playing
   }
