@@ -153,6 +153,7 @@ import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installNamedProperties } from "./named-properties.ts";
+import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
@@ -1156,6 +1157,7 @@ export function installWindow(): void {
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
+  installReferrerPolicy();
   installScripts();
   const define = (name: string, value: unknown): void => {
     markPlatform(name, value);
