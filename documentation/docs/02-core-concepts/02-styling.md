@@ -58,15 +58,16 @@ As in Chromium, form controls and the root background stay light until the page 
 
 ## Tailwind
 
-Tailwind works on a device because it's just CSS. The core applies the stylesheet that Tailwind generates, just as it applies any other. Add its Vite plugin next to Nativium's...
+Tailwind works on a device because it's just CSS. The core applies the stylesheet that Tailwind generates, just as it applies any other. Add its Vite plugin before the others...
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: [tailwindcss(), ...nativium()] });
+export default defineConfig({ plugins: [tailwindcss(), svelte(), nativium()] });
 ```
 
 ...import Tailwind in a stylesheet (`src/app.css` here):
@@ -79,11 +80,11 @@ export default defineConfig({ plugins: [tailwindcss(), ...nativium()] });
 
 ```ts
 /// file: src/main.ts
-import { start } from "@nativium/core";
+import { mount } from "svelte";
 import App from "./App.svelte";
 import "./app.css";
 
-start(App);
+mount(App, { target: document.body });
 ```
 
 Utilities, theme variables, `dark:`, responsive variants, and arbitrary values all reach the core as plain CSS. That includes values like `pt-[calc(env(safe-area-inset-top)+1rem)]`, which [safe areas](units-and-safe-areas#safe-areas) explains.

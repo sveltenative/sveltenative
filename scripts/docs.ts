@@ -4,16 +4,15 @@ import process from "node:process";
 import type { Area, Snapshot } from "#oracle/gaps/shared";
 import { COMMANDS, FLAGS } from "#cli/commands";
 import { OPERATIONS } from "#core/dev/protocol";
-import { BINDINGS, HEAD_NO_OPS, NO_NATIVE_EFFECT } from "#core/special";
+import { root, rustStrings } from "#oracle/css-probe";
+import { readScope, readSnapshot } from "#oracle/gaps/shared";
+import { css as webrefCss } from "#oracle/gaps/syntax";
 import {
   DESCRIPTORS,
   UNSUPPORTED,
   UNSUPPORTED_CSS,
   UNSUPPORTED_HTML,
-} from "#core/web-support";
-import { root, rustStrings } from "#oracle/css-probe";
-import { readScope, readSnapshot } from "#oracle/gaps/shared";
-import { css as webrefCss } from "#oracle/gaps/syntax";
+} from "#vite/web-support";
 import { apiSections } from "./api.ts";
 
 const reference = path.join(root, "documentation", "docs", "98-reference");
@@ -65,12 +64,6 @@ const LABELS = {
   warnedAttributes: "These attributes warn:",
   warnedAttributeValues: "These attribute values warn:",
   flags: "Options:",
-  windowAttributes:
-    "On `<svelte:window>`, `<svelte:document>`, and `<svelte:body>`, these work, and every other attribute warns:",
-  eventAttributes: "event attributes such as `onresize` and `onkeydown`",
-  headElements:
-    "Inside `<svelte:head>`, `<title>` sets `document.title`, and these elements are ignored without a warning:",
-  headWarns: "Every other element, and `{@html}`, warns.",
 };
 
 function code(values: Iterable<string>): string {
@@ -511,23 +504,6 @@ function warnings(): Record<string, string> {
         [LABELS.warnedAttributes, warned("attribute:")],
         [LABELS.warnedAttributeValues, warned("attribute-value:")],
       ]),
-    ].join("\n"),
-    "warning-no-native-effect": [
-      "",
-      "```",
-      NO_NATIVE_EFFECT,
-      "```",
-      "",
-      LABELS.windowAttributes,
-      "",
-      `- ${LABELS.eventAttributes}`,
-      ...[...BINDINGS.keys()].map((name) => `- \`bind:${name}\``),
-      "",
-      LABELS.headElements,
-      "",
-      code([...HEAD_NO_OPS].map((name) => `<${name}>`)),
-      "",
-      LABELS.headWarns,
     ].join("\n"),
   };
 }

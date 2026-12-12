@@ -1,7 +1,7 @@
 import "#window";
 import type { SNElement } from "@nativium/core/internal/renderer";
-import { render } from "@nativium/core/headless";
 import { internals, nodeIdOf, own } from "@nativium/core/internal/headless";
+import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { afterAll, expect } from "vitest";

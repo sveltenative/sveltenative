@@ -1,3 +1,4 @@
+import { render, walk } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import type {
   HeadlessAXNode,
@@ -5,7 +6,6 @@ import type {
 } from "@nativium/core/headless";
 import type { ReaderTree } from "@nativium/core/internal/a11y";
 import { internals } from "#headless-internals";
-import { render, walk } from "@nativium/core/headless";
 import { readerMismatches } from "@nativium/core/internal/a11y";
 import Clock from "./fixtures/native/clock.native.ts";
 import { dial } from "./fixtures/native/dial.native.ts";

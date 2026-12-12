@@ -76,7 +76,7 @@ These parts have native versions:
 
 Every other part comes straight from Bits UI and renders HTML, which makes it Tier 1. `Combobox` stays that way on purpose, since neither platform has a native pattern that fits both. [Dialogs and sheets](dialogs-and-sheets), [menus](menus), and [popovers and tooltips](popovers-and-tooltips) cover each control.
 
-If you'd rather keep Bits UI's HTML versions on a device too, turn the aliasing off with `nativium({ ui: false })`.
+If you'd rather keep Bits UI's HTML versions on a device too, turn the aliasing off with `svelte({ ui: false })`.
 
 ## Tier 3: native views and APIs
 

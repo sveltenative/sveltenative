@@ -82,8 +82,7 @@ export const OPERATIONS = {
   },
   perf: {
     args: "",
-    summary:
-      "Prints statistics about recent flushes from the renderer to the core.",
+    summary: "Prints statistics about recent flushes from the DOM to the core.",
   },
   frames: {
     args: "[selector] [dy] [ms]",

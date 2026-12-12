@@ -25,37 +25,41 @@ The entry point mounts the root component:
 
 ```ts
 /// file: src/main.ts
-import { start } from "@nativium/core";
+import { mount } from "svelte";
 import App from "./App.svelte";
 
-start(App);
+mount(App, { target: document.body });
 ```
 
-`start` resolves to a different module on each side. On the web it calls Svelte's `mount` with `document.body` as the target. On iOS and Android it mounts the component with Nativium's renderer, which turns elements into native views. You don't need to branch on the platform yourself. To start from another file, pass `entry` to the Vite plugin (it defaults to `/src/main.ts`).
+The entry is the same on every platform. On iOS and Android, `document.body` is the body of Nativium's own document, whose elements become native views. To start from another file, pass `entry` to the `nativium` plugin (it defaults to `/src/main.ts`).
 
 A SvelteKit app has no `main.ts`, since SvelteKit generates its own entry.
 
 ## index.html
 
-This is the page the web version loads. Native apps don't read it: they start from the entry point directly. Keep `viewport-fit=cover` in the viewport meta tag, so that `env(safe-area-inset-*)` reports the same insets in a browser as on a device (see [safe areas](units-and-safe-areas#safe-areas)).
+This is the page the web version loads. The native build reads it too: it copies the title, the attributes of `<html>` and `<body>`, and the content of `<body>` into the document that the app starts with. It leaves out the scripts, because a native app starts from `entry`. Keep `viewport-fit=cover` in the viewport meta tag, so that `env(safe-area-inset-*)` reports the same insets in a browser as on a device (see [safe areas](units-and-safe-areas#safe-areas)).
 
 ## vite.config.ts
 
-The Vite config adds Nativium's plugins, which compile each component twice, once for the web and once for native:
+The Vite config adds two plugins. `svelte` compiles each component twice, once for the web and once for native. `nativium` builds the native app. `nativium` always comes last, because it works on the output of the plugins before it:
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [...nativium({ app: { name: "my-app", id: "com.example.myapp" } })],
+  plugins: [
+    svelte(),
+    nativium({ app: { name: "my-app", id: "com.example.myapp" } }),
+  ],
 });
 ```
 
-In a SvelteKit app, `nativium` replaces SvelteKit's `sveltekit` plugin, and its `kit` option takes the same SvelteKit config.
+In a SvelteKit app, `sveltekit` from `@nativium/sveltekit/vite` replaces `svelte` and accepts the same config as SvelteKit's own plugin.
 
-The `app` option describes the release app:
+The `app` option of `nativium` describes the release app:
 
 - `name` is the name under the app's icon, and defaults to the `name` in `package.json`
 - `id` is the bundle identifier on iOS and the application ID on Android, and defaults to `com.example.` followed by the name
@@ -74,7 +78,7 @@ The scripts wrap the `nativium` [command line](cli):
 
 ## pnpm-workspace.yaml
 
-This file holds the pnpm settings for the app. It turns off the postinstall script of `core-js`, which `@nativium/core` depends on. Without that setting, `pnpm install` fails, because pnpm refuses to install a package whose build script you haven't allowed or denied.
+This file holds the pnpm settings for your app. It turns off the postinstall script of `core-js`, which Nativium depends on. Without that setting, `pnpm install` fails, because pnpm refuses to install a package whose build script you haven't allowed or denied.
 
 ## Generated folders
 

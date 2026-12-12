@@ -79,6 +79,7 @@
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
     "#core/*": "./packages/core/src/*.ts",
-    "#oracle/*": "./tools/oracle/src/*.ts"
+    "#oracle/*": "./tools/oracle/src/*.ts",
+    "#vite/*": "./packages/vite/src/*.ts"
   }
 }

@@ -1,9 +1,10 @@
-import type { NativeApi } from "@nativium/core/internal/dev";
-import type { AppConfig, Capabilities } from "@nativium/core/internal/specs";
+import type { AppConfig } from "@nativium/core/internal/specs";
+import type { Capabilities } from "@nativium/vite/integration";
+import type { NativeApi } from "@nativium/vite/internal/plugins";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
-import { CAPABILITIES_FILE } from "@nativium/core/internal/specs";
+import { CAPABILITIES_FILE } from "@nativium/vite/integration";
 import {
   existsSync,
   readdirSync,

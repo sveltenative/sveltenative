@@ -1,6 +1,6 @@
 import type { SNDocument, SNElement } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
-import { mountView } from "#native/view.svelte";
+import { mountView } from "#native/view";
 import {
   document,
   frameHooks,
@@ -377,7 +377,7 @@ class Frame {
       return;
     }
     this.closeLocal();
-    if (!element.isConnected || !FrameView.attach.supported) {
+    if (!element.isConnected || !FrameView.supported) {
       this.destroy();
       return;
     }

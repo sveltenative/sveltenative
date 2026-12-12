@@ -1,14 +1,14 @@
 import type {
   AndroidConfig,
   AppConfig,
-  Capabilities,
   IosConfig,
   NativeConfig,
   PlistValue,
 } from "@nativium/core/internal/specs";
+import type { Capabilities } from "@nativium/vite/integration";
 import type { ErrorObject } from "ajv";
 import { FAMILIES } from "@nativium/core/internal/specs";
-import schema from "@nativium/core/schema.json" with { type: "json" };
+import schema from "@nativium/vite/schema.json" with { type: "json" };
 import { Ajv } from "ajv";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";

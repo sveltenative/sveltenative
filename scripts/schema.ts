@@ -24,6 +24,6 @@ function nativeSchema(): string {
 
 writeFileSync(
   process.argv[2] ??
-    fileURLToPath(new URL("../packages/core/schema.json", import.meta.url)),
+    fileURLToPath(new URL("../packages/vite/schema.json", import.meta.url)),
   nativeSchema(),
 );

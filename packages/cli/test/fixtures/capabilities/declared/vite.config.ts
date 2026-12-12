@@ -1,4 +1,4 @@
-import { nativium } from "@nativium/core/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({

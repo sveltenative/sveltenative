@@ -1,6 +1,6 @@
-import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { connection, nativeHost } from "#connection";
+import { observed } from "#hooks";
 import type { Instance } from "./objects.ts";
 import type {
   Binding,
@@ -883,9 +883,7 @@ export class ModuleState {
   subscriber(getter: number, instance: Instance): () => void {
     let subscribe = instance.subscribers.get(getter);
     if (subscribe == null) {
-      subscribe = createSubscriber((update) =>
-        this.watch(getter, update, instance),
-      );
+      subscribe = observed((update) => this.watch(getter, update, instance));
       instance.subscribers.set(getter, subscribe);
     }
     return subscribe;
@@ -1027,7 +1025,7 @@ export function defineModule<Spec>(
         configurable: true,
       });
     else if (slot.k === "g" && slot.observed) {
-      const subscribe = createSubscriber((update) =>
+      const subscribe = observed((update) =>
         state().watch(index, update, null),
       );
       Object.defineProperty(target, slot.name, {

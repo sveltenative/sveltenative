@@ -1,6 +1,5 @@
 import "#window";
 import type { SNElement } from "@nativium/core/internal/renderer";
-import { installWindow, render } from "@nativium/core/headless";
 import {
   dom,
   internals,
@@ -9,6 +8,7 @@ import {
   pseudo,
 } from "@nativium/core/internal/headless";
 import { document as nativeDocument } from "@nativium/core/internal/renderer";
+import { installWindow, render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { afterAll, expect } from "vitest";
 import type { Geometry, Measured } from "#properties";

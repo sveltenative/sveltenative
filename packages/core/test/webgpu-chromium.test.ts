@@ -1,3 +1,4 @@
+import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,7 +8,6 @@ import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessWebGPU } from "#headless-gl";
 import * as webgpu from "#web/parts/webgpu";
-import { render } from "@nativium/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 installWindow();

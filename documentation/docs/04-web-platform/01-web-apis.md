@@ -218,11 +218,12 @@ Apart from dates, the plugin gets locale data from its `intl` option:
 
 ```ts
 /// file: vite.config.ts
-import { nativium } from "@nativium/core/vite";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: nativium({ intl: { locales: ["en", "tr"] } }),
+  plugins: [svelte(), nativium({ intl: { locales: ["en", "tr"] } })],
 });
 ```
 

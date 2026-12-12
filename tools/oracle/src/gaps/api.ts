@@ -69,10 +69,10 @@ const INTERFACES = new Set(["interface", "namespace", "callback interface"]);
 const ENGINE_ONLY = new Set(["WebAssembly"]);
 const APP = {
   "main.ts":
-    'import { start } from "@nativium/core";\nimport App from "./App.svelte";\n\nstart(App);\n',
+    'import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n',
   "App.svelte": "<p>gaps</p>\n",
   "vite.config.ts":
-    'import { nativium } from "@nativium/core/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
+    'import { svelte } from "@nativium/svelte/vite";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
 };
 const cache: { definitions?: Array<Definition> } = {};
 

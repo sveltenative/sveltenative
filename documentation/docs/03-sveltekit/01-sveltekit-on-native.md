@@ -2,18 +2,19 @@
 title: SvelteKit on native
 ---
 
-A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions it uses on the web. You swap SvelteKit's Vite plugin for `nativium` and pass the same config to its `kit` option:
+A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions it uses on the web. You import `sveltekit` from `@nativium/sveltekit/vite`, pass it the same config, and add `nativium` after it:
 
 ```ts
 /// file: vite.config.ts
+import { sveltekit } from "@nativium/sveltekit/vite";
+import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
-import { nativium } from "@nativium/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
+    sveltekit({ adapter: adapter() }),
     nativium({
-      kit: { adapter: adapter() },
       app: {
         name: "Todos",
         id: "com.example.todos",
@@ -24,7 +25,7 @@ export default defineConfig({
 });
 ```
 
-`nativium` calls `sveltekit()` with `kit` for the web build, which leaves the web app unchanged. It also adds a native build, which compiles the client half of your app for the native renderer.
+For the web build, `sveltekit` calls SvelteKit's own plugin, which leaves the web app unchanged. It also compiles the client half of your app for the native build.
 
 ## Where the code runs
 
@@ -47,7 +48,7 @@ Requests from the device go through the platform's own networking (`URLSession` 
 
 ## What the plugin does
 
-There's no `src/main.ts` in a SvelteKit app. Instead, the plugin generates the native entry from SvelteKit's own client entry, and along the way it:
+There's no `src/main.ts` in a SvelteKit app. Instead, the integration generates the native entry from SvelteKit's own client entry, and along the way it:
 
 - reproduces the attributes of `<html>` and `<body>` from `src/app.html`, along with the element that wraps `%sveltekit.body%` (or a `<div style="display: contents">` if there's no wrapper). Attributes that hold a `%sveltekit.*%` placeholder are left out (`%sveltekit.head%` has no effect)
 - fetches the public environment variables that SvelteKit serves at `/_app/env.js` before the app starts
@@ -55,7 +56,7 @@ There's no `src/main.ts` in a SvelteKit app. Instead, the plugin generates the n
 - copies the `__data.json` files of [prerendered](https://svelte.dev/docs/kit/page-options#prerender) routes into the native bundle, so that those routes load without the network
 - gives the native build the same `version.name` as the web build, so that the app can tell when the server [moves on](#updates)
 
-The other options work as they do in any Nativium app: `app` names the release app and sets its origin, `ui` swaps Bits UI imports for [native components](bits-ui), and `intl` controls the `Intl` polyfills that the plugin adds for Hermes. Put `preprocess` and `compilerOptions` inside `kit`, as you would for `sveltekit()`, since the plugin's `svelte` option is only for apps without SvelteKit.
+The options of `nativium` work as they do in any app: `app` names the release app and sets its origin. `intl` controls the `Intl` polyfills that the plugin adds for Hermes. `sveltekit` takes `preprocess` and `compilerOptions` next to the rest of your SvelteKit config, and its `ui` option swaps Bits UI imports for [native components](bits-ui).
 
 `vite build` builds the web app with your adapter as usual, then writes the native bundle to `dist/native`. `nativium build ios` and `nativium build android` run that build and turn the bundle into an app.
 

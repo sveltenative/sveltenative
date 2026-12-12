@@ -84,7 +84,7 @@ pnpm nativium drive reader --on ios
 In [headless tests](headless-tests), `app.a11y()` returns the core's tree, so that you can assert on it directly:
 
 ```ts
-import { render, walk } from "@nativium/core/headless";
+import { render, walk } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

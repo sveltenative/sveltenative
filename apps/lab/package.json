@@ -12,7 +12,7 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@nativium/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
     "@nativium/ui": "workspace:*",
     "bits-ui": "2.24.0",
     "chart.js": "4.6.3",
@@ -24,8 +24,9 @@
     "vaul-svelte": "1.0.0-next.7"
   },
   "devDependencies": {
-    "nativium": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
+    "nativium": "workspace:*",
     "tailwindcss": "4.3.5"
   }
 }
