@@ -289,6 +289,9 @@ export const ENUMS: Record<string, Record<string, number>> = {
     subgroup_uniformity: 8,
     texture_formats_tier1: 9,
     linear_indexing: 10,
+    immediate_address_space: 11,
+    buffer_view: 12,
+    swizzle_assignment: 13,
   },
 };
 
@@ -609,6 +612,56 @@ export const DICTIONARIES: Record<string, ReadonlyArray<IdlMember>> = {
       {},
     ],
     ["texture", ["i", "GPUTexture"], 1],
+  ],
+  GPUCopyExternalImageDestInfo: [
+    ["aspect", ["e", "GPUTextureAspect"], 0, "all"],
+    ["mipLevel", ["n", "unsigned long", "E"], 0, 0],
+    [
+      "origin",
+      [
+        "u",
+        [
+          ["q", ["n", "unsigned long", "E"]],
+          ["d", "GPUOrigin3DDict"],
+        ],
+      ],
+      0,
+      {},
+    ],
+    ["texture", ["i", "GPUTexture"], 1],
+    ["colorSpace", ["e", "PredefinedColorSpace"], 0, "srgb"],
+    ["premultipliedAlpha", ["b"], 0, false],
+  ],
+  GPUCopyExternalImageSourceInfo: [
+    ["flipY", ["b"], 0, false],
+    [
+      "origin",
+      [
+        "u",
+        [
+          ["q", ["n", "unsigned long", "E"]],
+          ["d", "GPUOrigin2DDict"],
+        ],
+      ],
+      0,
+      {},
+    ],
+    [
+      "source",
+      [
+        "u",
+        [
+          ["i", "ImageBitmap"],
+          ["i", "ImageData"],
+          ["i", "HTMLImageElement"],
+          ["i", "HTMLVideoElement"],
+          ["i", "VideoFrame"],
+          ["i", "HTMLCanvasElement"],
+          ["i", "OffscreenCanvas"],
+        ],
+      ],
+      1,
+    ],
   ],
   GPUCommandBufferDescriptor: [["label", ["s"], 0, ""]],
   GPUCommandEncoderDescriptor: [["label", ["s"], 0, ""]],

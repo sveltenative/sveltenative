@@ -64,7 +64,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
-  private fun advance(segment: Segment): Float {
+  private fun advance(segment: Segment, rtl: Boolean = false): Float {
     val source = segment.mapped ?: segment.source
     val start = if (segment.mapped == null) segment.start else 0
     val end = segment.mapped?.length ?: segment.end
@@ -72,11 +72,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val size = chromeSize(segment.paint.textSize)
     val scale = size / measuring.textSize
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || end <= start || segment.paint.isFakeBoldText || segment.paint.letterSpacing != 0f) {
-      return measuring.getRunAdvance(source, start, end, start, end, false, end) * scale
+      return measuring.getRunAdvance(source, start, end, start, end, rtl, end) * scale
     }
     val count = end - start
-    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, false, measuring)
-    val plain = unspaced(measuring)?.let { android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, false, it) }?.takeIf { it.glyphCount() == glyphs.glyphCount() }
+    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, rtl, measuring)
+    val plain = unspaced(measuring)?.let { android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, rtl, it) }?.takeIf { it.glyphCount() == glyphs.glyphCount() }
     val scaled = (size * 64f).toLong()
     val linear = Math.round(size.toDouble() * 65536)
     var width = 0f
@@ -167,7 +167,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
-  private fun used(segment: Segment, out: FloatArray) {
+  private fun used(segment: Segment, rtl: Boolean, out: FloatArray) {
     val source = segment.mapped ?: segment.source
     val start = if (segment.mapped == null) segment.start else 0
     val end = segment.mapped?.length ?: segment.end
@@ -178,7 +178,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       return
     }
     val count = end - start
-    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, false, segment.paint)
+    val glyphs = android.graphics.text.TextRunShaper.shapeTextRun(source, start, count, start, count, 0f, 0f, rtl, segment.paint)
     var last: android.graphics.fonts.Font? = null
     for (index in 0 until glyphs.glyphCount()) {
       val font = glyphs.getFont(index)
@@ -228,9 +228,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         out[12] = 0f
         out[13] = 0f
       }
+      val rtl = java.text.Bidi(text, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).isRightToLeft
       for (segment in segments(text, paint, family, weight, italic)) {
-        width += advance(segment)
-        if (extents) used(segment, out)
+        width += advance(segment, rtl)
+        if (extents) used(segment, rtl, out)
       }
       out[0] = width / density
       if (out.size > 11) {

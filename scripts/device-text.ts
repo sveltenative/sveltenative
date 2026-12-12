@@ -44,6 +44,7 @@ const FACES: Array<[string, string]> = [
   ["system-ui", "e"],
   ...(platform === "ios" ? [] : [["sans-serif", "文"] as [string, string]]),
   ["sans-serif", "Hello world"],
+  ["sans-serif", "abc مرحبا"],
   ["serif", "The quick brown fox jumps"],
   ["system-ui", "Hello world"],
   ["Halt", "文"],
