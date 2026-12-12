@@ -38,6 +38,7 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
+                                                 .withEnableAsyncGenerators(true)
                                                  .withGlobalLexicalScope(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());

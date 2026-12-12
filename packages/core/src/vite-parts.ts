@@ -36,7 +36,6 @@ function isOwnModule(name: string, id: string): boolean {
 async function buildPart(
   name: string,
   target: string,
-  plugins: Array<Plugin>,
   shared: Set<string>,
 ): Promise<string> {
   const entry = `import * as part from ${JSON.stringify(source(`web/parts/${name}`))};\n(globalThis.${PARTS_GLOBAL} ??= {})[${JSON.stringify(name)}] = part;`;
@@ -44,7 +43,6 @@ async function buildPart(
     configFile: false,
     logLevel: "silent",
     plugins: [
-      ...plugins,
       {
         name: "sveltenative:part-entry",
         resolveId: (id) => (id === ENTRY ? id : null),
@@ -92,14 +90,11 @@ async function buildPart(
   return chunk.code;
 }
 
-async function buildParts(
-  target: string,
-  plugins: Array<Plugin>,
-): Promise<Built> {
+async function buildParts(target: string): Promise<Built> {
   const shared = new Set<string>();
   const code = new Map<string, string>();
   for (const name of PART_NAMES)
-    code.set(name, await buildPart(name, target, plugins, shared));
+    code.set(name, await buildPart(name, target, shared));
   return { code, shared: [...shared].toSorted((a, b) => a.localeCompare(b)) };
 }
 
@@ -121,14 +116,14 @@ function partsModule(shared: Array<string>): string {
 
 const current: { built: Promise<Built> | null } = { built: null };
 
-export function lazyParts(target: string, plugins: Array<Plugin> = []): Plugin {
+export function lazyParts(target: string): Plugin {
   let isLoaded = false;
   return {
     name: "sveltenative:lazy-parts",
     apply: "build",
     buildStart() {
       isLoaded = false;
-      current.built = buildParts(target, plugins);
+      current.built = buildParts(target);
     },
     async load(id) {
       if (id !== PARTS_MODULE || current.built == null) return null;
@@ -149,15 +144,12 @@ export function lazyParts(target: string, plugins: Array<Plugin> = []): Plugin {
   };
 }
 
-export function lazyPartsModule(
-  target: string,
-  plugins: Array<Plugin> = [],
-): Plugin {
+export function lazyPartsModule(target: string): Plugin {
   return {
     name: "sveltenative:lazy-parts-module",
     async load(id) {
       if (id !== PARTS_MODULE) return null;
-      current.built ??= buildParts(target, plugins);
+      current.built ??= buildParts(target);
       const { shared } = await current.built;
       return partsModule(shared);
     },
