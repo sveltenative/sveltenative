@@ -35,7 +35,13 @@ async function serve(): Promise<ViteDevServer> {
           name: "requests",
           configureServer(dev) {
             dev.middlewares.use((request, _response, next) => {
-              requests.push(request.url ?? "");
+              const purpose = request.headers["sec-purpose"];
+              const tags = request.headers["sec-speculation-tags"];
+              requests.push(
+                [request.url ?? "", purpose, tags]
+                  .filter((part) => part != null)
+                  .join(" "),
+              );
               if (network.isOffline && request.url?.includes("__data.json"))
                 request.socket.destroy();
               else next();
@@ -288,6 +294,34 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
         'Object.keys(sessionStorage).some((key) => key.startsWith("sveltenative:"))',
       ]),
     ).toBe(false);
+  });
+
+  it("prefetches speculation rule candidates and serves the next full load from them", async () => {
+    await goto("/about");
+    expect(
+      await drive("eval", ['HTMLScriptElement.supports("speculationrules")']),
+    ).toBe(true);
+    const plain = count("/plain/__data.json");
+    const stream = count("/stream/__data.json");
+    await drive("eval", [
+      `(() => { const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ urls: ["/plain", "https://example.com/"] }], prerender: [{ urls: ["/stream"] }] }); document.body.append(script); })()`,
+    ]);
+    await until(async () => count("/plain/__data.json prefetch") === 1);
+    expect(count("prefetch null")).toBeGreaterThan(0);
+    await drive("eval", ['setTimeout(() => { location.href = "/plain"; }, 0)']);
+    await until(async () => (await path()) === "/plain");
+    await shows("button.add", "Add");
+    expect(count("/plain/__data.json")).toBe(plain + 1);
+    expect(count("/stream/__data.json")).toBe(stream);
+    await drive("eval", [
+      `(() => { const link = document.createElement("a"); link.href = "/form"; link.className = "spec"; link.textContent = "Form"; link.dataset.sveltekitPreloadData = "off"; const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ where: { selector_matches: ".spec" } }] }); document.body.append(link, script); })()`,
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(count("/form/__data.json prefetch")).toBe(0);
+    await drive("eval", [
+      `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __sveltenative.query(0, ".spec"); return __sveltenative.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
+    ]);
+    await until(async () => count("/form/__data.json prefetch") === 1);
   });
 
   it("preloads link data on touchstart", async () => {
