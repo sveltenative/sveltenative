@@ -1368,6 +1368,15 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 - Android needs no change because text draws into the view's display list in `onDraw` instead of a per-view bitmap. Views are already pooled by kind.
 - Prior art checked: UILabel and CATextLayer (both draw into a backing store per layer), Texture's asynchronous text rendering into images, `drawsAsynchronously` (which still allocates the backing store), and Android's RenderNode display lists.
 
+### 2026-12-11: box-decoration-break
+
+- `box-decoration-break` and `-webkit-box-decoration-break` share one value, as in Chromium. The prefixed name stays in `cssText` when that is how it was written.
+- An inline box with `clone` gets its start and end edges (margin, border, and padding) on every line it spans. Line breaking counts the cloned start edges of boxes that continue onto a line but not their cloned end edges, so a line can overflow by its end edges, as it does in Chromium.
+- If a block with `clone` breaks across columns, it gets its top and bottom edges in every column. Each break point carries the top and bottom edges of the clone boxes it falls inside. When a column fills, it reserves the bottom edges below the break and starts the next column's content below the top edges. Empty block space that gets sliced at the end of a column also stops above those bottom edges. A fragment that breaks still runs to the end of its column, as in Blink, minus the bottom edges of the clone boxes around it.
+- Because orphans count only the lines of a paragraph in the current column, not from the start of the paragraph, no break leaves a single line at the top of a middle column, as in Chromium.
+- Columns sit at `round(i * (width + gap) / count)` in layout units, the way Blink places them, instead of at multiples of the floored column width.
+- Prior art checked: Chromium's layout of the `BoxDecorationBreak` oracle fixture, which covers wrapped inline boxes (nested, right-to-left, rounded, and with margins) and clone blocks in fixed-height and balanced columns of text lines and of empty blocks.
+
 ### 2026-12-11: dashed and dotted borders
 
 - Dashed and dotted borders follow Blink's `BoxBorderPainter` in device pixels, because Blink paints with the device scale folded into zoom. The core rounds the side's width and length to whole device pixels, picks the dash and gap with Blink's `DashEffectFromStrokeStyle` and `SelectBestDashGap`, and centers the line on the side's strip, shifted by half a pixel when the width is odd. Thin dotted sides (3 device pixels or less) get the explicit end dots of `EnforceDotsAtEndpoints`, and thicker dots are round caps with their ends inset by half the width. `paint::border_line` does this for straight sides. The reference painter, both hosts, and collapsed table borders all use it.

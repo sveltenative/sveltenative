@@ -68,6 +68,7 @@ pub struct Multicol {
     pub break_before: Break,
     pub break_after: Break,
     pub break_inside: Break,
+    pub clone: bool,
 }
 
 impl Default for Multicol {
@@ -85,6 +86,7 @@ impl Default for Multicol {
             break_before: Break::Auto,
             break_after: Break::Auto,
             break_inside: Break::Auto,
+            clone: false,
         }
     }
 }
@@ -111,7 +113,7 @@ impl Multicol {
     }
 }
 
-pub const LONGHANDS: [&str; 12] = [
+pub const LONGHANDS: [&str; 14] = [
     "column-count",
     "column-width",
     "column-height",
@@ -124,6 +126,8 @@ pub const LONGHANDS: [&str; 12] = [
     "break-before",
     "break-after",
     "break-inside",
+    "box-decoration-break",
+    "-webkit-box-decoration-break",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -240,6 +244,14 @@ pub fn set(multicol: &mut Multicol, name: &str, value: &str, units: &Units, dark
             multicol.break_inside = value;
             true
         }
+        "box-decoration-break" | "-webkit-box-decoration-break" => {
+            match value.to_ascii_lowercase().as_str() {
+                "slice" => multicol.clone = false,
+                "clone" => multicol.clone = true,
+                _ => return false,
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -258,6 +270,7 @@ pub fn copy(multicol: &mut Multicol, name: &str, from: &Multicol) {
         "break-before" => multicol.break_before = from.break_before,
         "break-after" => multicol.break_after = from.break_after,
         "break-inside" => multicol.break_inside = from.break_inside,
+        "box-decoration-break" | "-webkit-box-decoration-break" => multicol.clone = from.clone,
         _ => {}
     }
 }
@@ -294,6 +307,9 @@ pub fn css_value(multicol: &Multicol, name: &str, color: Rgba) -> Option<String>
         "break-before" => multicol.break_before.keyword().to_owned(),
         "break-after" => multicol.break_after.keyword().to_owned(),
         "break-inside" => multicol.break_inside.keyword().to_owned(),
+        "box-decoration-break" | "-webkit-box-decoration-break" => {
+            if multicol.clone { "clone" } else { "slice" }.to_owned()
+        }
         _ => return None,
     })
 }
