@@ -76,7 +76,7 @@ export const COMMANDS: Record<
   },
   create: {
     args: "<directory>",
-    flags: ["kit", "tailwind", "ui"],
+    flags: ["template", "tailwind", "ui"],
     summary:
       "Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.",
   },

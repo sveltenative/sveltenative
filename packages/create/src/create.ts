@@ -9,14 +9,22 @@ import {
 import path from "node:path";
 import process from "node:process";
 
+export const TEMPLATES = ["svelte", "sveltekit", "preact"] as const;
+
 export const OPTIONS = {
-  kit: { type: "boolean", default: false },
+  template: { type: "string", default: "svelte" },
   tailwind: { type: "boolean", default: false },
   ui: { type: "boolean", default: false },
 } as const;
 
-export const FLAGS: Record<keyof typeof OPTIONS, { summary: string }> = {
-  kit: { summary: "Creates a SvelteKit app instead of a plain Svelte app." },
+export const FLAGS: Record<
+  keyof typeof OPTIONS,
+  { value?: string; summary: string }
+> = {
+  template: {
+    value: `<${TEMPLATES.join("|")}>`,
+    summary: "Picks the framework of the app (default: `svelte`).",
+  },
   tailwind: { summary: "Adds Tailwind CSS." },
   ui: {
     summary:
@@ -24,11 +32,12 @@ export const FLAGS: Record<keyof typeof OPTIONS, { summary: string }> = {
   },
 };
 
-type Options = { [Flag in keyof typeof OPTIONS]: boolean };
+type Template = (typeof TEMPLATES)[number];
+type Options = { template: Template; tailwind: boolean; ui: boolean };
 type File = string | { from: string };
 
 const root = path.resolve(import.meta.dirname, "..");
-const template = path.join(root, "template");
+const templates = path.join(root, "template");
 const manifest = JSON.parse(
   readFileSync(path.join(root, "package.json"), "utf8"),
 ) as { version: string; devDependencies: Record<string, string> };
@@ -53,24 +62,64 @@ function slug(name: string): string {
   return name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
 }
 
-function packageJson(name: string, { kit, tailwind, ui }: Options): string {
-  const runtime = ["@nativium/svelte", "svelte"];
+type Framework = {
+  runtime: Array<string>;
+  tools: Array<string>;
+  check: string;
+  imports: Record<string, string>;
+  plugins: Array<string>;
+};
+
+const FRAMEWORKS: Record<Template, Framework> = {
+  svelte: {
+    runtime: ["@nativium/svelte", "svelte"],
+    tools: ["svelte-check"],
+    check: "svelte-check",
+    imports: { "@nativium/svelte/vite": "{ svelte }" },
+    plugins: ["svelte()"],
+  },
+  sveltekit: {
+    runtime: ["@nativium/svelte", "svelte"],
+    tools: [
+      "@nativium/sveltekit",
+      "@sveltejs/adapter-node",
+      "@sveltejs/kit",
+      "svelte-check",
+    ],
+    check: "svelte-kit sync && svelte-check",
+    imports: {
+      "@nativium/sveltekit/vite": "{ sveltekit }",
+      "@sveltejs/adapter-node": "adapter",
+    },
+    plugins: ["sveltekit({ adapter: adapter() })"],
+  },
+  preact: {
+    runtime: ["preact"],
+    tools: [],
+    check: "tsc",
+    imports: {},
+    plugins: [],
+  },
+};
+
+function packageJson(
+  name: string,
+  { template, tailwind, ui }: Options,
+): string {
+  const framework = FRAMEWORKS[template];
+  const runtime = [
+    ...framework.runtime,
+    ...(ui ? ["@nativium/ui", "bits-ui"] : []),
+  ];
   const tools = [
     "nativium",
     "@nativium/vite",
     "@types/node",
-    "svelte-check",
     "typescript",
     "vite",
+    ...framework.tools,
+    ...(tailwind ? ["tailwindcss", "@tailwindcss/vite"] : []),
   ];
-  if (ui) runtime.push("@nativium/ui", "bits-ui");
-  if (kit)
-    tools.push(
-      "@nativium/sveltekit",
-      "@sveltejs/kit",
-      "@sveltejs/adapter-node",
-    );
-  if (tailwind) tools.push("tailwindcss", "@tailwindcss/vite");
   return `${JSON.stringify(
     {
       name,
@@ -84,7 +133,7 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
         build: "vite build",
         "build:ios": "nativium build ios",
         "build:android": "nativium build android",
-        check: kit ? "svelte-kit sync && svelte-check" : "svelte-check",
+        check: framework.check,
       },
       dependencies: dependencies(runtime),
       devDependencies: dependencies(tools),
@@ -94,29 +143,43 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
   )}\n`;
 }
 
-function viteConfig(name: string, { kit, tailwind }: Options): string {
-  const app = [
-    `name: ${JSON.stringify(name)}`,
-    `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`,
-    ...(kit ? ['origin: "https://example.com"'] : []),
-  ];
-  const imports = [
-    kit
-      ? 'import { sveltekit } from "@nativium/sveltekit/vite";'
-      : 'import { svelte } from "@nativium/svelte/vite";',
-    'import { nativium } from "@nativium/vite";',
-    ...(kit ? ['import adapter from "@sveltejs/adapter-node";'] : []),
-    ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";'] : []),
-    'import { defineConfig } from "vite";',
-  ];
+function viteConfig(name: string, { template, tailwind }: Options): string {
+  const framework = FRAMEWORKS[template];
+  const imports: Record<string, string> = {
+    ...framework.imports,
+    "@nativium/vite": "{ nativium }",
+    ...(tailwind && { "@tailwindcss/vite": "tailwindcss" }),
+    vite: "{ defineConfig }",
+  };
+  const title = `name: ${JSON.stringify(name)}`;
+  const id = `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`;
+  const app: Record<Template, string> = {
+    svelte: `{ app: { ${title}, ${id} } }`,
+    sveltekit: `{
+      app: {
+        ${title},
+        ${id},
+        origin: "https://example.com",
+      },
+    }`,
+    preact: `{
+      entry: "/src/main.tsx",
+      app: { ${title}, ${id} },
+    }`,
+  };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
-    kit ? "sveltekit({ adapter: adapter() })" : "svelte()",
-    kit
-      ? `nativium({\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
-      : `nativium({ app: { ${app.join(", ")} } })`,
+    ...framework.plugins,
+    `nativium(${app[template]})`,
   ];
-  return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
+  const lines = Object.entries(imports)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([from, names]) => `import ${names} from "${from}";\n`);
+  return `${lines.join("")}\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
+}
+
+function json(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
 }
 
 const TSCONFIG = {
@@ -136,50 +199,94 @@ const TSCONFIG = {
   include: ["src", "vite.config.ts"],
 };
 
+function read(file: string): string {
+  return readFileSync(path.join(templates, file), "utf8");
+}
+
+function indexHtml(name: string, entry: string): string {
+  return read("index.html")
+    .replace("%name%", () =>
+      name.replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
+    )
+    .replace("%entry%", () => entry);
+}
+
 function files(name: string, options: Options): Record<string, File> {
-  const page = { from: options.ui ? "page-ui.svelte" : "page.svelte" };
+  const { template, tailwind, ui } = options;
+  const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
   const shared = {
     ".gitignore": "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.nativium/\n",
     "package.json": packageJson(name, options),
     "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
     "vite.config.ts": viteConfig(name, options),
-    ...(options.tailwind && { "src/app.css": { from: "app.css" } }),
+    ...(tailwind && { "src/app.css": { from: "app.css" } }),
   };
-  if (options.kit)
+  if (template === "sveltekit")
     return {
       ...shared,
-      "tsconfig.json": `${JSON.stringify({ extends: "$app/tsconfig", include: ["src", "*.ts"] }, null, 2)}\n`,
+      "tsconfig.json": json({
+        extends: "$app/tsconfig",
+        include: ["src", "*.ts"],
+      }),
       "src/app.html": { from: "app.html" },
       "src/routes/+page.svelte": page,
-      ...(options.tailwind && {
+      ...(tailwind && {
         "src/routes/+layout.svelte": { from: "layout.svelte" },
       }),
     };
+  if (template === "preact")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: {
+          ...TSCONFIG.compilerOptions,
+          jsx: "react-jsx",
+          jsxImportSource: "preact",
+        },
+      }),
+      "index.html": indexHtml(name, "/src/main.tsx"),
+      "src/main.tsx": `import { render } from "preact";\nimport { App } from "./App.tsx";\nimport "./app.css";\n\nrender(<App />, document.body);\n`,
+      "src/App.tsx": { from: "App.tsx" },
+      "src/app.css": `${tailwind ? `${read("app.css")}\n` : ""}${read("preact.css")}`,
+    };
+  const css = tailwind ? 'import "./app.css";\n' : "";
   return {
     ...shared,
-    "tsconfig.json": `${JSON.stringify(TSCONFIG, null, 2)}\n`,
-    "index.html": readFileSync(
-      path.join(template, "index.html"),
-      "utf8",
-    ).replace("%name%", () =>
-      name.replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
-    ),
-    "src/main.ts": `${options.tailwind ? 'import "./app.css";\n' : ""}import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n`,
+    "tsconfig.json": json(TSCONFIG),
+    "index.html": indexHtml(name, "/src/main.ts"),
+    "src/main.ts": `import { mount } from "svelte";\nimport App from "./App.svelte";\n${css}\nmount(App, { target: document.body });\n`,
     "src/App.svelte": page,
   };
 }
 
-export function create(directory: string, options: Options): string {
+export function create(
+  directory: string,
+  {
+    template,
+    tailwind,
+    ui,
+  }: { template: string; tailwind: boolean; ui: boolean },
+): string {
+  const known = TEMPLATES.find((name) => name === template);
+  if (known == null)
+    throw new Error(
+      `${JSON.stringify(template)} isn't a template; use one of ${TEMPLATES.join(", ")}`,
+    );
+  if (ui && known === "preact")
+    throw new Error("--ui needs the svelte or sveltekit template");
   const target = path.resolve(directory);
   if (existsSync(target) && readdirSync(target).length > 0)
     throw new Error(`${target} is not empty`);
   const name = path.basename(target);
-  const entries = Object.entries(files(name, options));
+  const entries = Object.entries(
+    files(name, { template: known, tailwind, ui }),
+  );
   for (const [file, content] of entries) {
     const destination = path.join(target, file);
     mkdirSync(path.dirname(destination), { recursive: true });
     if (typeof content === "string") writeFileSync(destination, content);
-    else cpSync(path.join(template, content.from), destination);
+    else cpSync(path.join(templates, content.from), destination);
   }
   const relative = path.relative(process.cwd(), target);
   return `Created ${target}\n\n  cd ${relative === "" ? "." : relative}\n  pnpm install\n  pnpm dev\n`;

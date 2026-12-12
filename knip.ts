@@ -31,7 +31,7 @@ export default {
   workspaces: {
     ".": {
       entry: ["scripts/*.ts", "documentation/docs/**/examples/*.svelte"],
-      ignoreDependencies: ["@sveltejs/package", "@nativium/ui"],
+      ignoreDependencies: ["@sveltejs/package", "@nativium/ui", "preact"],
     },
     "apps/kit": {
       entry: [
@@ -82,6 +82,7 @@ export default {
         "@sveltejs/kit",
         "@tailwindcss/vite",
         "bits-ui",
+        "preact",
         "svelte",
         "svelte-check",
         "tailwindcss",
