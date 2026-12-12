@@ -862,7 +862,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
-    val box = box(id) ?: return
+    val box = box(id) ?: return host.scroll(id, x, y)
     scripted { box.scrollToExact(x, y, density) }
   }
 

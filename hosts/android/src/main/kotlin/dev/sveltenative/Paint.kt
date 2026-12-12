@@ -12,7 +12,6 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PathMeasure
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
@@ -24,7 +23,6 @@ import android.graphics.SweepGradient
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -456,17 +454,11 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
   restore()
 }
 
-internal external fun borderDash(dotted: Boolean, thickness: Float, length: Float, closed: Boolean, out: FloatArray): Int
+internal external fun roundedDashes(dotted: Boolean, thickness: Float, rect: FloatArray, radii: FloatArray): FloatArray
 
-private fun skiaStartPhase(t: Float, b: Float, outer: FloatArray, border: FloatArray, intervals: FloatArray): Float {
-  val radii = insetRadii(outer, FloatArray(4) { border[it] / 2f })
-  val (rx, ry) = radii[0] to radii[1]
-  val arc = if (rx > 0f && ry > 0f) (PI / 4 * (3 * (rx + ry) - sqrt((3 * rx + ry) * (rx + 3 * ry)))).toFloat() else 0f
-  val height = (b - border[2] / 2f) - (t + border[0] / 2f)
-  val distance = max(0f, height - ry - radii[7]) + arc
-  val period = intervals[0] + intervals[1]
-  return if (period > 0f) (period - distance % period) % period else 0f
-}
+internal external fun borderLine(dotted: Boolean, rect: FloatArray, horizontal: Boolean, out: FloatArray): Boolean
+
+internal external fun dashedSideClips(side: Int, widths: FloatArray, styles: IntArray, colors: IntArray): Boolean
 
 internal class Edges(val widths: FloatArray, val colors: IntArray, val inner: IntArray, val styles: IntArray)
 
@@ -540,40 +532,54 @@ internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: F
         val width = border[side]
         val isDotted = edges.styles[side] == 2
         val isCurved = (0 until 4).any { outer[it * 2] > 0f && outer[it * 2 + 1] > 0f }
-        val middle = inset(FloatArray(4) { border[it] / 2f })
-        val intervals = FloatArray(2)
-        val line =
-          if (isCurved) {
-            middle
-          } else {
-            val horizontal = side % 2 == 0
-            val at = arrayOf(t + top / 2f, r - right / 2f, b - bottom / 2f, l + left / 2f)[side]
-            if (horizontal) Path().apply { moveTo(l, at); lineTo(r, at) } else Path().apply { moveTo(at, t); lineTo(at, b) }
-          }
-        val length = PathMeasure(line, false).length
-        val kind = borderDash(isDotted, width, length, isCurved, intervals)
-        val stroke = if (kind != 2 && isCurved) maxOf(width, border[(side + 1) % 4], border[(side + 3) % 4]) * 2.2f else width
-        val drawn =
-          if (kind == 2 && !isCurved) {
-            val horizontal = side % 2 == 0
-            val at = arrayOf(t + top / 2f, r - right / 2f, b - bottom / 2f, l + left / 2f)[side]
-            val half = width / 2f
-            if (horizontal) Path().apply { moveTo(l + half, at); lineTo(r - half, at) }
-            else Path().apply { moveTo(at, t + half); lineTo(at, b - half) }
-          } else {
-            line
-          }
-        val pen =
-          Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = stroke
-            color = edges.colors[side]
-            strokeCap = if (kind == 2) Paint.Cap.ROUND else Paint.Cap.BUTT
-            if (kind != 0) pathEffect = DashPathEffect(intervals, if (isCurved) skiaStartPhase(t, b, outer, border, intervals) else 0f)
-          }
         save()
-        clipPath(trapezoid)
-        drawPath(drawn, pen)
+        if (isCurved || dashedSideClips(side, border, edges.styles, edges.colors)) clipPath(trapezoid)
+        if (isCurved) {
+          val half = FloatArray(4) { floor(border[it] / 2f) }
+          val frame = floatArrayOf(l + half[3], t + half[0], r - l - half[1] - half[3], b - t - half[0] - half[2])
+          val radii = insetRadii(outer, half)
+          val pieces = roundedDashes(isDotted, width, frame, radii)
+          val kind = if (pieces.isEmpty()) 0 else pieces[0].toInt()
+          val path = if (kind == 0) inset(half) else Path()
+          var index = 1
+          while (index < pieces.size) {
+            val count = pieces[index].toInt()
+            if (kind == 2) {
+              path.addCircle(pieces[index + 1], pieces[index + 2], width / 2f, Path.Direction.CW)
+            } else {
+              path.moveTo(pieces[index + 1], pieces[index + 2])
+              for (point in 1 until count) path.lineTo(pieces[index + 1 + point * 2], pieces[index + 2 + point * 2])
+            }
+            index += 1 + count * 2
+          }
+          val pen =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+              style = if (kind == 2) Paint.Style.FILL else Paint.Style.STROKE
+              strokeWidth = maxOf(width, border[(side + 1) % 4], border[(side + 3) % 4]) * 2.2f
+              color = edges.colors[side]
+            }
+          drawPath(path, pen)
+        } else {
+          val strip = arrayOf(floatArrayOf(l, t, r, t + top), floatArrayOf(r - right, t, r, b), floatArrayOf(l, b - bottom, r, b), floatArrayOf(l, t, l + left, b))[side]
+          val line = FloatArray(17)
+          if (borderLine(isDotted, strip, side % 2 == 0, line)) {
+            fill.color = edges.colors[side]
+            for (dot in 0 until line[8].toInt()) {
+              val at = 9 + dot * 4
+              drawRect(line[at], line[at + 1], line[at] + line[at + 2], line[at + 1] + line[at + 3], fill)
+            }
+            val kind = line[7].toInt()
+            val pen =
+              Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = line[4]
+                color = edges.colors[side]
+                strokeCap = if (kind == 2) Paint.Cap.ROUND else Paint.Cap.BUTT
+                if (kind != 0) pathEffect = DashPathEffect(floatArrayOf(line[5], line[6]), 0f)
+              }
+            drawLine(line[0], line[1], line[2], line[3], pen)
+          }
+        }
         restore()
       }
       3 -> {

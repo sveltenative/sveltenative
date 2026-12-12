@@ -83,6 +83,7 @@ pub(super) struct InlineBox {
     opacity: f32,
     shift: Len,
     rise: [Option<Len>; 2],
+    clone: bool,
 }
 
 type Exclusion = (bool, [f32; 4], Option<super::exclusion::Outline>);
@@ -186,6 +187,26 @@ impl Inline {
             .iter()
             .find(|lead| lead.0 == start.byte && (lead.2 || !paragraph))
             .map_or(0.0, |lead| lead.1)
+    }
+
+    fn cloned_edges(&self, piece: usize, basis: f32) -> f32 {
+        let Some(at) = self.pieces.get(piece) else {
+            return 0.0;
+        };
+        let item = self.items[at.item as usize];
+        let mut b = item.owner;
+        if item.kind == ItemKind::Open && b != NONE {
+            b = self.boxes[usize::from(b)].parent;
+        }
+        let mut total = 0.0;
+        while b != 0 && b != NONE {
+            let inline_box = &self.boxes[usize::from(b)];
+            if inline_box.clone {
+                total += inline_box.start_edge(basis);
+            }
+            b = inline_box.parent;
+        }
+        total
     }
 
     fn squeeze(&self, piece: usize) -> f32 {
@@ -590,6 +611,7 @@ impl Layout<'_> {
             opacity,
             shift,
             rise,
+            clone: !is_root && style.multicol.clone,
         }
     }
 
@@ -1642,7 +1664,24 @@ impl Layout<'_> {
             return [0.0, 0.0];
         };
         let slice = &inline.text[start as usize..end as usize];
-        self.state.fonts.used(item.aux, slice, style, self.measurer)
+        let fit = self.fit;
+        if fit.font == 1.0 {
+            let used = self.state.fonts.used(item.aux, slice, style, self.measurer);
+            return if fit.total == 1.0 {
+                used
+            } else {
+                used.map(|value| crate::device::scale_unit(value, fit.total))
+            };
+        }
+        let mut scaled = style.clone();
+        scaled.font_size *= fit.font;
+        let font = self.state.fonts.id(&scaled, self.measurer);
+        let used = self.state.fonts.used(font, slice, &scaled, self.measurer);
+        if fit.paint == 1.0 {
+            used
+        } else {
+            used.map(|value| crate::device::scale_unit(value, fit.paint))
+        }
     }
 
     fn hyphen_at(&mut self, inline: &Inline, k: usize) -> Option<f32> {
@@ -2203,7 +2242,7 @@ impl Layout<'_> {
         stop: Option<usize>,
     ) -> (LineSpan, Option<(usize, f32)>) {
         let count = inline.pieces.len();
-        let indent = indent - inline.lead(cut);
+        let indent = indent - inline.lead(cut) + inline.cloned_edges(cut.piece as usize, basis);
         let mut squeezed = false;
         let mut run = Run::new();
         if indent != 0.0 {
@@ -3851,16 +3890,34 @@ impl Layout<'_> {
         let mut open_on = vec![false; boxes];
         let mut close_on = vec![false; boxes];
         let mut content = false;
+        let mut texts = vec![false; boxes];
         for unit in &units {
             let item = inline.items[unit.item as usize];
+            let mut b = item.owner;
+            while b != 0 && b != NONE {
+                let inline_box = &inline.boxes[usize::from(b)];
+                if inline_box.clone {
+                    open_on[usize::from(b)] = true;
+                    close_on[usize::from(b)] = true;
+                }
+                b = inline_box.parent;
+            }
             match item.kind {
                 ItemKind::Open => open_on[item.aux as usize] = true,
                 ItemKind::Close => close_on[item.aux as usize] = true,
-                ItemKind::Text => content |= unit.end > unit.start,
-                ItemKind::Atomic | ItemKind::Break => content = true,
-                ItemKind::Oof | ItemKind::Float | ItemKind::Control => {}
+                ItemKind::Text if unit.end > unit.start => {
+                    content = true;
+                    texts[usize::from(item.owner).min(boxes - 1)] = true;
+                }
+                ItemKind::Break => {
+                    content = true;
+                    texts[usize::from(item.owner).min(boxes - 1)] = true;
+                }
+                ItemKind::Atomic => content = true,
+                ItemKind::Text | ItemKind::Oof | ItemKind::Float | ItemKind::Control => {}
             }
         }
+        let quirky = self.tree.mode_of(inline.boxes[0].element) != crate::style::Mode::NoQuirks;
         let hanging: f32 = units
             .iter()
             .filter(|unit| unit.hang)
@@ -4101,8 +4158,13 @@ impl Layout<'_> {
         };
         if content {
             for b in 0..boxes {
-                if present[b] {
-                    let inline_box = &inline.boxes[b];
+                let inline_box = &inline.boxes[b];
+                if present[b]
+                    && (!quirky
+                        || texts[b]
+                        || inline_box.inner[0].resolve(width) > 0.0
+                        || inline_box.inner[1].resolve(width) > 0.0)
+                {
                     let group = usize::from(groups[b]);
                     let [above, below] = used
                         .get(b)
@@ -4134,7 +4196,11 @@ impl Layout<'_> {
                 }
             }
         }
-        let (mut line_top, mut line_bottom) = if content { bounds[0] } else { (0.0, 0.0) };
+        let (mut line_top, mut line_bottom) = if content && bounds[0].0.is_finite() {
+            bounds[0]
+        } else {
+            (0.0, 0.0)
+        };
         if content {
             for b in 1..boxes {
                 if groups[b] as usize == b && bounds[b].0.is_finite() {

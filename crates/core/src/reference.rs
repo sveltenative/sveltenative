@@ -452,53 +452,99 @@ impl Painter<'_> {
             let Some(wedge) = wedge.finish() else {
                 continue;
             };
-            let clip = self.mask(&[(wedge, FillRule::Winding, matrix)]);
+            let curved = radii.chunks(2).any(|pair| pair[0] > 0.0 && pair[1] > 0.0);
+            let clips = curved
+                || !matches!(node.border_style[side], 1 | 2)
+                || paint::dashed_side_clips(
+                    side,
+                    w,
+                    node.border_style,
+                    colors.map(|color| {
+                        let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+                        byte(color.a) << 24
+                            | byte(color.r) << 16
+                            | byte(color.g) << 8
+                            | byte(color.b)
+                    }),
+                );
+            let same = |other: usize| {
+                w[other] <= 0.0
+                    || (same(colors[other], colors[side])
+                        && node.border_style[other] == node.border_style[side])
+            };
+            let smooth = !(curved
+                && matches!(node.border_style[side], 1 | 2)
+                && same((side + 1) % 4)
+                && same((side + 3) % 4));
+            let clip = if clips {
+                self.mask_with(&[(wedge, FillRule::Winding, matrix)], smooth)
+            } else {
+                None
+            };
             self.push(1.0, clip);
             let color = solid(colors[side]);
             let thickness = w[side];
             match node.border_style[side] {
                 style @ (1 | 2) => {
-                    let (middle, middle_radii) = inset(outer, radii, w.map(|edge| edge / 2.0));
-                    let curved = radii.chunks(2).any(|pair| pair[0] > 0.0 && pair[1] > 0.0);
-                    let horizontal = side % 2 == 0;
-                    let length = if curved {
-                        perimeter(middle, middle_radii)
-                    } else if horizontal {
-                        width
+                    let dotted = style == 2;
+                    if curved {
+                        let scale = self.scale;
+                        let (middle, middle_radii) = inset(
+                            outer,
+                            radii,
+                            w.map(|edge| (edge * scale / 2.0).floor() / scale),
+                        );
+                        let widest = thickness.max(w[(side + 1) % 4]).max(w[(side + 3) % 4]);
+                        match paint::rounded_dashes(dotted, thickness, middle, middle_radii, scale)
+                        {
+                            Some(dashes) if dashes.round => {
+                                let mut dots = PathBuilder::new();
+                                for [x, y] in dashes.pieces.iter().filter_map(|piece| piece.first())
+                                {
+                                    dots.push_circle(*x, *y, thickness / 2.0);
+                                }
+                                if let Some(path) = dots.finish() {
+                                    self.fill(&path, &color, FillRule::Winding, matrix);
+                                }
+                            }
+                            dashes => {
+                                let mut lines = PathBuilder::new();
+                                match dashes {
+                                    Some(dashes) => {
+                                        for piece in &dashes.pieces {
+                                            for (index, [x, y]) in piece.iter().enumerate() {
+                                                if index == 0 {
+                                                    lines.move_to(*x, *y);
+                                                } else {
+                                                    lines.line_to(*x, *y);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        if let Some(path) = rounded(middle, middle_radii) {
+                                            lines.push_path(&path);
+                                        }
+                                    }
+                                }
+                                let stroke = Stroke {
+                                    width: widest * 2.2,
+                                    ..Stroke::default()
+                                };
+                                if let Some(path) = lines.finish() {
+                                    self.stroke(&path, &color, &stroke, matrix);
+                                }
+                            }
+                        }
                     } else {
-                        height
-                    };
-                    let dash = paint::border_dash(style == 2, thickness, length, curved);
-                    let round = dash.as_ref().is_some_and(|dash| dash.round);
-                    let path = if curved {
-                        rounded(middle, middle_radii)
-                    } else {
-                        let inset = if round { thickness / 2.0 } else { 0.0 };
-                        let [mx, my, mw, mh] = middle;
-                        let line = [my, mx + mw, my + mh, mx][side];
-                        let (start, end) = if horizontal {
-                            ([inset, line], [width - inset, line])
-                        } else {
-                            ([line, inset], [line, height - inset])
-                        };
-                        let mut builder = PathBuilder::new();
-                        builder.move_to(start[0], start[1]);
-                        builder.line_to(end[0], end[1]);
-                        builder.finish()
-                    };
-                    let widest = thickness.max(w[(side + 1) % 4]).max(w[(side + 3) % 4]);
-                    let stroke = Stroke {
-                        width: if curved && !round {
-                            widest * 2.2
-                        } else {
-                            thickness
-                        },
-                        line_cap: if round { LineCap::Round } else { LineCap::Butt },
-                        dash: dash.and_then(|dash| StrokeDash::new(dash.intervals.to_vec(), 0.0)),
-                        ..Stroke::default()
-                    };
-                    if let Some(path) = path {
-                        self.stroke(&path, &color, &stroke, matrix);
+                        let [x, y, width, height] = outer;
+                        let rect = [
+                            [x, y, x + width, y + thickness],
+                            [x + width - thickness, y, x + width, y + height],
+                            [x, y + height - thickness, x + width, y + height],
+                            [x, y, x + thickness, y + height],
+                        ][side];
+                        self.border_line(dotted, rect, side % 2 == 0, &color, matrix);
                     }
                 }
                 3 => {
@@ -542,6 +588,59 @@ impl Painter<'_> {
             self.pop();
         }
         self.pop();
+    }
+
+    fn border_line(
+        &mut self,
+        dotted: bool,
+        rect: [f32; 4],
+        horizontal: bool,
+        color: &Paint,
+        matrix: Transform,
+    ) {
+        let aligned = matrix.kx == 0.0 && matrix.ky == 0.0 && matrix.sx > 0.0 && matrix.sy > 0.0;
+        let (sx, sy, tx, ty) = if aligned {
+            (matrix.sx, matrix.sy, matrix.tx, matrix.ty)
+        } else {
+            (self.scale, self.scale, 0.0, 0.0)
+        };
+        let device = [
+            rect[0] * sx + tx,
+            rect[1] * sy + ty,
+            rect[2] * sx + tx,
+            rect[3] * sy + ty,
+        ];
+        let Some(line) = paint::border_line(dotted, device, horizontal, 1.0) else {
+            return;
+        };
+        let local = Transform::from_row(1.0 / sx, 0.0, 0.0, 1.0 / sy, -tx / sx, -ty / sy)
+            .post_concat(matrix);
+        for [x, y, width, height] in line.dots {
+            if let Some(dot) = Rect::from_xywh(x, y, width, height) {
+                self.fill(
+                    &PathBuilder::from_rect(dot),
+                    color,
+                    FillRule::Winding,
+                    local,
+                );
+            }
+        }
+        let mut builder = PathBuilder::new();
+        builder.move_to(line.from[0], line.from[1]);
+        builder.line_to(line.to[0], line.to[1]);
+        let Some(path) = builder.finish() else {
+            return;
+        };
+        let round = line.dash.as_ref().is_some_and(|dash| dash.round);
+        let stroke = Stroke {
+            width: line.width,
+            line_cap: if round { LineCap::Round } else { LineCap::Butt },
+            dash: line
+                .dash
+                .and_then(|dash| StrokeDash::new(dash.intervals.to_vec(), 0.0)),
+            ..Stroke::default()
+        };
+        self.stroke(&path, color, &stroke, local);
     }
 
     fn svg(
@@ -1221,9 +1320,13 @@ impl Painter<'_> {
     }
 
     fn mask(&self, shapes: &[(Path, FillRule, Transform)]) -> Option<Mask> {
+        self.mask_with(shapes, true)
+    }
+
+    fn mask_with(&self, shapes: &[(Path, FillRule, Transform)], smooth: bool) -> Option<Mask> {
         let mut union = Mask::new(self.size.width(), self.size.height())?;
         for (path, rule, transform) in shapes {
-            union.fill_path(path, *rule, true, *transform);
+            union.fill_path(path, *rule, smooth, *transform);
         }
         Some(self.within(union))
     }
@@ -1543,20 +1646,6 @@ fn inset(
         ]
         .map(|radius| radius.max(0.0)),
     )
-}
-
-fn perimeter([_, _, width, height]: [f32; 4], radii: [f32; 8]) -> f32 {
-    let mut length = 2.0 * (width + height);
-    for pair in radii.chunks(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if a > 0.0 && b > 0.0 {
-            length += std::f32::consts::FRAC_PI_4
-                * (3.0 * (a + b) - ((3.0 * a + b) * (a + 3.0 * b)).sqrt())
-                - a
-                - b;
-        }
-    }
-    length
 }
 
 pub(crate) fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {

@@ -258,17 +258,14 @@ These properties are not supported:
 
 ## CSS Fragmentation
 
-| Property       | Values                                                                                             | Not supported |
-| -------------- | -------------------------------------------------------------------------------------------------- | ------------- |
-| `break-after`  | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
-| `break-before` | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
-| `break-inside` | `auto`, `avoid`, `avoid-column`, `avoid-page`                                                      |               |
-| `orphans`      | `<integer>`                                                                                        |               |
-| `widows`       | `<integer>`                                                                                        |               |
-
-These properties are not supported:
-
-`box-decoration-break`
+| Property               | Values                                                                                             | Not supported |
+| ---------------------- | -------------------------------------------------------------------------------------------------- | ------------- |
+| `box-decoration-break` | `clone`, `slice`                                                                                   |               |
+| `break-after`          | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
+| `break-before`         | `auto`, `avoid`, `avoid-column`, `avoid-page`, `column`, `left`, `page`, `recto`, `right`, `verso` |               |
+| `break-inside`         | `auto`, `avoid`, `avoid-column`, `avoid-page`                                                      |               |
+| `orphans`              | `<integer>`                                                                                        |               |
+| `widows`               | `<integer>`                                                                                        |               |
 
 ## CSS Generated Content
 
@@ -699,14 +696,15 @@ These properties are not supported:
 
 ## Other
 
-| Property                   | Values                   | Not supported |
-| -------------------------- | ------------------------ | ------------- |
-| `-webkit-font-smoothing`   | Accepted, with no effect |               |
-| `-webkit-line-break`       | `auto`                   |               |
-| `-webkit-text-combine`     | `none`                   |               |
-| `-webkit-text-orientation` | `vertical-right`         |               |
-| `-webkit-text-security`    | `none`                   |               |
-| `-webkit-writing-mode`     | `horizontal-tb`          |               |
+| Property                       | Values                   | Not supported |
+| ------------------------------ | ------------------------ | ------------- |
+| `-webkit-box-decoration-break` | `slice`                  |               |
+| `-webkit-font-smoothing`       | Accepted, with no effect |               |
+| `-webkit-line-break`           | `auto`                   |               |
+| `-webkit-text-combine`         | `none`                   |               |
+| `-webkit-text-orientation`     | `vertical-right`         |               |
+| `-webkit-text-security`        | `none`                   |               |
+| `-webkit-writing-mode`         | `horizontal-tb`          |               |
 
 These properties are not supported:
 
